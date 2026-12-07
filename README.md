@@ -12,7 +12,6 @@
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5%20%C2%B7%20SvelteKit%203-f3f4f0?style=flat-square&labelColor=141414&logo=svelte&logoColor=f3f4f0">
   <img alt="Agents: oh-my-pi" src="https://img.shields.io/badge/agents-oh--my--pi%20RPC-e98066?style=flat-square&labelColor=141414">
   <img alt="Scheduler: FSRS-6" src="https://img.shields.io/badge/scheduler-FSRS--6%2C%20exam--aware-e98066?style=flat-square&labelColor=141414">
-  <img alt="Local only" src="https://img.shields.io/badge/data-on%20your%20machine-f3f4f0?style=flat-square&labelColor=141414">
 </p>
 
 <p align="center">

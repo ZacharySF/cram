@@ -1,0 +1,1054 @@
+//! Every type that crosses the HTTP/SSE boundary between `cram-server` and the Svelte UI, and the values the core
+//! computes over. Serialization derives only; no logic, no storage rows.
+//!
+//! Conventions:
+//! - IDs are opaque strings (ULIDs).
+//! - Instants are JavaScript-safe epoch milliseconds (`Ms`), exported as TS `number`.
+//! - Calendar days are local `YYYY-MM-DD` strings (`Day`).
+//! - Every `f64` is exported as TS `number` (`#[specta(type = Num)]`); the server never serializes NaN.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/// TypeScript `number` marker for values that are always finite / JS-safe.
+pub type Num = specta_typescript::Number;
+pub type Id = String;
+/// Epoch milliseconds; invariant: within JavaScript's safe integer range.
+pub type Ms = i64;
+/// Local calendar day, `YYYY-MM-DD`.
+pub type Day = String;
+
+// ───────────────────────────── courses and sources ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Course {
+    pub id: Id,
+    pub title: String,
+    /// Free text: "MATH 251 — Calculus III".
+    pub subject: String,
+    /// When the exam (or study deadline) is. `None`: open-ended review.
+    #[specta(type = Option<Num>)]
+    pub exam_at: Option<Ms>,
+    /// "Final exam", "Midterm 2", "Study deadline".
+    pub exam_label: String,
+    pub settings: CourseSettings,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseSettings {
+    /// FSRS desired retention, 0.70–0.97. Higher = more reviews.
+    #[specta(type = Num)]
+    pub target_retention: f64,
+    /// Minutes available per weekday, Monday first. 0 = rest day.
+    pub daily_minutes: [u16; 7],
+    /// Score (0–1) a checkpoint quiz needs to mark its unit mastered.
+    #[specta(type = Num)]
+    pub mastery_threshold: f64,
+    /// Strict: a unit stays locked until every prerequisite is mastered. Soft: shown as "not ready" but openable.
+    pub gating: Gating,
+    /// New cards introduced per day across the course.
+    pub new_cards_per_day: u16,
+    /// Preferred length of one study session, minutes.
+    pub session_minutes: u16,
+    /// Days before the exam reserved for a cumulative mock exam (0 = none).
+    pub mock_exam_days_before: u8,
+    /// Ask for a confidence rating before revealing an answer (calibration, hypercorrection).
+    pub ask_confidence: bool,
+    /// Review answers are typed and checked (stronger retrieval) instead of flip-and-grade.
+    pub typed_answers: bool,
+    /// Model pattern passed to omp (`--model`); empty = omp's default.
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Gating {
+    Strict,
+    Soft,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub id: Id,
+    pub course_id: Id,
+    pub name: String,
+    pub kind: SourceKind,
+    /// Absolute path on disk (agents read it with omp's `read`, which extracts PDFs).
+    pub path: String,
+    #[specta(type = Num)]
+    pub bytes: u64,
+    #[specta(type = Num)]
+    pub added_at: Ms,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SourceKind {
+    Syllabus,
+    Textbook,
+    Slides,
+    Notes,
+    PastExam,
+    Other,
+}
+
+// ───────────────────────────── the unit graph ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Unit {
+    pub id: Id,
+    pub course_id: Id,
+    pub title: String,
+    /// Two or three sentences, markdown.
+    pub summary: String,
+    /// "By the end you can …" statements; checkpoint questions are written against these.
+    pub objectives: Vec<String>,
+    /// Estimated first-pass learning time, minutes.
+    pub est_minutes: u16,
+    /// Exam weight 1 (minor) – 3 (central). Drives planning and mock-exam sampling.
+    pub weight: u8,
+    /// Where in the sources this is taught: "Stewart ch. 14.3, pp. 912–920".
+    pub source_refs: Vec<SourceRef>,
+    /// Groups units visually (syllabus module / chapter), free text.
+    pub module: String,
+    /// User-pinned map position; `None` = automatic layout.
+    pub pos: Option<Pos>,
+    /// The learner said they already know it and passed the placement check.
+    pub tested_out: bool,
+    /// Set when the unit's checkpoint quiz was passed.
+    #[specta(type = Option<Num>)]
+    pub mastered_at: Option<Ms>,
+    /// When learning started (first tutor session or first card review).
+    #[specta(type = Option<Num>)]
+    pub started_at: Option<Ms>,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRef {
+    pub source_id: Id,
+    /// Human locator: chapter, section, pages, slide numbers.
+    pub locator: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq)]
+pub struct Pos {
+    #[specta(type = Num)]
+    pub x: f64,
+    #[specta(type = Num)]
+    pub y: f64,
+}
+
+/// `from` must be mastered before `to`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct Prereq {
+    pub from: Id,
+    pub to: Id,
+}
+
+/// Where a unit stands, derived by the core from prerequisites, cards and checkpoint results.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum UnitStatus {
+    /// A prerequisite is not mastered (Strict gating).
+    Locked,
+    /// Every prerequisite is mastered; not started.
+    Ready,
+    /// Started, checkpoint not yet passed.
+    Learning,
+    /// Checkpoint passed (or tested out) and its cards are holding.
+    Mastered,
+    /// Was mastered, but its cards' predicted recall fell below the target: needs review.
+    Fading,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitState {
+    pub unit_id: Id,
+    pub status: UnitStatus,
+    /// 0–1: checkpoint score blended with current card recall.
+    #[specta(type = Num)]
+    pub mastery: f64,
+    /// Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review.
+    #[specta(type = Option<Num>)]
+    pub recall: Option<f64>,
+    /// Predicted recall on exam day if nothing else is reviewed; `None` without an exam or reviews.
+    #[specta(type = Option<Num>)]
+    pub recall_at_exam: Option<f64>,
+    pub cards_total: u32,
+    pub cards_due: u32,
+    pub cards_new: u32,
+    /// Prerequisites still blocking this unit.
+    pub blocked_by: Vec<Id>,
+    /// Best checkpoint score so far.
+    #[specta(type = Option<Num>)]
+    pub best_checkpoint: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseGraph {
+    pub course: Course,
+    pub sources: Vec<Source>,
+    pub units: Vec<Unit>,
+    pub prereqs: Vec<Prereq>,
+    pub states: Vec<UnitState>,
+    /// Chats as map nodes, attached to units and to their parent chat.
+    pub chats: Vec<Chat>,
+}
+
+// ───────────────────────────── cards and memory ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub id: Id,
+    pub unit_id: Id,
+    pub kind: CardKind,
+    /// Markdown + KaTeX (`$…$`). Cloze: blanks written `{{answer}}`.
+    pub front: String,
+    pub back: String,
+    /// Why the answer is right: shown after grading (elaboration).
+    pub explanation: String,
+    /// A concrete example or mnemonic, optional.
+    pub hint: String,
+    pub source_locator: String,
+    pub memory: Memory,
+    pub suspended: bool,
+    /// Lapsed often (≥ 6): the tutor is asked to rewrite or split it.
+    pub leech: bool,
+    pub origin: Origin,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CardKind {
+    /// Question → answer.
+    Basic,
+    /// A passage with `{{blanks}}`.
+    Cloze,
+    /// "Explain why/how …": free recall, graded by an agent against the back.
+    Explain,
+    /// A worked problem: solve, then compare with the worked solution on the back.
+    Problem,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    Agent,
+    User,
+}
+
+/// FSRS memory state of one card.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Memory {
+    pub phase: Phase,
+    /// Days until recall probability falls to 90%. 0 for new cards.
+    #[specta(type = Num)]
+    pub stability: f64,
+    /// 1 (easy) – 10 (hard). 0 for new cards.
+    #[specta(type = Num)]
+    pub difficulty: f64,
+    #[specta(type = Num)]
+    pub due: Ms,
+    #[specta(type = Option<Num>)]
+    pub last_review: Option<Ms>,
+    pub reps: u32,
+    pub lapses: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    New,
+    Learning,
+    Review,
+    Relearning,
+}
+
+/// FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Rating {
+    Again,
+    Hard,
+    Good,
+    Easy,
+}
+
+/// How sure the learner was before seeing the answer.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Confidence {
+    Guess,
+    Unsure,
+    Sure,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewLog {
+    pub id: Id,
+    pub card_id: Id,
+    pub unit_id: Id,
+    #[specta(type = Num)]
+    pub at: Ms,
+    pub rating: Rating,
+    pub confidence: Option<Confidence>,
+    /// What the learner typed, when typed answers are on.
+    pub response: String,
+    /// Recall probability the model predicted just before this review (calibration data).
+    #[specta(type = Num)]
+    pub predicted: f64,
+    pub elapsed_ms: u32,
+    /// Sure + wrong: the hypercorrection case, surfaced in the mistakes log.
+    pub confident_error: bool,
+}
+
+/// One item of a review session, chosen by the core.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewItem {
+    pub card: Card,
+    pub unit_title: String,
+    pub reason: ReviewReason,
+    /// Predicted recall right now, 0–1 (1 for new cards: nothing to forget yet).
+    #[specta(type = Num)]
+    pub recall: f64,
+    /// When the card would come back for each grade, for the grade buttons ("in 3 days").
+    pub next: NextDue,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewReason {
+    /// Predicted recall reached the target: the forgetting point.
+    Due,
+    /// Lapsed earlier in this session; must be recalled again before it ends (successive relearning).
+    Relearn,
+    /// First time seen, from a unit being learned.
+    New,
+    /// Pulled forward so recall stays above target on exam day.
+    BeforeExam,
+    /// Optional extra practice the learner asked for (not due).
+    Extra,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NextDue {
+    #[specta(type = Num)]
+    pub again: Ms,
+    #[specta(type = Num)]
+    pub hard: Ms,
+    #[specta(type = Num)]
+    pub good: Ms,
+    #[specta(type = Num)]
+    pub easy: Ms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewQueue {
+    pub items: Vec<ReviewItem>,
+    /// Estimated minutes for the queue.
+    pub minutes: u16,
+    /// Due items left after this session's cap (never shown as a scary number; the UI words it).
+    pub more_due: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewQuery {
+    pub course_id: Id,
+    /// Restrict to these units (a branch of the map); empty = whole course.
+    pub unit_ids: Vec<Id>,
+    /// Session length cap in minutes; `None` = course setting.
+    pub minutes: Option<u16>,
+    /// Include not-yet-due cards (cram / extra practice).
+    pub extra: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GradeInput {
+    pub card_id: Id,
+    pub rating: Rating,
+    pub confidence: Option<Confidence>,
+    pub response: String,
+    pub elapsed_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GradeResult {
+    pub card: Card,
+    /// The card comes back in this session (lapse → relearn to criterion).
+    pub requeue: bool,
+    /// Became a leech with this lapse.
+    pub became_leech: bool,
+}
+
+/// Ask an agent to judge a typed answer (Explain cards, short answers).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckRequest {
+    pub card_id: Id,
+    pub response: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    pub verdict: Verdict,
+    /// One or two sentences: what was right, what was missing.
+    pub feedback: String,
+    /// Suggested grade; the learner confirms or overrides.
+    pub suggested: Rating,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Verdict {
+    Correct,
+    Partial,
+    Incorrect,
+}
+
+// ───────────────────────────── quizzes ─────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum QuizKind {
+    /// Gate at the end of a unit; passing masters it.
+    Checkpoint,
+    /// Before learning: primes attention, finds what is already known (pretesting effect).
+    Pretest,
+    /// "I already know this": passing tests the unit out.
+    Placement,
+    /// Any scope, any time.
+    Practice,
+    /// Cumulative, exam-like, weighted by unit weight.
+    Mock,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionKind {
+    Mcq,
+    MultiSelect,
+    TrueFalse,
+    Short,
+    Numeric,
+    Cloze,
+    Explain,
+    /// Multi-step problem, graded by an agent against a worked solution.
+    Problem,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Difficulty {
+    Easier,
+    Mixed,
+    Harder,
+    /// Weighted toward the learner's weakest objectives and confident errors.
+    Adaptive,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FeedbackTiming {
+    /// After each question (learning).
+    Immediate,
+    /// Only at the end (exam conditions).
+    End,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuizConfig {
+    pub kind: QuizKind,
+    /// Units in scope; empty = whole course (Mock).
+    pub unit_ids: Vec<Id>,
+    /// Also sample from prerequisites of the scope (interleaving, cumulative review).
+    pub include_prereqs: bool,
+    pub count: u8,
+    pub kinds: Vec<QuestionKind>,
+    pub difficulty: Difficulty,
+    pub time_limit_min: Option<u16>,
+    #[specta(type = Num)]
+    pub pass_mark: f64,
+    pub feedback: FeedbackTiming,
+    pub ask_confidence: bool,
+    /// Shuffle question order and choices.
+    pub shuffle: bool,
+    /// Free-text steer for the question writer ("focus on proofs", "like the past exam").
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: Id,
+    pub unit_id: Id,
+    pub kind: QuestionKind,
+    /// Markdown + KaTeX.
+    pub prompt: String,
+    /// Mcq / MultiSelect / TrueFalse choices.
+    pub choices: Vec<String>,
+    /// Mcq/TrueFalse: index as text ("2"); MultiSelect: indices "0,2"; Numeric: the number; others: model answer.
+    pub answer: String,
+    /// Numeric: accepted relative tolerance (0.01 = 1%).
+    #[specta(type = Num)]
+    pub tolerance: f64,
+    /// Why; shown after answering.
+    pub explanation: String,
+    /// Which objective of the unit this tests (verbatim), for weak-spot tracking.
+    pub objective: String,
+    /// 1–3.
+    pub difficulty: u8,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum QuizStatus {
+    /// An agent is writing the questions.
+    Writing,
+    Ready,
+    InProgress,
+    /// Submitted; agent-graded answers may still be pending.
+    Grading,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Quiz {
+    pub id: Id,
+    pub course_id: Id,
+    pub title: String,
+    pub config: QuizConfig,
+    pub status: QuizStatus,
+    pub questions: Vec<Question>,
+    pub answers: Vec<Answer>,
+    #[specta(type = Option<Num>)]
+    pub score: Option<f64>,
+    pub passed: Option<bool>,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+    #[specta(type = Option<Num>)]
+    pub started_at: Option<Ms>,
+    #[specta(type = Option<Num>)]
+    pub finished_at: Option<Ms>,
+    /// Error text when status is Failed.
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub question_id: Id,
+    pub response: String,
+    pub confidence: Option<Confidence>,
+    /// 0–1; `None` while an agent is grading it.
+    #[specta(type = Option<Num>)]
+    pub score: Option<f64>,
+    pub feedback: String,
+    pub graded_by: GradedBy,
+    pub elapsed_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GradedBy {
+    Auto,
+    Agent,
+    Pending,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerInput {
+    pub question_id: Id,
+    pub response: String,
+    pub confidence: Option<Confidence>,
+    pub elapsed_ms: u32,
+}
+
+// ───────────────────────────── plan ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub course_id: Id,
+    #[specta(type = Num)]
+    pub generated_at: Ms,
+    pub days: Vec<PlanDay>,
+    pub fit: PlanFit,
+    /// Plain-language notes: "Two units moved to the weekend", "Mock exam on Dec 12".
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDay {
+    pub day: Day,
+    /// Minutes available that day (from settings or a per-day override).
+    pub available: u16,
+    pub items: Vec<PlanItem>,
+    pub is_exam_day: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanItem {
+    pub kind: PlanItemKind,
+    pub unit_id: Option<Id>,
+    pub title: String,
+    pub minutes: u16,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanItemKind {
+    /// First pass through a unit with the tutor.
+    Learn,
+    /// Spaced review (forecast from FSRS due dates).
+    Review,
+    Checkpoint,
+    Mock,
+    /// Light review of fading/weak units before the exam.
+    Consolidate,
+    Rest,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum PlanFit {
+    /// Everything fits with room to spare.
+    Comfortable,
+    /// Fits, using most available time.
+    Tight,
+    /// Does not fit; this many more minutes are needed. The plan still orders by exam weight.
+    Over { short_minutes: u32 },
+    /// No exam date: a rolling 14-day plan.
+    Open,
+}
+
+/// Per-day availability override (e.g. a day with another exam).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayOverride {
+    pub day: Day,
+    pub minutes: u16,
+}
+
+// ───────────────────────────── insights ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Insights {
+    /// Predicted course-wide recall for each day from today to the exam (or 30 days), without further study.
+    pub forecast: Vec<ForecastPoint>,
+    /// Calibration: per confidence level, how often the learner was actually right.
+    pub calibration: Vec<CalibrationBin>,
+    /// Recent mistakes, confident errors first.
+    pub mistakes: Vec<Mistake>,
+    /// Objectives with the lowest quiz scores.
+    pub weak_objectives: Vec<WeakObjective>,
+    /// Reviews per day over the last 30 days.
+    pub activity: Vec<ActivityPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForecastPoint {
+    pub day: Day,
+    #[specta(type = Num)]
+    pub recall: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationBin {
+    pub confidence: Confidence,
+    pub total: u32,
+    pub correct: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Mistake {
+    pub unit_id: Id,
+    /// Card front or question prompt.
+    pub prompt: String,
+    pub response: String,
+    pub correct: String,
+    pub confident: bool,
+    #[specta(type = Num)]
+    pub at: Ms,
+    /// The card or question it came from.
+    pub card_id: Option<Id>,
+    pub question_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeakObjective {
+    pub unit_id: Id,
+    pub objective: String,
+    #[specta(type = Num)]
+    pub score: f64,
+    pub attempts: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityPoint {
+    pub day: Day,
+    pub reviews: u32,
+    pub minutes: u16,
+}
+
+// ───────────────────────────── agents ─────────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatRole {
+    /// Reads the sources and builds/edits the unit map and cards.
+    Builder,
+    /// Teaches one unit: probe → explain → check, Socratic, writes cards as it goes.
+    Tutor,
+    /// Open conversation about the course with full tool access.
+    Guide,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatStatus {
+    /// No process; resumes on the next message.
+    Idle,
+    /// Process up, waiting for the learner.
+    Ready,
+    /// Generating.
+    Working,
+    /// Waiting on the learner to answer an inline question widget.
+    Asking,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Chat {
+    pub id: Id,
+    pub course_id: Id,
+    pub title: String,
+    pub role: ChatRole,
+    /// Units this chat is attached to on the map.
+    pub unit_ids: Vec<Id>,
+    /// The chat this was branched from.
+    pub parent_id: Option<Id>,
+    /// The text selected when branching: the branch's focus.
+    pub excerpt: String,
+    /// Message in the parent the branch starts after.
+    pub branch_message_id: Option<Id>,
+    pub status: ChatStatus,
+    pub error: String,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+    #[specta(type = Num)]
+    pub updated_at: Ms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub id: Id,
+    pub chat_id: Id,
+    pub author: Author,
+    /// Markdown + KaTeX + ```mermaid blocks.
+    pub text: String,
+    /// Tool activity shown as a quiet line ("Added 4 cards to Divergence").
+    pub tool: Option<ToolNote>,
+    /// An interactive question the agent posed inline.
+    pub widget: Option<Widget>,
+    #[specta(type = Num)]
+    pub at: Ms,
+    /// omp session entry id, for branching.
+    pub entry_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Author {
+    Learner,
+    Agent,
+    /// Tool notes and system lines.
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolNote {
+    pub name: String,
+    /// One human line.
+    pub summary: String,
+    pub ok: bool,
+}
+
+/// An inline question an agent asks during teaching (`ask_learner` host tool). The learner's answer becomes the
+/// tool result. Learnharness-style: predict first, say how sure you are, think out loud.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Widget {
+    pub id: Id,
+    pub kind: WidgetKind,
+    pub prompt: String,
+    pub choices: Vec<String>,
+    pub ask_confidence: bool,
+    /// Show a "think out loud" field for reasoning.
+    pub ask_thinking: bool,
+    /// Filled once answered.
+    pub reply: Option<WidgetReply>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetKind {
+    /// Pick one of `choices`.
+    Choice,
+    /// Free text.
+    Text,
+    /// Predict what happens before the explanation (generation effect).
+    Predict,
+    /// Explain it back in your own words (Feynman / self-explanation).
+    ExplainBack,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetReply {
+    pub answer: String,
+    pub confidence: Option<Confidence>,
+    pub thinking: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NewChat {
+    pub course_id: Id,
+    pub role: ChatRole,
+    pub unit_ids: Vec<Id>,
+    /// Optional first message from the learner.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchChat {
+    /// Message in the parent chat containing the selection; the branch includes everything up to it.
+    pub message_id: Id,
+    /// The selected text.
+    pub excerpt: String,
+    /// What the learner wants to ask about it (optional).
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMessage {
+    pub text: String,
+}
+
+// ───────────────────────────── live events (SSE) ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
+pub enum Event {
+    /// Streamed assistant words for a message being written.
+    ChatDelta { chat_id: Id, message_id: Id, delta: String },
+    /// A message was added or finished (replaces any streamed text for that id).
+    ChatMessage { message: ChatMessage },
+    ChatStatus { chat_id: Id, status: ChatStatus, error: String },
+    ChatCreated { chat: Chat },
+    /// Units, prereqs, sources or chat attachments changed: refetch the graph.
+    GraphChanged { course_id: Id },
+    CardsChanged { course_id: Id, unit_id: Option<Id> },
+    QuizChanged { course_id: Id, quiz_id: Id },
+    PlanChanged { course_id: Id },
+    CourseChanged { course_id: Id },
+}
+
+// ───────────────────────────── requests ─────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NewCourse {
+    pub title: String,
+    pub subject: String,
+    #[specta(type = Option<Num>)]
+    pub exam_at: Option<Ms>,
+    pub exam_label: String,
+    pub settings: Option<CourseSettings>,
+}
+
+/// Absent fields stay unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CoursePatch {
+    #[specta(optional)]
+    pub title: Option<String>,
+    #[specta(optional)]
+    pub subject: Option<String>,
+    #[specta(optional, type = Option<Num>)]
+    pub exam_at: Option<Ms>,
+    /// Removes the exam date (open-ended review).
+    #[specta(optional)]
+    pub clear_exam: Option<bool>,
+    #[specta(optional)]
+    pub exam_label: Option<String>,
+    #[specta(optional)]
+    pub settings: Option<CourseSettings>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitInput {
+    pub title: String,
+    pub summary: String,
+    pub objectives: Vec<String>,
+    pub est_minutes: u16,
+    pub weight: u8,
+    pub module: String,
+    pub source_refs: Vec<SourceRef>,
+}
+
+/// Absent fields stay unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UnitPatch {
+    #[specta(optional)]
+    pub title: Option<String>,
+    #[specta(optional)]
+    pub summary: Option<String>,
+    #[specta(optional)]
+    pub objectives: Option<Vec<String>>,
+    #[specta(optional)]
+    pub est_minutes: Option<u16>,
+    #[specta(optional)]
+    pub weight: Option<u8>,
+    #[specta(optional)]
+    pub module: Option<String>,
+    #[specta(optional)]
+    pub source_refs: Option<Vec<SourceRef>>,
+    #[specta(optional)]
+    pub pos: Option<Pos>,
+    /// Returns the unit to automatic layout.
+    #[specta(optional)]
+    pub clear_pos: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardInput {
+    pub unit_id: Id,
+    pub kind: CardKind,
+    pub front: String,
+    pub back: String,
+    pub explanation: String,
+    pub hint: String,
+    pub source_locator: String,
+}
+
+/// Absent fields stay unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardPatch {
+    #[specta(optional)]
+    pub front: Option<String>,
+    #[specta(optional)]
+    pub back: Option<String>,
+    #[specta(optional)]
+    pub explanation: Option<String>,
+    #[specta(optional)]
+    pub hint: Option<String>,
+    #[specta(optional)]
+    pub kind: Option<CardKind>,
+    #[specta(optional)]
+    pub suspended: Option<bool>,
+}
+
+/// Absent fields stay unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChatPatch {
+    #[specta(optional)]
+    pub title: Option<String>,
+    #[specta(optional)]
+    pub unit_ids: Option<Vec<Id>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BuildRequest {
+    /// Extra steer for the map builder ("only chapters 10–16 are on the final").
+    pub instructions: String,
+}
+
+/// Error body for every non-2xx response.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiError {
+    pub message: String,
+}
+
+/// Agent runtime status for the header.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInfo {
+    /// `omp` found on PATH and answered `ready`.
+    pub available: bool,
+    pub version: String,
+    /// Models omp can use (`provider/id`).
+    pub models: Vec<String>,
+    pub running: u32,
+    pub error: String,
+}
+
+macro_rules! register {
+    ($($t:ty),* $(,)?) => {
+        specta::Types::default()$(.register::<$t>())*
+    };
+}
+
+/// Writes `bindings.ts` for the web UI. Called by `cargo run -p xtask -- bindings`.
+pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_typescript::Error> {
+    let types = register!(
+        Course, CourseSettings, Gating, Source, SourceKind, Unit, SourceRef, Pos, Prereq, UnitStatus, UnitState,
+        CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
+        NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
+        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
+        AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
+        CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
+        ToolNote, Widget, WidgetKind, WidgetReply, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
+        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo,
+    );
+    specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
+}

@@ -1,0 +1,17 @@
+[package]
+name = "cram-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cram"
+path = "src/main.rs"
+
+[dependencies]
+contract.workspace = true
+cram-core.workspace = true
+
+[lints]
+workspace = true

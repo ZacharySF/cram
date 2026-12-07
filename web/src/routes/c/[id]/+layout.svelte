@@ -1,0 +1,42 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
+	import Loader from '#lib/dx/Loader.svelte';
+	import { live } from '#lib/api/events.svelte.ts';
+
+	/** Every course screen: the course's live store is loaded here once; screens read it. */
+	let { children }: { children: Snippet } = $props();
+
+	const store = $derived(live.course(page.params.id ?? ''));
+	$effect(() => {
+		store.graph.ensure();
+		store.plan.ensure();
+	});
+	const title = $derived(store.graph.value?.course.title);
+</script>
+
+<svelte:head><title>{title ? `${title} · CRAM` : 'CRAM'}</title></svelte:head>
+
+{#if store.graph.value}
+	{@render children()}
+{:else if store.graph.error}
+	<main class="gone">
+		<h1 class="dx-title">Couldn’t open this course</h1>
+		<p class="dx-soft">{store.graph.error}</p>
+		<p><button type="button" class="dx-link" onclick={() => store.graph.load()}>Try again</button> · <a href="/">All courses</a></p>
+	</main>
+{:else}
+	<main class="gone"><Loader kind="breathe" size={20} label="Opening the course" /></main>
+{/if}
+
+<style>
+	.gone {
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 12px;
+		min-block-size: 100dvh;
+		padding: 24px;
+		text-align: center;
+	}
+</style>

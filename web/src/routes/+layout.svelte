@@ -1,0 +1,112 @@
+<script lang="ts">
+	import '@fontsource/geist-pixel';
+	import '@fontsource-variable/geist-mono';
+	import '@fontsource-variable/hanken-grotesk';
+	import 'katex/dist/katex.min.css';
+	import '#lib/dx/lab.css';
+	import { untrack, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import Field from '#lib/dx/Field.svelte';
+	import Palette, { type PaletteItem } from '#lib/dx/Palette.svelte';
+	import Notice from '#lib/components/Notice.svelte';
+	import Sheet from '#lib/dx/Sheet.svelte';
+	import NewCourse from '#lib/components/NewCourse.svelte';
+	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
+	import { demo } from '#lib/api/client.ts';
+	import { live } from '#lib/api/events.svelte.ts';
+	import { learnWithTutor, newQuiz, reviewUnits } from '#lib/actions.ts';
+	import { STATUS_WORD } from '#lib/model.ts';
+	import { ui } from '#lib/ui.svelte.ts';
+
+	let { children }: { children: Snippet } = $props();
+
+	// untracked: the stream's own state changes must never re-run (and so close) this effect
+	$effect(() => untrack(() => live.start()));
+	$effect(() => {
+		live.courses.ensure();
+		live.agent.ensure();
+	});
+	$effect(() => {
+		document.documentElement.dataset.motion = theme.motion;
+	});
+
+	const courseId = $derived(page.params.id);
+	const store = $derived(courseId ? live.course(courseId) : null);
+
+	const items = $derived.by((): PaletteItem[] => {
+		const out: PaletteItem[] = [];
+		const g = store?.graph.value;
+		if (store && g) {
+			const s = store;
+			out.push(
+				{ id: 'cmd-review', kind: 'command', label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) },
+				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
+				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
+				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
+				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) }
+			);
+			for (const u of g.units) {
+				const st = g.states.find((x) => x.unitId === u.id);
+				out.push({ id: `u-${u.id}`, kind: 'unit', label: u.title, hint: st ? STATUS_WORD[st.status] : u.module, run: () => void goto(`/c/${s.id}?unit=${u.id}`) });
+				out.push({ id: `l-${u.id}`, kind: 'command', label: `Learn ${u.title} with the tutor`, run: () => void learnWithTutor(s, u.id) });
+			}
+		}
+		for (const c of live.courses.value ?? []) if (c.id !== courseId) out.push({ id: `c-${c.id}`, kind: 'course', label: `Switch to ${c.title}`, hint: c.subject, run: () => void goto(`/c/${c.id}`) });
+		out.push({ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) }, { id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') });
+		return out;
+	});
+
+	function key(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			ui.palette = !ui.palette;
+		}
+	}
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="dx root" style={cssVars()}>
+	<Field />
+	<div class="app">{@render children()}</div>
+	{#if demo}<p class="demo dx-label" title="Showing built-in demo data, not your courses. Remove ?fixture=1 (or open with ?fixture=0) to use the real server.">Demo data</p>{/if}
+	{#if ui.palette}<Palette {items} onclose={() => (ui.palette = false)} />{/if}
+	<Notice />
+	{#if ui.newCourse}
+		<Sheet title="New course" about="One screen. The map builds itself while you watch." onclose={() => (ui.newCourse = false)} width={720}>
+			<NewCourse onclose={() => (ui.newCourse = false)} />
+		</Sheet>
+	{/if}
+</div>
+
+<style>
+	.root {
+		position: relative;
+		min-block-size: 100dvh;
+		background: var(--dx-ground);
+	}
+	.app {
+		position: relative;
+		z-index: 1;
+		min-block-size: 100dvh;
+	}
+	.demo {
+		position: fixed;
+		z-index: 90;
+		inset-block-end: 8px;
+		inset-inline-start: 8px;
+		padding: 2px 8px;
+		border: 1px dashed var(--dx-a2);
+		color: var(--dx-a2);
+		background: var(--dx-ground);
+		pointer-events: auto;
+	}
+	@media (max-width: 760px) {
+		.demo {
+			inset-block-end: calc(60px + env(safe-area-inset-bottom));
+			inset-inline-start: 6px;
+			opacity: 0.85;
+		}
+	}
+</style>

@@ -1,0 +1,234 @@
+<script lang="ts">
+	import Upload from '@lucide/svelte/icons/upload';
+	import FileText from '@lucide/svelte/icons/file-text';
+	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import { page } from '$app/state';
+	import Button from '#lib/dx/Button.svelte';
+	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import { ink } from '#lib/dx/theme.svelte.ts';
+	import { api, type Upload as UploadFile } from '#lib/api/client.ts';
+	import { live, message } from '#lib/api/events.svelte.ts';
+	import type { Source, SourceKind } from '#lib/api/bindings.ts';
+	import { SOURCE_KINDS, guessKind, sourceKindLabel } from '#lib/model.ts';
+	import { bytes, date } from '#lib/format.ts';
+	import { ui } from '#lib/ui.svelte.ts';
+
+	/** The course's material: open, add, remove, and rebuild the map from it. */
+	const store = $derived(live.course(page.params.id ?? ''));
+	const g = $derived(store.graph.value!);
+	const agentOff = $derived(live.agent.value?.available === false);
+
+	let pending = $state<(UploadFile & { key: number })[]>([]);
+	let dragging = $state(false);
+	let uploading = $state(false);
+	let error = $state<string | null>(null);
+	let picker = $state<HTMLInputElement>();
+	let confirm = $state<string | null>(null);
+	let instructions = $state('');
+	let building = $state(false);
+	let n = 0;
+
+	function add(list: FileList | null | undefined) {
+		if (!list) return;
+		for (const f of list) pending.push({ file: f, kind: guessKind(f.name), key: ++n });
+	}
+	async function upload() {
+		uploading = true;
+		error = null;
+		try {
+			const out = await api.uploadSources(store.id, pending.map(({ file, kind }) => ({ file, kind })));
+			for (const s of out) if (!g.sources.some((x) => x.id === s.id)) g.sources.push(s);
+			pending = [];
+		} catch (e) {
+			error = message(e);
+		} finally {
+			uploading = false;
+		}
+	}
+	async function remove(s: Source) {
+		const i = g.sources.findIndex((x) => x.id === s.id);
+		g.sources.splice(i, 1);
+		confirm = null;
+		try {
+			await api.deleteSource(s.id);
+		} catch (e) {
+			g.sources.splice(i, 0, s);
+			ui.say(`Couldn’t remove it: ${message(e)}`);
+		}
+	}
+	async function rebuild() {
+		building = true;
+		try {
+			const c = await api.build(store.id, instructions.trim());
+			store.upsertChat(c);
+			ui.openChat(store.id, c.id);
+			instructions = '';
+		} catch (e) {
+			ui.say(`Couldn’t start the builder: ${message(e)}`);
+		} finally {
+			building = false;
+		}
+	}
+</script>
+
+<section class="page dx-pane">
+	<header>
+		<h1 class="dx-title">Sources</h1>
+		<p class="dx-soft">What the agents read. Each unit points back to where it’s taught.</p>
+	</header>
+
+	<ul class="list">
+		{#each g.sources as s (s.id)}
+			<li>
+				<FileText size={16} aria-hidden="true" />
+				<span class="main">
+					<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="name">{s.name} <ExternalLink size={11} aria-hidden="true" /></a>
+					<span class="dx-label">{bytes(s.bytes)} · added {date(s.addedAt)}</span>
+				</span>
+				<span class="dx-chip">{sourceKindLabel(s.kind)}</span>
+				{#if confirm === s.id}
+					<button type="button" class="dx-link warn" onclick={() => remove(s)}>Remove it</button>
+					<button type="button" class="dx-link" onclick={() => (confirm = null)}>Keep</button>
+				{:else}
+					<button type="button" class="dx-link" onclick={() => (confirm = s.id)}>Remove</button>
+				{/if}
+			</li>
+		{:else}
+			<li class="dx-hint">No files yet.</li>
+		{/each}
+	</ul>
+
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="drop"
+		class:on={dragging}
+		ondragover={(e) => {
+			e.preventDefault();
+			dragging = true;
+		}}
+		ondragleave={() => (dragging = false)}
+		ondrop={(e) => {
+			e.preventDefault();
+			dragging = false;
+			add(e.dataTransfer?.files);
+		}}
+	>
+		{#if dragging}<DitherFill ramp="center" from={0} to={0.5} cell={3} colors={ink.sweep} opacity={0.5} />{/if}
+		<Upload size={18} aria-hidden="true" />
+		<p>Drop more files here</p>
+		<button type="button" class="dx-link" onclick={() => picker?.click()}>or choose files</button>
+		<input bind:this={picker} type="file" multiple hidden onchange={(e) => add(e.currentTarget.files)} />
+	</div>
+	{#if pending.length}
+		<ul class="list">
+			{#each pending as f (f.key)}
+				<li>
+					<FileText size={16} aria-hidden="true" />
+					<span class="main"><span class="name">{f.file.name}</span><span class="dx-label">{bytes(f.file.size)}</span></span>
+					<select class="dx-chip" bind:value={f.kind} aria-label={`Kind of ${f.file.name}`}>
+						{#each SOURCE_KINDS as k (k.value)}<option value={k.value as SourceKind}>{k.label}</option>{/each}
+					</select>
+					<button type="button" class="dx-link" onclick={() => (pending = pending.filter((x) => x.key !== f.key))}>Drop</button>
+				</li>
+			{/each}
+		</ul>
+		{#if error}<div class="dx-error" role="alert"><span>Upload failed: {error}</span><button type="button" class="dx-link" onclick={upload}>Try again</button></div>{/if}
+		<div><Button variant="secondary" busy={uploading} onclick={upload}>Upload {pending.length === 1 ? 'the file' : `${pending.length} files`}</Button></div>
+	{/if}
+
+	<section class="rebuild">
+		<h2 class="dx-label">Rebuild the map from sources</h2>
+		<p class="dx-hint">The builder re-reads everything and adds or adjusts units and links. Your progress stays.</p>
+		<textarea class="dx-textarea" bind:value={instructions} rows="2" placeholder="Anything it should know (optional)"></textarea>
+		<div><Button variant="secondary" busy={building} disabled={agentOff || !g.sources.length} onclick={rebuild}>Rebuild the map</Button></div>
+	</section>
+</section>
+
+<style>
+	.page {
+		position: absolute;
+		inset: 0;
+		overflow: auto;
+		padding: 22px 24px 40px;
+		display: grid;
+		align-content: start;
+		gap: 18px;
+	}
+	header p {
+		margin-block-start: 6px;
+	}
+	.list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		border: 1px solid var(--dx-line);
+		max-inline-size: 900px;
+	}
+	.list li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 10px 14px;
+		min-block-size: 52px;
+	}
+	.list li + li {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.list :global(svg) {
+		flex: none;
+		color: var(--dx-ink-3);
+	}
+	.main {
+		flex: 1;
+		min-inline-size: 0;
+		display: grid;
+		gap: 2px;
+	}
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--dx-ink);
+	}
+	a.name {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.warn {
+		color: var(--dx-a2);
+	}
+	.drop {
+		position: relative;
+		isolation: isolate;
+		display: grid;
+		justify-items: center;
+		gap: 6px;
+		padding: 22px;
+		border: 1px dashed var(--dx-line-3);
+		background: var(--dx-sunk);
+		color: var(--dx-ink-2);
+		max-inline-size: 900px;
+	}
+	.drop > :not(:global(canvas)) {
+		position: relative;
+	}
+	.drop.on {
+		border-color: var(--dx-accent);
+	}
+	.rebuild {
+		display: grid;
+		gap: 8px;
+		max-inline-size: 900px;
+		padding-block-start: 14px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	@media (max-width: 600px) {
+		.page {
+			padding: 16px 12px 32px;
+		}
+		.list li {
+			flex-wrap: wrap;
+		}
+	}
+</style>

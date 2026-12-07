@@ -1,0 +1,351 @@
+/*
+ * CRAM's world, ported from Puppy's dither lab and scoped to `.dx`: dark square panes over a dithered field, hairlines
+ * instead of shadows, colour only where something means something. The palette (`--dx-h`, `--dx-c`, the accents)
+ * comes from theme.svelte.ts, set on the root; everything here is derived from it. Kitty's restraint: the one primary
+ * action is inverted ink, chrome stays quiet.
+ */
+.dx {
+	--dx-h: 255;
+	--dx-c: 0.014;
+	--dx-ground: oklch(0.07 calc(var(--dx-c) * 0.9) var(--dx-h));
+	--dx-pane: oklch(0.12 var(--dx-c) var(--dx-h) / 0.92);
+	--dx-pane-solid: oklch(0.135 calc(var(--dx-c) * 1.1) var(--dx-h));
+	/* overlays stay near-solid: what floats must read */
+	--dx-pane-2: oklch(0.155 calc(var(--dx-c) * 1.15) var(--dx-h) / 0.98);
+	--dx-sunk: oklch(0.09 var(--dx-c) var(--dx-h) / 0.92);
+	--dx-line: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.09);
+	--dx-line-2: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.18);
+	--dx-line-3: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.32);
+	--dx-ink: oklch(0.95 calc(var(--dx-c) * 0.6) var(--dx-h));
+	--dx-ink-2: oklch(0.82 var(--dx-c) var(--dx-h));
+	--dx-ink-3: oklch(0.68 calc(var(--dx-c) * 1.2) var(--dx-h));
+	--dx-sans: 'Hanken Grotesk Variable', 'Hanken Grotesk', system-ui, sans-serif;
+	--dx-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
+	--dx-pixel: 'Geist Pixel', 'Geist Mono Variable', monospace;
+	--dx-ease: cubic-bezier(0.16, 1, 0.3, 1);
+	--dx-gap: 6px;
+	--dx-tap: 32px;
+
+	color: var(--dx-ink);
+	font-family: var(--dx-sans);
+	font-size: 14px;
+	line-height: 1.5;
+	font-feature-settings: 'ss01', 'cv11';
+	-webkit-font-smoothing: antialiased;
+}
+@media (pointer: coarse) {
+	.dx {
+		--dx-tap: 44px;
+	}
+}
+
+html,
+body {
+	margin: 0;
+	background: oklch(0.07 0.012 255);
+	min-block-size: 100%;
+}
+body {
+	overscroll-behavior: none;
+}
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+/* the browser's own surfaces, in the world's terms */
+.dx ::selection {
+	background: color-mix(in oklch, var(--dx-accent) 38%, transparent);
+	color: inherit;
+}
+.dx * {
+	caret-color: var(--dx-accent-ink);
+	scrollbar-width: thin;
+	scrollbar-color: var(--dx-line-2) transparent;
+}
+.dx ::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+.dx ::-webkit-scrollbar-thumb {
+	background: var(--dx-line-2);
+	border-radius: 0;
+}
+.dx :focus-visible {
+	outline: 1px solid var(--dx-accent-ink);
+	outline-offset: 1px;
+	border-radius: 0;
+}
+.dx a {
+	color: var(--dx-accent-ink);
+	text-decoration: none;
+}
+.dx a:hover {
+	text-decoration: underline dotted;
+	text-underline-offset: 0.25em;
+}
+.dx button {
+	font: inherit;
+	color: inherit;
+}
+.dx h1,
+.dx h2,
+.dx h3,
+.dx p {
+	margin: 0;
+}
+.dx .num {
+	font-variant-numeric: tabular-nums;
+}
+
+/* a pane: square and hairlined */
+.dx-pane {
+	position: relative;
+	background-color: var(--dx-pane);
+	border: 1px solid var(--dx-line);
+}
+.dx-raised {
+	background-color: var(--dx-pane-2);
+	border-color: var(--dx-line-2);
+	box-shadow: 0 18px 48px -12px oklch(0 0 0 / 0.6);
+}
+/* what dims the window under an overlay: a calm wash with a faint dither in it */
+.dx-scrim {
+	background-color: color-mix(in oklch, var(--dx-ground) 82%, transparent);
+	background-image: var(--scrim-tile);
+	background-size: var(--scrim-size);
+}
+
+.dx-mono {
+	font-family: var(--dx-mono);
+	font-size: 12px;
+	letter-spacing: 0;
+}
+.dx-label {
+	font-family: var(--dx-mono);
+	font-size: 11px;
+	color: var(--dx-ink-3);
+}
+.dx-pixel {
+	font-family: var(--dx-pixel);
+	font-weight: 400;
+	letter-spacing: 0;
+}
+.dx-title {
+	font-family: var(--dx-pixel);
+	font-weight: 400;
+	font-size: 26px;
+	line-height: 1.1;
+	letter-spacing: 0;
+	color: var(--dx-ink);
+	text-wrap: balance;
+}
+.dx-soft {
+	color: var(--dx-ink-2);
+}
+.dx-faint {
+	color: var(--dx-ink-3);
+}
+
+.dx kbd {
+	font-family: var(--dx-mono);
+	font-size: 10.5px;
+	color: var(--dx-ink-2);
+	padding: 0 4px;
+	border: 1px solid var(--dx-line-2);
+	line-height: 16px;
+	display: inline-block;
+	min-inline-size: 18px;
+	text-align: center;
+}
+
+/* icon buttons: square, quiet until pointed at */
+.dx-icon {
+	inline-size: var(--dx-tap);
+	block-size: var(--dx-tap);
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	border: 1px solid transparent;
+	background: none;
+	color: var(--dx-ink-3);
+	cursor: pointer;
+	padding: 0;
+}
+.dx-icon:hover {
+	color: var(--dx-ink);
+	background: var(--dx-line);
+}
+.dx-icon[aria-pressed='true'] {
+	color: var(--dx-ink);
+	border-color: var(--dx-line-2);
+}
+.dx-icon:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+.dx-icon svg {
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.dx-input,
+.dx-textarea,
+.dx-select {
+	font: inherit;
+	color: var(--dx-ink);
+	background: var(--dx-sunk);
+	border: 1px solid var(--dx-line-2);
+	border-radius: 0;
+	padding: 0 10px;
+	min-block-size: var(--dx-tap);
+	outline: none;
+	inline-size: 100%;
+	transition: border-color 140ms var(--dx-ease);
+}
+.dx-textarea {
+	padding: 8px 10px;
+	resize: vertical;
+	line-height: 1.5;
+	min-block-size: 72px;
+}
+.dx-select {
+	appearance: none;
+	background-image: linear-gradient(45deg, transparent 50%, var(--dx-ink-3) 50%), linear-gradient(135deg, var(--dx-ink-3) 50%, transparent 50%);
+	background-position:
+		calc(100% - 14px) 50%,
+		calc(100% - 10px) 50%;
+	background-size: 4px 4px;
+	background-repeat: no-repeat;
+	padding-inline-end: 26px;
+}
+.dx-input::placeholder,
+.dx-textarea::placeholder {
+	color: var(--dx-ink-3);
+}
+.dx-input:focus,
+.dx-textarea:focus,
+.dx-select:focus {
+	border-color: var(--dx-accent);
+}
+.dx-input[aria-invalid='true'] {
+	border-color: var(--dx-a2);
+}
+
+/* a labelled field: label above, hint below in plain words */
+.dx-field {
+	display: grid;
+	gap: 6px;
+	min-inline-size: 0;
+}
+.dx-field > .dx-label {
+	color: var(--dx-ink-2);
+}
+.dx-hint {
+	font-size: 12.5px;
+	color: var(--dx-ink-3);
+	line-height: 1.45;
+}
+
+/* chips: small square tags */
+.dx-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-block-size: 24px;
+	padding: 0 8px;
+	font-family: var(--dx-mono);
+	font-size: 11px;
+	color: var(--dx-ink-2);
+	border: 1px solid var(--dx-line-2);
+	background: var(--dx-sunk);
+	white-space: nowrap;
+}
+button.dx-chip {
+	cursor: pointer;
+}
+button.dx-chip:hover {
+	color: var(--dx-ink);
+	border-color: var(--dx-line-3);
+}
+.dx-chip[aria-pressed='true'] {
+	color: var(--dx-ink);
+	border-color: var(--dx-accent);
+	background: color-mix(in oklch, var(--dx-accent) 14%, var(--dx-sunk));
+}
+@media (pointer: coarse) {
+	button.dx-chip {
+		min-block-size: 36px;
+	}
+}
+
+/* text-only action, accent ink */
+.dx-link {
+	background: none;
+	border: 0;
+	padding: 0;
+	font-family: var(--dx-mono);
+	font-size: 12px;
+	color: var(--dx-accent-ink);
+	cursor: pointer;
+	text-align: start;
+}
+.dx-link:hover {
+	text-decoration: underline dotted;
+	text-underline-offset: 0.25em;
+}
+
+/* an error in place: names the problem, offers the retry */
+.dx-error {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+	padding: 10px 12px;
+	border: 1px solid color-mix(in oklch, var(--dx-a2) 45%, transparent);
+	background: color-mix(in oklch, var(--dx-a2) 7%, var(--dx-pane-solid));
+	color: var(--dx-ink);
+	font-size: 13px;
+}
+
+/* KaTeX inherits the ink */
+.dx .katex {
+	font-size: 1.06em;
+	color: inherit;
+}
+.dx .katex-display {
+	margin: 0.6em 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+.dx svg.lucide {
+	stroke-linecap: square;
+	stroke-linejoin: miter;
+	stroke-width: 1.6;
+}
+
+.dx .sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dx *,
+	.dx *::before,
+	.dx *::after {
+		transition-duration: 0s !important;
+		animation-duration: 0s !important;
+	}
+}
+:root[data-motion='reduce'] .dx *,
+:root[data-motion='reduce'] .dx *::before,
+:root[data-motion='reduce'] .dx *::after {
+	transition-duration: 0s !important;
+	animation-duration: 0s !important;
+}

@@ -1,0 +1,219 @@
+/**
+ * Plain-language labels for the contract's enums, small graph helpers the screens need (ancestors for "review this
+ * branch", dependents for "now unlocked"), quiz defaults for the New quiz sheet, and cloze text helpers.
+ */
+import type {
+	CardKind,
+	ChatRole,
+	Confidence,
+	Course,
+	CourseGraph,
+	Difficulty,
+	PlanItemKind,
+	Prereq,
+	QuestionKind,
+	QuizConfig,
+	QuizKind,
+	Rating,
+	SourceKind,
+	Unit,
+	UnitState,
+	UnitStatus
+} from './api/bindings.ts';
+
+export const STATUS_WORD: Record<UnitStatus, string> = {
+	locked: 'Locked',
+	ready: 'Ready',
+	learning: 'Learning',
+	mastered: 'Mastered',
+	fading: 'Fading'
+};
+
+export const STATUS_ABOUT: Record<UnitStatus, string> = {
+	locked: 'Waiting on a prerequisite.',
+	ready: 'Everything it needs is in place. Not started.',
+	learning: 'Started; the checkpoint is still ahead.',
+	mastered: 'Checkpoint passed and the cards are holding.',
+	fading: 'Was mastered; its cards need a review to hold until the exam.'
+};
+
+export const SOURCE_KINDS: readonly { value: SourceKind; label: string }[] = [
+	{ value: 'syllabus', label: 'Syllabus' },
+	{ value: 'textbook', label: 'Textbook' },
+	{ value: 'slides', label: 'Slides' },
+	{ value: 'notes', label: 'Notes' },
+	{ value: 'pastExam', label: 'Past exam' },
+	{ value: 'other', label: 'Other' }
+];
+export const sourceKindLabel = (k: SourceKind) => SOURCE_KINDS.find((s) => s.value === k)?.label ?? k;
+
+/** Guesses a file's kind from its name; the chip stays editable. */
+export function guessKind(name: string): SourceKind {
+	const n = name.toLowerCase();
+	if (/syllab|outline|schedule/.test(n)) return 'syllabus';
+	if (/exam|midterm|final|quiz|test/.test(n)) return 'pastExam';
+	if (/slide|lecture|\.pptx?$|\.key$/.test(n)) return 'slides';
+	if (/note|summary|cheat/.test(n)) return 'notes';
+	if (/book|text|chapter|ch\d|edition/.test(n)) return 'textbook';
+	return 'other';
+}
+
+export const CARD_KINDS: readonly { value: CardKind; label: string; about: string }[] = [
+	{ value: 'basic', label: 'Basic', about: 'Question and answer.' },
+	{ value: 'cloze', label: 'Cloze', about: 'A passage with {{blanks}}.' },
+	{ value: 'explain', label: 'Explain', about: 'Explain why or how; an agent checks it.' },
+	{ value: 'problem', label: 'Problem', about: 'Solve, then compare with the worked solution.' }
+];
+
+export const ROLE_LABEL: Record<ChatRole, string> = { builder: 'Builder', tutor: 'Tutor', guide: 'Guide' };
+export const ROLE_ABOUT: Record<ChatRole, string> = {
+	builder: 'Reads your sources and edits the map and cards.',
+	tutor: 'Teaches one unit: asks first, explains, checks, writes cards.',
+	guide: 'Talk about anything in the course.'
+};
+
+export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: string }[] = [
+	{ value: 'checkpoint', label: 'Checkpoint', about: 'Passing masters the unit and unlocks what depends on it.' },
+	{ value: 'pretest', label: 'Pretest', about: 'Before learning: shows what to notice. Score doesn’t count.' },
+	{ value: 'placement', label: 'Placement', about: 'Already know it? Passing tests the unit out.' },
+	{ value: 'practice', label: 'Practice', about: 'Any scope, any time.' },
+	{ value: 'mock', label: 'Mock exam', about: 'Cumulative and exam-like, weighted by what matters most.' }
+];
+export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
+
+export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
+	{ value: 'mcq', label: 'Multiple choice' },
+	{ value: 'multiSelect', label: 'Select all' },
+	{ value: 'trueFalse', label: 'True / false' },
+	{ value: 'short', label: 'Short answer' },
+	{ value: 'numeric', label: 'Numeric' },
+	{ value: 'cloze', label: 'Fill the blank' },
+	{ value: 'explain', label: 'Explain' },
+	{ value: 'problem', label: 'Problem' }
+];
+
+export const DIFFICULTIES: readonly { value: Difficulty; label: string }[] = [
+	{ value: 'easier', label: 'Easier' },
+	{ value: 'mixed', label: 'Mixed' },
+	{ value: 'harder', label: 'Harder' },
+	{ value: 'adaptive', label: 'My weak spots' }
+];
+
+export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
+	learn: 'Learn',
+	review: 'Review',
+	checkpoint: 'Checkpoint',
+	mock: 'Mock exam',
+	consolidate: 'Consolidate',
+	rest: 'Rest'
+};
+
+export const CONFIDENCES: readonly { value: Confidence; label: string; key: string }[] = [
+	{ value: 'guess', label: 'Guess', key: '1' },
+	{ value: 'unsure', label: 'Unsure', key: '2' },
+	{ value: 'sure', label: 'Sure', key: '3' }
+];
+
+export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
+
+/** Every unit that must come before `id`, nearest first. */
+export function ancestors(prereqs: readonly Prereq[], id: string): string[] {
+	const out: string[] = [];
+	const seen = new Set([id]);
+	let frontier = [id];
+	while (frontier.length) {
+		const next: string[] = [];
+		for (const t of frontier)
+			for (const p of prereqs)
+				if (p.to === t && !seen.has(p.from)) {
+					seen.add(p.from);
+					out.push(p.from);
+					next.push(p.from);
+				}
+		frontier = next;
+	}
+	return out;
+}
+
+/** Units that list `id` directly as a prerequisite. */
+export function dependents(prereqs: readonly Prereq[], id: string): string[] {
+	return prereqs.filter((p) => p.from === id).map((p) => p.to);
+}
+
+/** Learning order: topological, ties by module order of first appearance, then weight, then age. */
+export function topoOrder(units: readonly Unit[], prereqs: readonly Prereq[]): string[] {
+	const modules: string[] = [];
+	for (const u of units) if (!modules.includes(u.module)) modules.push(u.module);
+	const indeg = new Map(units.map((u) => [u.id, 0]));
+	for (const p of prereqs) if (indeg.has(p.to) && indeg.has(p.from)) indeg.set(p.to, (indeg.get(p.to) ?? 0) + 1);
+	const byId = new Map(units.map((u) => [u.id, u]));
+	const rank = (id: string) => {
+		const u = byId.get(id)!;
+		return [modules.indexOf(u.module), -u.weight, u.createdAt] as const;
+	};
+	const cmp = (a: string, b: string) => {
+		const x = rank(a);
+		const y = rank(b);
+		return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+	};
+	const ready = units.filter((u) => indeg.get(u.id) === 0).map((u) => u.id);
+	const out: string[] = [];
+	while (ready.length) {
+		ready.sort(cmp);
+		const id = ready.shift()!;
+		out.push(id);
+		for (const p of prereqs)
+			if (p.from === id && indeg.has(p.to)) {
+				const n = (indeg.get(p.to) ?? 0) - 1;
+				indeg.set(p.to, n);
+				if (n === 0) ready.push(p.to);
+			}
+	}
+	// a cycle never reaches the client, but nothing is ever dropped from view
+	for (const u of units) if (!out.includes(u.id)) out.push(u.id);
+	return out;
+}
+
+export function stateOf(g: CourseGraph, unitId: string): UnitState | undefined {
+	return g.states.find((s) => s.unitId === unitId);
+}
+
+export function unitTitle(g: CourseGraph | undefined, id: string): string {
+	return g?.units.find((u) => u.id === id)?.title ?? 'a unit';
+}
+
+/** Default quiz settings for a kind; the sheet shows every field so any of it can change. */
+export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Course): QuizConfig {
+	const learning = kind === 'pretest' || kind === 'practice';
+	return {
+		kind,
+		unitIds: kind === 'mock' ? [] : unitIds,
+		includePrereqs: kind === 'checkpoint' || kind === 'mock' || kind === 'practice',
+		count: kind === 'mock' ? 20 : kind === 'pretest' ? 5 : kind === 'placement' ? 10 : 8,
+		kinds: kind === 'mock' ? ['mcq', 'numeric', 'short', 'problem'] : ['mcq', 'numeric', 'short', 'explain'],
+		difficulty: kind === 'practice' ? 'adaptive' : 'mixed',
+		timeLimitMin: kind === 'mock' ? 50 : null,
+		passMark: kind === 'placement' ? Math.max(0.85, course.settings.masteryThreshold) : course.settings.masteryThreshold,
+		feedback: learning ? 'immediate' : 'end',
+		askConfidence: course.settings.askConfidence,
+		shuffle: true,
+		instructions: ''
+	};
+}
+
+/** Cloze: `{{answer}}` blanks. */
+const CLOZE = /\{\{([^}]+)\}\}/g;
+export const clozeAnswers = (text: string) => [...text.matchAll(CLOZE)].map((m) => m[1]);
+export const clozeHide = (text: string) => text.replace(CLOZE, '\\_\\_\\_\\_\\_');
+export const clozeShow = (text: string) => text.replace(CLOZE, '**$1**');
+
+/** Loose text match for local answer checks: case, spacing, punctuation and `$` ignored. */
+export function sameAnswer(a: string, b: string): boolean {
+	const n = (s: string) =>
+		s
+			.toLowerCase()
+			.replace(/[$\\{}]/g, '')
+			.replace(/[^\p{L}\p{N}.+\-*/^=()]+/gu, ' ')
+			.trim();
+	return n(a) !== '' && n(a) === n(b);
+}

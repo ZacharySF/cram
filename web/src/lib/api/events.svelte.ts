@@ -1,0 +1,274 @@
+/**
+ * Live state: one event stream for the whole app (reconnecting with backoff, see client.ts), typed dispatch, and rune
+ * stores per course (graph, chats, messages with streaming deltas, quizzes, plan, insights, cards). Screens read
+ * these stores and call `api` for writes; the events keep every open view current.
+ */
+import { api, type StreamState } from './client.ts';
+import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, Quiz } from './bindings.ts';
+
+/** A value fetched from the server, with its error in place and a retry. */
+export class Resource<T> {
+	value = $state<T | undefined>(undefined);
+	error = $state<string | null>(null);
+	loading = $state(false);
+	#fetch: () => Promise<T>;
+	#seq = 0;
+	#queued = false;
+
+	constructor(fetch: () => Promise<T>) {
+		this.#fetch = fetch;
+	}
+
+	/** Fetches (again); concurrent loads resolve to the latest. Errors stay on the resource, never thrown. */
+	async load(): Promise<void> {
+		const seq = ++this.#seq;
+		this.loading = true;
+		try {
+			const v = await this.#fetch();
+			if (seq !== this.#seq) return;
+			this.value = v;
+			this.error = null;
+		} catch (e) {
+			if (seq !== this.#seq) return;
+			this.error = message(e);
+		} finally {
+			if (seq === this.#seq) this.loading = false;
+		}
+	}
+
+	/** Loads once; later calls are no-ops while a value or a load exists. */
+	ensure(): void {
+		if (this.value === undefined && !this.loading && !this.#queued) {
+			this.#queued = true;
+			queueMicrotask(() => {
+				this.#queued = false;
+				if (this.value === undefined && !this.loading) void this.load();
+			});
+		}
+	}
+}
+
+/** Starts a first load outside the current reaction, so screens can ask for data from `$derived`. */
+function later(r: Resource<unknown>): void {
+	queueMicrotask(() => void r.load());
+}
+
+export function message(e: unknown): string {
+	return e instanceof Error ? e.message : String(e);
+}
+
+/** A message being streamed: its text so far. */
+export type Streaming = { chatId: string; text: string };
+
+export class CourseStore {
+	readonly id: string;
+	readonly graph: Resource<CourseGraph>;
+	readonly quizzes: Resource<Quiz[]>;
+	readonly plan: Resource<Plan>;
+	readonly insights: Resource<Insights>;
+	/** Cards per unit id, loaded when a unit is opened. Each resource is reactive; the maps only cache them. */
+	readonly cards = new Map<string, Resource<Card[]>>();
+	/** Messages per chat id, loaded when a chat is opened. */
+	readonly messages = new Map<string, Resource<ChatMessage[]>>();
+	/** Assistant messages being written, by message id. */
+	streaming = $state<Record<string, Streaming>>({});
+	/** Single quizzes opened for taking, by id. */
+	readonly quiz = new Map<string, Resource<Quiz>>();
+
+	constructor(id: string) {
+		this.id = id;
+		this.graph = new Resource(() => api.graph(id));
+		this.quizzes = new Resource(() => api.quizzes(id));
+		this.plan = new Resource(() => api.plan(id));
+		this.insights = new Resource(() => api.insights(id));
+	}
+
+	get chats(): Chat[] {
+		return this.graph.value?.chats ?? [];
+	}
+
+	cardsOf(unitId: string): Resource<Card[]> {
+		let r = this.cards.get(unitId);
+		if (!r) {
+			r = new Resource(() => api.cards(this.id, unitId));
+			this.cards.set(unitId, r);
+			later(r);
+		}
+		return r;
+	}
+
+	messagesOf(chatId: string): Resource<ChatMessage[]> {
+		let r = this.messages.get(chatId);
+		if (!r) {
+			r = new Resource(() => api.messages(chatId));
+			this.messages.set(chatId, r);
+			later(r);
+		}
+		return r;
+	}
+
+	quizOf(id: string): Resource<Quiz> {
+		let r = this.quiz.get(id);
+		if (!r) {
+			r = new Resource(() => api.quiz(id));
+			this.quiz.set(id, r);
+			later(r);
+		}
+		return r;
+	}
+
+	/** Puts a chat into the graph's list (new or changed) without waiting for a refetch. */
+	upsertChat(chat: Chat): void {
+		const g = this.graph.value;
+		if (!g) return;
+		const i = g.chats.findIndex((c) => c.id === chat.id);
+		if (i >= 0) g.chats[i] = chat;
+		else g.chats.push(chat);
+	}
+
+	/** Puts a quiz into the list and the single-quiz cache. */
+	upsertQuiz(q: Quiz): void {
+		const list = this.quizzes.value;
+		if (list) {
+			const i = list.findIndex((x) => x.id === q.id);
+			if (i >= 0) list[i] = q;
+			else list.unshift(q);
+		}
+		const one = this.quiz.get(q.id);
+		if (one) one.value = q;
+	}
+
+	hasChat(chatId: string): boolean {
+		return this.chats.some((c) => c.id === chatId) || this.messages.has(chatId);
+	}
+
+	apply(e: Event): void {
+		switch (e.type) {
+			case 'chatDelta': {
+				const s = this.streaming[e.messageId];
+				this.streaming[e.messageId] = { chatId: e.chatId, text: (s?.text ?? '') + e.delta };
+				break;
+			}
+			case 'chatMessage': {
+				const m = e.message;
+				delete this.streaming[m.id];
+				const r = this.messages.get(m.chatId);
+				if (r?.value) {
+					const i = r.value.findIndex((x) => x.id === m.id);
+					if (i >= 0) r.value[i] = m;
+					else r.value.push(m);
+				}
+				break;
+			}
+			case 'chatStatus': {
+				const c = this.chats.find((x) => x.id === e.chatId);
+				if (c) {
+					c.status = e.status;
+					c.error = e.error;
+				}
+				if (e.status !== 'working') {
+					// whatever was streaming for this chat is final now or abandoned; the stored message replaces it
+					for (const [id, s] of Object.entries(this.streaming)) if (s.chatId === e.chatId && e.status === 'error') delete this.streaming[id];
+				}
+				break;
+			}
+			case 'chatCreated':
+				this.upsertChat(e.chat);
+				break;
+			case 'graphChanged':
+				void this.graph.load();
+				break;
+			case 'cardsChanged': {
+				const targets = e.unitId ? [this.cards.get(e.unitId)] : [...this.cards.values()];
+				for (const r of targets) if (r) void r.load();
+				void this.graph.load();
+				if (this.insights.value) void this.insights.load();
+				break;
+			}
+			case 'quizChanged':
+				void api.quiz(e.quizId).then(
+					(q) => this.upsertQuiz(q),
+					() => {
+						if (this.quizzes.value) void this.quizzes.load();
+					}
+				);
+				break;
+			case 'planChanged':
+				if (this.plan.value || this.plan.loading) void this.plan.load();
+				break;
+			case 'courseChanged':
+				void this.graph.load();
+				if (this.plan.value) void this.plan.load();
+				void live.courses.load();
+				break;
+		}
+	}
+}
+
+class Live {
+	state = $state<StreamState>('connecting');
+	readonly agent = new Resource<AgentInfo>(() => api.agent());
+	readonly courses = new Resource<Course[]>(() => api.courses());
+	#stores = new Map<string, CourseStore>();
+	#close: (() => void) | undefined;
+
+	/** Opens the stream once for the app's lifetime. */
+	start(): () => void {
+		if (!this.#close) {
+			this.#close = api.subscribe(
+				(e) => this.#dispatch(e),
+				(s) => {
+					const wasDown = this.state === 'retrying';
+					this.state = s;
+					// back after a gap: events were missed, so everything open is refetched
+					if (s === 'open' && wasDown) this.#refreshAll();
+				}
+			);
+		}
+		return () => {
+			this.#close?.();
+			this.#close = undefined;
+		};
+	}
+
+	course(id: string): CourseStore {
+		let s = this.#stores.get(id);
+		if (!s) {
+			s = new CourseStore(id);
+			this.#stores.set(id, s);
+		}
+		return s;
+	}
+
+	/** Forgets a deleted course's store. */
+	drop(id: string): void {
+		this.#stores.delete(id);
+	}
+
+	#dispatch(e: Event) {
+		if ('courseId' in e) {
+			this.#stores.get(e.courseId)?.apply(e);
+			if (e.type === 'courseChanged' && !this.#stores.has(e.courseId)) void this.courses.load();
+			return;
+		}
+		if (e.type === 'chatCreated') {
+			this.#stores.get(e.chat.courseId)?.apply(e);
+			return;
+		}
+		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;
+		for (const s of this.#stores.values()) if (s.hasChat(chatId)) s.apply(e);
+	}
+
+	#refreshAll() {
+		void this.courses.load();
+		void this.agent.load();
+		for (const s of this.#stores.values()) {
+			if (s.graph.value) void s.graph.load();
+			if (s.plan.value) void s.plan.load();
+			if (s.quizzes.value) void s.quizzes.load();
+			for (const r of s.messages.values()) void r.load();
+		}
+	}
+}
+
+export const live = new Live();

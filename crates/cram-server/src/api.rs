@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
@@ -436,14 +435,16 @@ async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<Widge
 // ───────────────────────────── events ─────────────────────────────
 
 async fn events(State(app): S) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let stream = BroadcastStream::new(app.events.subscribe())
-        .filter_map(|e| async move {
-            let e = e.ok()?;
-            let json = serde_json::to_string(&e).ok()?;
-            Some(Ok(SseEvent::default().event("message").data(json)))
-        })
-        .take_until(Arc::clone(&app).shutdown.clone().cancelled_owned());
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    let live = BroadcastStream::new(app.events.subscribe()).filter_map(|e| async move {
+        let e = e.ok()?;
+        let json = serde_json::to_string(&e).ok()?;
+        Some(Ok(SseEvent::default().event("message").data(json)))
+    });
+    // A comment right away so the response (and its headers) flush before the first real event.
+    let stream = futures_util::stream::once(async { Ok(SseEvent::default().comment("connected")) })
+        .chain(live)
+        .take_until(app.shutdown.clone().cancelled_owned());
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
 }
 
 // ───────────────────────────── the SPA ─────────────────────────────

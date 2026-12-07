@@ -1,0 +1,507 @@
+<script lang="ts">
+	import X from '@lucide/svelte/icons/x';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import Button from '#lib/dx/Button.svelte';
+	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import Loader from '#lib/dx/Loader.svelte';
+	import { dissolve } from '#lib/dx/dither.ts';
+	import { ink } from '#lib/dx/theme.svelte.ts';
+	import Markdown from '#lib/components/Markdown.svelte';
+	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import { api } from '#lib/api/client.ts';
+	import { live, message } from '#lib/api/events.svelte.ts';
+	import type { CheckResult, Confidence, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
+	import { CONFIDENCES, RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
+	import { until } from '#lib/format.ts';
+	import { ui } from '#lib/ui.svelte.ts';
+
+	/**
+	 * Review in focus: one card on a pane, no chrome but a thin dithered progress line. Say how sure (1/2/3) when
+	 * asked, type the answer when the card wants it, Space reveals, then grade: Again (1) / Good (2), with Hard
+	 * (Shift 1) and Easy (Shift 2) one key away. Lapsed cards come back before the end. The end is in words.
+	 */
+	const id = $derived(page.params.id ?? '');
+	const store = $derived(live.course(id));
+	const g = $derived(store.graph.value!);
+	const units = $derived(page.url.searchParams.get('units')?.split(',').filter(Boolean) ?? []);
+	const course = $derived(g.course);
+
+	let queue = $state<ReviewQueue | null>(null);
+	let items = $state<ReviewItem[]>([]);
+	let at = $state(0);
+	let loadError = $state<string | null>(null);
+	let loading = $state(false);
+	let extra = $state(false);
+
+	let confidence = $state<Confidence | null>(null);
+	let response = $state('');
+	let checking = $state(false);
+	let check = $state<CheckResult | null>(null);
+	let checkError = $state<string | null>(null);
+	let revealed = $state(false);
+	let grading = $state(false);
+	let gradeError = $state<string | null>(null);
+	let shownAt = Date.now();
+	let seen = $state(0);
+	let comeBack = $state(0);
+	let confidentErrors = $state<ReviewItem[]>([]);
+	let answer = $state<HTMLTextAreaElement>();
+
+	async function load(more: boolean) {
+		loading = true;
+		loadError = null;
+		try {
+			const q = await api.reviewQueue({ courseId: id, unitIds: units, minutes: null, extra: more || page.url.searchParams.get('extra') === '1' });
+			queue = q;
+			items = q.items;
+			at = 0;
+			extra = more;
+			reset();
+		} catch (e) {
+			loadError = message(e);
+		} finally {
+			loading = false;
+		}
+	}
+	$effect(() => {
+		void id;
+		void load(false);
+	});
+
+	const item = $derived(items[at] as ReviewItem | undefined);
+	const card = $derived(item?.card);
+	const typed = $derived(!!card && (course.settings.typedAnswers || card.kind === 'explain' || card.kind === 'problem'));
+	const askSure = $derived(course.settings.askConfidence);
+	const needSure = $derived(askSure && confidence === null);
+	const done = $derived(queue !== null && at >= items.length);
+
+	function reset() {
+		confidence = null;
+		response = '';
+		check = null;
+		checkError = null;
+		revealed = false;
+		gradeError = null;
+		shownAt = Date.now();
+	}
+
+	function reveal() {
+		if (needSure || !card) return;
+		revealed = true;
+	}
+
+	async function runCheck() {
+		if (!card || !response.trim() || needSure) return;
+		checkError = null;
+		if (card.kind === 'explain' || card.kind === 'problem') {
+			checking = true;
+			try {
+				check = await api.check({ cardId: card.id, response: response.trim() });
+			} catch (e) {
+				checkError = message(e);
+			} finally {
+				checking = false;
+			}
+		} else {
+			const want = card.kind === 'cloze' ? clozeAnswers(card.front) : [card.back];
+			const ok = want.some((w) => sameAnswer(w, response)) || (card.kind === 'cloze' && sameAnswer(want.join(' '), response));
+			check = ok
+				? { verdict: 'correct', feedback: 'Matches the answer.', suggested: 'good' }
+				: { verdict: 'incorrect', feedback: 'Doesn’t match word for word. Compare below; if you meant the same thing, grade it Good.', suggested: 'again' };
+		}
+		revealed = true;
+	}
+
+	async function grade(rating: Rating) {
+		if (!item || !card || !revealed || grading) return;
+		grading = true;
+		gradeError = null;
+		try {
+			const r = await api.grade({ cardId: card.id, rating, confidence, response: response.trim(), elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
+			seen++;
+			if (confidence === 'sure' && rating === 'again') confidentErrors.push(item);
+			if (r.requeue) {
+				comeBack++;
+				items.push({ ...item, card: r.card, reason: 'relearn' });
+			}
+			if (r.becameLeech) ui.say('That one keeps slipping. The tutor can rewrite it from the unit’s card list.');
+			at++;
+			reset();
+		} catch (e) {
+			gradeError = message(e);
+		} finally {
+			grading = false;
+		}
+	}
+
+	function key(e: KeyboardEvent) {
+		const t = e.target as HTMLElement;
+		const typing = /^(TEXTAREA|INPUT)$/.test(t.tagName);
+		if (e.key === 'Escape') {
+			if (typing) (t as HTMLElement).blur();
+			else void goto(`/c/${id}`);
+			return;
+		}
+		if (typing) {
+			if (e.key === 'Enter' && !e.shiftKey && typed && !revealed) {
+				e.preventDefault();
+				void runCheck();
+			}
+			return;
+		}
+		if (!card || done) return;
+		if (!revealed) {
+			const c = CONFIDENCES.find((x) => x.key === e.key);
+			if (askSure && c && !e.ctrlKey) {
+				e.preventDefault();
+				confidence = c.value;
+				if (typed) queueMicrotask(() => answer?.focus());
+				return;
+			}
+			if (e.key === ' ' || (e.key === 'Enter' && !typed)) {
+				e.preventDefault();
+				if (typed && response.trim()) void runCheck();
+				else if (typed) answer?.focus();
+				else reveal();
+			}
+			return;
+		}
+		const code = e.code;
+		if (code === 'Digit1' || code === 'Numpad1') {
+			e.preventDefault();
+			void grade(e.shiftKey ? 'hard' : 'again');
+		} else if (code === 'Digit2' || code === 'Numpad2') {
+			e.preventDefault();
+			void grade(e.shiftKey ? 'easy' : 'good');
+		} else if ((e.key === ' ' || e.key === 'Enter') && check) {
+			e.preventDefault();
+			void grade(check.suggested);
+		}
+	}
+
+	const REASON: Record<ReviewItem['reason'], string> = {
+		due: 'at the forgetting point',
+		relearn: 'once more, to make it stick',
+		new: 'new',
+		beforeExam: 'pulled forward for the exam',
+		extra: 'extra practice'
+	};
+	const KEYS: { rating: Rating; key: string; minor: boolean }[] = [
+		{ rating: 'again', key: '1', minor: false },
+		{ rating: 'good', key: '2', minor: false },
+		{ rating: 'hard', key: 'shift 1', minor: true },
+		{ rating: 'easy', key: 'shift 2', minor: true }
+	];
+	const progress = $derived(items.length ? Math.min(1, at / items.length) : 0);
+
+	let asking = $state(false);
+	async function askTutor() {
+		asking = true;
+		try {
+			const lines = confidentErrors.map((i) => `- ${i.card.front.replace(/\n/g, ' ')} (answer: ${i.card.back.replace(/\n/g, ' ') || clozeAnswers(i.card.front).join(', ')})`);
+			const chat = await api.createChat({
+				courseId: id,
+				role: 'guide',
+				unitIds: [...new Set(confidentErrors.map((i) => i.card.unitId))],
+				message: `I was sure about these and got them wrong. Help me see why:\n\n${lines.join('\n')}`
+			});
+			store.upsertChat(chat);
+			ui.openChat(id, chat.id);
+			await goto(`/c/${id}`);
+		} catch (e) {
+			ui.say(`Couldn’t start the chat: ${message(e)}`);
+		} finally {
+			asking = false;
+		}
+	}
+</script>
+
+<svelte:window onkeydown={key} />
+<svelte:head><title>Review · {course.title}</title></svelte:head>
+
+<div class="focus">
+	<div class="progress" role="progressbar" aria-label="Session progress" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={at}>
+		<div class="bar" style:inline-size={`${progress * 100}%`}><DitherFill ramp="right" from={0.3} to={1} cell={2} colors={ink.sweep} /></div>
+	</div>
+	<header class="top">
+		<a class="dx-icon" href={`/c/${id}`} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
+		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
+	</header>
+
+	<main class="stage">
+		{#if loadError}
+			<div class="dx-error" role="alert"><span>Couldn’t build the session: {loadError}</span><button type="button" class="dx-link" onclick={() => load(extra)}>Try again</button></div>
+		{:else if !queue || loading}
+			<Loader kind="breathe" size={22} label="Choosing what to review" />
+		{:else if done}
+			<section class="end" in:dissolve={{ duration: 260 }}>
+				{#if seen === 0}
+					<h1 class="dx-title">Nothing is due right now</h1>
+					<p class="dx-soft">Everything is above your target recall{course.examAt ? ' for the exam' : ''}. Reviewing now would be early; CRAM asks again right before you’d forget.</p>
+				{:else}
+					<h1 class="dx-title">{queue.moreDue > 0 ? 'That’s a good session' : extra ? 'Extra practice done' : 'That’s everything due'}</h1>
+					<p class="dx-soft">
+						You went through {seen === 1 ? 'one card' : `${seen} cards`}{comeBack ? `, and the ones that slipped came back until they stuck` : ''}.
+						{queue.moreDue > 0 ? 'A few more are due; they’ll keep until your next session.' : 'Each one comes back right before you’d forget it.'}
+					</p>
+				{/if}
+				{#if confidentErrors.length}
+					<div class="errors dx-pane">
+						<h2 class="dx-label">You were sure about these</h2>
+						<p class="dx-hint">Confident mistakes are the easiest to fix once you see why. They come back within a day.</p>
+						<ul>
+							{#each confidentErrors as e (e.card.id)}<li><Markdown text={e.card.kind === 'cloze' ? clozeShow(e.card.front) : e.card.front} /></li>{/each}
+						</ul>
+						<Button variant="secondary" busy={asking} disabled={live.agent.value?.available === false} onclick={askTutor}>Ask the tutor about these</Button>
+					</div>
+				{/if}
+				<div class="row">
+					<Button variant="primary" onclick={() => goto(`/c/${id}`)}>Back to the map</Button>
+					<Button variant="quiet" onclick={() => load(true)}>A few more</Button>
+				</div>
+			</section>
+		{:else if item && card}
+			{#key `${at}-${card.id}`}
+				<article class="card dx-pane" in:dissolve={{ duration: 200 }}>
+					<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
+					<div class="front"><Markdown text={card.kind === 'cloze' ? (revealed ? clozeShow(card.front) : clozeHide(card.front)) : card.front} /></div>
+
+					{#if !revealed && askSure}
+						<ConfidenceRail bind:value={confidence} onchange={() => typed && queueMicrotask(() => answer?.focus())} label="How sure are you, before you look?" />
+					{/if}
+
+					{#if typed && !revealed}
+						<div class="answer">
+							<textarea
+								bind:this={answer}
+								class="dx-textarea"
+								bind:value={response}
+								rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
+								placeholder={needSure ? 'First, how sure are you?' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
+								disabled={needSure}
+								aria-label="Your answer"
+							></textarea>
+							<div class="row">
+								<Button variant="secondary" disabled={!response.trim() || needSure} busy={checking} onclick={runCheck}>Check</Button>
+								<button type="button" class="dx-link" disabled={needSure} onclick={reveal}>Just show me</button>
+							</div>
+							{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
+						</div>
+					{:else if !revealed}
+						<div class="row">
+							<Button variant="secondary" disabled={needSure} onclick={reveal}>Show the answer</Button>
+							<span class="dx-label">{needSure ? 'press 1, 2 or 3 first' : 'or press space'}</span>
+						</div>
+					{/if}
+
+					{#if revealed}
+						<div class="back" in:dissolve={{ duration: 220 }}>
+							{#if check}
+								<p class="verdict {check.verdict}">
+									<strong>{check.verdict === 'correct' ? 'Right' : check.verdict === 'partial' ? 'Partly' : 'Not quite'}.</strong>
+									{check.feedback}
+								</p>
+							{/if}
+							{#if response.trim() && typed}
+								<div class="yours"><span class="dx-label">You wrote</span><Markdown text={response} /></div>
+							{/if}
+							{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
+							{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
+							{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
+						</div>
+					{/if}
+				</article>
+
+				{#if revealed}
+					<div class="keys" role="group" aria-label="How well did you remember?">
+						{#each KEYS as k (k.rating)}
+							<button type="button" class="key" class:minor={k.minor} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
+								<span class="name">{RATING_LABEL[k.rating]}</span>
+								<kbd>{k.key}</kbd>
+								<span class="when dx-label">{k.rating === 'again' ? 'again soon' : `back ${until(item.next[k.rating])}`}</span>
+							</button>
+						{/each}
+					</div>
+					{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
+				{/if}
+			{/key}
+		{/if}
+	</main>
+</div>
+
+<style>
+	.focus {
+		min-block-size: 100dvh;
+		display: grid;
+		grid-template-rows: auto auto 1fr;
+	}
+	.progress {
+		position: relative;
+		block-size: 4px;
+		background: var(--dx-line);
+	}
+	.bar {
+		position: absolute;
+		inset-block: 0;
+		inset-inline-start: 0;
+		transition: inline-size 300ms var(--dx-ease);
+	}
+	.top {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 10px;
+	}
+	.stage {
+		display: grid;
+		justify-items: center;
+		align-content: start;
+		gap: 14px;
+		padding: 6vh 16px 48px;
+	}
+	.card {
+		inline-size: min(680px, 100%);
+		display: grid;
+		gap: 20px;
+		padding: 26px 28px 28px;
+		background: var(--dx-pane-solid);
+	}
+	.meta {
+		margin-block-end: -6px;
+	}
+	.front {
+		font-size: 21px;
+		line-height: 1.45;
+		color: var(--dx-ink);
+	}
+	.answer {
+		display: grid;
+		gap: 10px;
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px;
+	}
+	.back {
+		display: grid;
+		gap: 14px;
+		padding-block-start: 18px;
+		border-block-start: 1px solid var(--dx-line-2);
+	}
+	.answertext {
+		font-size: 18px;
+		color: var(--dx-ink);
+	}
+	.why,
+	.yours {
+		display: grid;
+		gap: 4px;
+		font-size: 14.5px;
+		color: var(--dx-ink-2);
+	}
+	.yours {
+		padding-inline-start: 12px;
+		border-inline-start: 1px solid var(--dx-line-3);
+		font-style: italic;
+	}
+	.verdict {
+		font-size: 14.5px;
+		color: var(--dx-ink-2);
+	}
+	.verdict strong {
+		color: var(--dx-ink);
+		font-weight: 650;
+	}
+	.verdict.correct strong {
+		color: var(--dx-accent-ink);
+	}
+	.verdict.partial strong,
+	.verdict.incorrect strong {
+		color: var(--dx-a2);
+	}
+	.keys {
+		inline-size: min(680px, 100%);
+		display: grid;
+		grid-template-columns: 1fr 1fr 0.8fr 0.8fr;
+		gap: 6px;
+		padding: 8px;
+		border: 1px solid var(--dx-line);
+		background: var(--dx-sunk);
+	}
+	.key {
+		display: grid;
+		justify-items: center;
+		gap: 4px;
+		padding: 10px 6px 8px;
+		min-block-size: 64px;
+		background: var(--dx-pane-solid);
+		border: 1px solid var(--dx-line-2);
+		border-block-end-width: 3px;
+		cursor: pointer;
+		transition:
+			translate 80ms var(--dx-ease),
+			border-color 120ms var(--dx-ease);
+	}
+	.key:hover {
+		border-color: var(--dx-line-3);
+	}
+	.key:active {
+		translate: 0 2px;
+	}
+	.key .name {
+		font-size: 15px;
+		font-weight: 600;
+		color: var(--dx-ink);
+	}
+	.key.minor .name {
+		font-weight: 500;
+		color: var(--dx-ink-2);
+	}
+	.key.suggested {
+		border-color: var(--dx-accent);
+	}
+	.key:disabled {
+		opacity: 0.5;
+		cursor: progress;
+	}
+	.when {
+		font-size: 10.5px;
+	}
+	.end {
+		inline-size: min(620px, 100%);
+		display: grid;
+		gap: 18px;
+	}
+	.end .dx-title {
+		font-size: 30px;
+	}
+	.errors {
+		display: grid;
+		gap: 10px;
+		padding: 16px;
+		justify-items: start;
+	}
+	.errors ul {
+		margin: 0;
+		padding-inline-start: 1.1em;
+		display: grid;
+		gap: 6px;
+	}
+	@media (max-width: 600px) {
+		.stage {
+			padding-block-start: 2vh;
+		}
+		.card {
+			padding: 18px 16px 20px;
+		}
+		.front {
+			font-size: 18px;
+		}
+		.keys {
+			grid-template-columns: 1fr 1fr;
+		}
+	}
+</style>

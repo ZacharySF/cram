@@ -63,12 +63,13 @@ fn calibration(logs: &[&ReviewLog]) -> Vec<CalibrationBin> {
         .collect()
 }
 
-/// Failed reviews with a typed response and quiz answers scoring below 0.5: the latest 50, confident ones first.
+/// Every failed review (Again, typed response or not) and quiz answers scoring below 0.5: confident errors first,
+/// then latest first; at most 50.
 fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mistake> {
     let cards: HashMap<&str, &Card> = cards.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut all: Vec<Mistake> = logs
         .iter()
-        .filter(|l| l.rating == Rating::Again && !l.response.trim().is_empty())
+        .filter(|l| l.rating == Rating::Again)
         .filter_map(|l| {
             let card = cards.get(l.card_id.as_str())?;
             Some(Mistake {
@@ -105,9 +106,8 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
             });
         }
     }
-    all.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.prompt.cmp(&b.prompt)));
+    all.sort_by(|a, b| b.confident.cmp(&a.confident).then(b.at.cmp(&a.at)).then_with(|| a.prompt.cmp(&b.prompt)));
     all.truncate(MAX_MISTAKES);
-    all.sort_by_key(|m| !m.confident);
     all
 }
 
@@ -294,7 +294,9 @@ mod tests {
 
         // Mistakes: confident first (the Sure review, then the Sure quiz answer), then the rest by recency.
         let m: Vec<(&str, bool)> = ins.mistakes.iter().map(|m| (m.prompt.as_str(), m.confident)).collect();
-        assert_eq!(m, [("front c1", true), ("prompt q1", true), ("front c2", false)]);
+        assert_eq!(m, [("front c1", true), ("prompt q1", true), ("front c2", false), ("front c2", false)]);
+        assert_eq!(ins.mistakes[3].response, "", "untyped Again reviews are mistakes too");
+        assert!(ins.mistakes[2].at > ins.mistakes[3].at);
         assert_eq!(ins.mistakes[0].correct, "back c1");
         assert_eq!((ins.mistakes[1].response.as_str(), ins.mistakes[1].correct.as_str()), ("alpha", "gamma"));
         assert_eq!(ins.mistakes[1].question_id.as_deref(), Some("q1"));

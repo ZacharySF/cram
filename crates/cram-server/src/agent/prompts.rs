@@ -1,0 +1,80 @@
+//! System prompts: `common.md` + the role's file, rendered by plain placeholder replacement.
+
+use chrono::{Local, TimeZone};
+use contract::{ChatRole, Course, Source, Unit};
+use cram_core::Clock;
+
+use crate::db::enc;
+
+const COMMON: &str = include_str!("../../prompts/common.md");
+const BUILDER: &str = include_str!("../../prompts/builder.md");
+const TUTOR: &str = include_str!("../../prompts/tutor.md");
+const GUIDE: &str = include_str!("../../prompts/guide.md");
+const QUIZ_WRITER: &str = include_str!("../../prompts/quiz_writer.md");
+const GRADER: &str = include_str!("../../prompts/grader.md");
+
+#[derive(Clone, Copy)]
+pub enum Prompt {
+    Chat(ChatRole),
+    QuizWriter,
+    Grader,
+}
+
+impl Prompt {
+    fn body(self) -> &'static str {
+        match self {
+            Prompt::Chat(ChatRole::Builder) => BUILDER,
+            Prompt::Chat(ChatRole::Tutor) => TUTOR,
+            Prompt::Chat(ChatRole::Guide) => GUIDE,
+            Prompt::QuizWriter => QUIZ_WRITER,
+            Prompt::Grader => GRADER,
+        }
+    }
+}
+
+/// "Final exam on Fri Dec 18, 9:00 (11 days)" or "no exam date".
+pub fn exam_line(course: &Course, clock: Clock) -> String {
+    let Some(at) = course.exam_at else { return "no exam date".to_owned() };
+    let Some(when) = Local.timestamp_millis_opt(at).single() else { return "no exam date".to_owned() };
+    let days = days_left(course, clock).unwrap_or(0);
+    let left = match days {
+        ..0 => "already past".to_owned(),
+        0 => "today".to_owned(),
+        1 => "tomorrow".to_owned(),
+        n => format!("{n} days"),
+    };
+    let label = if course.exam_label.trim().is_empty() { "Exam" } else { course.exam_label.trim() };
+    format!("{label} on {} ({left})", when.format("%a %b %-d, %-H:%M"))
+}
+
+/// Whole local days from today to the exam day.
+pub fn days_left(course: &Course, clock: Clock) -> Option<i64> {
+    let at = course.exam_at?;
+    let day = |ms: i64| chrono::NaiveDate::parse_from_str(&clock.day_of(ms), "%Y-%m-%d").ok();
+    Some((day(at)? - day(clock.now)?).num_days())
+}
+
+pub fn source_lines(sources: &[Source]) -> String {
+    if sources.is_empty() {
+        return "(no sources uploaded yet)".to_owned();
+    }
+    sources
+        .iter()
+        .map(|s| format!("- {} · {} · {} · {}", s.id, enc(&s.kind), s.name, s.path))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Source], clock: Clock) -> String {
+    let unit_list = if units.is_empty() {
+        "none".to_owned()
+    } else {
+        units.iter().map(|u| u.title.as_str()).collect::<Vec<_>>().join(", ")
+    };
+    let text = format!("{COMMON}\n\n{}", prompt.body());
+    text.replace("{{course}}", &course.title)
+        .replace("{{subject}}", &course.subject)
+        .replace("{{exam}}", &exam_line(course, clock))
+        .replace("{{units}}", &unit_list)
+        .replace("{{sources}}", &source_lines(sources))
+}

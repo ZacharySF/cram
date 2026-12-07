@@ -1,0 +1,549 @@
+//! Quizzes: auto-grading, scoring, question allocation and per-kind defaults.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::graph::{ancestors, topo_order, unit_states};
+use crate::{
+    Clock, Course, CourseView, Difficulty, FeedbackTiming, GradedBy, Id, Question, QuestionKind, Quiz, QuizConfig,
+    QuizKind,
+};
+
+/// Auto-gradable kinds (Mcq, MultiSelect, TrueFalse, Numeric, Cloze, Short when normalized text matches)
+/// → Some(score 0–1). Explain/Problem and non-matching Short → None (agent grades).
+///
+/// - Mcq/TrueFalse: the picked index (or the choice's text) must equal the answer index.
+/// - MultiSelect: 1.0 for the exact set, else |correct ∩ picked| / |correct ∪ picked|.
+/// - Numeric: units are stripped; within the relative `tolerance` (absolute 1e-9 when the answer is 0).
+///   Responses that are not a plain number ("√2", "3×10^4") go to the agent.
+/// - Cloze/Short: equal after normalizing case, whitespace, punctuation and simple LaTeX (`$`, braces);
+///   otherwise None, since a different wording may still be right.
+///
+/// A malformed answer key also yields None.
+pub fn auto_grade(q: &Question, response: &str) -> Option<f64> {
+    match q.kind {
+        QuestionKind::Mcq | QuestionKind::TrueFalse => {
+            let answer: usize = q.answer.trim().parse().ok()?;
+            let picked = choice_index(q, response.trim());
+            Some(if picked == Some(answer) { 1.0 } else { 0.0 })
+        }
+        QuestionKind::MultiSelect => {
+            let correct = q
+                .answer
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<usize>().ok())
+                .collect::<Option<BTreeSet<usize>>>()?;
+            // Unrecognized picks count as wrong picks.
+            let picked: BTreeSet<usize> = response
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .enumerate()
+                .map(|(i, s)| choice_index(q, s).unwrap_or(usize::MAX - i))
+                .collect();
+            if correct == picked {
+                return Some(1.0);
+            }
+            let both = correct.intersection(&picked).count();
+            let either = correct.union(&picked).count();
+            Some(both as f64 / either as f64)
+        }
+        QuestionKind::Numeric => {
+            let answer = parse_number(&q.answer)?;
+            let given = parse_number(response)?;
+            let ok = if answer == 0.0 {
+                given.abs() <= 1e-9
+            } else {
+                (given - answer).abs() <= (q.tolerance.max(0.0) + 1e-9) * answer.abs()
+            };
+            Some(if ok { 1.0 } else { 0.0 })
+        }
+        QuestionKind::Cloze | QuestionKind::Short => {
+            let expected = normalize(&q.answer);
+            (!expected.is_empty() && expected == normalize(response)).then_some(1.0)
+        }
+        QuestionKind::Explain | QuestionKind::Problem => None,
+    }
+}
+
+/// Index of a choice given as an index ("2") or as its text.
+fn choice_index(q: &Question, picked: &str) -> Option<usize> {
+    if let Ok(i) = picked.parse::<usize>() {
+        return Some(i);
+    }
+    let picked = normalize(picked);
+    let default_tf = ["True", "False"];
+    let texts: Vec<&str> = if q.choices.is_empty() && q.kind == QuestionKind::TrueFalse {
+        default_tf.to_vec()
+    } else {
+        q.choices.iter().map(String::as_str).collect()
+    };
+    texts.iter().position(|c| normalize(c) == picked)
+}
+
+/// Lowercase; drop `$`, braces and sentence punctuation; collapse whitespace.
+fn normalize(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .filter(|c| !matches!(c, '$' | '{' | '}' | '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '`'))
+        .flat_map(char::to_lowercase)
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A plain number with optional trailing units: "-3.5", "1,250 m", "2.5e3 J", "3/4", "x = 12 kg", "45%".
+fn parse_number(s: &str) -> Option<f64> {
+    let s = s.rsplit('=').next().unwrap_or(s);
+    let s = s.replace('−', "-").replace('$', "");
+    let s = s.trim().trim_start_matches(['≈', '~']).trim();
+    let s = strip_thousands(s);
+    let (value, rest) = leading_float(&s)?;
+    let rest = rest.trim_start();
+    let (value, rest) = match rest.strip_prefix('/') {
+        Some(den) if den.trim_start().starts_with(|c: char| c.is_ascii_digit()) => {
+            let (d, rest) = leading_float(den.trim_start())?;
+            if d == 0.0 {
+                return None;
+            }
+            (value / d, rest.trim_start())
+        }
+        _ => (value, rest),
+    };
+    let compact: String = rest.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    let unit_like = rest.is_empty()
+        || (rest.starts_with(|c: char| c.is_alphabetic() || matches!(c, '%' | '°' | 'µ' | 'Ω'))
+            && !compact.starts_with("x10")
+            && !compact.starts_with("×10"));
+    (unit_like && value.is_finite()).then_some(value)
+}
+
+/// Removes commas that separate thousands ("1,250,000" → "1250000"); other commas stay.
+fn strip_thousands(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let thousands = c == ','
+            && i > 0
+            && chars[i - 1].is_ascii_digit()
+            && chars.len() >= i + 4
+            && chars[i + 1..i + 4].iter().all(char::is_ascii_digit)
+            && chars.get(i + 4).is_none_or(|n| !n.is_ascii_digit());
+        if !thousands {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The longest prefix that parses as a float, and the rest.
+fn leading_float(s: &str) -> Option<(f64, &str)> {
+    let end = s
+        .char_indices()
+        .take_while(|&(_, c)| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
+        .map(|(i, c)| i + c.len_utf8())
+        .last()?;
+    (1..=end).rev().filter(|&i| s.is_char_boundary(i)).find_map(|i| {
+        let head = &s[..i];
+        // Reject "inf"/"nan" spellings and bare signs; require a digit.
+        if !head.bytes().any(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        head.parse::<f64>().ok().map(|v| (v, &s[i..]))
+    })
+}
+
+/// Mean of scores (Pending answers excluded until graded); passed = score ≥ pass_mark when all graded.
+///
+/// Questions left unanswered count as 0. No questions, or every answer still pending → (None, None).
+pub fn finalize(quiz: &Quiz) -> (Option<f64>, Option<bool>) {
+    let answers: HashMap<&str, _> = quiz.answers.iter().map(|a| (a.question_id.as_str(), a)).collect();
+    let mut pending = false;
+    let mut scores = Vec::with_capacity(quiz.questions.len());
+    for q in &quiz.questions {
+        match answers.get(q.id.as_str()) {
+            Some(a) => match a.score {
+                Some(s) if a.graded_by != GradedBy::Pending => scores.push(s.clamp(0.0, 1.0)),
+                _ => pending = true,
+            },
+            None => scores.push(0.0),
+        }
+    }
+    let score = crate::mean(scores);
+    let passed = match (score, pending) {
+        (Some(s), false) => Some(s >= quiz.config.pass_mark),
+        _ => None,
+    };
+    (score, passed)
+}
+
+/// How many questions per unit: proportional to unit weight, boosted for low mastery/weak objectives under
+/// Adaptive, plus prerequisites when `include_prereqs` (≈25% of the count). Sums to `config.count`.
+///
+/// Every scoped unit gets at least one question when the count allows. An empty scope means the whole course.
+/// Weak objectives show up through checkpoint scores, which are part of mastery. Returns an empty list only when
+/// the course has no units in scope.
+pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)> {
+    let known: HashMap<&str, u8> = view.units.iter().map(|u| (u.id.as_str(), u.weight.max(1))).collect();
+    let mut seen = HashSet::new();
+    let scope: Vec<Id> = if config.unit_ids.is_empty() {
+        topo_order(view.units, view.prereqs)
+    } else {
+        config
+            .unit_ids
+            .iter()
+            .filter(|id| known.contains_key(id.as_str()) && seen.insert(id.as_str()))
+            .cloned()
+            .collect()
+    };
+    if scope.is_empty() {
+        return Vec::new();
+    }
+    let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
+    let mut prereqs: Vec<Id> = Vec::new();
+    if config.include_prereqs {
+        for id in &scope {
+            for a in ancestors(view.prereqs, id) {
+                if known.contains_key(a.as_str()) && !in_scope.contains(a.as_str()) && !prereqs.contains(&a) {
+                    prereqs.push(a);
+                }
+            }
+        }
+    }
+
+    let mastery: HashMap<String, f64> = if config.difficulty == Difficulty::Adaptive {
+        unit_states(view, clock).into_iter().map(|s| (s.unit_id, s.mastery)).collect()
+    } else {
+        HashMap::new()
+    };
+    let weight_of = |id: &Id| {
+        let base = f64::from(known[id.as_str()]);
+        // Adaptive: up to twice the share for a unit with no mastery yet.
+        base * (2.0 - mastery.get(id).copied().unwrap_or(1.0).clamp(0.0, 1.0))
+    };
+
+    let count = u32::from(config.count);
+    let scope_min = count.min(scope.len() as u32);
+    let prereq_share =
+        if prereqs.is_empty() { 0 } else { ((f64::from(count) * 0.25).round() as u32).min(count - scope_min) };
+    let scope_counts = apportion(&scope.iter().map(weight_of).collect::<Vec<_>>(), count - prereq_share, true);
+    let prereq_counts = apportion(&prereqs.iter().map(weight_of).collect::<Vec<_>>(), prereq_share, false);
+
+    scope
+        .into_iter()
+        .zip(scope_counts)
+        .chain(prereqs.into_iter().zip(prereq_counts))
+        .filter(|&(_, n)| n > 0)
+        .map(|(id, n)| (id, u8::try_from(n).unwrap_or(u8::MAX)))
+        .collect()
+}
+
+/// Largest-remainder apportionment of `total` by `weights`. With `min_one`, every entry gets at least one when
+/// `total` allows (taken from the largest shares), else the heaviest get one each. Sums to `total` whenever
+/// `weights` is non-empty.
+fn apportion(weights: &[f64], total: u32, min_one: bool) -> Vec<u32> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut heaviest: Vec<usize> = (0..n).collect();
+    heaviest.sort_by(|&a, &b| weights[b].total_cmp(&weights[a]).then(a.cmp(&b)));
+    if min_one && (total as usize) < n {
+        let mut counts = vec![0u32; n];
+        for &i in heaviest.iter().take(total as usize) {
+            counts[i] = 1;
+        }
+        return counts;
+    }
+
+    let sum: f64 = weights.iter().sum();
+    let quotas: Vec<f64> = weights
+        .iter()
+        .map(|w| if sum > 0.0 { w / sum * f64::from(total) } else { f64::from(total) / n as f64 })
+        .collect();
+    let mut counts: Vec<u32> = quotas.iter().map(|q| q.floor() as u32).collect();
+    let given: u32 = counts.iter().sum();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| {
+        let frac = |i: usize| quotas[i] - quotas[i].floor();
+        frac(b).total_cmp(&frac(a)).then(weights[b].total_cmp(&weights[a])).then(a.cmp(&b))
+    });
+    for &i in order.iter().cycle().take(total.saturating_sub(given) as usize) {
+        counts[i] += 1;
+    }
+
+    if min_one {
+        for &i in heaviest.iter() {
+            if counts[i] == 0 {
+                // Take one from the largest share (ties: the lighter, later entry gives).
+                let donor = (0..n)
+                    .filter(|&j| counts[j] > 1)
+                    .max_by(|&a, &b| counts[a].cmp(&counts[b]).then(weights[b].total_cmp(&weights[a])).then(a.cmp(&b)));
+                if let Some(j) = donor {
+                    counts[j] -= 1;
+                    counts[i] = 1;
+                }
+            }
+        }
+    }
+    counts
+}
+
+/// Sensible defaults per quiz kind.
+pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig {
+    use QuestionKind::*;
+    let settings = &course.settings;
+    let base = QuizConfig {
+        kind,
+        unit_ids,
+        include_prereqs: false,
+        count: 8,
+        kinds: vec![Mcq, Short, Explain, Numeric],
+        difficulty: Difficulty::Mixed,
+        time_limit_min: None,
+        pass_mark: settings.mastery_threshold,
+        feedback: FeedbackTiming::Immediate,
+        ask_confidence: settings.ask_confidence,
+        shuffle: true,
+        instructions: String::new(),
+    };
+    match kind {
+        QuizKind::Checkpoint => QuizConfig { ask_confidence: true, ..base },
+        QuizKind::Pretest => QuizConfig {
+            count: 5,
+            kinds: vec![Mcq, TrueFalse, Short],
+            pass_mark: 0.0,
+            feedback: FeedbackTiming::End,
+            ..base
+        },
+        QuizKind::Placement => {
+            QuizConfig { count: 10, difficulty: Difficulty::Harder, feedback: FeedbackTiming::End, ..base }
+        }
+        QuizKind::Practice => QuizConfig {
+            count: 10,
+            include_prereqs: true,
+            kinds: vec![Mcq, MultiSelect, Short, Numeric, Explain],
+            difficulty: Difficulty::Adaptive,
+            ..base
+        },
+        QuizKind::Mock => QuizConfig {
+            count: 30,
+            kinds: vec![Mcq, MultiSelect, TrueFalse, Short, Numeric, Cloze, Explain, Problem],
+            time_limit_min: Some(90),
+            feedback: FeedbackTiming::End,
+            ..base
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::*;
+    use crate::{Answer, CheckpointResult, Confidence, QuizStatus, Unit};
+
+    fn question(kind: QuestionKind, choices: &[&str], answer: &str, tolerance: f64) -> Question {
+        Question {
+            id: "q".into(),
+            unit_id: "a".into(),
+            kind,
+            prompt: "?".into(),
+            choices: choices.iter().map(|s| s.to_string()).collect(),
+            answer: answer.into(),
+            tolerance,
+            explanation: String::new(),
+            objective: String::new(),
+            difficulty: 2,
+        }
+    }
+
+    #[test]
+    fn auto_grade_table() {
+        use QuestionKind::*;
+        let abc = ["alpha", "beta", "gamma", "delta"];
+        let cases: Vec<(Question, &str, Option<f64>)> = vec![
+            (question(Mcq, &abc, "2", 0.0), "2", Some(1.0)),
+            (question(Mcq, &abc, "2", 0.0), " 2 ", Some(1.0)),
+            (question(Mcq, &abc, "2", 0.0), "1", Some(0.0)),
+            (question(Mcq, &abc, "2", 0.0), "Gamma", Some(1.0)),
+            (question(Mcq, &abc, "2", 0.0), "", Some(0.0)),
+            (question(Mcq, &abc, "two", 0.0), "2", None),
+            (question(TrueFalse, &[], "1", 0.0), "false", Some(1.0)),
+            (question(TrueFalse, &["True", "False"], "0", 0.0), "1", Some(0.0)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "2, 0", Some(1.0)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "0", Some(0.5)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "0,1", Some(1.0 / 3.0)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "0,1,2,3", Some(0.5)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "1,3", Some(0.0)),
+            (question(MultiSelect, &abc, "0,2", 0.0), "", Some(0.0)),
+            (question(Numeric, &[], "9.81", 0.01), "9.8", Some(1.0)),
+            (question(Numeric, &[], "9.81", 0.01), "9.7 m/s^2", Some(0.0)),
+            (question(Numeric, &[], "9.81", 0.01), "9.81 m/s²", Some(1.0)),
+            (question(Numeric, &[], "1250", 0.0), "1,250 N", Some(1.0)),
+            (question(Numeric, &[], "0.75", 0.0), "3/4", Some(1.0)),
+            (question(Numeric, &[], "2500", 0.001), "2.5e3", Some(1.0)),
+            (question(Numeric, &[], "-4", 0.0), "x = −4", Some(1.0)),
+            (question(Numeric, &[], "0", 0.05), "0.001", Some(0.0)),
+            (question(Numeric, &[], "0", 0.05), "0", Some(1.0)),
+            (question(Numeric, &[], "0.1", 0.0), "0.1", Some(1.0)),
+            (question(Numeric, &[], "30000", 0.0), "3 x 10^4", None),
+            (question(Numeric, &[], "1.41", 0.01), "√2", None),
+            (question(Numeric, &[], "1.41", 0.01), "1.41^2", None),
+            (question(Numeric, &[], "pi", 0.01), "3.14", None),
+            (question(Short, &[], "The Chain Rule.", 0.0), "  the chain   rule ", Some(1.0)),
+            (question(Short, &[], "The Chain Rule", 0.0), "product rule", None),
+            (question(Short, &[], "$\\frac{1}{2}$", 0.0), "\\frac12", Some(1.0)),
+            (question(Cloze, &[], "gradient", 0.0), "Gradient", Some(1.0)),
+            (question(Cloze, &[], "gradient", 0.0), "divergence", None),
+            (question(Explain, &[], "because", 0.0), "because", None),
+            (question(Problem, &[], "42", 0.0), "42", None),
+        ];
+        for (q, response, expected) in cases {
+            let got = auto_grade(&q, response);
+            let close = match (got, expected) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-12,
+                (a, b) => a == b,
+            };
+            assert!(close, "{:?} answer {:?} response {response:?}: got {got:?}, want {expected:?}", q.kind, q.answer);
+        }
+    }
+
+    fn quiz(questions: usize, answers: Vec<(usize, Option<f64>, GradedBy)>) -> Quiz {
+        let course = course(None);
+        Quiz {
+            id: "z".into(),
+            course_id: "c".into(),
+            title: "Checkpoint".into(),
+            config: default_config(QuizKind::Checkpoint, vec!["a".into()], &course),
+            status: QuizStatus::Grading,
+            questions: (0..questions)
+                .map(|i| Question { id: format!("q{i}"), ..question(QuestionKind::Short, &[], "x", 0.0) })
+                .collect(),
+            answers: answers
+                .into_iter()
+                .map(|(i, score, graded_by)| Answer {
+                    question_id: format!("q{i}"),
+                    response: "r".into(),
+                    confidence: Some(Confidence::Unsure),
+                    score,
+                    feedback: String::new(),
+                    graded_by,
+                    elapsed_ms: 1000,
+                })
+                .collect(),
+            score: None,
+            passed: None,
+            created_at: NOW,
+            started_at: Some(NOW),
+            finished_at: None,
+            error: String::new(),
+        }
+    }
+
+    #[test]
+    fn finalize_scores() {
+        let done = quiz(
+            4,
+            vec![
+                (0, Some(1.0), GradedBy::Auto),
+                (1, Some(1.0), GradedBy::Agent),
+                (2, Some(0.5), GradedBy::Auto),
+                (3, Some(0.7), GradedBy::Auto),
+            ],
+        );
+        let (score, passed) = finalize(&done);
+        assert!((score.unwrap() - 0.8).abs() < 1e-12);
+        assert_eq!(passed, Some(true), "0.8 ≥ pass mark 0.8");
+
+        let pending =
+            quiz(3, vec![(0, Some(1.0), GradedBy::Auto), (1, None, GradedBy::Pending), (2, Some(0.0), GradedBy::Auto)]);
+        assert_eq!(finalize(&pending), (Some(0.5), None));
+
+        let unanswered = quiz(4, vec![(0, Some(1.0), GradedBy::Auto), (1, Some(1.0), GradedBy::Auto)]);
+        assert_eq!(finalize(&unanswered), (Some(0.5), Some(false)));
+
+        assert_eq!(finalize(&quiz(0, vec![])), (None, None));
+        assert_eq!(finalize(&quiz(1, vec![(0, None, GradedBy::Pending)])), (None, None));
+    }
+
+    fn config(unit_ids: &[&str], count: u8, include_prereqs: bool, difficulty: Difficulty) -> QuizConfig {
+        QuizConfig {
+            unit_ids: unit_ids.iter().map(|s| s.to_string()).collect(),
+            count,
+            include_prereqs,
+            difficulty,
+            ..default_config(QuizKind::Practice, vec![], &course(None))
+        }
+    }
+
+    #[test]
+    fn allocate_sums_and_spreads() {
+        let course = course(None);
+        let units: Vec<Unit> = [("a", 1), ("b", 3), ("c", 2), ("d", 1), ("e", 2)]
+            .iter()
+            .enumerate()
+            .map(|(i, &(id, w))| unit(id, "M", w, NOW + i as i64))
+            .collect();
+        let prereqs = [edge("a", "c"), edge("b", "c"), edge("c", "e"), edge("d", "e")];
+        let checkpoints = [CheckpointResult { unit_id: "c".into(), score: 1.0, passed: true, at: NOW }];
+        let view =
+            CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &[], checkpoints: &checkpoints };
+        let total = |v: &[(Id, u8)]| v.iter().map(|(_, n)| u32::from(*n)).sum::<u32>();
+        let get = |v: &[(Id, u8)], id: &str| v.iter().find(|(u, _)| u == id).map_or(0, |(_, n)| *n);
+
+        for count in [0u8, 1, 2, 3, 5, 7, 8, 10, 13, 30, 255] {
+            for scope in [&[][..], &["e"][..], &["c", "e"][..], &["a", "b", "c", "d", "e"][..]] {
+                for include in [false, true] {
+                    for difficulty in [Difficulty::Mixed, Difficulty::Adaptive] {
+                        let a = allocate(&view, &config(scope, count, include, difficulty), clock());
+                        assert_eq!(total(&a), u32::from(count), "count {count} scope {scope:?} prereqs {include}");
+                        if usize::from(count) >= scope.len() {
+                            for id in scope {
+                                assert!(get(&a, id) >= 1, "{id} missing: {a:?}");
+                            }
+                        }
+                        if !include && !scope.is_empty() {
+                            assert!(a.iter().all(|(id, _)| scope.contains(&id.as_str())));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Whole course, weights 1:3:2:1:2 over 9 → proportional.
+        let a = allocate(&view, &config(&[], 18, false, Difficulty::Mixed), clock());
+        assert_eq!((get(&a, "a"), get(&a, "b"), get(&a, "c"), get(&a, "d"), get(&a, "e")), (2, 6, 4, 2, 4));
+
+        // Prerequisites take ≈25%: scope e (ancestors a, b, c, d) with 8 → 6 + 2.
+        let a = allocate(&view, &config(&["e"], 8, true, Difficulty::Mixed), clock());
+        assert_eq!(get(&a, "e"), 6);
+        assert_eq!(get(&a, "b"), 1, "heaviest prerequisite first: {a:?}");
+
+        // Adaptive boosts the unmastered unit: a (w1, mastery 0) vs c (w2, mastery 0.6).
+        let mixed = allocate(&view, &config(&["a", "c"], 9, false, Difficulty::Mixed), clock());
+        let adaptive = allocate(&view, &config(&["a", "c"], 9, false, Difficulty::Adaptive), clock());
+        assert!(get(&adaptive, "a") > get(&mixed, "a"), "{mixed:?} vs {adaptive:?}");
+
+        // Unknown ids are dropped; nothing in scope → nothing.
+        assert!(allocate(&view, &config(&["ghost"], 5, true, Difficulty::Mixed), clock()).is_empty());
+    }
+
+    #[test]
+    fn defaults() {
+        let mut course = course(None);
+        course.settings.mastery_threshold = 0.75;
+        course.settings.ask_confidence = false;
+        let c = default_config(QuizKind::Checkpoint, vec!["a".into()], &course);
+        assert_eq!((c.count, c.pass_mark, c.feedback, c.ask_confidence), (8, 0.75, FeedbackTiming::Immediate, true));
+        assert_eq!(c.kinds, [QuestionKind::Mcq, QuestionKind::Short, QuestionKind::Explain, QuestionKind::Numeric]);
+        assert_eq!(c.unit_ids, ["a"]);
+        let p = default_config(QuizKind::Pretest, vec![], &course);
+        assert_eq!((p.count, p.pass_mark, p.feedback), (5, 0.0, FeedbackTiming::End));
+        let pl = default_config(QuizKind::Placement, vec![], &course);
+        assert_eq!((pl.count, pl.difficulty, pl.pass_mark), (10, Difficulty::Harder, 0.75));
+        let pr = default_config(QuizKind::Practice, vec![], &course);
+        assert_eq!((pr.count, pr.difficulty), (10, Difficulty::Adaptive));
+        let m = default_config(QuizKind::Mock, vec![], &course);
+        assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 8));
+    }
+}

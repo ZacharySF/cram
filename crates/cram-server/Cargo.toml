@@ -12,6 +12,22 @@ path = "src/main.rs"
 [dependencies]
 contract.workspace = true
 cram-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+mime_guess = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rust-embed = "8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "signal", "fs", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ulid = "1"
 
 [lints]
 workspace = true

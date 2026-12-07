@@ -1,0 +1,703 @@
+//! SQLite storage: one WAL connection behind a mutex, used only from blocking threads (`Db::call`). Rows map to
+//! contract types here and nowhere else.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use contract::*;
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::error::{ApiErr, ApiResult};
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    pub fn open(path: &Path) -> anyhow::Result<Db> {
+        let mut conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        migrate(&mut conn)?;
+        Ok(Db(Arc::new(Mutex::new(conn))))
+    }
+
+    /// Runs `f` on a blocking thread with the connection.
+    pub async fn call<T, F>(&self, f: F) -> ApiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> ApiResult<T> + Send + 'static,
+    {
+        let db = Arc::clone(&self.0);
+        tokio::task::spawn_blocking(move || {
+            let mut conn = db.lock().unwrap_or_else(PoisonError::into_inner);
+            f(&mut conn)
+        })
+        .await
+        .map_err(|e| ApiErr::internal(format!("Database task failed: {e}")))?
+    }
+}
+
+fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate() {
+        let target = i64::try_from(i)? + 1;
+        if version >= target {
+            continue;
+        }
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", target)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+// ───────────────────────────── encoding helpers ─────────────────────────────
+
+/// A unit enum's serde name ("pastExam").
+pub fn enc<T: Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+fn conv(e: impl std::error::Error + Send + Sync + 'static) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e))
+}
+
+fn dec<T: DeserializeOwned>(s: String) -> rusqlite::Result<T> {
+    serde_json::from_value(Value::String(s)).map_err(conv)
+}
+
+pub fn to_json<T: Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "null".to_owned())
+}
+
+fn from_json<T: DeserializeOwned>(s: String) -> rusqlite::Result<T> {
+    serde_json::from_str(&s).map_err(conv)
+}
+
+fn opt_json<T: DeserializeOwned>(s: Option<String>) -> rusqlite::Result<Option<T>> {
+    s.map(from_json).transpose()
+}
+
+// ───────────────────────────── rows ─────────────────────────────
+
+fn course_row(r: &Row) -> rusqlite::Result<Course> {
+    Ok(Course {
+        id: r.get("id")?,
+        title: r.get("title")?,
+        subject: r.get("subject")?,
+        exam_at: r.get("exam_at")?,
+        exam_label: r.get("exam_label")?,
+        settings: from_json(r.get("settings")?)?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn source_row(r: &Row) -> rusqlite::Result<Source> {
+    Ok(Source {
+        id: r.get("id")?,
+        course_id: r.get("course_id")?,
+        name: r.get("name")?,
+        kind: dec(r.get("kind")?)?,
+        path: r.get("path")?,
+        bytes: u64::try_from(r.get::<_, i64>("bytes")?).unwrap_or(0),
+        added_at: r.get("added_at")?,
+    })
+}
+
+fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
+    Ok(Unit {
+        id: r.get("id")?,
+        course_id: r.get("course_id")?,
+        title: r.get("title")?,
+        summary: r.get("summary")?,
+        objectives: from_json(r.get("objectives")?)?,
+        est_minutes: r.get("est_minutes")?,
+        weight: r.get("weight")?,
+        source_refs: from_json(r.get("source_refs")?)?,
+        module: r.get("module")?,
+        pos: opt_json(r.get("pos")?)?,
+        tested_out: r.get("tested_out")?,
+        mastered_at: r.get("mastered_at")?,
+        started_at: r.get("started_at")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn card_row(r: &Row) -> rusqlite::Result<Card> {
+    Ok(Card {
+        id: r.get("id")?,
+        unit_id: r.get("unit_id")?,
+        kind: dec(r.get("kind")?)?,
+        front: r.get("front")?,
+        back: r.get("back")?,
+        explanation: r.get("explanation")?,
+        hint: r.get("hint")?,
+        source_locator: r.get("source_locator")?,
+        memory: from_json(r.get("memory")?)?,
+        suspended: r.get("suspended")?,
+        leech: r.get("leech")?,
+        origin: dec(r.get("origin")?)?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn log_row(r: &Row) -> rusqlite::Result<ReviewLog> {
+    Ok(ReviewLog {
+        id: r.get("id")?,
+        card_id: r.get("card_id")?,
+        unit_id: r.get("unit_id")?,
+        at: r.get("at")?,
+        rating: dec(r.get("rating")?)?,
+        confidence: r.get::<_, Option<String>>("confidence")?.map(dec).transpose()?,
+        response: r.get("response")?,
+        predicted: r.get("predicted")?,
+        elapsed_ms: r.get("elapsed_ms")?,
+        confident_error: r.get("confident_error")?,
+    })
+}
+
+fn quiz_row(r: &Row) -> rusqlite::Result<Quiz> {
+    Ok(Quiz {
+        id: r.get("id")?,
+        course_id: r.get("course_id")?,
+        title: r.get("title")?,
+        config: from_json(r.get("config")?)?,
+        status: dec(r.get("status")?)?,
+        questions: from_json(r.get("questions")?)?,
+        answers: from_json(r.get("answers")?)?,
+        score: r.get("score")?,
+        passed: r.get("passed")?,
+        created_at: r.get("created_at")?,
+        started_at: r.get("started_at")?,
+        finished_at: r.get("finished_at")?,
+        error: r.get("error")?,
+    })
+}
+
+/// A chat row plus the fields that never reach the wire.
+#[derive(Debug, Clone)]
+pub struct ChatRow {
+    pub chat: Chat,
+    pub session_file: String,
+}
+
+fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
+    Ok(ChatRow {
+        chat: Chat {
+            id: r.get("id")?,
+            course_id: r.get("course_id")?,
+            title: r.get("title")?,
+            role: dec(r.get("role")?)?,
+            unit_ids: from_json(r.get("unit_ids")?)?,
+            parent_id: r.get("parent_id")?,
+            excerpt: r.get("excerpt")?,
+            branch_message_id: r.get("branch_message_id")?,
+            status: dec(r.get("status")?)?,
+            error: r.get("error")?,
+            created_at: r.get("created_at")?,
+            updated_at: r.get("updated_at")?,
+        },
+        session_file: r.get("session_file")?,
+    })
+}
+
+fn message_row(r: &Row) -> rusqlite::Result<ChatMessage> {
+    Ok(ChatMessage {
+        id: r.get("id")?,
+        chat_id: r.get("chat_id")?,
+        author: dec(r.get("author")?)?,
+        text: r.get("text")?,
+        tool: opt_json(r.get("tool")?)?,
+        widget: opt_json(r.get("widget")?)?,
+        at: r.get("at")?,
+        entry_id: r.get("entry_id")?,
+    })
+}
+
+fn all<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    f: fn(&Row) -> rusqlite::Result<T>,
+) -> ApiResult<Vec<T>> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    let rows = stmt.query_map(params, f)?.collect::<rusqlite::Result<Vec<T>>>()?;
+    Ok(rows)
+}
+
+fn one<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    f: fn(&Row) -> rusqlite::Result<T>,
+    what: &str,
+) -> ApiResult<T> {
+    conn.query_row(sql, params, f).optional()?.ok_or_else(|| ApiErr::not_found(what))
+}
+
+// ───────────────────────────── courses ─────────────────────────────
+
+pub fn courses(c: &Connection) -> ApiResult<Vec<Course>> {
+    all(c, "SELECT * FROM courses ORDER BY created_at DESC", [], course_row)
+}
+
+pub fn course(c: &Connection, id: &str) -> ApiResult<Course> {
+    one(c, "SELECT * FROM courses WHERE id = ?1", [id], course_row, "Course")
+}
+
+pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings), x.created_at],
+    )?;
+    Ok(())
+}
+
+pub fn update_course(c: &Connection, x: &Course) -> ApiResult<()> {
+    c.execute(
+        "UPDATE courses SET title=?2, subject=?3, exam_at=?4, exam_label=?5, settings=?6 WHERE id=?1",
+        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings)],
+    )?;
+    Ok(())
+}
+
+pub fn delete_course(c: &Connection, id: &str) -> ApiResult<()> {
+    if c.execute("DELETE FROM courses WHERE id = ?1", [id])? == 0 {
+        return Err(ApiErr::not_found("Course"));
+    }
+    Ok(())
+}
+
+// ───────────────────────────── sources ─────────────────────────────
+
+pub fn sources(c: &Connection, course_id: &str) -> ApiResult<Vec<Source>> {
+    all(c, "SELECT * FROM sources WHERE course_id = ?1 ORDER BY added_at, name", [course_id], source_row)
+}
+
+pub fn source(c: &Connection, id: &str) -> ApiResult<Source> {
+    one(c, "SELECT * FROM sources WHERE id = ?1", [id], source_row, "Source")
+}
+
+pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            x.id,
+            x.course_id,
+            x.name,
+            enc(&x.kind),
+            x.path,
+            i64::try_from(x.bytes).unwrap_or(i64::MAX),
+            x.added_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {
+    c.execute("DELETE FROM sources WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+// ───────────────────────────── units and prereqs ─────────────────────────────
+
+pub fn units(c: &Connection, course_id: &str) -> ApiResult<Vec<Unit>> {
+    all(c, "SELECT * FROM units WHERE course_id = ?1 ORDER BY created_at, rowid", [course_id], unit_row)
+}
+
+pub fn unit(c: &Connection, id: &str) -> ApiResult<Unit> {
+    one(c, "SELECT * FROM units WHERE id = ?1", [id], unit_row, "Unit")
+}
+
+pub fn insert_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO units (id, course_id, title, summary, objectives, est_minutes, weight, source_refs, module, pos, \
+         tested_out, mastered_at, started_at, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            u.id,
+            u.course_id,
+            u.title,
+            u.summary,
+            to_json(&u.objectives),
+            u.est_minutes,
+            u.weight,
+            to_json(&u.source_refs),
+            u.module,
+            u.pos.as_ref().map(to_json),
+            u.tested_out,
+            u.mastered_at,
+            u.started_at,
+            u.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
+    c.execute(
+        "UPDATE units SET title=?2, summary=?3, objectives=?4, est_minutes=?5, weight=?6, source_refs=?7, module=?8, \
+         pos=?9, tested_out=?10, mastered_at=?11, started_at=?12 WHERE id=?1",
+        params![
+            u.id,
+            u.title,
+            u.summary,
+            to_json(&u.objectives),
+            u.est_minutes,
+            u.weight,
+            to_json(&u.source_refs),
+            u.module,
+            u.pos.as_ref().map(to_json),
+            u.tested_out,
+            u.mastered_at,
+            u.started_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// Deletes a unit; its cards and prereqs cascade, and chats drop it from their attachments.
+pub fn delete_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
+    c.execute("DELETE FROM units WHERE id = ?1", [&u.id])?;
+    for mut row in chats(c, &u.course_id)? {
+        if row.chat.unit_ids.contains(&u.id) {
+            row.chat.unit_ids.retain(|x| x != &u.id);
+            c.execute(
+                "UPDATE chats SET unit_ids = ?2 WHERE id = ?1",
+                params![row.chat.id, to_json(&row.chat.unit_ids)],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn prereqs(c: &Connection, course_id: &str) -> ApiResult<Vec<Prereq>> {
+    all(c, "SELECT from_id, to_id FROM prereqs WHERE course_id = ?1 ORDER BY rowid", [course_id], |r| {
+        Ok(Prereq { from: r.get(0)?, to: r.get(1)? })
+    })
+}
+
+pub fn insert_prereq(c: &Connection, course_id: &str, p: &Prereq) -> ApiResult<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO prereqs (course_id, from_id, to_id) VALUES (?1, ?2, ?3)",
+        params![course_id, p.from, p.to],
+    )?;
+    Ok(())
+}
+
+pub fn delete_prereq(c: &Connection, p: &Prereq) -> ApiResult<bool> {
+    Ok(c.execute("DELETE FROM prereqs WHERE from_id = ?1 AND to_id = ?2", params![p.from, p.to])? > 0)
+}
+
+// ───────────────────────────── cards and logs ─────────────────────────────
+
+pub fn cards(c: &Connection, course_id: &str) -> ApiResult<Vec<Card>> {
+    all(c, "SELECT * FROM cards WHERE course_id = ?1 ORDER BY created_at, rowid", [course_id], card_row)
+}
+
+pub fn unit_cards(c: &Connection, unit_id: &str) -> ApiResult<Vec<Card>> {
+    all(c, "SELECT * FROM cards WHERE unit_id = ?1 ORDER BY created_at, rowid", [unit_id], card_row)
+}
+
+pub fn card(c: &Connection, id: &str) -> ApiResult<Card> {
+    one(c, "SELECT * FROM cards WHERE id = ?1", [id], card_row, "Card")
+}
+
+pub fn insert_card(c: &Connection, course_id: &str, x: &Card) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO cards (id, course_id, unit_id, kind, front, back, explanation, hint, source_locator, memory, \
+         suspended, leech, origin, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            x.id,
+            course_id,
+            x.unit_id,
+            enc(&x.kind),
+            x.front,
+            x.back,
+            x.explanation,
+            x.hint,
+            x.source_locator,
+            to_json(&x.memory),
+            x.suspended,
+            x.leech,
+            enc(&x.origin),
+            x.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_card(c: &Connection, x: &Card) -> ApiResult<()> {
+    c.execute(
+        "UPDATE cards SET kind=?2, front=?3, back=?4, explanation=?5, hint=?6, source_locator=?7, memory=?8, \
+         suspended=?9, leech=?10 WHERE id=?1",
+        params![
+            x.id,
+            enc(&x.kind),
+            x.front,
+            x.back,
+            x.explanation,
+            x.hint,
+            x.source_locator,
+            to_json(&x.memory),
+            x.suspended,
+            x.leech
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_card(c: &Connection, id: &str) -> ApiResult<()> {
+    if c.execute("DELETE FROM cards WHERE id = ?1", [id])? == 0 {
+        return Err(ApiErr::not_found("Card"));
+    }
+    Ok(())
+}
+
+pub fn card_course(c: &Connection, card_id: &str) -> ApiResult<String> {
+    c.query_row("SELECT course_id FROM cards WHERE id = ?1", [card_id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| ApiErr::not_found("Card"))
+}
+
+pub fn logs(c: &Connection, course_id: &str) -> ApiResult<Vec<ReviewLog>> {
+    all(c, "SELECT * FROM review_logs WHERE course_id = ?1 ORDER BY at", [course_id], log_row)
+}
+
+pub fn insert_log(c: &Connection, course_id: &str, l: &ReviewLog) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO review_logs (id, course_id, card_id, unit_id, at, rating, confidence, response, predicted, \
+         elapsed_ms, confident_error) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![
+            l.id,
+            course_id,
+            l.card_id,
+            l.unit_id,
+            l.at,
+            enc(&l.rating),
+            l.confidence.as_ref().map(enc),
+            l.response,
+            l.predicted,
+            l.elapsed_ms,
+            l.confident_error
+        ],
+    )?;
+    Ok(())
+}
+
+// ───────────────────────────── quizzes ─────────────────────────────
+
+pub fn quizzes(c: &Connection, course_id: &str) -> ApiResult<Vec<Quiz>> {
+    all(c, "SELECT * FROM quizzes WHERE course_id = ?1 ORDER BY created_at DESC, rowid DESC", [course_id], quiz_row)
+}
+
+pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
+    one(c, "SELECT * FROM quizzes WHERE id = ?1", [id], quiz_row, "Quiz")
+}
+
+pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \
+         started_at, finished_at, error) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![
+            q.id,
+            q.course_id,
+            q.title,
+            to_json(&q.config),
+            enc(&q.status),
+            to_json(&q.questions),
+            to_json(&q.answers),
+            q.score,
+            q.passed,
+            q.created_at,
+            q.started_at,
+            q.finished_at,
+            q.error
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
+    c.execute(
+        "UPDATE quizzes SET title=?2, config=?3, status=?4, questions=?5, answers=?6, score=?7, passed=?8, \
+         started_at=?9, finished_at=?10, error=?11 WHERE id=?1",
+        params![
+            q.id,
+            q.title,
+            to_json(&q.config),
+            enc(&q.status),
+            to_json(&q.questions),
+            to_json(&q.answers),
+            q.score,
+            q.passed,
+            q.started_at,
+            q.finished_at,
+            q.error
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_quiz(c: &Connection, id: &str) -> ApiResult<()> {
+    if c.execute("DELETE FROM quizzes WHERE id = ?1", [id])? == 0 {
+        return Err(ApiErr::not_found("Quiz"));
+    }
+    Ok(())
+}
+
+/// Quizzes left Writing by a previous run can never finish: mark them failed.
+pub fn fail_orphaned_quizzes(c: &Connection) -> ApiResult<()> {
+    c.execute(
+        "UPDATE quizzes SET status = 'failed', error = 'CRAM was closed while the questions were being written.' \
+         WHERE status = 'writing'",
+        [],
+    )?;
+    Ok(())
+}
+
+// ───────────────────────────── chats ─────────────────────────────
+
+pub fn chats(c: &Connection, course_id: &str) -> ApiResult<Vec<ChatRow>> {
+    all(c, "SELECT * FROM chats WHERE course_id = ?1 ORDER BY created_at, rowid", [course_id], chat_row)
+}
+
+pub fn chat(c: &Connection, id: &str) -> ApiResult<ChatRow> {
+    one(c, "SELECT * FROM chats WHERE id = ?1", [id], chat_row, "Chat")
+}
+
+pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
+    let x = &row.chat;
+    c.execute(
+        "INSERT INTO chats (id, course_id, title, role, unit_ids, parent_id, excerpt, branch_message_id, status, error, \
+         session_file, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![
+            x.id,
+            x.course_id,
+            x.title,
+            enc(&x.role),
+            to_json(&x.unit_ids),
+            x.parent_id,
+            x.excerpt,
+            x.branch_message_id,
+            enc(&x.status),
+            x.error,
+            row.session_file,
+            x.created_at,
+            x.updated_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
+    c.execute(
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6 WHERE id=?1",
+        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at],
+    )?;
+    Ok(())
+}
+
+/// Answers whether anything changed.
+pub fn set_chat_status(c: &Connection, id: &str, status: ChatStatus, error: &str, at: Ms) -> ApiResult<bool> {
+    let n = c.execute(
+        "UPDATE chats SET status=?2, error=?3, updated_at=?4 WHERE id=?1 AND (status != ?2 OR error != ?3)",
+        params![id, enc(&status), error, at],
+    )?;
+    Ok(n > 0)
+}
+
+pub fn set_session_file(c: &Connection, id: &str, file: &str) -> ApiResult<()> {
+    c.execute("UPDATE chats SET session_file=?2 WHERE id=?1", params![id, file])?;
+    Ok(())
+}
+
+pub fn delete_chat(c: &Connection, id: &str) -> ApiResult<()> {
+    c.execute("UPDATE chats SET parent_id = NULL WHERE parent_id = ?1", [id])?;
+    c.execute("DELETE FROM chats WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// No process survives a restart: every chat starts Idle (errors are kept).
+pub fn reset_chat_statuses(c: &Connection) -> ApiResult<()> {
+    c.execute("UPDATE chats SET status = 'idle' WHERE status IN ('ready', 'working', 'asking')", [])?;
+    Ok(())
+}
+
+pub fn messages(c: &Connection, chat_id: &str) -> ApiResult<Vec<ChatMessage>> {
+    all(c, "SELECT * FROM chat_messages WHERE chat_id = ?1 ORDER BY seq", [chat_id], message_row)
+}
+
+pub fn message(c: &Connection, id: &str) -> ApiResult<ChatMessage> {
+    one(c, "SELECT * FROM chat_messages WHERE id = ?1", [id], message_row, "Message")
+}
+
+pub fn message_by_widget(c: &Connection, widget_id: &str) -> ApiResult<ChatMessage> {
+    one(c, "SELECT * FROM chat_messages WHERE widget_id = ?1", [widget_id], message_row, "Question")
+}
+
+pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            m.id,
+            m.chat_id,
+            enc(&m.author),
+            m.text,
+            m.tool.as_ref().map(to_json),
+            m.widget.as_ref().map(to_json),
+            m.widget.as_ref().map(|w| w.id.clone()),
+            m.at,
+            m.entry_id
+        ],
+    )?;
+    c.execute("UPDATE chats SET updated_at = ?2 WHERE id = ?1", params![m.chat_id, m.at])?;
+    Ok(())
+}
+
+pub fn update_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
+    c.execute(
+        "UPDATE chat_messages SET text=?2, tool=?3, widget=?4, entry_id=?5 WHERE id=?1",
+        params![m.id, m.text, m.tool.as_ref().map(to_json), m.widget.as_ref().map(to_json), m.entry_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_entry_id(c: &Connection, message_id: &str, entry_id: &str) -> ApiResult<()> {
+    c.execute("UPDATE chat_messages SET entry_id=?2 WHERE id=?1", params![message_id, entry_id])?;
+    Ok(())
+}
+
+// ───────────────────────────── day overrides ─────────────────────────────
+
+pub fn overrides(c: &Connection, course_id: &str) -> ApiResult<Vec<DayOverride>> {
+    all(c, "SELECT day, minutes FROM day_overrides WHERE course_id = ?1 ORDER BY day", [course_id], |r| {
+        Ok(DayOverride { day: r.get(0)?, minutes: r.get(1)? })
+    })
+}
+
+pub fn replace_overrides(c: &mut Connection, course_id: &str, list: &[DayOverride]) -> ApiResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM day_overrides WHERE course_id = ?1", [course_id])?;
+    for o in list {
+        tx.execute(
+            "INSERT OR REPLACE INTO day_overrides (course_id, day, minutes) VALUES (?1, ?2, ?3)",
+            params![course_id, o.day, o.minutes],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}

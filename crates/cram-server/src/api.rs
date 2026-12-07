@@ -1,0 +1,478 @@
+//! The HTTP API (`/api`), the SSE stream and the embedded SPA.
+
+use std::convert::Infallible;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use contract::*;
+use futures_util::{Stream, StreamExt};
+use rust_embed::RustEmbed;
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+use tokio_stream::wrappers::BroadcastStream;
+
+use crate::agent::{chat, workers};
+use crate::app::{AppRef, new_id, now_ms};
+use crate::db;
+use crate::error::{ApiErr, ApiResult};
+
+type S = State<AppRef>;
+type J<T> = ApiResult<Json<T>>;
+
+pub fn router(app: AppRef) -> Router {
+    let api = Router::new()
+        .route("/agent", get(agent))
+        .route("/courses", get(courses).post(create_course))
+        .route("/courses/{id}", patch(patch_course).delete(delete_course))
+        .route("/courses/{id}/graph", get(graph))
+        .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/sources/{id}/file", get(source_file))
+        .route("/sources/{id}", axum::routing::delete(delete_source))
+        .route("/courses/{id}/build", post(build))
+        .route("/courses/{id}/units", post(create_unit))
+        .route("/units/{id}", patch(patch_unit).delete(delete_unit))
+        .route("/units/{id}/start", post(start_unit))
+        .route("/prereqs", post(link).delete(unlink))
+        .route("/courses/{id}/cards", get(cards))
+        .route("/cards", post(create_card))
+        .route("/cards/{id}", patch(patch_card).delete(delete_card))
+        .route("/review/queue", post(queue))
+        .route("/review/grade", post(grade))
+        .route("/review/check", post(check))
+        .route("/courses/{id}/quizzes", get(quizzes).post(create_quiz))
+        .route("/quizzes/{id}", get(quiz).delete(delete_quiz))
+        .route("/quizzes/{id}/start", post(start_quiz))
+        .route("/quizzes/{id}/answer", post(answer))
+        .route("/quizzes/{id}/finish", post(finish_quiz))
+        .route("/courses/{id}/plan", get(plan))
+        .route("/courses/{id}/overrides", axum::routing::put(overrides))
+        .route("/courses/{id}/insights", get(insights))
+        .route("/courses/{id}/chats", get(chats))
+        .route("/chats", post(create_chat))
+        .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
+        .route("/chats/{id}/messages", get(messages).post(send))
+        .route("/chats/{id}/stop", post(stop))
+        .route("/chats/{id}/branch", post(branch))
+        .route("/widgets/{id}/reply", post(widget_reply))
+        .route("/events", get(events))
+        .fallback(|| async { ApiErr::not_found("API route") });
+    Router::new().nest("/api", api).fallback(spa).with_state(app)
+}
+
+// ───────────────────────────── agent and courses ─────────────────────────────
+
+async fn agent(State(app): S) -> Json<AgentInfo> {
+    Json(app.agents.info(&app).await)
+}
+
+async fn courses(State(app): S) -> J<Vec<Course>> {
+    Ok(Json(app.db.call(|c| db::courses(c)).await?))
+}
+
+async fn create_course(State(app): S, Json(b): Json<NewCourse>) -> J<Course> {
+    Ok(Json(app.create_course(b).await?))
+}
+
+async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<CoursePatch>) -> J<Course> {
+    Ok(Json(app.patch_course(id, b).await?))
+}
+
+async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    chat::close_course(&app, &id);
+    let cid = id.clone();
+    app.db.call(move |c| db::delete_course(c, &cid)).await?;
+    let dir = app.course_dir(&id);
+    if let Err(e) = tokio::fs::remove_dir_all(&dir).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("removing {}: {e}", dir.display());
+    }
+    app.emit(Event::CourseChanged { course_id: id });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn graph(State(app): S, Path(id): Path<String>) -> J<CourseGraph> {
+    Ok(Json(app.graph(id).await?))
+}
+
+// ───────────────────────────── sources ─────────────────────────────
+
+/// From the file name (and size), per the spec's rules.
+pub fn guess_kind(name: &str, bytes: u64) -> SourceKind {
+    let n = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    let book = n.ends_with(".pdf") || n.ends_with(".epub");
+    if has(&["syllabus"]) {
+        SourceKind::Syllabus
+    } else if has(&["slides", "lecture"]) {
+        SourceKind::Slides
+    } else if has(&["exam", "midterm", "final", "practice"]) {
+        SourceKind::PastExam
+    } else if (book && bytes > 5 * 1024 * 1024) || has(&["textbook", "chapter"]) {
+        SourceKind::Textbook
+    } else if has(&["notes"]) {
+        SourceKind::Notes
+    } else {
+        SourceKind::Other
+    }
+}
+
+fn safe_name(raw: Option<&str>) -> String {
+    let base = raw.unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String =
+        base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_owned();
+    if clean.is_empty() { "upload".to_owned() } else { clean }
+}
+
+/// Creates `dir/name`, or `name (2).ext`, … when taken.
+async fn create_unique(dir: &FsPath, name: &str) -> std::io::Result<(String, PathBuf, tokio::fs::File)> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    for n in 1.. {
+        let candidate = if n == 1 { name.to_owned() } else { format!("{stem} ({n}){ext}") };
+        let path = dir.join(&candidate);
+        match tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await {
+            Ok(f) => return Ok((candidate, path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free file name"))
+}
+
+async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipart) -> J<Vec<Source>> {
+    let cid = course_id.clone();
+    app.db.call(move |c| db::course(c, &cid)).await?;
+    let dir = app.sources_dir(&course_id);
+    tokio::fs::create_dir_all(&dir).await?;
+    let mut saved: Vec<(String, PathBuf, u64)> = Vec::new();
+    let mut kind: Option<SourceKind> = None;
+    let bad = |e: axum::extract::multipart::MultipartError| ApiErr::bad(format!("The upload broke off: {e}"));
+    while let Some(mut field) = form.next_field().await.map_err(bad)? {
+        match field.name() {
+            Some("file") => {
+                let (name, path, mut file) = create_unique(&dir, &safe_name(field.file_name())).await?;
+                let mut bytes = 0u64;
+                let written: ApiResult<()> = async {
+                    while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                        bytes += chunk.len() as u64;
+                        file.write_all(&chunk).await?;
+                    }
+                    file.flush().await?;
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = written {
+                    let _ = tokio::fs::remove_file(&path).await;
+                    for (_, p, _) in &saved {
+                        let _ = tokio::fs::remove_file(p).await;
+                    }
+                    return Err(e);
+                }
+                saved.push((name, path, bytes));
+            }
+            Some("kind") => {
+                let text = field.text().await.map_err(bad)?;
+                if !text.trim().is_empty() {
+                    kind = Some(
+                        serde_json::from_value(Value::String(text.trim().to_owned()))
+                            .map_err(|_| ApiErr::bad(format!("“{text}” is not a source kind.")))?,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    if saved.is_empty() {
+        return Err(ApiErr::bad("Attach at least one file (form field `file`)."));
+    }
+    let now = now_ms();
+    let sources: Vec<Source> = saved
+        .into_iter()
+        .map(|(name, path, bytes)| Source {
+            id: new_id(),
+            course_id: course_id.clone(),
+            kind: kind.unwrap_or_else(|| guess_kind(&name, bytes)),
+            name,
+            path: std::fs::canonicalize(&path).unwrap_or(path).display().to_string(),
+            bytes,
+            added_at: now,
+        })
+        .collect();
+    let copy = sources.clone();
+    app.db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            for s in &copy {
+                db::insert_source(&tx, s)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await?;
+    app.emit(Event::GraphChanged { course_id });
+    Ok(Json(sources))
+}
+
+async fn source_file(State(app): S, Path(id): Path<String>) -> ApiResult<Response> {
+    let s = app.db.call(move |c| db::source(c, &id)).await?;
+    let file = tokio::fs::File::open(&s.path).await.map_err(|_| ApiErr::not_found("The source file"))?;
+    let mime = mime_guess::from_path(&s.name).first_or_octet_stream();
+    let ascii: String =
+        s.name.chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' }).filter(|c| *c != '"').collect();
+    Response::builder()
+        .header(header::CONTENT_TYPE, mime.as_ref())
+        .header(header::CONTENT_DISPOSITION, format!("inline; filename=\"{ascii}\""))
+        .header(header::CONTENT_LENGTH, s.bytes)
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(file)))
+        .map_err(|e| ApiErr::internal(e.to_string()))
+}
+
+async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let s = app
+        .db
+        .call(move |c| {
+            let s = db::source(c, &id)?;
+            db::delete_source(c, &id)?;
+            Ok(s)
+        })
+        .await?;
+    let _ = tokio::fs::remove_file(&s.path).await;
+    app.emit(Event::GraphChanged { course_id: s.course_id });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn build(State(app): S, Path(id): Path<String>, body: Option<Json<BuildRequest>>) -> J<Chat> {
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    Ok(Json(chat::build(&app, id, req).await?))
+}
+
+// ───────────────────────────── units, prereqs, cards ─────────────────────────────
+
+async fn create_unit(State(app): S, Path(id): Path<String>, Json(b): Json<UnitInput>) -> J<Unit> {
+    Ok(Json(app.create_unit(id, b).await?))
+}
+
+async fn patch_unit(State(app): S, Path(id): Path<String>, Json(b): Json<UnitPatch>) -> J<Unit> {
+    Ok(Json(app.patch_unit(id, b).await?))
+}
+
+async fn delete_unit(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.delete_unit(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_unit(State(app): S, Path(id): Path<String>) -> J<Unit> {
+    Ok(Json(app.start_unit(id).await?))
+}
+
+async fn link(State(app): S, Json(p): Json<Prereq>) -> ApiResult<StatusCode> {
+    app.link(p).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unlink(State(app): S, Json(p): Json<Prereq>) -> ApiResult<StatusCode> {
+    app.unlink(p).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct CardsQuery {
+    unit: Option<String>,
+}
+
+async fn cards(State(app): S, Path(id): Path<String>, Query(q): Query<CardsQuery>) -> J<Vec<Card>> {
+    Ok(Json(app.list_cards(id, q.unit.filter(|u| !u.is_empty())).await?))
+}
+
+async fn create_card(State(app): S, Json(b): Json<CardInput>) -> J<Card> {
+    let unit = b.unit_id.clone();
+    let mut cards = app.create_cards(unit, vec![b], Origin::User).await?;
+    cards.pop().map(Json).ok_or_else(|| ApiErr::internal("no card created"))
+}
+
+async fn patch_card(State(app): S, Path(id): Path<String>, Json(b): Json<CardPatch>) -> J<Card> {
+    Ok(Json(app.patch_card(id, b).await?))
+}
+
+async fn delete_card(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.delete_card(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ───────────────────────────── review ─────────────────────────────
+
+async fn queue(State(app): S, Json(q): Json<ReviewQuery>) -> J<ReviewQueue> {
+    Ok(Json(app.queue(q).await?))
+}
+
+async fn grade(State(app): S, Json(g): Json<GradeInput>) -> J<GradeResult> {
+    Ok(Json(app.grade(g).await?))
+}
+
+async fn check(State(app): S, Json(r): Json<CheckRequest>) -> J<CheckResult> {
+    Ok(Json(workers::check(&app, r).await?))
+}
+
+// ───────────────────────────── quizzes ─────────────────────────────
+
+async fn quizzes(State(app): S, Path(id): Path<String>) -> J<Vec<Quiz>> {
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                db::course(c, &id)?;
+                db::quizzes(c, &id)
+            })
+            .await?,
+    ))
+}
+
+async fn create_quiz(State(app): S, Path(id): Path<String>, Json(cfg): Json<QuizConfig>) -> J<Quiz> {
+    Ok(Json(workers::create_quiz(&app, id, cfg).await?))
+}
+
+async fn quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(app.db.call(move |c| db::quiz(c, &id)).await?))
+}
+
+async fn delete_quiz(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.delete_quiz(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn start_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(app.start_quiz(id).await?))
+}
+
+async fn answer(State(app): S, Path(id): Path<String>, Json(a): Json<AnswerInput>) -> J<Answer> {
+    Ok(Json(workers::answer(&app, id, a).await?))
+}
+
+async fn finish_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(workers::finish(&app, id).await?))
+}
+
+// ───────────────────────────── plan and insights ─────────────────────────────
+
+async fn plan(State(app): S, Path(id): Path<String>) -> J<Plan> {
+    Ok(Json(app.plan(id).await?))
+}
+
+async fn overrides(State(app): S, Path(id): Path<String>, Json(list): Json<Vec<DayOverride>>) -> J<Plan> {
+    Ok(Json(app.set_overrides(id, list).await?))
+}
+
+async fn insights(State(app): S, Path(id): Path<String>) -> J<Insights> {
+    Ok(Json(app.insights(id).await?))
+}
+
+// ───────────────────────────── chats ─────────────────────────────
+
+async fn chats(State(app): S, Path(id): Path<String>) -> J<Vec<Chat>> {
+    let rows = app
+        .db
+        .call(move |c| {
+            db::course(c, &id)?;
+            db::chats(c, &id)
+        })
+        .await?;
+    Ok(Json(rows.into_iter().map(|r| r.chat).collect()))
+}
+
+async fn create_chat(State(app): S, Json(b): Json<NewChat>) -> J<Chat> {
+    Ok(Json(chat::create(&app, b).await?))
+}
+
+async fn patch_chat(State(app): S, Path(id): Path<String>, Json(b): Json<ChatPatch>) -> J<Chat> {
+    Ok(Json(chat::patch(&app, id, b).await?))
+}
+
+async fn delete_chat(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    chat::delete(&app, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn messages(State(app): S, Path(id): Path<String>) -> J<Vec<ChatMessage>> {
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                db::chat(c, &id)?;
+                db::messages(c, &id)
+            })
+            .await?,
+    ))
+}
+
+async fn send(State(app): S, Path(id): Path<String>, Json(b): Json<SendMessage>) -> ApiResult<StatusCode> {
+    chat::send(&app, &id, b.text).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn stop(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    chat::stop(&app, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>) -> J<Chat> {
+    Ok(Json(chat::branch(&app, id, b).await?))
+}
+
+async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetReply>) -> ApiResult<StatusCode> {
+    chat::widget_reply(&app, id, r).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ───────────────────────────── events ─────────────────────────────
+
+async fn events(State(app): S) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+    let stream = BroadcastStream::new(app.events.subscribe())
+        .filter_map(|e| async move {
+            let e = e.ok()?;
+            let json = serde_json::to_string(&e).ok()?;
+            Some(Ok(SseEvent::default().event("message").data(json)))
+        })
+        .take_until(Arc::clone(&app).shutdown.clone().cancelled_owned());
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+// ───────────────────────────── the SPA ─────────────────────────────
+
+#[derive(RustEmbed)]
+#[folder = "../../web/build"]
+#[allow_missing = true]
+struct Ui;
+
+async fn spa(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let (file, name) = match Ui::get(path).filter(|_| !path.is_empty()) {
+        Some(f) => (f, path),
+        None => match Ui::get("index.html") {
+            Some(f) => (f, "index.html"),
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    "The CRAM web UI is not built. Run `npm run build` in web/ and rebuild cram.",
+                )
+                    .into_response();
+            }
+        },
+    };
+    let cache = if name.starts_with("_app/immutable/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let mime = mime_guess::from_path(name).first_or_octet_stream();
+    (
+        [(header::CONTENT_TYPE, mime.as_ref().to_owned()), (header::CACHE_CONTROL, cache.to_owned())],
+        file.data.into_owned(),
+    )
+        .into_response()
+}

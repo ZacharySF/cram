@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- README hero. Render: docs/assets/src/render.js → docs/assets/hero.png (1200×520 at 2×). -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { margin: 0; background: #05070b; }
+  #stage { position: relative; width: 1200px; height: 520px; overflow: hidden; background: #05070b; }
+  canvas { position: absolute; inset: 0; width: 1200px; height: 520px; }
+  .word { position: absolute; left: 72px; top: 60px; font-family: 'Geist Pixel'; font-size: 132px; line-height: 1; color: #eef0f4; letter-spacing: 2px; }
+  .tag { position: absolute; left: 76px; top: 212px; font-family: 'Hanken Grotesk'; font-weight: 500; font-size: 27px; color: #e3e5ea; }
+  .sub { position: absolute; left: 77px; top: 256px; font-family: 'Geist Mono'; font-size: 14px; color: #8c919c; letter-spacing: .2px; }
+  .lab { position: absolute; font-family: 'Geist Mono'; font-size: 11px; color: #8c919c; }
+  .node { position: absolute; font-family: 'Geist Mono'; font-size: 10.5px; color: #f1d9cc; }
+  .node b { display: block; font-family: 'Hanken Grotesk'; font-weight: 600; font-size: 12.5px; color: #eef0f4; margin-top: 2px; }
+  .node.locked { color: #5c616b; } .node.locked b { color: #6d727c; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="2400" height="1040"></canvas>
+  <div class="word">CRAM</div>
+  <div class="tag">Learn it once. Keep it until the exam.</div>
+  <div class="sub">study maps · spaced repetition · agent tutors · checkpoint quizzes</div>
+  <div id="labels"></div>
+</div>
+<script src="dither.js"></script>
+<script>
+const S = 2, g = document.getElementById('c').getContext('2d');
+const coral = 'oklch(0.72 0.15 32)', apricot = 'oklch(0.83 0.11 68)', sky = 'oklch(0.78 0.09 228)';
+const line = 'rgba(220,226,240,.16)', line2 = 'rgba(220,226,240,.32)';
+
+// faint dot field, denser toward the bottom right
+dither(g, 0, 0, 2400, 1040, 8, (u, v) => 0.05 + 0.10 * v * u, ['rgba(150,160,190,.22)']);
+
+// ── the map: units and prerequisites ──
+const W = 118, H = 54;
+const nodes = [
+  { id: 'a', x: 690, y: 44,  t: 'Vectors', s: 'Mastered', m: .95, c: [coral, apricot] },
+  { id: 'b', x: 690, y: 154, t: 'Dot & cross', s: 'Mastered', m: .9, c: [coral, apricot] },
+  { id: 'c', x: 850, y: 99, t: 'Partial derivatives', s: 'Learning', m: .55, c: [apricot, sky] },
+  { id: 'd', x: 850, y: 209, t: 'Double integrals', s: 'Ready', m: 0, ready: true },
+  { id: 'e', x: 1010, y: 44, t: 'Gradient', s: 'Locked', m: 0, locked: true },
+  { id: 'f', x: 1010, y: 154, t: 'Lagrange', s: 'Locked', m: 0, locked: true },
+  { id: 'g', x: 1010, y: 264, t: 'Divergence', s: 'Locked', m: 0, locked: true },
+];
+const at = Object.fromEntries(nodes.map(n => [n.id, n]));
+const edges = [['a','c'],['b','c'],['b','d'],['c','e'],['c','f'],['d','g']];
+g.lineWidth = 1.4 * S;
+for (const [f, t] of edges) {
+  const A = at[f], B = at[t];
+  const x1 = (A.x + W) * S, y1 = (A.y + H / 2) * S, x2 = B.x * S - 6, y2 = (B.y + H / 2) * S;
+  g.strokeStyle = B.locked ? line : line2;
+  g.beginPath(); g.moveTo(x1, y1); g.bezierCurveTo((x1 + x2) / 2, y1, (x1 + x2) / 2, y2, x2, y2); g.stroke();
+  g.fillStyle = B.locked ? line : line2;
+  g.beginPath(); g.moveTo(x2 + 6, y2); g.lineTo(x2 - 4, y2 - 4); g.lineTo(x2 - 4, y2 + 4); g.fill();
+}
+const labels = document.getElementById('labels');
+for (const n of nodes) {
+  const x = n.x * S, y = n.y * S, w = W * S, h = H * S;
+  g.fillStyle = '#0b0e14'; g.fillRect(x, y, w, h);
+  if (n.m) dither(g, x, y, w, h, 3 * S / 2, (u, v) => v < 0.74 ? 0 : -0.1 + (v - 0.74) / 0.26 * (0.6 + n.m), n.c);
+  g.strokeStyle = n.ready ? coral : n.locked ? 'rgba(220,226,240,.10)' : 'rgba(220,226,240,.22)';
+  g.lineWidth = (n.ready ? 1.6 : 1) * S; g.strokeRect(x + .5, y + .5, w - 1, h - 1);
+  const el = document.createElement('div');
+  el.className = 'node' + (n.locked ? ' locked' : '');
+  el.style.left = (n.x + 9) + 'px'; el.style.top = (n.y + 8) + 'px'; el.style.width = (W - 16) + 'px';
+  el.innerHTML = n.s + '<b>' + n.t + '</b>';
+  labels.appendChild(el);
+}
+
+// ── memory over time: recall decays, a review lands just before the target, the exam is covered ──
+const X0 = 150, X1 = 1128, Y0 = 478, Y1 = 362;          // plot box (CSS px): y at recall 0.62 … 1.0
+const days = 30, reviews = [0, 1.2, 3.4, 7.6, 14.5, 26.8];
+const rec = t => { let k = 0; for (let i = 0; i < reviews.length; i++) if (t >= reviews[i]) k = i; const s = [1.2, 2.2, 4.2, 6.9, 12.3, 26][k]; return Math.pow(1 + (19 / 81) * (t - reviews[k]) / s, -0.5); };
+const yOf = r => Y0 - (r - 0.62) / 0.38 * (Y0 - Y1);
+const xOf = t => X0 + t / days * (X1 - X0);
+// dithered area under the curve, coloured coral → apricot → sky across time
+const off = document.createElement('canvas'); off.width = 2400; off.height = 1040;
+const o = off.getContext('2d');
+const pitch = 3;
+for (let px = X0 * S; px < X1 * S; px += pitch) {
+  const t = (px / S - X0) / (X1 - X0) * days, top = yOf(rec(t)) * S;
+  for (let py = Math.floor(top / pitch) * pitch; py < Y0 * S; py += pitch) {
+    const v = (py - top) / (Y0 * S - top);          // 0 at the curve, 1 at the floor
+    if (0.95 - v * 0.9 > thr(px / pitch | 0, py / pitch | 0)) { o.fillStyle = '#fff'; o.fillRect(px, py, pitch, pitch); }
+  }
+}
+o.globalCompositeOperation = 'source-in';
+const gr = o.createLinearGradient(X0 * S, 0, X1 * S, 0); gr.addColorStop(0, coral); gr.addColorStop(.55, apricot); gr.addColorStop(1, sky);
+o.fillStyle = gr; o.fillRect(0, 0, 2400, 1040);
+g.drawImage(off, 0, 0);
+// the curve itself
+g.strokeStyle = 'rgba(238,240,244,.85)'; g.lineWidth = 1.5 * S; g.beginPath();
+for (let px = X0; px <= X1; px += 0.5) { const t = (px - X0) / (X1 - X0) * days, y = yOf(rec(t)); px === X0 ? g.moveTo(px * S, y * S) : g.lineTo(px * S, y * S); }
+g.stroke();
+// target retention
+g.strokeStyle = '#05070b'; g.lineWidth = 4 * S; g.beginPath(); g.moveTo(X0 * S, yOf(0.9) * S); g.lineTo(X1 * S, yOf(0.9) * S); g.stroke();
+g.setLineDash([4 * S, 5 * S]); g.strokeStyle = 'rgba(238,240,244,.7)'; g.lineWidth = 1.2 * S;
+g.beginPath(); g.moveTo(X0 * S, yOf(0.9) * S); g.lineTo(X1 * S, yOf(0.9) * S); g.stroke(); g.setLineDash([]);
+// review ticks
+for (const r of reviews.slice(1)) { g.fillStyle = '#eef0f4'; g.beginPath(); g.arc(xOf(r) * S, yOf(1) * S, 3.2 * S, 0, 7); g.fill(); }
+// exam marker
+g.fillStyle = coral; g.fillRect(xOf(days) * S - 2 * S, (Y1 - 26) * S, 2 * S, (Y0 - Y1 + 26) * S);
+const lab = (txt, x, y, style = '') => { const d = document.createElement('div'); d.className = 'lab'; d.style.left = x + 'px'; d.style.top = y + 'px'; d.style.cssText += style; d.textContent = txt; labels.appendChild(d); };
+lab('recall', 76, Y1 - 6); lab('target', 76, yOf(0.9) - 7);
+lab('each review lands right before you would forget', xOf(reviews[2]) + 10, Y1 - 30);
+lab('exam', xOf(days) - 40, Y1 - 30, 'color: oklch(0.85 0.09 45)');
+lab('today', X0 - 2, Y0 + 10);
+lab('30 days', xOf(days) - 52, Y0 + 10);
+</script>
+</body>
+</html>

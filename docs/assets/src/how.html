@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- README "How it works" figure. #dark / #light. Render with render.js → how-it-works-{dark,light}.png -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  :root { --bg: #05070b; --pane: #0b0e14; --ink: #eef0f4; --ink2: #b4b8c2; --ink3: #7d828d; --line: rgba(220,226,240,.16); --line2: rgba(220,226,240,.34);
+          --coral: oklch(0.72 0.15 32); --apricot: oklch(0.83 0.11 68); --sky: oklch(0.78 0.09 228); --accent-ink: oklch(0.85 0.09 45); }
+  :root.light { --bg: #fbfaf7; --pane: #ffffff; --ink: #14161b; --ink2: #3e434d; --ink3: #6c717c; --line: rgba(20,22,27,.14); --line2: rgba(20,22,27,.32);
+          --coral: oklch(0.62 0.17 32); --apricot: oklch(0.7 0.14 62); --sky: oklch(0.6 0.11 236); --accent-ink: oklch(0.55 0.16 35); }
+  html, body { margin: 0; background: var(--bg); }
+  #stage { position: relative; width: 1200px; height: 470px; background: var(--bg); color: var(--ink); font-family: 'Hanken Grotesk'; overflow: hidden; }
+  canvas, svg { position: absolute; inset: 0; width: 1200px; height: 470px; }
+  .box { position: absolute; background: var(--pane); border: 1px solid var(--line2); padding: 12px 14px; box-sizing: border-box; }
+  .k { font-family: 'Geist Mono'; font-size: 11px; color: var(--ink3); letter-spacing: .2px; }
+  .t { font-weight: 600; font-size: 16px; margin-top: 3px; }
+  .d { font-size: 12.5px; color: var(--ink2); margin-top: 5px; line-height: 1.4; }
+  .chip { display: inline-block; font-family: 'Geist Mono'; font-size: 10.5px; color: var(--ink2); border: 1px solid var(--line2); padding: 1px 6px; margin: 5px 4px 0 0; }
+  .n { position: absolute; border: 1px solid var(--line2); background: var(--pane); font-size: 11.5px; font-weight: 600; padding: 6px 8px; box-sizing: border-box; width: 96px; height: 40px; }
+  .n i { display: block; font-style: normal; font-family: 'Geist Mono'; font-size: 9.5px; font-weight: 400; color: var(--ink3); }
+  .n.ready { border-color: var(--coral); }
+  .n.locked { color: var(--ink3); border-color: var(--line); }
+  .lbl { position: absolute; font-family: 'Geist Mono'; font-size: 11px; color: var(--ink3); }
+  .acc { color: var(--accent-ink); }
+  .day { position: absolute; top: 396px; width: 82px; height: 60px; border: 1px solid var(--line); background: var(--pane); box-sizing: border-box; padding: 6px 7px; font-family: 'Geist Mono'; font-size: 10px; color: var(--ink3); }
+  .day b { display: block; font-family: 'Hanken Grotesk'; font-weight: 500; font-size: 11px; color: var(--ink2); margin-top: 3px; }
+  .day.today { border-color: var(--line2); } .day.exam { border-color: var(--coral); color: var(--accent-ink); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" width="2400" height="940"></canvas>
+  <svg id="s" viewBox="0 0 1200 470"></svg>
+
+  <div class="box" style="left:24px; top:40px; width:214px; height:150px">
+    <div class="k">01 · you bring</div>
+    <div class="t">Your course material</div>
+    <div class="d">and the exam date.</div>
+    <span class="chip">syllabus.pdf</span><span class="chip">textbook.pdf</span><span class="chip">slides</span><span class="chip">past exams</span><span class="chip">notes</span>
+  </div>
+
+  <div class="box" style="left:286px; top:40px; width:214px; height:150px">
+    <div class="k">02 · builder agent (omp)</div>
+    <div class="t">Reads it all</div>
+    <div class="d">Splits the course into units, each with objectives, exam weight and page refs. Links real prerequisites. Seeds cards.</div>
+  </div>
+
+  <div class="k" style="position:absolute; left:552px; top:30px">03 · the map</div>
+  <div class="n" style="left:552px; top:58px" id="m1"><i>mastered</i>Vectors</div>
+  <div class="n" style="left:552px; top:132px" id="m2"><i>mastered</i>Dot &amp; cross</div>
+  <div class="n ready" style="left:676px; top:95px" id="m3"><i>ready</i>Partials</div>
+  <div class="n locked" style="left:676px; top:168px" id="m4"><i>locked</i>Gradient</div>
+
+  <div class="box" style="left:836px; top:40px; width:164px; height:96px">
+    <div class="k">04 · tutor agent</div>
+    <div class="t">Learn the unit</div>
+    <div class="d">probe, predict, check</div>
+  </div>
+  <div class="box" style="left:1012px; top:40px; width:164px; height:96px">
+    <div class="k">05 · checkpoint</div>
+    <div class="t">Prove it</div>
+    <div class="d">a pass unlocks what depends on it</div>
+  </div>
+  <div class="box" style="left:836px; top:206px; width:340px; height:140px; padding-right:150px">
+    <div class="k">06 · spaced review</div>
+    <div class="t">Keep it</div>
+    <div class="d">FSRS-6 brings a card back when your recall drops to the target, and once more in the 36 h before the exam.</div>
+  </div>
+
+  <div class="lbl" style="left:24px; top:372px">07 · the plan: what to do each day, fitted to your minutes</div>
+  <div id="days"></div>
+
+  <div class="lbl acc" style="left:1104px; top:146px">unlocks</div>
+  <div class="lbl" style="left:830px; top:160px">writes cards</div>
+</div>
+<script src="dither.js"></script>
+<script>
+const light = location.hash === '#light';
+if (light) document.documentElement.classList.add('light');
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const S = 2, g = document.getElementById('c').getContext('2d');
+const coral = css('--coral'), apricot = css('--apricot'), sky = css('--sky');
+// background dot field
+dither(g, 0, 0, 2400, 940, 8, (u, v) => 0.04 + 0.06 * u, [light ? 'rgba(20,22,27,.16)' : 'rgba(150,160,190,.2)']);
+
+for (const el of document.querySelectorAll('.box, .n, .day')) { g.fillStyle = css('--pane'); g.fillRect(el.offsetLeft * S, el.offsetTop * S, el.offsetWidth * S, el.offsetHeight * S); el.style.background = 'transparent'; }
+// mastery dither in the map's nodes
+for (const [id, m, cols] of [['m1', .95, [coral, apricot]], ['m2', .9, [coral, apricot]]]) {
+  const el = document.getElementById(id), x = el.offsetLeft * S, y = el.offsetTop * S, w = el.offsetWidth * S, h = el.offsetHeight * S;
+  dither(g, x, y + h * 0.84, w, h * 0.16, 3, (u, v) => 0.2 + v * (0.4 + m), cols);
+}
+// a small forgetting sawtooth inside the review box
+{ const X0 = 1032, X1 = 1162, Yt = 236, Yb = 330, reviews = [0, .18, .42, .78];
+  const rec = t => { let k = 0; reviews.forEach((r, i) => { if (t >= r) k = i; }); const gap = (reviews[k + 1] ?? 1.1) - reviews[k]; return Math.pow(1 + (19 / 81) * (t - reviews[k]) / gap, -0.5); };
+  const off = document.createElement('canvas'); off.width = 2400; off.height = 940; const o = off.getContext('2d'); o.fillStyle = '#fff';
+  for (let px = X0 * S; px < X1 * S; px += 3) { const t = (px / S - X0) / (X1 - X0), top = (Yb - (rec(t) - .8) / .2 * (Yb - Yt)) * S;
+    for (let py = Math.floor(top / 3) * 3; py < Yb * S; py += 3) { const v = (py - top) / (Yb * S - top); if (0.95 - v * 0.85 > thr(px / 3 | 0, py / 3 | 0)) o.fillRect(px, py, 3, 3); } }
+  o.globalCompositeOperation = 'source-in'; const gr = o.createLinearGradient(X0 * S, 0, X1 * S, 0); gr.addColorStop(0, coral); gr.addColorStop(.6, apricot); gr.addColorStop(1, sky); o.fillStyle = gr; o.fillRect(0, 0, 2400, 940);
+  g.drawImage(off, 0, 0);
+  g.fillStyle = coral; g.fillRect((X1 + 2) * S, (Yt - 6) * S, 2 * S, (Yb - Yt + 6) * S);
+}
+
+// plan strip
+const days = document.getElementById('days');
+const plan = [['Mon', 'Learn: Partials'], ['Tue', 'Checkpoint'], ['Wed', 'Learn: Gradient'], ['Thu', 'Review 12'], ['Fri', 'Learn: Lagrange'], ['Sat', 'Review 18'], ['Sun', 'rest'], ['Mon', 'Learn: Integrals'], ['Tue', 'Checkpoint'], ['Wed', 'Mock exam'], ['Thu', 'Consolidate'], ['Fri', 'Exam']];
+plan.forEach(([d, it], i) => { const el = document.createElement('div'); el.className = 'day' + (i === 0 ? ' today' : '') + (i === plan.length - 1 ? ' exam' : ''); el.style.left = (24 + i * 96.5) + 'px'; el.innerHTML = (i === 0 ? 'today' : d) + '<b>' + it + '</b>'; days.appendChild(el); });
+
+// arrows
+const svg = document.getElementById('s'), stroke = css('--line2'), acc = coral;
+const arrow = (d, color = stroke, dash = '') => { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', color); p.setAttribute('stroke-width', '1.4'); if (dash) p.setAttribute('stroke-dasharray', dash); p.setAttribute('marker-end', color === acc ? 'url(#ha)' : 'url(#h)'); svg.appendChild(p); };
+svg.innerHTML = `<defs><marker id="h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" fill="${stroke}"/></marker><marker id="ha" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" fill="${acc}"/></marker></defs>`;
+arrow('M240 115 L282 115');
+arrow('M502 115 L546 115');
+arrow('M648 78 C662 78 662 115 672 115'); arrow('M648 152 C662 152 662 115 672 115'); arrow('M724 136 L724 164', css('--line'));
+arrow('M774 115 C800 115 806 88 832 88');                 // map → tutor
+arrow('M1002 88 L1008 88');                                  // tutor → checkpoint
+arrow('M1094 138 C1094 186 800 190 778 190', acc, '4 4');   // checkpoint unlocks the next unit
+arrow('M918 138 L918 202');                                 // tutor writes cards → review
+</script>
+</body>
+</html>

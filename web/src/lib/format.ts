@@ -77,6 +77,11 @@ export function until(ms: number, now = Date.now()): string {
 	return rel.format(Math.round(d / (365 * DAY)), 'year');
 }
 
+/** "just now", "5 minutes ago", "3 days ago": for when something happened. */
+export function ago(ms: number, now = Date.now()): string {
+	return now - ms < MIN ? 'just now' : until(ms, now);
+}
+
 /** "45 min", "1 h 20 min". */
 export function minutes(n: number): string {
 	if (n < 60) return `${Math.round(n)} min`;

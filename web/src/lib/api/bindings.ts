@@ -330,6 +330,8 @@ export type ImportPreview = {
 	cards: number,
 	quizzes: number,
 	sources: number,
+	/**  The source files themselves are inside (else only their names and page references). */
+	sourcesIncluded: boolean,
 	chats: number,
 	revision: number,
 	bytes: number,

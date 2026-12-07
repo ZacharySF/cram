@@ -3,9 +3,12 @@
 mod agent;
 mod api;
 mod app;
+mod bundle;
 mod db;
 mod error;
 mod ops;
+mod share;
+mod share_client;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -19,6 +22,8 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agents;
 use crate::app::App;
 use crate::db::Db;
+use crate::share::Imports;
+use crate::share_client::ShareClient;
 
 #[derive(Parser)]
 #[command(name = "cram", version, about = "CRAM: study maps, spaced repetition and agent tutors")]
@@ -75,6 +80,8 @@ async fn main() -> anyhow::Result<()> {
     let data = data_dir(cli.data)?;
     std::fs::create_dir_all(data.join("courses")).with_context(|| format!("creating {}", data.display()))?;
     let data = std::fs::canonicalize(&data)?;
+    // Import previews never outlive the process.
+    let _ = std::fs::remove_dir_all(data.join("imports"));
     let db = Db::open(&data.join("cram.db")).context("opening the database")?;
     db.call(|c| {
         db::reset_chat_statuses(c)?;
@@ -84,7 +91,15 @@ async fn main() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!(e.message))?;
 
     let (events, _) = broadcast::channel(1024);
-    let app = Arc::new(App { db, events, data, agents: Agents::default(), shutdown: CancellationToken::new() });
+    let app = Arc::new(App {
+        db,
+        events,
+        data,
+        agents: Agents::default(),
+        shutdown: CancellationToken::new(),
+        share: ShareClient::from_env(),
+        imports: Imports::default(),
+    });
 
     // Detect omp in the background; `/api/agent` waits for the answer.
     {

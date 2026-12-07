@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::share;
 
 pub const LOOP_MESSAGE: &str = "That would make a loop";
 
@@ -76,6 +77,8 @@ impl App {
             exam_label: if input.exam_label.trim().is_empty() { "Final exam".to_owned() } else { input.exam_label },
             settings,
             created_at: now_ms(),
+            origin: None,
+            share: None,
         };
         for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
             tokio::fs::create_dir_all(dir).await?;
@@ -112,7 +115,7 @@ impl App {
                     x.settings = s;
                 }
                 db::update_course(c, &x)?;
-                Ok(x)
+                share::course_out(c, x)
             })
             .await?;
         self.emit(Event::CourseChanged { course_id: course.id.clone() });
@@ -129,7 +132,7 @@ impl App {
                     sources: db::sources(c, &course_id)?,
                     states,
                     chats: db::chats(c, &course_id)?.into_iter().map(|r| r.chat).collect(),
-                    course: s.course,
+                    course: share::course_out(c, s.course)?,
                     units: s.units,
                     prereqs: s.prereqs,
                 })

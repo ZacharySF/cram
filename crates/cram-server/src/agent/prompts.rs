@@ -60,7 +60,11 @@ pub fn source_lines(sources: &[Source]) -> String {
     }
     sources
         .iter()
-        .map(|s| format!("- {} · {} · {} · {}", s.id, enc(&s.kind), s.name, s.path))
+        .map(|s| {
+            // Shared without the file: only its name and page references exist here.
+            let path = if s.path.is_empty() { "(file not on this machine)" } else { s.path.as_str() };
+            format!("- {} · {} · {} · {}", s.id, enc(&s.kind), s.name, path)
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

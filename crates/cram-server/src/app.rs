@@ -13,6 +13,8 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agents;
 use crate::db::{self, Db};
 use crate::error::ApiResult;
+use crate::share::Imports;
+use crate::share_client::ShareClient;
 
 pub struct App {
     pub db: Db,
@@ -20,6 +22,10 @@ pub struct App {
     pub data: PathBuf,
     pub agents: Agents,
     pub shutdown: CancellationToken,
+    /// The share service (`CRAM_SHARE_URL`).
+    pub share: ShareClient,
+    /// Import previews waiting for confirmation.
+    pub imports: Imports,
 }
 
 pub type AppRef = Arc<App>;

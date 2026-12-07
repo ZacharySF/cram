@@ -10,6 +10,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import Command from '@lucide/svelte/icons/command';
+	import Share2 from '@lucide/svelte/icons/share-2';
 	import Button from '#lib/dx/Button.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
@@ -75,6 +76,14 @@
 		</div>
 		<span class="grow"></span>
 		<button type="button" class="dx-icon wide-only" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<button
+			type="button"
+			class="dx-icon share wide-only"
+			title={g.course.share ? (g.course.share.stale ? 'Share: changed since the last publish' : 'Share: published') : 'Share this course'}
+			aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
+			onclick={() => (ui.share = id)}
+			><Share2 />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
+		>
 		{#if step}
 			<Button variant="primary" onclick={step.run} title={`${step.label}: ${step.detail}`}>
 				<span class="begin">Begin</span><span class="step">{step.label}<span class="detail">&nbsp;·&nbsp;{step.detail}</span></span>
@@ -169,6 +178,17 @@
 	}
 	.today .num {
 		font-size: 13.5px;
+	}
+	.share {
+		position: relative;
+	}
+	.pending {
+		position: absolute;
+		inset-block-start: 8px;
+		inset-inline-end: 8px;
+		inline-size: 5px;
+		block-size: 5px;
+		background: var(--dx-accent-ink);
 	}
 	.grow {
 		flex: 1;

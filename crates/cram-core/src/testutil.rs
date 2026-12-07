@@ -30,6 +30,8 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             model: String::new(),
         },
         created_at: NOW - 30 * DAY,
+        origin: None,
+        share: None,
     }
 }
 

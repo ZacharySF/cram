@@ -25,27 +25,35 @@ import type {
 	Event,
 	GradeInput,
 	GradeResult,
+	ImportPreview,
 	Insights,
+	MergeReport,
 	NewChat,
 	NewCourse,
 	Plan,
 	Prereq,
+	PublishResult,
 	Quiz,
 	QuizConfig,
 	ReviewQuery,
 	ReviewQueue,
 	SendMessage,
+	ShareOptions,
 	Source,
 	SourceKind,
 	Unit,
 	UnitInput,
 	UnitPatch,
+	UpdateCheck,
 	WidgetReply
 } from './bindings.ts';
 
 export type StreamState = 'connecting' | 'open' | 'retrying';
 
 export type Upload = { file: File; kind: SourceKind };
+
+/** A file the server sent as an attachment, with the name it chose. */
+export type Download = { blob: Blob; filename: string };
 
 export interface Api {
 	agent(): Promise<AgentInfo>;
@@ -90,13 +98,25 @@ export interface Api {
 	stop(chatId: string): Promise<void>;
 	branch(chatId: string, body: BranchChat): Promise<Chat>;
 	replyWidget(widgetId: string, body: WidgetReply): Promise<void>;
+	/** The course as a `.cram` file (sharing: see docs/sharing.md). */
+	exportCourse(courseId: string, body: ShareOptions): Promise<Download>;
+	/** Creates the share link the first time, else publishes a new revision. */
+	publish(courseId: string, body: ShareOptions): Promise<PublishResult>;
+	unpublish(courseId: string): Promise<void>;
+	checkUpdate(courseId: string): Promise<UpdateCheck>;
+	applyUpdate(courseId: string): Promise<MergeReport>;
+	/** What a `.cram` file, or a share link (page URL, bare id or direct `.cram` URL), contains. */
+	importPreview(from: File | string): Promise<ImportPreview>;
+	/** Imports a previewed bundle: a new course, or the existing copy updated. */
+	importCourse(token: string): Promise<Course>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
 
 const BASE = '/api';
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Sends a request; a non-2xx response or no connection becomes an `Error` with the server's words. */
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
 	let res: Response;
 	try {
 		res = await fetch(BASE + path, {
@@ -117,9 +137,35 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 		}
 		throw new Error(message);
 	}
+	return res;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+	const res = await request(method, path, body);
 	if (res.status === 204 || res.status === 202) return undefined as T;
 	const text = await res.text();
 	return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** The name in `Content-Disposition` (`filename*=UTF-8''…` preferred over `filename="…"`). */
+function attachmentName(header: string | null, fallback: string): string {
+	if (!header) return fallback;
+	const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+	if (star) {
+		try {
+			return decodeURIComponent(star[1].trim());
+		} catch {
+			// malformed escape: try the plain parameter
+		}
+	}
+	const plain = /filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/.exec(header);
+	const name = plain ? (plain[1]?.replace(/\\(.)/g, '$1') ?? plain[2]?.trim()) : '';
+	return name || fallback;
+}
+
+async function download(method: string, path: string, body: unknown, fallback: string): Promise<Download> {
+	const res = await request(method, path, body);
+	return { blob: await res.blob(), filename: attachmentName(res.headers.get('content-disposition'), fallback) };
 }
 
 const enc = encodeURIComponent;
@@ -215,6 +261,18 @@ export const http: Api = {
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
 	replyWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/reply`, b),
+	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
+	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
+	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),
+	checkUpdate: (courseId) => call('GET', `/courses/${enc(courseId)}/update`),
+	applyUpdate: (courseId) => call('POST', `/courses/${enc(courseId)}/update`),
+	importPreview(from) {
+		if (typeof from === 'string') return call('POST', '/import/preview', { url: from });
+		const form = new FormData();
+		form.append('file', from, from.name);
+		return call('POST', '/import/preview', form);
+	},
+	importCourse: (token) => call('POST', `/import/${enc(token)}`),
 	subscribe: sse
 };
 

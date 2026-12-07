@@ -6,12 +6,13 @@ use std::path::{Path as FsPath, PathBuf};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use contract::*;
+use cram_core::share::MAX_BUNDLE_BYTES;
 use futures_util::{Stream, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -23,6 +24,7 @@ use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::share;
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -62,6 +64,14 @@ pub fn router(app: AppRef) -> Router {
         .route("/chats/{id}/stop", post(stop))
         .route("/chats/{id}/branch", post(branch))
         .route("/widgets/{id}/reply", post(widget_reply))
+        .route("/courses/{id}/export", post(export))
+        .route("/courses/{id}/publish", post(publish).delete(unpublish))
+        .route("/courses/{id}/update", get(check_update).post(apply_update))
+        .route(
+            "/import/preview",
+            post(import_preview).layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES as usize + 1024 * 1024)),
+        )
+        .route("/import/{token}", post(import))
         .route("/events", get(events))
         .fallback(|| async { ApiErr::not_found("API route") });
     Router::new().nest("/api", api).fallback(spa).with_state(app)
@@ -74,7 +84,11 @@ async fn agent(State(app): S) -> Json<AgentInfo> {
 }
 
 async fn courses(State(app): S) -> J<Vec<Course>> {
-    Ok(Json(app.db.call(|c| db::courses(c)).await?))
+    Ok(Json(
+        app.db
+            .call(|c| db::courses(c)?.into_iter().map(|x| share::course_out(c, x)).collect::<ApiResult<Vec<_>>>())
+            .await?,
+    ))
 }
 
 async fn create_course(State(app): S, Json(b): Json<NewCourse>) -> J<Course> {
@@ -430,6 +444,93 @@ async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>
 async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetReply>) -> ApiResult<StatusCode> {
     chat::widget_reply(&app, id, r).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ───────────────────────────── sharing ─────────────────────────────
+
+/// `attachment` with an ASCII fallback name and the exact UTF-8 one (RFC 6266).
+fn attachment(name: &str) -> String {
+    let ascii: String = name
+        .chars()
+        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '_' })
+        .filter(|c| *c != '"' && *c != '\\')
+        .collect();
+    let encoded: String = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+async fn export(State(app): S, Path(id): Path<String>, Json(o): Json<ShareOptions>) -> ApiResult<Response> {
+    let (title, bytes) = app.export_file(id, o).await?;
+    let name = format!("{}.cram", title.trim().replace(['/', '\\'], "-"));
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(header::CONTENT_DISPOSITION, attachment(&name))
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .body(Body::from(bytes))
+        .map_err(|e| ApiErr::internal(e.to_string()))
+}
+
+async fn publish(State(app): S, Path(id): Path<String>, Json(o): Json<ShareOptions>) -> J<PublishResult> {
+    Ok(Json(app.publish(id, o).await?))
+}
+
+async fn unpublish(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.unpublish(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn check_update(State(app): S, Path(id): Path<String>) -> J<UpdateCheck> {
+    Ok(Json(app.check_update(id).await?))
+}
+
+async fn apply_update(State(app): S, Path(id): Path<String>) -> J<MergeReport> {
+    Ok(Json(app.apply_update(id).await?))
+}
+
+/// Multipart `file` (a `.cram`), or JSON `ImportFromUrl`.
+async fn import_preview(State(app): S, req: Request) -> J<ImportPreview> {
+    let multipart = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("multipart/form-data"));
+    if !multipart {
+        let Json(body) =
+            Json::<ImportFromUrl>::from_request(req, &app).await.map_err(|e| ApiErr::bad(e.body_text()))?;
+        return Ok(Json(app.preview_url(body).await?));
+    }
+    let mut form = Multipart::from_request(req, &app).await.map_err(|e| ApiErr::bad(e.body_text()))?;
+    let bad = |e: axum::extract::multipart::MultipartError| ApiErr::bad(format!("The upload broke off: {e}"));
+    while let Some(mut field) = form.next_field().await.map_err(bad)? {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(bad)? {
+            if (bytes.len() + chunk.len()) as u64 > MAX_BUNDLE_BYTES {
+                return Err(ApiErr::new(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "This file is over 50 MB; CRAM opens shared courses up to 50 MB.",
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return Ok(Json(app.preview_file(bytes).await?));
+    }
+    Err(ApiErr::bad("Attach a .cram file (form field `file`)."))
+}
+
+async fn import(State(app): S, Path(token): Path<String>) -> J<Course> {
+    Ok(Json(app.import(token).await?))
 }
 
 // ───────────────────────────── events ─────────────────────────────

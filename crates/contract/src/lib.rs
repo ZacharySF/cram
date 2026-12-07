@@ -1106,6 +1106,8 @@ pub struct ImportPreview {
     pub cards: u32,
     pub quizzes: u32,
     pub sources: u32,
+    /// The source files themselves are inside (else only their names and page references).
+    pub sources_included: bool,
     pub chats: u32,
     pub revision: u32,
     #[specta(type = Num)]

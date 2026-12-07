@@ -4,7 +4,10 @@
  * these stores and call `api` for writes; the events keep every open view current.
  */
 import { api, type StreamState } from './client.ts';
-import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, Quiz } from './bindings.ts';
+import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, Quiz, UpdateCheck } from './bindings.ts';
+
+/** An imported course asks its share for a newer revision at most this often. */
+export const UPDATE_EVERY = 10 * 60_000;
 
 /** A value fetched from the server, with its error in place and a retry. */
 export class Resource<T> {
@@ -74,6 +77,11 @@ export class CourseStore {
 	streaming = $state<Record<string, Streaming>>({});
 	/** Single quizzes opened for taking, by id. */
 	readonly quiz = new Map<string, Resource<Quiz>>();
+	/** Whether the share this course came from has a newer revision (imported courses only). */
+	readonly update: Resource<UpdateCheck>;
+	/** The update revision the learner chose "Later" for; the banner stays away until a newer one. */
+	updateLater = $state(0);
+	#updateAt = 0;
 
 	constructor(id: string) {
 		this.id = id;
@@ -81,6 +89,15 @@ export class CourseStore {
 		this.quizzes = new Resource(() => api.quizzes(id));
 		this.plan = new Resource(() => api.plan(id));
 		this.insights = new Resource(() => api.insights(id));
+		this.update = new Resource(() => api.checkUpdate(id));
+	}
+
+	/** Checks the origin share for an update, unless it was checked in the last ten minutes (or `force`). */
+	checkForUpdate(force = false): void {
+		if (!this.graph.value?.course.origin?.shareId) return;
+		if (!force && Date.now() - this.#updateAt < UPDATE_EVERY) return;
+		this.#updateAt = Date.now();
+		void this.update.load();
 	}
 
 	get chats(): Chat[] {

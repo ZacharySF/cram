@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("../migrations/001_init.sql"), include_str!("../migrations/002_sharing.sql")];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -102,6 +103,9 @@ fn course_row(r: &Row) -> rusqlite::Result<Course> {
         exam_label: r.get("exam_label")?,
         settings: from_json(r.get("settings")?)?,
         created_at: r.get("created_at")?,
+        origin: opt_json(r.get("origin_json")?)?,
+        // `stale` is computed by `share::course_out` where a course leaves the server.
+        share: opt_json(r.get("share_json")?)?,
     })
 }
 
@@ -192,6 +196,8 @@ fn quiz_row(r: &Row) -> rusqlite::Result<Quiz> {
 pub struct ChatRow {
     pub chat: Chat,
     pub session_file: String,
+    /// Imported from a share: a read-only transcript until the learner continues it.
+    pub origin_key: Option<String>,
 }
 
 fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
@@ -211,6 +217,7 @@ fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
             updated_at: r.get("updated_at")?,
         },
         session_file: r.get("session_file")?,
+        origin_key: r.get("origin_key")?,
     })
 }
 
@@ -260,8 +267,19 @@ pub fn course(c: &Connection, id: &str) -> ApiResult<Course> {
 
 pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
-        "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings), x.created_at],
+        "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at, origin_json, share_json) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            x.id,
+            x.title,
+            x.subject,
+            x.exam_at,
+            x.exam_label,
+            to_json(&x.settings),
+            x.created_at,
+            x.origin.as_ref().map(to_json),
+            x.share.as_ref().map(to_json)
+        ],
     )?;
     Ok(())
 }
@@ -279,6 +297,104 @@ pub fn delete_course(c: &Connection, id: &str) -> ApiResult<()> {
         return Err(ApiErr::not_found("Course"));
     }
     Ok(())
+}
+
+/// The course on this machine imported from share `share_id`, if any.
+pub fn course_by_share(c: &Connection, share_id: &str) -> ApiResult<Option<Course>> {
+    Ok(c.query_row(
+        "SELECT * FROM courses WHERE json_extract(origin_json, '$.shareId') = ?1 ORDER BY created_at LIMIT 1",
+        [share_id],
+        course_row,
+    )
+    .optional()?)
+}
+
+pub fn set_course_origin(c: &Connection, id: &str, origin: &CourseOrigin) -> ApiResult<()> {
+    c.execute("UPDATE courses SET origin_json = ?2 WHERE id = ?1", params![id, to_json(origin)])?;
+    Ok(())
+}
+
+/// The published share of a course, with what never reaches the UI.
+pub struct Published {
+    pub info: ShareInfo,
+    /// Edit token for the share service.
+    pub token: String,
+    /// `share::content_hash` of the published revision.
+    pub hash: String,
+}
+
+/// Sets (or clears, with `None`) the course's published share.
+pub fn set_course_share(c: &Connection, id: &str, p: Option<&Published>) -> ApiResult<()> {
+    c.execute(
+        "UPDATE courses SET share_json = ?2, share_token = ?3, share_hash = ?4 WHERE id = ?1",
+        params![id, p.map(|p| to_json(&p.info)), p.map(|p| p.token.as_str()), p.map(|p| p.hash.as_str())],
+    )?;
+    Ok(())
+}
+
+/// Edit token and published content hash of the course's share.
+pub fn share_secret(c: &Connection, id: &str) -> ApiResult<Option<(String, String)>> {
+    let row: Option<(Option<String>, Option<String>)> = c
+        .query_row("SELECT share_token, share_hash FROM courses WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    match row {
+        None => Err(ApiErr::not_found("Course")),
+        Some((Some(token), Some(hash))) => Ok(Some((token, hash))),
+        Some(_) => Ok(None),
+    }
+}
+
+// ───────────────────────────── origins (sharing) ─────────────────────────────
+
+/// Tables whose rows can come from a share.
+#[derive(Debug, Clone, Copy)]
+pub enum Shared {
+    Units,
+    Cards,
+    Quizzes,
+    Sources,
+    Chats,
+}
+
+impl Shared {
+    const ALL: [Shared; 5] = [Shared::Units, Shared::Cards, Shared::Quizzes, Shared::Sources, Shared::Chats];
+
+    fn table(self) -> &'static str {
+        match self {
+            Shared::Units => "units",
+            Shared::Cards => "cards",
+            Shared::Quizzes => "quizzes",
+            Shared::Sources => "sources",
+            Shared::Chats => "chats",
+        }
+    }
+}
+
+/// Sets a row's origin (key, content hash), or clears it with `None` (the row becomes the learner's own).
+pub fn set_origin(c: &Connection, t: Shared, id: &str, origin: Option<(&str, &str)>) -> ApiResult<()> {
+    let sql = format!("UPDATE {} SET origin_key = ?2, origin_hash = ?3 WHERE id = ?1", t.table());
+    c.prepare_cached(&sql)?.execute(params![id, origin.map(|o| o.0), origin.map(|o| o.1)])?;
+    Ok(())
+}
+
+/// Every imported row of a course: local id → origin.
+pub fn origins(c: &Connection, course_id: &str) -> ApiResult<cram_core::share::Origins> {
+    let mut out = cram_core::share::Origins::new();
+    for t in Shared::ALL {
+        let sql = format!(
+            "SELECT id, origin_key, origin_hash FROM {} WHERE course_id = ?1 AND origin_key IS NOT NULL",
+            t.table()
+        );
+        let mut stmt = c.prepare_cached(&sql)?;
+        let rows = stmt.query_map([course_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+        })?;
+        for row in rows {
+            let (id, key, hash) = row?;
+            out.insert(id, cram_core::share::OriginRef { key, hash: hash.unwrap_or_default() });
+        }
+    }
+    Ok(out)
 }
 
 // ───────────────────────────── sources ─────────────────────────────

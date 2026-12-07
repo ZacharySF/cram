@@ -1,6 +1,7 @@
 /**
- * App-wide UI state that crosses screens: the command palette, sheets (new course, new quiz, new chat), the agent
- * dock, the map selection and the one transient notice. Screens open sheets by setting these; the shells render them.
+ * App-wide UI state that crosses screens: the command palette, sheets (new course, new quiz, new chat, share,
+ * import), the agent dock, the map selection and the one transient notice. Screens open sheets by setting these; the
+ * shells render them.
  */
 import type { ChatRole, QuizConfig } from './api/bindings.ts';
 
@@ -25,6 +26,10 @@ class Ui {
 	quizSheet = $state<{ courseId: string; config: QuizConfig } | null>(null);
 	/** The New chat sheet, attached to these units. */
 	newChat = $state<{ courseId: string; unitIds: string[]; role: ChatRole } | null>(null);
+	/** The Share sheet, for this course. */
+	share = $state<string | null>(null);
+	/** The Import sheet; `file` when a `.cram` was dropped or picked before it opened. */
+	importing = $state<{ file: File | null } | null>(null);
 	/** Dock: wide-screen column width and whether it shows; on phones it is a full-screen layer. */
 	dockOpen = $state(true);
 	dockWidth = $state(420);
@@ -50,6 +55,11 @@ class Ui {
 		} catch {
 			// not persisted; fine for this tab
 		}
+	}
+
+	/** Opens the Import sheet, previewing `file` right away when one was dropped or picked. */
+	openImport(file: File | null = null) {
+		this.importing = { file };
 	}
 
 	say(text: string, action?: Notice['action']) {

@@ -171,6 +171,10 @@ intervals ≥ 2.5 days, deterministic from `fuzz_seed`. Exam cap as documented o
 | POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 
+Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/update`, `/import/preview`,
+`/import/:token`), the `.cram` bundle format, the `cram-core::share` merge rules and the share service at
+`cram.songseeker.cc` (`share/`) are specified in [sharing.md](sharing.md).
+
 Everything else serves the embedded SPA (`index.html` fallback). The server binds `127.0.0.1:7357` by default
 (`cram --port`, `--listen`, `--data`, `--open`).
 

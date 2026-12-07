@@ -129,6 +129,21 @@ The plan is recomputed every time something changes. A skipped day just moves th
 
 The forecast shows where your recall goes if you stop reviewing today, which is the reason the reviews are worth doing. Calibration tells you whether "sure" means anything when you say it. Mistakes are listed with the ones you were confident about first, because those are the ones worth fixing.
 
+### Share a course with your class
+
+<img src="docs/screenshots/share-page.jpg" width="100%" alt="The share page for MATH 251 at cram.songseeker.cc: the course name in pixel type, Engineering Mathematics III, shared by Michael, the final exam on Dec 14, a dithered recall curve, a note from Michael about which chapters it covers, Open in CRAM and Download .cram buttons, and the five modules listed on the right.">
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/share-sheet.jpg" alt="The Share sheet after publishing ECEN 214: the share link with Copy, Open share page, revision 1 published just now, what it includes (whole course, quizzes, exam date, from Michael), Change what's included, Stop sharing this link, and Download .cram"></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/update-banner.jpg" alt="An imported ECEN 214 map with a banner at the top: Priya updated this course, 2 new units, 1 changed unit, 1 removed unit, 6 new cards, 14 changed cards, 1 removed card; revision 4; your progress and your own edits stay as they are; Apply and Later"></td>
+  </tr>
+</table>
+
+Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the source files. Files are off by default, since most textbooks aren't yours to hand out; page references always come along. Your own progress never leaves your machine.
+
+Whoever opens the link presses **Open in CRAM**, sees what's in it, and gets the map and cards with fresh progress. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
+
 ### On your phone
 
 <table>
@@ -219,6 +234,7 @@ cargo build --release -p cram-server
 | [`crates/cram-server`](crates/cram-server/src) | The `cram` binary: SQLite storage, the HTTP API and event stream, the omp driver, host tools, quiz and grading workers, the embedded UI. |
 | [`web`](web/src) | SvelteKit static SPA. The dither look is ported from Puppy's lab into `src/lib/dx/`. |
 | [`docs/architecture.md`](docs/architecture.md) | The design: core API, planner rules, every HTTP route, the agent protocol and host tools. |
+| [`share`](share/src) | The share service: a Cloudflare Worker with R2 storage behind `cram.songseeker.cc`. See [`docs/sharing.md`](docs/sharing.md). |
 
 </details>
 

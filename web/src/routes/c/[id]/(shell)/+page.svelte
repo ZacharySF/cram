@@ -10,6 +10,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import MapView from '#lib/components/map/MapView.svelte';
 	import UnitDrawer from '#lib/components/map/UnitDrawer.svelte';
+	import UpdateBanner from '#lib/components/share/UpdateBanner.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import { newQuiz, reviewUnits } from '#lib/actions.ts';
@@ -100,6 +101,8 @@
 			{/if}
 		</div>
 	{/if}
+
+	<UpdateBanner {store} />
 
 	{#if g.units.length}
 		<div class="corner">

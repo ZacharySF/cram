@@ -532,6 +532,35 @@ fn clip(text: &str, max: usize) -> String {
     if t.chars().count() <= max { t } else { format!("{}…", t.chars().take(max).collect::<String>().trim_end()) }
 }
 
+/// A prompt carrying a shared conversation's transcript (it has no omp session of its own), then the message.
+fn with_transcript(history: &[ChatMessage], text: &str) -> String {
+    let mut out = String::from(
+        "This conversation was shared with the course by another learner and has no session here. \
+         Its transcript so far, for context:\n\n<transcript>\n",
+    );
+    for m in history {
+        let who = match m.author {
+            Author::Learner => "Learner",
+            Author::Agent => "Agent",
+            Author::System => "Note",
+        };
+        let body = match (&m.tool, &m.widget) {
+            (Some(t), _) => t.summary.clone(),
+            (None, Some(w)) => {
+                let reply = w.reply.as_ref().map_or_else(|| "(no answer)".to_owned(), |r| r.answer.clone());
+                format!("{}\nQuestion for the learner: {}\nTheir answer: {reply}", m.text, w.prompt)
+            }
+            (None, None) => m.text.clone(),
+        };
+        if !body.trim().is_empty() {
+            out.push_str(&format!("{who}: {}\n\n", body.trim()));
+        }
+    }
+    out.push_str("</transcript>\n\nContinue from here with me. My message:\n\n");
+    out.push_str(text);
+    out
+}
+
 async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
     let copy = row.clone();
     app.db.call(move |c| db::insert_chat(c, &copy)).await?;
@@ -558,6 +587,7 @@ fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) ->
             updated_at: now,
         },
         session_file: String::new(),
+        origin_key: None,
     }
 }
 
@@ -633,15 +663,22 @@ pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
         return Err(ApiErr::bad("The message is empty."));
     }
     let id = chat_id.to_owned();
-    app.db.call(move |c| db::chat(c, &id)).await?;
+    let (row, history) = app.db.call(move |c| Ok((db::chat(c, &id)?, db::messages(c, &id)?))).await?;
     require_agent(app).await?;
     let m = store(app, message(chat_id, Author::Learner, text.clone())).await?;
     // Working at once (the process may take seconds to start), unless the text answers an open question.
-    let asking = lock(&app.agents.pool).get(chat_id).is_some_and(|l| !lock(&l.st).asks.is_empty());
+    let live = lock(&app.agents.pool).get(chat_id).cloned();
+    let asking = live.as_ref().is_some_and(|l| !lock(&l.st).asks.is_empty());
     if !asking {
         set_status(app, chat_id, ChatStatus::Working, "").await;
     }
-    deliver_later(app, chat_id, text, Some(m.id));
+    // A shared transcript has no omp session: the first message starts one that knows the conversation.
+    let prompt = if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
+        with_transcript(&history, &text)
+    } else {
+        text
+    };
+    deliver_later(app, chat_id, prompt, Some(m.id));
     Ok(())
 }
 
@@ -840,6 +877,8 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     row.chat.parent_id = Some(parent_id);
     row.chat.excerpt = req.excerpt.clone();
     row.chat.branch_message_id = Some(req.message_id);
+    // A branch of a shared transcript that was never continued has no session to fork: it gets the transcript.
+    let seed = session_file.is_empty() && parent.origin_key.is_some();
     row.session_file = session_file;
     let chat = insert_chat(app, row).await?;
 
@@ -850,6 +889,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     } else {
         format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
     };
+    let text = if seed { with_transcript(&messages[..=upto], &text) } else { text };
     let m = store(app, message(&chat.id, Author::Learner, question.to_owned())).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, text, Some(m.id));

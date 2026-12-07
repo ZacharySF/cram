@@ -1,6 +1,9 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
 	import Command from '@lucide/svelte/icons/command';
+	import Import from '@lucide/svelte/icons/import';
+	import { dissolve } from '#lib/dx/dither.ts';
+	import { dragsFiles, isCram } from '#lib/share.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
@@ -13,15 +16,55 @@
 	const courses = $derived(
 		[...(live.courses.value ?? [])].sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
 	);
+
+	// a .cram dropped anywhere on Home opens the import preview; drops a zone already took (sources) are left alone
+	let dragging = $state(false);
+	let depth = 0;
+	const sheetOpen = () => ui.importing !== null || ui.newCourse;
+	function enter(e: DragEvent) {
+		if (!dragsFiles(e) || sheetOpen()) return;
+		depth++;
+		dragging = courses.length > 0;
+	}
+	function over(e: DragEvent) {
+		if (!dragsFiles(e)) return;
+		// without this the browser opens the file in place of CRAM
+		e.preventDefault();
+	}
+	function leave(e: DragEvent) {
+		if (!dragsFiles(e)) return;
+		depth = Math.max(0, depth - 1);
+		if (!depth) dragging = false;
+	}
+	function drop(e: DragEvent) {
+		if (!dragsFiles(e)) return;
+		depth = 0;
+		dragging = false;
+		if (e.defaultPrevented || sheetOpen()) {
+			e.preventDefault();
+			return;
+		}
+		e.preventDefault();
+		const files = [...(e.dataTransfer?.files ?? [])];
+		const cram = files.find(isCram);
+		if (cram) ui.openImport(cram);
+		else if (files.length) ui.say(`${files[0].name} isn’t a .cram file. Drop a .cram to add a course someone shared.`);
+	}
 </script>
 
 <svelte:head><title>CRAM</title></svelte:head>
+
+<svelte:window ondragenter={enter} ondragover={over} ondragleave={leave} ondrop={drop} />
 
 <main class="home">
 	<header class="top">
 		<h1 class="mark dx-pixel">CRAM</h1>
 		<span class="grow"></span>
 		<button type="button" class="dx-icon" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link">
+			{#snippet icon()}<Import />{/snippet}
+			Import
+		</Button>
 		{#if courses.length}
 			<Button variant="secondary" onclick={() => (ui.newCourse = true)}>
 				{#snippet icon()}<Plus />{/snippet}
@@ -59,8 +102,32 @@
 	{/if}
 </main>
 
+{#if dragging}
+	<div class="drop" aria-hidden="true" transition:dissolve={{ duration: 140 }}>
+		<p class="dx-pane dx-raised">Drop the <code>.cram</code> file to see what’s inside</p>
+	</div>
+{/if}
 
 <style>
+	.drop {
+		position: fixed;
+		inset: 0;
+		z-index: 55;
+		display: grid;
+		place-items: center;
+		background: color-mix(in oklch, var(--dx-ground) 70%, transparent);
+		outline: 1px dashed var(--dx-accent);
+		outline-offset: -12px;
+		pointer-events: none;
+	}
+	.drop p {
+		padding: 14px 18px;
+		font-size: 14px;
+	}
+	.drop code {
+		font-family: var(--dx-mono);
+		font-size: 13px;
+	}
 	.home {
 		max-inline-size: 1200px;
 		margin-inline: auto;

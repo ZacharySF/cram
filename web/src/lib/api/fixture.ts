@@ -1,7 +1,9 @@
 /**
  * Development-only demo data behind the same `Api` interface as the server: a MATH 251 (Calculus III) course with
  * a unit map, prerequisites, cards with memory, chats (one asking an inline question, one branch), quizzes, a plan
- * and insights. Writes mutate it in memory and emit the same events the server would, with agent replies streamed
+ * and insights, published as a share link that has changed since; and ECEN 214, imported from a classmate's link,
+ * with her next revision waiting. Import previews answer the demo share links (k3x9m2q7td, r8vb4n6c1p, h7q2w9xk3m)
+ * and any `.cram` file. Writes mutate it in memory and emit the same events the server would, with agent replies streamed
  * word by word, so every screen can be exercised and screenshotted without `cram` running. Loaded only when
  * `?fixture=1` or `VITE_FIXTURE=1` is set in a dev build; the UI labels it "Demo data".
  */
@@ -18,8 +20,10 @@ import type {
 	CourseGraph,
 	CourseSettings,
 	Event,
+	ImportPreview,
 	Insights,
 	Memory,
+	MergeReport,
 	NextDue,
 	Plan,
 	PlanDay,
@@ -31,6 +35,7 @@ import type {
 	Rating,
 	ReviewItem,
 	ReviewLog,
+	ShareOptions,
 	Source,
 	Unit,
 	UnitState,
@@ -288,6 +293,367 @@ const EDGES: [string, string][] = [
 	['triple', 'div']
 ];
 
+/** A course someone else made, as it arrives in an import: units with cards, nothing learned yet. */
+type SharedSeed = Pick<UnitSeed, 'key' | 'title' | 'module' | 'summary' | 'objectives' | 'est' | 'weight' | 'cards'>;
+
+/** ECEN 214 as Priya published it at revision 3 (imported here five days ago). */
+const ECEN_UNITS: SharedSeed[] = [
+	{
+		key: 'kcl',
+		title: 'Kirchhoff’s laws and Ohm’s law',
+		module: 'Resistive circuits',
+		summary: 'Charge is conserved at a node (KCL) and energy around a loop (KVL); with $v = iR$ they solve any resistive circuit.',
+		objectives: ['Write KCL at a node and KVL around a loop', 'Combine series and parallel resistors', 'Use voltage and current dividers'],
+		est: 40,
+		weight: 3,
+		cards: [
+			['basic', 'State Kirchhoff’s current law.', 'The currents leaving a node sum to zero: $\\sum i = 0$.', 'Charge can’t pile up at a node.'],
+			['basic', 'Voltage divider: $v_2$ across $R_2$ in series with $R_1$, source $v_s$?', '$v_2 = v_s \\dfrac{R_2}{R_1 + R_2}$', 'Same current through both, so voltage splits in proportion to resistance.'],
+			['problem', 'Equivalent resistance of $6\\,\\Omega \\parallel 3\\,\\Omega$ in series with $4\\,\\Omega$?', '$6\\,\\Omega$', '$6\\parallel 3 = \\frac{18}{9} = 2\\,\\Omega$, plus $4\\,\\Omega$.']
+		]
+	},
+	{
+		key: 'nodal',
+		title: 'Nodal analysis',
+		module: 'Resistive circuits',
+		summary: 'Pick a reference node, write KCL at every other node in terms of node voltages, and solve the linear system.',
+		objectives: ['Set up node-voltage equations', 'Handle voltage sources with supernodes'],
+		est: 50,
+		weight: 3,
+		cards: [
+			['basic', 'When do you need a supernode?', 'When a voltage source sits between two non-reference nodes.', 'The source’s current is unknown, so KCL is written around both nodes together.'],
+			['basic', 'How many equations does nodal analysis give for $n$ nodes?', '$n - 1$', 'One node is the reference at 0 V.']
+		]
+	},
+	{
+		key: 'mesh',
+		title: 'Mesh analysis',
+		module: 'Resistive circuits',
+		summary: 'Assign a current to each window of a planar circuit and write KVL around each; shared branches carry the difference.',
+		objectives: ['Set up mesh-current equations', 'Handle current sources with supermeshes'],
+		est: 45,
+		weight: 2,
+		cards: [
+			['basic', 'Current in a resistor shared by meshes 1 and 2?', '$i_1 - i_2$ (in the direction of $i_1$)', ''],
+			['basic', 'When do you need a supermesh?', 'When a current source sits on a branch shared by two meshes.', '']
+		]
+	},
+	{
+		key: 'thevenin',
+		title: 'Thévenin and Norton equivalents',
+		module: 'Resistive circuits',
+		summary: 'Any linear two-terminal circuit acts like a source with one resistor: $v_{th}$ in series with $R_{th}$, or $i_N$ in parallel.',
+		objectives: ['Find $v_{th}$ and $R_{th}$', 'Convert between Thévenin and Norton forms', 'Choose the load for maximum power'],
+		est: 55,
+		weight: 3,
+		cards: [
+			['basic', 'How do you find $R_{th}$ with only independent sources?', 'Turn the sources off (voltage → short, current → open) and find the resistance seen from the terminals.', ''],
+			['basic', 'Load resistance for maximum power transfer?', '$R_L = R_{th}$', 'Then $P_{max} = \\dfrac{v_{th}^2}{4R_{th}}$.'],
+			['explain', 'Explain why $i_N = v_{th}/R_{th}$.', 'Shorting the terminals of the Thévenin form drives $v_{th}/R_{th}$ through the short, which is the Norton current by definition.', '']
+		]
+	},
+	{
+		key: 'dependent',
+		title: 'Dependent sources',
+		module: 'Resistive circuits',
+		summary: 'Sources whose value is set by another voltage or current in the circuit; they stay on when finding $R_{th}$.',
+		objectives: ['Analyse circuits with VCVS, VCCS, CCVS and CCCS', 'Find $R_{th}$ with a test source'],
+		est: 40,
+		weight: 2,
+		cards: [
+			['basic', 'How do you find $R_{th}$ when there’s a dependent source?', 'Apply a test source $v_t$, find $i_t$, and take $R_{th} = v_t / i_t$.', 'The dependent source can’t be switched off.']
+		]
+	},
+	{
+		key: 'opamp',
+		title: 'Operational amplifiers',
+		module: 'Op amps',
+		summary: 'With negative feedback an ideal op amp keeps $v_+ = v_-$ and draws no input current.',
+		objectives: ['Use the two golden rules', 'Analyse inverting and non-inverting amplifiers', 'Design a summing amplifier'],
+		est: 50,
+		weight: 3,
+		cards: [
+			['basic', 'Gain of the inverting amplifier?', '$-R_f / R_{in}$', ''],
+			['basic', 'Gain of the non-inverting amplifier?', '$1 + R_f / R_g$', '']
+		]
+	},
+	{
+		key: 'twoport',
+		title: 'Two-port networks',
+		module: 'Networks',
+		summary: 'Describe a network by its terminal pairs with $z$, $y$ or $h$ parameters.',
+		objectives: ['Find $z$ and $y$ parameters'],
+		est: 35,
+		weight: 1,
+		cards: [['basic', 'What does $z_{11}$ measure?', 'The input impedance with port 2 open.', '']]
+	},
+	{
+		key: 'rc',
+		title: 'First-order RC and RL circuits',
+		module: 'Transient response',
+		summary: 'After a switch, every voltage and current moves exponentially from its initial to its final value with $\\tau = RC$ or $L/R$.',
+		objectives: ['Find initial and final values', 'Compute the time constant', 'Write the complete response'],
+		est: 55,
+		weight: 3,
+		cards: [
+			['basic', 'Complete response of a first-order circuit?', '$x(t) = x(\\infty) + [x(0^+) - x(\\infty)]\\,e^{-t/\\tau}$', ''],
+			['basic', 'Time constant of an RL circuit?', '$\\tau = L/R$', ''],
+			['basic', 'What can’t change instantly across a capacitor?', 'Its voltage.', 'An instant jump would need infinite current, $i = C\\,dv/dt$.']
+		]
+	}
+];
+
+const ECEN_EDGES: [string, string][] = [
+	['kcl', 'nodal'],
+	['kcl', 'mesh'],
+	['nodal', 'thevenin'],
+	['mesh', 'thevenin'],
+	['kcl', 'dependent'],
+	['nodal', 'opamp'],
+	['dependent', 'opamp'],
+	['thevenin', 'twoport'],
+	['thevenin', 'rc']
+];
+
+/**
+ * What Priya's revision 4 changes: two new units, a rewritten Thévenin summary, sharper explanations on the
+ * resistive-circuit cards, and "Dependent sources" and "Two-port networks" dropped.
+ */
+const ECEN_REVISION = 4;
+const ECEN_ADDED: SharedSeed[] = [
+	{
+		key: 'rlc',
+		title: 'Second-order RLC circuits',
+		module: 'Transient response',
+		summary: 'Two storage elements give a second-order equation; the damping ratio decides over-, critically or under-damped.',
+		objectives: ['Find $\\alpha$ and $\\omega_0$', 'Classify the damping', 'Write the step response'],
+		est: 65,
+		weight: 3,
+		cards: [
+			['basic', 'Neper frequency of a series RLC circuit?', '$\\alpha = R / 2L$', ''],
+			['basic', 'Resonant frequency $\\omega_0$?', '$1/\\sqrt{LC}$', ''],
+			['basic', 'When is the response underdamped?', 'When $\\alpha < \\omega_0$', 'It rings at $\\omega_d = \\sqrt{\\omega_0^2 - \\alpha^2}$.']
+		]
+	},
+	{
+		key: 'phasor',
+		title: 'Phasors and impedance',
+		module: 'AC steady state',
+		summary: 'A sinusoid becomes a complex number; inductors and capacitors become impedances $j\\omega L$ and $1/j\\omega C$.',
+		objectives: ['Convert between sinusoids and phasors', 'Combine impedances', 'Apply nodal analysis in the phasor domain'],
+		est: 60,
+		weight: 3,
+		cards: [
+			['basic', 'Impedance of a capacitor?', '$Z_C = \\dfrac{1}{j\\omega C}$', ''],
+			['basic', 'Phasor of $10\\cos(\\omega t + 30^\\circ)$?', '$10\\angle 30^\\circ$', ''],
+			['explain', 'Explain why the resistor-only circuit techniques still work with phasors.', 'KCL and KVL hold for phasors and $V = ZI$ has the same form as Ohm’s law, so every method carries over with complex numbers.', '']
+		]
+	}
+];
+const ECEN_ADDED_EDGES: [string, string][] = [
+	['rc', 'rlc'],
+	['thevenin', 'phasor']
+];
+const ECEN_DROPPED = ['dependent', 'twoport'];
+const ECEN_REWORDED_UNITS: Record<string, string> = {
+	thevenin: 'Seen from two terminals, any linear circuit is one source and one resistor: $v_{th}$ in series with $R_{th}$, or $i_N$ in parallel with it. Find them, then pick the load.'
+};
+/** Units whose cards get clearer explanations upstream. */
+const ECEN_REWORDED_CARDS = ['kcl', 'nodal', 'mesh', 'thevenin', 'opamp', 'rc'];
+
+/** CHEM 107 from Sam: what the demo share link and a dropped `.cram` contain. */
+const CHEM_UNITS: SharedSeed[] = [
+	{
+		key: 'stoich',
+		title: 'Moles and stoichiometry',
+		module: 'Foundations',
+		summary: 'Balanced equations as mole ratios; limiting reactant and percent yield.',
+		objectives: ['Convert between grams, moles and particles', 'Find the limiting reactant'],
+		est: 45,
+		weight: 3,
+		cards: [
+			['basic', 'Avogadro’s number?', '$6.022\\times10^{23}\\ \\text{mol}^{-1}$', ''],
+			['basic', 'How do you find the limiting reactant?', 'Convert each reactant to moles of product; the smallest amount wins.', '']
+		]
+	},
+	{
+		key: 'gases',
+		title: 'Gas laws',
+		module: 'Foundations',
+		summary: 'Ideal gas law $PV = nRT$, partial pressures, and when real gases deviate.',
+		objectives: ['Use $PV=nRT$ with consistent units', 'Apply Dalton’s law'],
+		est: 40,
+		weight: 2,
+		cards: [
+			['basic', 'Ideal gas law?', '$PV = nRT$', ''],
+			['basic', 'Dalton’s law of partial pressures?', '$P_{total} = \\sum_i P_i$', '']
+		]
+	},
+	{
+		key: 'thermo',
+		title: 'Thermochemistry',
+		module: 'Energy',
+		summary: 'Enthalpy changes, calorimetry $q = mc\\Delta T$, and Hess’s law.',
+		objectives: ['Compute heat with calorimetry', 'Combine reactions with Hess’s law'],
+		est: 50,
+		weight: 3,
+		cards: [
+			['basic', 'Sign of $\\Delta H$ for an exothermic reaction?', 'Negative', 'The system releases heat.'],
+			['basic', 'Hess’s law says…', '$\\Delta H$ of a reaction is the sum of $\\Delta H$ of the steps that add up to it.', '']
+		]
+	},
+	{
+		key: 'atoms',
+		title: 'Atomic structure and periodic trends',
+		module: 'Structure',
+		summary: 'Electron configurations and why radius, ionization energy and electronegativity change across the table.',
+		objectives: ['Write electron configurations', 'Explain periodic trends'],
+		est: 45,
+		weight: 2,
+		cards: [
+			['basic', 'Trend in atomic radius across a period?', 'It decreases.', 'More protons pull the same shell in tighter.'],
+			['basic', 'Electron configuration of O?', '$1s^2\\,2s^2\\,2p^4$', '']
+		]
+	},
+	{
+		key: 'bonding',
+		title: 'Chemical bonding and Lewis structures',
+		module: 'Structure',
+		summary: 'Lewis structures, formal charge, VSEPR shapes and polarity.',
+		objectives: ['Draw Lewis structures', 'Predict shapes with VSEPR'],
+		est: 55,
+		weight: 3,
+		cards: [
+			['basic', 'VSEPR shape of $\\text{CH}_4$?', 'Tetrahedral, $109.5^\\circ$', ''],
+			['basic', 'Formal charge formula?', 'valence − nonbonding − ½ bonding electrons', '']
+		]
+	},
+	{
+		key: 'equilibrium',
+		title: 'Chemical equilibrium',
+		module: 'Equilibrium',
+		summary: 'Equilibrium constants, $Q$ versus $K$, and Le Chatelier’s principle.',
+		objectives: ['Write $K$ expressions', 'Predict shifts with Le Chatelier'],
+		est: 50,
+		weight: 3,
+		cards: [
+			['basic', 'If $Q < K$, which way does the reaction go?', 'Forward, toward products.', ''],
+			['basic', 'Do pure solids appear in $K$?', 'No', 'Their activity is 1.']
+		]
+	}
+];
+const CHEM_EDGES: [string, string][] = [
+	['stoich', 'gases'],
+	['stoich', 'thermo'],
+	['atoms', 'bonding'],
+	['thermo', 'equilibrium'],
+	['gases', 'equilibrium']
+];
+
+const SHARE_BASE = 'https://cram.songseeker.cc';
+const ECEN_SHARE = 'k3x9m2q7td';
+const MATH_SHARE = 'h7q2w9xk3m';
+const CHEM_SHARE = 'r8vb4n6c1p';
+
+/** Units and cards of a shared course, fresh: nothing started, every card new. */
+function plant(courseId: string, seeds: SharedSeed[], edges: [string, string][], at: number) {
+	const uid = (k: string) => `u_${courseId}_${k}`;
+	const units: Unit[] = seeds.map((s, i) => ({
+		id: uid(s.key),
+		courseId,
+		title: s.title,
+		summary: s.summary,
+		objectives: s.objectives,
+		estMinutes: s.est,
+		weight: s.weight,
+		sourceRefs: [],
+		module: s.module,
+		pos: null,
+		testedOut: false,
+		masteredAt: null,
+		startedAt: null,
+		createdAt: at + i
+	}));
+	const prereqs: Prereq[] = edges.filter(([a, b]) => seeds.some((s) => s.key === a) && seeds.some((s) => s.key === b)).map(([a, b]) => ({ from: uid(a), to: uid(b) }));
+	const cards: Card[] = seeds.flatMap((s) =>
+		s.cards.map(([kind, front, back, explanation], i) => ({
+			id: `c_${courseId}_${s.key}_${i}`,
+			unitId: uid(s.key),
+			kind,
+			front,
+			back,
+			explanation,
+			hint: '',
+			sourceLocator: '',
+			memory: { phase: 'new', stability: 0, difficulty: 0, due: at, lastReview: null, reps: 0, lapses: 0 },
+			suspended: false,
+			leech: false,
+			origin: 'agent',
+			createdAt: at
+		}))
+	);
+	return { units, prereqs, cards };
+}
+
+const CRC_TABLE = (() => {
+	const t = new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		t[n] = c >>> 0;
+	}
+	return t;
+})();
+function crc32(b: Uint8Array): number {
+	let c = 0xffffffff;
+	for (const x of b) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A ZIP of UTF-8 text entries, stored uncompressed: enough for a real, openable demo `.cram`. */
+function zip(entries: [string, string][]): Blob {
+	const enc = new TextEncoder();
+	const local: Uint8Array<ArrayBuffer>[] = [];
+	const central: Uint8Array<ArrayBuffer>[] = [];
+	let offset = 0;
+	for (const [name, text] of entries) {
+		const n = enc.encode(name);
+		const d = enc.encode(text);
+		const crc = crc32(d);
+		const h = new DataView(new ArrayBuffer(30));
+		h.setUint32(0, 0x04034b50, true);
+		h.setUint16(4, 20, true);
+		h.setUint16(6, 0x0800, true); // names are UTF-8
+		h.setUint16(12, 0x21, true); // 1980-01-01
+		h.setUint32(14, crc, true);
+		h.setUint32(18, d.length, true);
+		h.setUint32(22, d.length, true);
+		h.setUint16(26, n.length, true);
+		local.push(new Uint8Array(h.buffer), n, d);
+		const c = new DataView(new ArrayBuffer(46));
+		c.setUint32(0, 0x02014b50, true);
+		c.setUint16(4, 20, true);
+		c.setUint16(6, 20, true);
+		c.setUint16(8, 0x0800, true);
+		c.setUint16(14, 0x21, true);
+		c.setUint32(16, crc, true);
+		c.setUint32(20, d.length, true);
+		c.setUint32(24, d.length, true);
+		c.setUint16(28, n.length, true);
+		c.setUint32(42, offset, true);
+		central.push(new Uint8Array(c.buffer), n);
+		offset += 30 + n.length + d.length;
+	}
+	const size = central.reduce((s, b) => s + b.length, 0);
+	const e = new DataView(new ArrayBuffer(22));
+	e.setUint32(0, 0x06054b50, true);
+	e.setUint16(8, entries.length, true);
+	e.setUint16(10, entries.length, true);
+	e.setUint32(12, size, true);
+	e.setUint32(16, offset, true);
+	return new Blob([...local, ...central, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+
 /** FSRS-6-shaped forgetting curve, for demo recall numbers. */
 const recall = (m: Memory, at: number) =>
 	m.phase === 'new' || m.lastReview === null ? 1 : Math.pow(1 + (19 / 81) * ((at - m.lastReview) / DAY / Math.max(0.1, m.stability)), -0.5);
@@ -317,7 +683,25 @@ function seed(): Db {
 		examAt: today + 11 * DAY + 8 * HOUR,
 		examLabel: 'Final exam',
 		settings: clone(SETTINGS),
-		createdAt: t - 22 * DAY
+		createdAt: t - 22 * DAY,
+		origin: null,
+		// published three days ago; the map has changed since, so "Publish update" shows
+		share: {
+			shareId: MATH_SHARE,
+			url: `${SHARE_BASE}/s/${MATH_SHARE}`,
+			revision: 2,
+			publishedAt: t - 3 * DAY - 4 * HOUR,
+			options: {
+				unitIds: [],
+				includeQuizzes: true,
+				includeSources: false,
+				includeChats: false,
+				includeExamDate: true,
+				author: 'Michael',
+				note: 'Chapters 12–16 for the Fall 26 final, the way Prof. Lee teaches them.'
+			},
+			stale: true
+		}
 	};
 	const other: Course = {
 		id: 'phys206',
@@ -326,8 +710,28 @@ function seed(): Db {
 		examAt: today + 17 * DAY + 13 * HOUR,
 		examLabel: 'Final exam',
 		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
-		createdAt: t - 30 * DAY
+		createdAt: t - 30 * DAY,
+		origin: null,
+		share: null
 	};
+	// imported from Priya's link five days ago; she has since published revision 4
+	const ecen: Course = {
+		id: 'ecen214',
+		title: 'ECEN 214',
+		subject: 'Electrical circuit theory',
+		examAt: today + 14 * DAY + 15 * HOUR,
+		examLabel: 'Final exam',
+		settings: clone(SETTINGS),
+		createdAt: t - 5 * DAY,
+		origin: { shareId: ECEN_SHARE, url: `${SHARE_BASE}/s/${ECEN_SHARE}`, author: 'Priya', revision: 3, importedAt: t - 5 * DAY },
+		share: null
+	};
+	const ecenParts = plant(ecen.id, ECEN_UNITS, ECEN_EDGES, t - 5 * DAY);
+	// started "Dependent sources" (so it is kept when the update drops it) and rewrote one KCL card (a kept edit)
+	ecenParts.units.find((u) => u.id === 'u_ecen214_dependent')!.startedAt = t - 2 * DAY;
+	ecenParts.units.find((u) => u.id === 'u_ecen214_kcl')!.startedAt = t - 3 * DAY;
+	const edited = ecenParts.cards.find((c) => c.id === 'c_ecen214_kcl_1')!;
+	edited.explanation = 'Same current through both resistors; the bigger resistor takes the bigger share of the voltage.';
 	const sources: Source[] = [
 		['MATH251-Fall26-syllabus.pdf', 'syllabus', 182_000],
 		['Stewart-Calculus-9e-ch12-16.pdf', 'textbook', 24_800_000],
@@ -716,11 +1120,11 @@ function seed(): Db {
 
 	return {
 		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6'], running: 1, error: '' },
-		courses: [course, other],
+		courses: [course, other, ecen],
 		sources,
-		units,
-		prereqs,
-		cards,
+		units: [...units, ...ecenParts.units],
+		prereqs: [...prereqs, ...ecenParts.prereqs],
+		cards: [...cards, ...ecenParts.cards],
 		chats: [builder, tutor, branch],
 		messages,
 		quizzes: [ready, passed, done],
@@ -1110,6 +1514,183 @@ export function createFixture(): Api {
 	};
 	const tick = async () => wait(120);
 
+	// sharing (docs/sharing.md): the demo share service, imports and updates
+	/** Imported items the learner edited since; an update keeps their version. Starts with one KCL card. */
+	const localEdits = new Set(['c_ecen214_kcl_1']);
+	/** Previews handed out, by token. */
+	const previews = new Map<string, { kind: 'ecen' | 'chem' | 'math'; preview: ImportPreview; url: string }>();
+	const SHARE_COURSES = { [ECEN_SHARE]: 'ecen', [CHEM_SHARE]: 'chem', [MATH_SHARE]: 'math' } as const;
+
+	/** Content changed: a published course is stale until the next publish, and an imported item counts as edited. */
+	function touched(cid: string, itemId?: string) {
+		const c = db.courses.find((x) => x.id === cid);
+		if (c?.share) c.share.stale = true;
+		if (itemId && c?.origin) localEdits.add(itemId);
+	}
+
+	function newShareId(): string {
+		const abc = '0123456789abcdefghjkmnpqrstvwxyz';
+		return Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => abc[b % 32]).join('');
+	}
+
+	/** Priya's revision 4 merged into a copy of ECEN 214: what it would do (`dry`), or doing it. */
+	function mergeEcen(cid: string, dry: boolean): MergeReport {
+		const t = now();
+		const uid = (k: string) => `u_${cid}_${k}`;
+		const unit = (k: string) => db.units.find((x) => x.id === uid(k));
+		const r: MergeReport = {
+			unitsAdded: [],
+			unitsUpdated: [],
+			unitsRemoved: [],
+			unitsKept: [],
+			cardsAdded: 0,
+			cardsUpdated: 0,
+			cardsRemoved: 0,
+			keptLocalEdits: 0,
+			prereqsAdded: 0,
+			prereqsRemoved: 0,
+			quizzesAdded: 0,
+			sourcesAdded: 0,
+			chatsAdded: 0
+		};
+		const fresh = ECEN_ADDED.filter((s) => !unit(s.key));
+		const added = plant(cid, fresh, [], t);
+		r.unitsAdded = fresh.map((s) => s.title);
+		r.cardsAdded = added.cards.length;
+		const present = (id: string) => db.units.some((x) => x.id === id) || added.units.some((x) => x.id === id);
+		const edges = ECEN_ADDED_EDGES.map(([a, b]) => ({ from: uid(a), to: uid(b) })).filter(
+			(p) => present(p.from) && present(p.to) && !db.prereqs.some((x) => x.from === p.from && x.to === p.to)
+		);
+		r.prereqsAdded = edges.length;
+
+		const summaries = Object.entries(ECEN_REWORDED_UNITS).flatMap(([k, summary]) => {
+			const u = unit(k);
+			return u && u.summary !== summary ? [{ u, summary }] : [];
+		});
+		for (const { u } of summaries) {
+			if (localEdits.has(u.id)) r.keptLocalEdits++;
+			else r.unitsUpdated.push(u.title);
+		}
+		// upstream added a hint to every card in these units
+		const hinted = ECEN_REWORDED_CARDS.flatMap((k) => {
+			const u = unit(k);
+			const seed = ECEN_UNITS.find((s) => s.key === k)!;
+			return u ? db.cards.filter((c) => c.unitId === u.id && c.id.startsWith(`c_${cid}_${k}_`) && !c.hint).map((c) => ({ c, hint: `Start from: ${seed.objectives[0]}.` })) : [];
+		});
+		for (const { c } of hinted) {
+			if (localEdits.has(c.id)) r.keptLocalEdits++;
+			else r.cardsUpdated++;
+		}
+
+		const removed: Unit[] = [];
+		for (const k of ECEN_DROPPED) {
+			const u = unit(k);
+			if (!u) continue;
+			const reviewed = db.cards.some((c) => c.unitId === u.id && c.memory.phase !== 'new');
+			if (u.startedAt !== null || reviewed || localEdits.has(u.id)) r.unitsKept.push(u.title);
+			else {
+				removed.push(u);
+				r.unitsRemoved.push(u.title);
+				r.cardsRemoved += db.cards.filter((c) => c.unitId === u.id).length;
+				r.prereqsRemoved += db.prereqs.filter((p) => p.from === u.id || p.to === u.id).length;
+			}
+		}
+		if (dry) return r;
+
+		db.units.push(...added.units);
+		db.cards.push(...added.cards);
+		db.prereqs.push(...edges);
+		for (const { u, summary } of summaries) if (!localEdits.has(u.id)) u.summary = summary;
+		for (const { c, hint } of hinted) if (!localEdits.has(c.id)) c.hint = hint;
+		const gone = new Set(removed.map((u) => u.id));
+		db.units = db.units.filter((u) => !gone.has(u.id));
+		db.cards = db.cards.filter((c) => !gone.has(c.unitId));
+		db.prereqs = db.prereqs.filter((p) => !gone.has(p.from) && !gone.has(p.to));
+		const c = course(cid);
+		c.examAt ??= startOfToday(t) + 14 * DAY + 15 * HOUR;
+		return r;
+	}
+
+	function previewFor(kind: 'ecen' | 'chem' | 'math', viaLink: boolean, size?: number): ImportPreview {
+		const t = now();
+		const today = startOfToday(t);
+		const existing = (sid: string) => (viaLink ? (db.courses.find((c) => c.origin?.shareId === sid)?.id ?? null) : null);
+		const token = id('tok');
+		const modulesOf = (seeds: SharedSeed[]) => [...new Set(seeds.map((s) => s.module))];
+		let p: ImportPreview;
+		if (kind === 'ecen') {
+			const seeds = [...ECEN_UNITS.filter((s) => !ECEN_DROPPED.includes(s.key)), ...ECEN_ADDED];
+			p = {
+				token,
+				title: 'ECEN 214',
+				subject: 'Electrical circuit theory',
+				author: 'Priya',
+				note: 'Revision 4 adds second-order circuits and phasors for the second half. Dependent sources and two-ports are off the final this year.',
+				examLabel: 'Final exam',
+				examAt: today + 14 * DAY + 15 * HOUR,
+				units: seeds.length,
+				modules: modulesOf(seeds),
+				cards: seeds.reduce((n, s) => n + s.cards.length, 0),
+				quizzes: 0,
+				sources: 0,
+				sourcesIncluded: false,
+				chats: 0,
+				revision: ECEN_REVISION,
+				bytes: size ?? 41_216,
+				existingCourseId: existing(ECEN_SHARE)
+			};
+		} else if (kind === 'chem') {
+			p = {
+				token,
+				title: 'CHEM 107',
+				subject: 'General chemistry for engineers',
+				author: 'Sam',
+				note: 'Made from Dr. Ortiz’s Fall 26 slides. Equilibrium is thin for now; I’ll add more before the final.',
+				examLabel: 'Final exam',
+				examAt: today + 16 * DAY + 10 * HOUR,
+				units: CHEM_UNITS.length,
+				modules: modulesOf(CHEM_UNITS),
+				cards: CHEM_UNITS.reduce((n, s) => n + s.cards.length, 0),
+				quizzes: 0,
+				sources: 1,
+				sourcesIncluded: true,
+				chats: 0,
+				revision: 2,
+				bytes: size ?? 38_912,
+				existingCourseId: existing(CHEM_SHARE)
+			};
+		} else {
+			const c = course('math251');
+			const s = c.share;
+			p = {
+				token,
+				title: c.title,
+				subject: c.subject,
+				author: s?.options.author ?? '',
+				note: s?.options.note ?? '',
+				examLabel: c.examLabel,
+				examAt: s?.options.includeExamDate === false ? null : c.examAt,
+				units: UNITS.length,
+				modules: modulesOf(UNITS),
+				cards: UNITS.reduce((n, x) => n + x.cards.length, 0),
+				quizzes: 0,
+				sources: 0,
+				sourcesIncluded: false,
+				chats: 0,
+				revision: s?.revision ?? 1,
+				bytes: size ?? 52_224,
+				existingCourseId: existing(MATH_SHARE)
+			};
+		}
+		return p;
+	}
+
+	/** A share id from a share page URL, a bundle URL or a bare id. */
+	function shareIdIn(text: string): string | null {
+		const s = text.trim();
+		return /\/s\/([0-9a-z]+)/i.exec(s)?.[1] ?? /\/shares\/([0-9a-z]+)/i.exec(s)?.[1] ?? (/^[0-9a-z]{10}$/i.test(s) ? s : null);
+	}
+
 	const api: Api = {
 		async agent() {
 			await tick();
@@ -1121,7 +1702,17 @@ export function createFixture(): Api {
 		},
 		async createCourse(b) {
 			await tick();
-			const c: Course = { id: id('course'), title: b.title, subject: b.subject, examAt: b.examAt, examLabel: b.examLabel || 'Final exam', settings: b.settings ?? clone(SETTINGS), createdAt: now() };
+			const c: Course = {
+				id: id('course'),
+				title: b.title,
+				subject: b.subject,
+				examAt: b.examAt,
+				examLabel: b.examLabel || 'Final exam',
+				settings: b.settings ?? clone(SETTINGS),
+				createdAt: now(),
+				origin: null,
+				share: null
+			};
 			db.courses.push(c);
 			return clone(c);
 		},
@@ -1189,6 +1780,7 @@ export function createFixture(): Api {
 			await tick();
 			const u: Unit = { id: id('u'), courseId: cid, ...b, pos: null, testedOut: false, masteredAt: null, startedAt: null, createdAt: now() };
 			db.units.push(u);
+			touched(cid);
 			emit({ type: 'graphChanged', courseId: cid });
 			emit({ type: 'planChanged', courseId: cid });
 			return clone(u);
@@ -1199,6 +1791,7 @@ export function createFixture(): Api {
 			if (!u) throw new Error('That unit no longer exists.');
 			for (const k of ['title', 'summary', 'objectives', 'estMinutes', 'weight', 'module', 'sourceRefs', 'pos'] as const) if (b[k] != null) Object.assign(u, { [k]: b[k] });
 			if (b.clearPos) u.pos = null;
+			if ((['title', 'summary', 'objectives', 'estMinutes', 'weight', 'module', 'sourceRefs'] as const).some((k) => b[k] != null)) touched(u.courseId, u.id);
 			emit({ type: 'graphChanged', courseId: u.courseId });
 			return clone(u);
 		},
@@ -1208,6 +1801,7 @@ export function createFixture(): Api {
 			db.units = db.units.filter((x) => x.id !== uid);
 			db.prereqs = db.prereqs.filter((p) => p.from !== uid && p.to !== uid);
 			db.cards = db.cards.filter((c) => c.unitId !== uid);
+			if (u) touched(u.courseId);
 			for (const c of db.chats) c.unitIds = c.unitIds.filter((x) => x !== uid);
 			if (u) {
 				emit({ type: 'graphChanged', courseId: u.courseId });
@@ -1228,6 +1822,7 @@ export function createFixture(): Api {
 			if (!u) throw new Error('That unit no longer exists.');
 			if (p.from === p.to || ancestors(db.prereqs, p.from).includes(p.to)) throw new Error('That would make a loop: the second unit already comes before the first.');
 			if (!db.prereqs.some((x) => x.from === p.from && x.to === p.to)) db.prereqs.push(clone(p));
+			touched(u.courseId);
 			emit({ type: 'graphChanged', courseId: u.courseId });
 			emit({ type: 'planChanged', courseId: u.courseId });
 		},
@@ -1235,6 +1830,7 @@ export function createFixture(): Api {
 			await tick();
 			db.prereqs = db.prereqs.filter((x) => !(x.from === p.from && x.to === p.to));
 			const u = db.units.find((x) => x.id === p.to);
+			if (u) touched(u.courseId);
 			if (u) {
 				emit({ type: 'graphChanged', courseId: u.courseId });
 				emit({ type: 'planChanged', courseId: u.courseId });
@@ -1257,6 +1853,7 @@ export function createFixture(): Api {
 			};
 			db.cards.push(c);
 			const u = db.units.find((x) => x.id === b.unitId);
+			if (u) touched(u.courseId);
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 			return clone(c);
 		},
@@ -1266,6 +1863,7 @@ export function createFixture(): Api {
 			if (!c) throw new Error('That card no longer exists.');
 			for (const k of ['front', 'back', 'explanation', 'hint', 'kind', 'suspended'] as const) if (b[k] != null) Object.assign(c, { [k]: b[k] });
 			const u = db.units.find((x) => x.id === c.unitId);
+			if (u) touched(u.courseId, c.id);
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 			return clone(c);
 		},
@@ -1274,6 +1872,7 @@ export function createFixture(): Api {
 			const c = db.cards.find((x) => x.id === cid);
 			db.cards = db.cards.filter((x) => x.id !== cid);
 			const u = c && db.units.find((x) => x.id === c.unitId);
+			if (u) touched(u.courseId);
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 		},
 		async reviewQueue(q) {
@@ -1547,6 +2146,186 @@ export function createFixture(): Api {
 						? 'Yes: with $x$ frozen, $\\dfrac{\\partial}{\\partial y}e^{xy} = x\\,e^{xy}$ by the ordinary chain rule.'
 						: 'Not quite. Freeze $x$: then $e^{xy}$ is $e^{(\\text{const})\\cdot y}$, whose derivative in $y$ is $x\\,e^{xy}$.'
 			);
+		},
+		async exportCourse(cid, o) {
+			await wait(500);
+			const c = course(cid);
+			const all = unitsOf(cid);
+			if (o.unitIds.some((u) => !all.some((x) => x.id === u))) throw new Error('A unit you picked is no longer in this course.');
+			const scope = new Set(o.unitIds.length ? o.unitIds : all.map((u) => u.id));
+			const units = all.filter((u) => scope.has(u.id));
+			const cards = db.cards.filter((x) => scope.has(x.unitId));
+			const prereqs = prereqsOf(cid).filter((p) => scope.has(p.from) && scope.has(p.to));
+			const sources = db.sources.filter((s) => s.courseId === cid);
+			const quizzes = o.includeQuizzes ? db.quizzes.filter((q) => q.courseId === cid && q.status !== 'writing' && q.status !== 'failed') : [];
+			const chats = o.includeChats ? db.chats.filter((x) => x.courseId === cid) : [];
+			const json = (v: unknown) => JSON.stringify(v, null, 1);
+			const { model: _model, ...settings } = c.settings;
+			const entries: [string, string][] = [
+				[
+					'manifest.json',
+					json({
+						format: 'cram-course',
+						version: 1,
+						revision: c.share ? c.share.revision : 0,
+						title: c.title,
+						subject: c.subject,
+						author: o.author,
+						note: o.note,
+						createdAt: now(),
+						counts: { units: units.length, cards: cards.length, quizzes: quizzes.length, sources: sources.length, chats: chats.length },
+						includes: { quizzes: o.includeQuizzes, sources: o.includeSources, chats: o.includeChats, examDate: o.includeExamDate },
+						modules: [...new Set(units.map((u) => u.module).filter(Boolean))]
+					})
+				],
+				['course.json', json({ title: c.title, subject: c.subject, examLabel: c.examLabel, examAt: o.includeExamDate ? c.examAt : null, settings })],
+				[
+					'units.json',
+					json(
+						units.map((u) => ({
+							key: u.id,
+							title: u.title,
+							summary: u.summary,
+							objectives: u.objectives,
+							estMinutes: u.estMinutes,
+							weight: u.weight,
+							module: u.module,
+							sourceRefs: u.sourceRefs.map((r) => ({ sourceKey: r.sourceId, locator: r.locator }))
+						}))
+					)
+				],
+				['prereqs.json', json(prereqs)],
+				[
+					'cards.json',
+					json(cards.map((x) => ({ key: x.id, unitKey: x.unitId, kind: x.kind, front: x.front, back: x.back, explanation: x.explanation, hint: x.hint, sourceLocator: x.sourceLocator, suspended: x.suspended })))
+				],
+				['sources.json', json(sources.map((s) => ({ key: s.id, name: s.name, kind: s.kind, bytes: s.bytes, included: false })))]
+			];
+			if (quizzes.length)
+				entries.push([
+					'quizzes.json',
+					json(
+						quizzes.map((q) => {
+							const { unitIds, ...config } = q.config;
+							return { key: q.id, title: q.title, config: { ...config, unitKeys: unitIds }, questions: q.questions.map(({ unitId, ...rest }) => ({ ...rest, unitKey: unitId })) };
+						})
+					)
+				]);
+			for (const ch of chats)
+				entries.push([
+					`chats/${ch.id}.json`,
+					json({
+						key: ch.id,
+						title: ch.title,
+						role: ch.role,
+						unitKeys: ch.unitIds,
+						parentKey: ch.parentId,
+						excerpt: ch.excerpt,
+						messages: db.messages.filter((m) => m.chatId === ch.id).map((m) => ({ author: m.author, text: m.text, tool: m.tool, widget: m.widget, at: m.at }))
+					})
+				]);
+			// the demo has no file bytes to pack: sources stay as page references even when asked for
+			return { blob: zip(entries), filename: `${c.title}.cram` };
+		},
+		async publish(cid, o) {
+			await wait(900);
+			const c = course(cid);
+			const options: ShareOptions = clone(o);
+			if (c.share) c.share = { ...c.share, revision: c.share.revision + 1, publishedAt: now(), options, stale: false };
+			else {
+				const sid = newShareId();
+				c.share = { shareId: sid, url: `${SHARE_BASE}/s/${sid}`, revision: 1, publishedAt: now(), options, stale: false };
+			}
+			emit({ type: 'courseChanged', courseId: cid });
+			return { share: clone(c.share) };
+		},
+		async unpublish(cid) {
+			await wait(400);
+			const c = course(cid);
+			if (!c.share) throw new Error('This course isn’t shared.');
+			c.share = null;
+			emit({ type: 'courseChanged', courseId: cid });
+		},
+		async checkUpdate(cid) {
+			await wait(300);
+			const o = course(cid).origin;
+			if (!o?.shareId) return { available: false, current: o?.revision ?? 0, latest: o?.revision ?? 0, changes: null, error: 'This course didn’t come from a share link.' };
+			const latest = o.shareId === ECEN_SHARE ? ECEN_REVISION : o.revision;
+			if (latest <= o.revision) return { available: false, current: o.revision, latest: o.revision, changes: null, error: '' };
+			return { available: true, current: o.revision, latest, changes: mergeEcen(cid, true), error: '' };
+		},
+		async applyUpdate(cid) {
+			await wait(700);
+			const o = course(cid).origin;
+			if (o?.shareId !== ECEN_SHARE || o.revision >= ECEN_REVISION) throw new Error('There’s no newer revision to apply.');
+			const r = mergeEcen(cid, false);
+			o.revision = ECEN_REVISION;
+			emit({ type: 'graphChanged', courseId: cid });
+			emit({ type: 'cardsChanged', courseId: cid, unitId: null });
+			emit({ type: 'planChanged', courseId: cid });
+			return r;
+		},
+		async importPreview(from) {
+			await wait(450);
+			let kind: 'ecen' | 'chem' | 'math';
+			let url = '';
+			if (typeof from === 'string') {
+				const sid = shareIdIn(from);
+				if (sid) {
+					const k = SHARE_COURSES[sid.toLowerCase() as keyof typeof SHARE_COURSES];
+					if (!k) throw new Error('That share was removed, or the link has a typo.');
+					kind = k;
+					url = `${SHARE_BASE}/s/${sid.toLowerCase()}`;
+				} else if (/^https?:\/\/\S+\.cram$/i.test(from.trim())) kind = 'chem';
+				else throw new Error('That doesn’t look like a share link. They look like https://cram.songseeker.cc/s/k3x9m2q7td.');
+			} else {
+				if (!/\.cram$/i.test(from.name)) throw new Error(`${from.name} isn’t a .cram file.`);
+				kind = /ecen/i.test(from.name) ? 'ecen' : /math/i.test(from.name) ? 'math' : 'chem';
+			}
+			const preview = previewFor(kind, url !== '', typeof from === 'string' ? undefined : from.size);
+			previews.set(preview.token, { kind, preview, url });
+			return clone(preview);
+		},
+		async importCourse(token) {
+			await wait(800);
+			const p = previews.get(token);
+			if (!p) throw new Error('That preview has expired. Open the link or file again.');
+			previews.delete(token);
+			const pv = p.preview;
+			if (pv.existingCourseId) {
+				const c = course(pv.existingCourseId);
+				if (p.kind === 'ecen' && c.origin && c.origin.revision < ECEN_REVISION) {
+					mergeEcen(c.id, false);
+					c.origin.revision = ECEN_REVISION;
+					emit({ type: 'graphChanged', courseId: c.id });
+					emit({ type: 'planChanged', courseId: c.id });
+				}
+				return clone(c);
+			}
+			const t = now();
+			const c: Course = {
+				id: id('course'),
+				title: pv.title,
+				subject: pv.subject,
+				examAt: pv.examAt,
+				examLabel: pv.examLabel,
+				settings: clone(SETTINGS),
+				createdAt: t,
+				origin: { shareId: p.url ? (shareIdIn(p.url) ?? '') : '', url: p.url, author: pv.author, revision: pv.revision, importedAt: t },
+				share: null
+			};
+			const parts =
+				p.kind === 'ecen'
+					? plant(c.id, [...ECEN_UNITS.filter((s) => !ECEN_DROPPED.includes(s.key)), ...ECEN_ADDED], [...ECEN_EDGES, ...ECEN_ADDED_EDGES], t)
+					: p.kind === 'math'
+						? plant(c.id, UNITS, EDGES, t)
+						: plant(c.id, CHEM_UNITS, CHEM_EDGES, t);
+			db.courses.push(c);
+			db.units.push(...parts.units);
+			db.prereqs.push(...parts.prereqs);
+			db.cards.push(...parts.cards);
+			if (p.kind === 'chem') db.sources.push({ id: id('src'), courseId: c.id, name: 'CHEM107-Fall26-syllabus.pdf', kind: 'syllabus', path: '', bytes: 96_000, addedAt: t });
+			return clone(c);
 		},
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {
 			listeners.add(onEvent);

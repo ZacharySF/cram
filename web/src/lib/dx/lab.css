@@ -280,8 +280,8 @@ button.dx-chip:hover {
 	}
 }
 
-/* text-only action, accent ink */
-.dx-link {
+/* text-only action, accent ink (`.dx` in front so it outranks the `.dx button` reset) */
+.dx .dx-link {
 	background: none;
 	border: 0;
 	padding: 0;
@@ -291,7 +291,7 @@ button.dx-chip:hover {
 	cursor: pointer;
 	text-align: start;
 }
-.dx-link:hover {
+.dx .dx-link:hover {
 	text-decoration: underline dotted;
 	text-underline-offset: 0.25em;
 }

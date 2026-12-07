@@ -8,6 +8,7 @@ pub mod insights;
 pub mod plan;
 pub mod quiz;
 pub mod session;
+pub mod share;
 
 #[cfg(test)]
 mod testutil;

@@ -6,7 +6,10 @@
 	import type { Course } from '#lib/api/bindings.ts';
 	import { countdown, minutes, pct, recallWords } from '#lib/format.ts';
 
-	/** A course on Home: what it is, how far the exam is, today's time, and recall as a dithered bar. */
+	/**
+	 * A course on Home: what it is, where it came from or whether it's shared, how far the exam is, today's time, and
+	 * recall as a dithered bar.
+	 */
 	let { course }: { course: Course } = $props();
 
 	const store = $derived(live.course(course.id));
@@ -29,6 +32,12 @@
 <a class="pane dx-pane" href={`/c/${course.id}`}>
 	<header>
 		<h2 class="title dx-pixel">{course.title}</h2>
+		{#if course.origin || course.share}
+			<span class="marks">
+				{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
+				{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
+			</span>
+		{/if}
 		<ArrowRight size={16} aria-hidden="true" />
 	</header>
 	<p class="subject dx-soft">{course.subject || 'No subject yet'}</p>
@@ -75,6 +84,22 @@
 	.pane:hover :global(.lucide-arrow-right) {
 		color: var(--dx-accent-ink);
 		translate: 2px 0;
+	}
+	.marks {
+		display: flex;
+		gap: 4px;
+		margin-inline-start: auto;
+		min-inline-size: 0;
+	}
+	.marks .dx-chip {
+		display: inline-block;
+		line-height: 18px;
+		min-block-size: 20px;
+		font-size: 10.5px;
+		color: var(--dx-ink-3);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		max-inline-size: 18ch;
 	}
 	header {
 		display: flex;

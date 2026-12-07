@@ -5,11 +5,13 @@
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
+	import Share2 from '@lucide/svelte/icons/share-2';
 	import { DOT_STYLES, PALETTES, theme, type DotStyle, type PaletteId } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating } from '#lib/api/bindings.ts';
-	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
+	import { WEEKDAYS, ago, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
+	import { changeWords } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/** Every course setting with what it does in plain words, the exam, the app's look, and deleting the course. */
@@ -186,6 +188,55 @@
 
 	<div class="form">
 		<fieldset>
+			<legend class="dx-label">Sharing</legend>
+			{#if g.course.origin}
+				{@const o = g.course.origin}
+				{@const check = store.update.value}
+				<div class="dx-field">
+					<span class="dx-label">Where it came from</span>
+					{#if o.shareId}
+						<p class="line">
+							Added from {o.author ? `${o.author}’s` : 'a'} <a href={o.url} target="_blank" rel="noopener noreferrer">share link</a> {ago(o.importedAt)}; you have revision {o.revision}.
+						</p>
+						<div class="save">
+							<Button variant="secondary" busy={store.update.loading} onclick={() => store.checkForUpdate(true)}>Check for updates</Button>
+							{#if store.update.error}
+								<span class="dx-hint" role="status">Couldn’t check: {store.update.error}</span>
+							{:else if check?.error}
+								<span class="dx-hint" role="status">Couldn’t check: {check.error}</span>
+							{:else if check?.available}
+								<span class="dx-hint" role="status">
+									Revision {check.latest} is ready{check.changes && changeWords(check.changes) ? ` (${changeWords(check.changes)})` : ''}. <a href={`/c/${store.id}`} onclick={() => (store.updateLater = 0)}>Apply it from the map</a>.
+								</span>
+							{:else if check}
+								<span class="dx-hint" role="status">Up to date.</span>
+							{/if}
+						</div>
+					{:else}
+						<p class="line">Added from a <code>.cram</code> file{o.author ? ` from ${o.author}` : ''} {ago(o.importedAt)}. Files don’t bring updates; a share link does.</p>
+					{/if}
+				</div>
+			{/if}
+			<div class="dx-field">
+				<span class="dx-label">Share this course</span>
+				{#if g.course.share}
+					{@const s = g.course.share}
+					<p class="line">
+						Published as a link, revision {s.revision}, {ago(s.publishedAt)}.{s.stale ? ' You’ve changed the course since; publish an update to send it.' : ''}
+					</p>
+				{:else}
+					<p class="line">Send it as a <code>.cram</code> file or a link. Others start with fresh progress; yours stays here.</p>
+				{/if}
+				<div class="save">
+					<Button variant="secondary" onclick={() => (ui.share = store.id)}>
+						{#snippet icon()}<Share2 />{/snippet}
+						{g.course.share ? 'Link and updates…' : 'Share…'}
+					</Button>
+				</div>
+			</div>
+		</fieldset>
+
+		<fieldset>
 			<legend class="dx-label">This device</legend>
 			<div class="dx-field">
 				<span class="dx-label">Palette</span>
@@ -278,6 +329,16 @@
 		align-items: center;
 		gap: 12px;
 		flex-wrap: wrap;
+	}
+	.line {
+		font-size: 13.5px;
+		color: var(--dx-ink-2);
+		line-height: 1.5;
+	}
+	code {
+		font-family: var(--dx-mono);
+		font-size: 12.5px;
+		color: var(--dx-ink);
 	}
 	.danger {
 		border-style: dashed;

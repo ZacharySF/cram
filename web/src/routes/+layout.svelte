@@ -12,6 +12,8 @@
 	import Notice from '#lib/components/Notice.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
+	import ImportSheet from '#lib/components/share/ImportSheet.svelte';
+	import ShareSheet from '#lib/components/share/ShareSheet.svelte';
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
@@ -44,7 +46,8 @@
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
 				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
-				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) }
+				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
+				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
 			for (const u of g.units) {
 				const st = g.states.find((x) => x.unitId === u.id);
@@ -53,7 +56,11 @@
 			}
 		}
 		for (const c of live.courses.value ?? []) if (c.id !== courseId) out.push({ id: `c-${c.id}`, kind: 'course', label: `Switch to ${c.title}`, hint: c.subject, run: () => void goto(`/c/${c.id}`) });
-		out.push({ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) }, { id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') });
+		out.push(
+			{ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) },
+			{ id: 'cmd-import', kind: 'command', label: 'Import a course', hint: 'a .cram file or a share link', run: () => ui.openImport() },
+			{ id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') }
+		);
 		return out;
 	});
 
@@ -78,6 +85,8 @@
 			<NewCourse onclose={() => (ui.newCourse = false)} />
 		</Sheet>
 	{/if}
+	{#if ui.importing}<ImportSheet />{/if}
+	{#if ui.share && live.course(ui.share).graph.value}<ShareSheet store={live.course(ui.share)} />{/if}
 </div>
 
 <style>

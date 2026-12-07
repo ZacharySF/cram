@@ -35,6 +35,10 @@ pub struct Course {
     pub settings: CourseSettings,
     #[specta(type = Num)]
     pub created_at: Ms,
+    /// Imported from a share or file; `None` for courses made here.
+    pub origin: Option<CourseOrigin>,
+    /// Published as a share link from here.
+    pub share: Option<ShareInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1032,6 +1036,134 @@ pub struct AgentInfo {
     pub error: String,
 }
 
+// ───────────────────────────── sharing ─────────────────────────────
+
+/// What goes into a shared course. Progress (card memory, reviews, quiz attempts, mastery) never does.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareOptions {
+    /// Units to share (with their cards); empty = the whole course. Prerequisites outside the set are dropped.
+    pub unit_ids: Vec<Id>,
+    /// Question sets of quizzes that reached Ready or later (no answers).
+    pub include_quizzes: bool,
+    /// The uploaded files themselves. Off by default: textbooks are often copyrighted. Page refs are always kept.
+    pub include_sources: bool,
+    /// Chat transcripts, read-only on the other side.
+    pub include_chats: bool,
+    /// Classmates usually share the exam; on by default.
+    pub include_exam_date: bool,
+    /// Shown to people who open the share ("Michael").
+    pub author: String,
+    /// Optional note shown on the share page and import preview.
+    pub note: String,
+}
+
+/// This course was imported from a share; updates come from there.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CourseOrigin {
+    /// Share id on the share service; empty for a course imported from a file.
+    pub share_id: String,
+    /// The share page, e.g. https://cram.songseeker.cc/s/k3x9…; empty for a file.
+    pub url: String,
+    pub author: String,
+    /// Revision last applied.
+    pub revision: u32,
+    #[specta(type = Num)]
+    pub imported_at: Ms,
+}
+
+/// This course is published as a share link by this machine (the edit token stays in the server's database).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareInfo {
+    pub share_id: String,
+    pub url: String,
+    pub revision: u32,
+    #[specta(type = Num)]
+    pub published_at: Ms,
+    /// The options the last revision was published with (reused by "Publish update").
+    pub options: ShareOptions,
+    /// Course content changed since the last published revision.
+    pub stale: bool,
+}
+
+/// What a `.cram` file or share link contains, shown before importing.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    /// Pass to `POST /import/:token` to import; valid for one hour.
+    pub token: String,
+    pub title: String,
+    pub subject: String,
+    pub author: String,
+    pub note: String,
+    pub exam_label: String,
+    #[specta(type = Option<Num>)]
+    pub exam_at: Option<Ms>,
+    pub units: u32,
+    pub modules: Vec<String>,
+    pub cards: u32,
+    pub quizzes: u32,
+    pub sources: u32,
+    pub chats: u32,
+    pub revision: u32,
+    #[specta(type = Num)]
+    pub bytes: u64,
+    /// A course on this machine already imported from the same share: importing updates it instead.
+    pub existing_course_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportFromUrl {
+    /// A share page URL, a bare share id, or a direct `.cram` URL.
+    pub url: String,
+}
+
+/// Result of checking the origin share for a newer revision.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheck {
+    pub available: bool,
+    pub current: u32,
+    pub latest: u32,
+    /// What applying it would do; empty when not available.
+    pub changes: Option<MergeReport>,
+    /// Why it couldn't check (offline, share removed); empty when fine.
+    pub error: String,
+}
+
+/// What an import update did (or would do). Your progress is always kept.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeReport {
+    pub units_added: Vec<String>,
+    pub units_updated: Vec<String>,
+    /// Gone upstream and removed here (no progress on them).
+    pub units_removed: Vec<String>,
+    /// Gone upstream but kept because you started them or edited them.
+    pub units_kept: Vec<String>,
+    pub cards_added: u32,
+    pub cards_updated: u32,
+    /// Gone upstream: deleted if never reviewed, else suspended.
+    pub cards_removed: u32,
+    /// Changed both here and upstream: your version kept.
+    pub kept_local_edits: u32,
+    pub prereqs_added: u32,
+    pub prereqs_removed: u32,
+    pub quizzes_added: u32,
+    pub sources_added: u32,
+    pub chats_added: u32,
+}
+
+/// Success of a publish: the link to send.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishResult {
+    pub share: ShareInfo,
+}
+
 macro_rules! register {
     ($($t:ty),* $(,)?) => {
         specta::Types::default()$(.register::<$t>())*
@@ -1048,7 +1180,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo,
+        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo, ShareOptions,
+        CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

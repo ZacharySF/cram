@@ -199,6 +199,10 @@ export type Course = {
 	examLabel: string,
 	settings: CourseSettings,
 	createdAt: number,
+	/**  Imported from a share or file; `None` for courses made here. */
+	origin: CourseOrigin | null,
+	/**  Published as a share link from here. */
+	share: ShareInfo | null,
 };
 
 export type CourseGraph = {
@@ -209,6 +213,18 @@ export type CourseGraph = {
 	states: UnitState[],
 	/**  Chats as map nodes, attached to units and to their parent chat. */
 	chats: Chat[],
+};
+
+/**  This course was imported from a share; updates come from there. */
+export type CourseOrigin = {
+	/**  Share id on the share service; empty for a course imported from a file. */
+	shareId: string,
+	/**  The share page, e.g. https://cram.songseeker.cc/s/k3x9…; empty for a file. */
+	url: string,
+	author: string,
+	/**  Revision last applied. */
+	revision: number,
+	importedAt: number,
 };
 
 /**  Absent fields stay unchanged. */
@@ -294,6 +310,33 @@ export type GradeResult = {
 
 export type GradedBy = "auto" | "agent" | "pending";
 
+export type ImportFromUrl = {
+	/**  A share page URL, a bare share id, or a direct `.cram` URL. */
+	url?: string,
+};
+
+/**  What a `.cram` file or share link contains, shown before importing. */
+export type ImportPreview = {
+	/**  Pass to `POST /import/:token` to import; valid for one hour. */
+	token: string,
+	title: string,
+	subject: string,
+	author: string,
+	note: string,
+	examLabel: string,
+	examAt: number | null,
+	units: number,
+	modules: string[],
+	cards: number,
+	quizzes: number,
+	sources: number,
+	chats: number,
+	revision: number,
+	bytes: number,
+	/**  A course on this machine already imported from the same share: importing updates it instead. */
+	existingCourseId: string | null,
+};
+
 export type Insights = {
 	/**  Predicted course-wide recall for each day from today to the exam (or 30 days), without further study. */
 	forecast: ForecastPoint[],
@@ -318,6 +361,27 @@ export type Memory = {
 	lastReview: number | null,
 	reps: number,
 	lapses: number,
+};
+
+/**  What an import update did (or would do). Your progress is always kept. */
+export type MergeReport = {
+	unitsAdded: string[],
+	unitsUpdated: string[],
+	/**  Gone upstream and removed here (no progress on them). */
+	unitsRemoved: string[],
+	/**  Gone upstream but kept because you started them or edited them. */
+	unitsKept: string[],
+	cardsAdded: number,
+	cardsUpdated: number,
+	/**  Gone upstream: deleted if never reviewed, else suspended. */
+	cardsRemoved: number,
+	/**  Changed both here and upstream: your version kept. */
+	keptLocalEdits: number,
+	prereqsAdded: number,
+	prereqsRemoved: number,
+	quizzesAdded: number,
+	sourcesAdded: number,
+	chatsAdded: number,
 };
 
 export type Mistake = {
@@ -412,6 +476,11 @@ export type Pos = {
 export type Prereq = {
 	from: string,
 	to: string,
+};
+
+/**  Success of a publish: the link to send. */
+export type PublishResult = {
+	share: ShareInfo,
 };
 
 export type Question = {
@@ -556,6 +625,36 @@ export type SendMessage = {
 	text: string,
 };
 
+/**  This course is published as a share link by this machine (the edit token stays in the server's database). */
+export type ShareInfo = {
+	shareId: string,
+	url: string,
+	revision: number,
+	publishedAt: number,
+	/**  The options the last revision was published with (reused by "Publish update"). */
+	options: ShareOptions,
+	/**  Course content changed since the last published revision. */
+	stale: boolean,
+};
+
+/**  What goes into a shared course. Progress (card memory, reviews, quiz attempts, mastery) never does. */
+export type ShareOptions = {
+	/**  Units to share (with their cards); empty = the whole course. Prerequisites outside the set are dropped. */
+	unitIds: string[],
+	/**  Question sets of quizzes that reached Ready or later (no answers). */
+	includeQuizzes: boolean,
+	/**  The uploaded files themselves. Off by default: textbooks are often copyrighted. Page refs are always kept. */
+	includeSources: boolean,
+	/**  Chat transcripts, read-only on the other side. */
+	includeChats: boolean,
+	/**  Classmates usually share the exam; on by default. */
+	includeExamDate: boolean,
+	/**  Shown to people who open the share ("Michael"). */
+	author: string,
+	/**  Optional note shown on the share page and import preview. */
+	note: string,
+};
+
 export type Source = {
 	id: string,
 	courseId: string,
@@ -663,6 +762,17 @@ export type UnitStatus =
 "mastered" | 
 /**  Was mastered, but its cards' predicted recall fell below the target: needs review. */
 "fading";
+
+/**  Result of checking the origin share for a newer revision. */
+export type UpdateCheck = {
+	available: boolean,
+	current: number,
+	latest: number,
+	/**  What applying it would do; empty when not available. */
+	changes: MergeReport | null,
+	/**  Why it couldn't check (offline, share removed); empty when fine. */
+	error: string,
+};
 
 export type Verdict = "correct" | "partial" | "incorrect";
 

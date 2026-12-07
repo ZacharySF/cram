@@ -1,0 +1,17 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "cram-share",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	// Fonts, the OG image and font licences. Everything else (API, pages) is the Worker.
+	"assets": {
+		"directory": "./public"
+	},
+	"r2_buckets": [{ "binding": "SHARES", "bucket_name": "cram-shares" }],
+	// 20 creates/updates per IP per minute.
+	"ratelimits": [{ "name": "WRITE_LIMIT", "namespace_id": "7357", "simple": { "limit": 20, "period": 60 } }],
+	"observability": { "enabled": true },
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [{ "pattern": "cram.songseeker.cc", "custom_domain": true }]
+}

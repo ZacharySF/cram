@@ -1,6 +1,7 @@
 //! omp agents: the process registry, detection, chat sessions, host tools and workers.
 
 pub mod chat;
+pub mod lesson;
 pub mod prompts;
 pub mod rpc;
 pub mod tools;

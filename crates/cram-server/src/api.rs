@@ -73,6 +73,7 @@ pub fn router(app: AppRef) -> Router {
         .route("/chats/{id}/stop", post(stop))
         .route("/chats/{id}/branch", post(branch))
         .route("/widgets/{id}/reply", post(widget_reply))
+        .route("/lessons/{id}/reply", post(lesson_reply))
         .route("/courses/{id}/export", post(export))
         .route("/courses/{id}/publish", post(publish).delete(unpublish))
         .route("/courses/{id}/update", get(check_update).post(apply_update))
@@ -496,6 +497,11 @@ async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>
 
 async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetReply>) -> ApiResult<StatusCode> {
     chat::widget_reply(&app, id, r).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lesson_reply(State(app): S, Path(id): Path<String>, Json(r): Json<LessonResponse>) -> ApiResult<StatusCode> {
+    chat::lesson_reply(&app, id, r).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

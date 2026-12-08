@@ -27,6 +27,7 @@ import type {
 	GradeResult,
 	ImportPreview,
 	Insights,
+	LessonResponse,
 	MergeReport,
 	NewChat,
 	NewCourse,
@@ -104,6 +105,8 @@ export interface Api {
 	stop(chatId: string): Promise<void>;
 	branch(chatId: string, body: BranchChat): Promise<Chat>;
 	replyWidget(widgetId: string, body: WidgetReply): Promise<void>;
+	/** Answers a lesson step's controls (`teach_step`). */
+	replyLesson(lessonId: string, body: LessonResponse): Promise<void>;
 	/** The course as a `.cram` file (sharing: see docs/sharing.md). */
 	exportCourse(courseId: string, body: ShareOptions): Promise<Download>;
 	/** Creates the share link the first time, else publishes a new revision. */
@@ -282,6 +285,7 @@ export const http: Api = {
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
 	replyWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/reply`, b),
+	replyLesson: (lessonId, b) => call('POST', `/lessons/${enc(lessonId)}/reply`, b),
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
 	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
 	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),

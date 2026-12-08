@@ -145,6 +145,10 @@ export type ChatMessage = {
 	at: number,
 	/**  omp session entry id, for branching. */
 	entryId: string,
+	/**  A lesson step the tutor taught (`teach_step`). Absent on messages from before lessons. */
+	lesson?: LessonStep | null,
+	/**  The lesson plan (`set_outline`): shown pinned over the chat, not in the log. One per chat, updated in place. */
+	outline?: LessonOutline | null,
 };
 
 /**  Absent fields stay unchanged. */
@@ -374,6 +378,45 @@ export type Insights = {
 	activity: ActivityPoint[],
 };
 
+/**  The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead). */
+export type LessonChoice = "gotIt" | "anotherExample" | "differently" | "tryOne";
+
+/**  The lesson plan (`set_outline` host tool). */
+export type LessonOutline = {
+	steps: OutlineStep[],
+	/**  The step being taught (0-based); `steps.len()` once every step is done. */
+	current: number,
+};
+
+/**  The learner's response to a lesson step: a control, or words typed while the step waited. */
+export type LessonResponse = {
+	choice: LessonChoice | null,
+	text: string,
+};
+
+/**
+ *  One step of a lesson (`teach_step` host tool): what the tutor explains, always visible because it is the tool's
+ *  arguments, never the model's private reasoning.
+ */
+export type LessonStep = {
+	id: string,
+	title: string,
+	/**  Markdown + KaTeX. */
+	explanation: string,
+	/**  A ```mermaid diagram or a short described sketch (markdown); empty when none. */
+	picture: string,
+	/**  Revealed one step at a time. */
+	workedExample: WorkedStep[],
+	/**  What the learner can do after this step. */
+	objective: string,
+	/**  The outline step (0-based) this teaches, when the chat has an outline. */
+	outlineStep: number | null,
+	/**  The tutor is waiting for the learner's response to this step. */
+	awaits: boolean,
+	/**  Filled once the learner responded. */
+	response: LessonResponse | null,
+};
+
 /**  FSRS memory state of one card. */
 export type Memory = {
 	phase: Phase,
@@ -445,6 +488,13 @@ export type NextDue = {
 };
 
 export type Origin = "agent" | "user";
+
+export type OutlineStep = {
+	title: string,
+	objective: string,
+	/**  The tutor's estimate. */
+	minutes: number,
+};
 
 export type Phase = "new" | "learning" | "review" | "relearning";
 
@@ -818,6 +868,15 @@ export type StartPriming = {
 	mode?: PrimingMode | null,
 };
 
+/**  The stuck ladder under every tutor problem: each press asks for more help than the last. */
+export type StuckRung = 
+/**  One hint, then the same problem again. */
+"hint" | 
+/**  The next step worked out, then they finish it. */
+"step" | 
+/**  The full worked solution, then a similar problem. */
+"solution";
+
 export type ToolNote = {
 	name: string,
 	/**  One human line. */
@@ -974,4 +1033,13 @@ export type WidgetReply = {
 	answer: string,
 	confidence: Confidence | null,
 	thinking: string,
+	/**  "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far). */
+	stuck?: StuckRung | null,
+};
+
+export type WorkedStep = {
+	/**  Markdown + KaTeX. */
+	step: string,
+	/**  One line: why this step. */
+	why: string,
 };

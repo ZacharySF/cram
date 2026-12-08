@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_sharing.sql"),
     include_str!("../migrations/003_priming.sql"),
     include_str!("../migrations/004_priming_hash.sql"),
+    include_str!("../migrations/005_lessons.sql"),
 ];
 
 #[derive(Clone)]
@@ -237,6 +238,8 @@ fn message_row(r: &Row) -> rusqlite::Result<ChatMessage> {
         widget: opt_json(r.get("widget")?)?,
         at: r.get("at")?,
         entry_id: r.get("entry_id")?,
+        lesson: opt_json(r.get("lesson")?)?,
+        outline: opt_json(r.get("outline")?)?,
     })
 }
 
@@ -774,10 +777,24 @@ pub fn message_by_widget(c: &Connection, widget_id: &str) -> ApiResult<ChatMessa
     one(c, "SELECT * FROM chat_messages WHERE widget_id = ?1", [widget_id], message_row, "Question")
 }
 
+pub fn message_by_lesson(c: &Connection, lesson_id: &str) -> ApiResult<ChatMessage> {
+    one(c, "SELECT * FROM chat_messages WHERE lesson_id = ?1", [lesson_id], message_row, "Lesson step")
+}
+
+/// The chat's lesson plan message, if the tutor set one.
+pub fn outline_message(c: &Connection, chat_id: &str) -> ApiResult<Option<ChatMessage>> {
+    Ok(c.query_row(
+        "SELECT * FROM chat_messages WHERE chat_id = ?1 AND outline IS NOT NULL ORDER BY seq DESC LIMIT 1",
+        [chat_id],
+        message_row,
+    )
+    .optional()?)
+}
+
 pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
     c.execute(
-        "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id, lesson, \
+         lesson_id, outline) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             m.id,
             m.chat_id,
@@ -787,7 +804,10 @@ pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
             m.widget.as_ref().map(to_json),
             m.widget.as_ref().map(|w| w.id.clone()),
             m.at,
-            m.entry_id
+            m.entry_id,
+            m.lesson.as_ref().map(to_json),
+            m.lesson.as_ref().map(|l| l.id.clone()),
+            m.outline.as_ref().map(to_json),
         ],
     )?;
     c.execute("UPDATE chats SET updated_at = ?2 WHERE id = ?1", params![m.chat_id, m.at])?;
@@ -796,8 +816,16 @@ pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
 
 pub fn update_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
     c.execute(
-        "UPDATE chat_messages SET text=?2, tool=?3, widget=?4, entry_id=?5 WHERE id=?1",
-        params![m.id, m.text, m.tool.as_ref().map(to_json), m.widget.as_ref().map(to_json), m.entry_id],
+        "UPDATE chat_messages SET text=?2, tool=?3, widget=?4, entry_id=?5, lesson=?6, outline=?7 WHERE id=?1",
+        params![
+            m.id,
+            m.text,
+            m.tool.as_ref().map(to_json),
+            m.widget.as_ref().map(to_json),
+            m.entry_id,
+            m.lesson.as_ref().map(to_json),
+            m.outline.as_ref().map(to_json),
+        ],
     )?;
     Ok(())
 }

@@ -11,7 +11,7 @@ use contract::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckpointResult, graph};
+use crate::{CheckpointResult, graph, lesson};
 
 /// `manifest.json` `format`.
 pub const FORMAT: &str = "cram-course";
@@ -574,7 +574,12 @@ fn export_chats(content: &CourseContent, selected: &HashSet<&str>, whole: bool, 
                 .iter()
                 .map(|m| SharedMessage {
                     author: m.author,
-                    text: scrub(&m.text),
+                    // Lessons and the lesson plan travel as their markdown: the payloads are local.
+                    text: scrub(&match (&m.lesson, &m.outline) {
+                        (Some(l), _) => lesson::step_markdown(l),
+                        (None, Some(o)) => lesson::outline_markdown(o),
+                        (None, None) => m.text.clone(),
+                    }),
                     tool: m.tool.as_ref().map(|t| ToolNote { summary: scrub(&t.summary), ..t.clone() }),
                     widget: m.widget.as_ref().map(|w| Widget { prompt: scrub(&w.prompt), ..w.clone() }),
                     at: m.at,

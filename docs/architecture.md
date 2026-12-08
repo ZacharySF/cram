@@ -167,8 +167,9 @@ intervals ≥ 2.5 days, deterministic from `fuzz_seed`. Exam cap as documented o
 | GET `/chats/:id/messages` | → `ChatMessage[]` |
 | POST `/chats/:id/messages` | `SendMessage` → 202 (stream follows as events; while Working it is queued as a follow-up) |
 | POST `/chats/:id/stop` | → 204 |
-| POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message) |
-| POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`) |
+| POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner) |
+| POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; `stuck` instead of an answer climbs the stuck ladder) |
+| POST `/lessons/:id/reply` | `LessonResponse` → 204 (a control under a `teach_step` lesson card; 409 once answered) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 
 Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/update`, `/import/preview`,
@@ -217,7 +218,9 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `link_prereqs` / `unlink_prereqs` `{edges:[{from,to}]}` | builder, guide | Edits edges. |
 | `add_cards` `{unitId, cards:[{kind,front,back,explanation,hint,sourceLocator}]}` | all | Creates cards (Origin Agent). |
 | `update_card` `{cardId, ...CardPatch}` | all | Rewrites a card (leech repair). |
-| `ask_learner` `{kind, prompt, choices?, askConfidence?, askThinking?}` | tutor, guide | Shows an inline widget; blocks until the learner replies; returns `{answer, confidence, thinking}`. |
+| `set_outline` `{steps:[{title,objective,minutes?}], current?}` | tutor, guide | The lesson plan, pinned over the chat (one per chat, replaced in place; `current` is 1-based). |
+| `teach_step` `{title, explanation, picture?, workedExample?:[{step,why}], objective, outlineStep?, checkIn?}` | tutor, guide | A lesson card (stored as `ChatMessage.lesson`; always visible because it is the tool's arguments). With `checkIn` (default) it blocks until the learner presses Got it / Show me another example / Explain it differently / Let me try one, or types; returns `{choice, text, next}`. "Why does that work?" opens a branch instead. `outlineStep` moves the plan's marker. |
+| `ask_learner` `{kind, prompt, choices?, answer?, askConfidence?, askThinking?}` | tutor, guide | Shows an inline widget; blocks until the learner replies; returns `{answer, confidence, thinking, stuck?, correct?, next?}` (`correct` when `answer` was given and matching can judge; `next` says how to teach). Refused with "Teach first: …" when the learner just said they don't know, was stuck or answered wrong and no `teach_step` or teaching text came since (see "Teach first" below). |
 | `start_unit` `{unitId}` | tutor | Marks the unit started. |
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
@@ -225,6 +228,22 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 
 Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`)
 and are rendered with the course title, exam date and days left, and the chat's units.
+
+### Teach first (`agent/lesson.rs`)
+
+The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, never the other way round:
+
+- **Lesson cards** (`ChatMessage.lesson`, migration 005): explanation, picture, worked example revealed one step at a
+  time (Space / Next step / Show all), then the learner's controls. The plan (`ChatMessage.outline`) is pinned over the
+  chat with the current step and the minutes left; old chats have neither and render as before. Shared chats carry
+  both as markdown text (`cram_core::lesson`).
+- **Stuck ladder**: every `ask_learner` card has "I'm stuck", replying `{stuck}` with the next rung: hint → next step →
+  solution (the UI climbs it across the tutor's retries of a problem and starts again after a solution). The tool
+  result's `next` tells the tutor exactly what to do for the rung.
+- **Guard**: a widget reply that is empty or "I don't know"/"I forgot"/"idk"/"stuck", a stuck rung, a reply graded
+  wrong against the tutor's `answer`, a lesson response asking for another example or explanation, or a typed chat
+  message saying they don't know marks teaching as owed. Until a `teach_step` is shown or about 40 visible
+  characters of reply text stream, `ask_learner` returns the "Teach first" tool error instead of showing a question.
 
 ## Learning strategies (what each feature is for)
 
@@ -241,7 +260,7 @@ and are rendered with the course title, exam date and days left, and the chat's 
 | Metacognition / calibration | Confidence before reveal; calibration chart; Sure-but-wrong errors flagged (hypercorrection) and rescheduled within a day. |
 | Elaboration & self-explanation | Tutor asks why/how; ExplainBack widgets; card explanations shown after every answer. |
 | Generation / prediction | Predict widgets before explanations; cloze cards. |
-| Worked examples → faded problems | Tutor prompt; Problem cards and questions. |
+| Worked examples → faded problems | `teach_step` lesson cards with step-by-step worked examples; faded then independent `ask_learner` problems; the stuck ladder (hint → next step → solution). |
 | Dual coding | Agents draw mermaid diagrams and use KaTeX; rendered in chat. |
 | Error log | Mistakes view; "make cards from misses" after quizzes; leeches routed to the tutor for rewriting. |
 | Distributed practice planning | Planner spreads learning before the exam, reserves a mock exam and a consolidation day. |

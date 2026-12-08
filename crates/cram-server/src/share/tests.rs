@@ -265,6 +265,8 @@ async fn sharer_course(app: &Arc<App>) -> Sharer {
                         widget: None,
                         at: now_ms() + i as i64,
                         entry_id: format!("entry-{i}"),
+                        lesson: None,
+                        outline: None,
                     },
                 )?;
             }

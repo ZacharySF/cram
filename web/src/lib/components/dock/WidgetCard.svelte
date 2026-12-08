@@ -1,19 +1,27 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
+	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
 	import Thinking from '#lib/components/study/Thinking.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
-	import type { Confidence, Widget, WidgetKind } from '#lib/api/bindings.ts';
+	import type { Confidence, StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**
 	 * An agent's inline question (`ask_learner`). Choice: pick one (1–9 while the card has focus). Text, Predict,
 	 * ExplainBack: write it. Then how sure, and optionally the thinking. Answered, it becomes a quiet answered card;
-	 * these are never graded here, the agent answers in its next message.
+	 * these are never graded here, the agent answers in its next message. "I'm stuck" sends no answer but the next
+	 * rung of help (`rung`: hint, then the next step, then the solution), with any work so far.
 	 */
-	let { widget }: { widget: Widget } = $props();
+	let { widget, rung = 'hint' }: { widget: Widget; rung?: StuckRung } = $props();
+
+	const RUNG: Record<StuckRung, { button: string; asked: string }> = {
+		hint: { button: 'I’m stuck: hint', asked: 'You asked for a hint' },
+		step: { button: 'I’m stuck: next step', asked: 'You asked for the next step' },
+		solution: { button: 'I’m stuck: solution', asked: 'You asked for the solution' }
+	};
 
 	const HEAD: Record<WidgetKind, string> = {
 		choice: 'Pick one',
@@ -31,26 +39,33 @@
 	let answer = $state('');
 	let confidence = $state<Confidence | null>(null);
 	let thinking = $state('');
-	let busy = $state(false);
+	let busy = $state<'answer' | 'stuck' | null>(null);
 	let error = $state<string | null>(null);
 	let sent = $state<Widget['reply']>(null);
 
 	const reply = $derived(widget.reply ?? sent);
 	const ready = $derived(answer.trim().length > 0 && (!widget.askConfidence || confidence !== null));
 
-	async function submit() {
-		if (!ready || busy) return;
-		busy = true;
+	async function send(r: WidgetReply, what: 'answer' | 'stuck') {
+		if (busy) return;
+		busy = what;
 		error = null;
-		const r = { answer: answer.trim(), confidence, thinking: thinking.trim() };
 		try {
 			await api.replyWidget(widget.id, r);
 			sent = r;
 		} catch (e) {
 			error = message(e);
 		} finally {
-			busy = false;
+			busy = null;
 		}
+	}
+
+	function submit() {
+		if (ready) void send({ answer: answer.trim(), confidence, thinking: thinking.trim() }, 'answer');
+	}
+
+	function stuck() {
+		void send({ answer: answer.trim(), confidence: null, thinking: thinking.trim(), stuck: rung }, 'stuck');
 	}
 
 	function key(e: KeyboardEvent) {
@@ -72,9 +87,12 @@
 
 {#if reply}
 	<div class="card answered dx-pane" aria-label="Answered question">
-		<p class="dx-label">{HEAD[widget.kind]} · answered</p>
+		<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
-		{#if widget.kind === 'choice'}
+		{#if reply.stuck}
+			<p class="asked"><LifeBuoy size={14} aria-hidden="true" /> {RUNG[reply.stuck].asked}</p>
+			{#if reply.answer}<div class="given"><Markdown text={reply.answer} /></div>{/if}
+		{:else if widget.kind === 'choice'}
 			<ul class="choices">
 				{#each widget.choices as c, i (i)}
 					<li class:picked={c === reply.answer}>
@@ -122,7 +140,13 @@
 		{/if}
 		<div class="actions">
 			<span class="dx-hint">{widget.askConfidence && confidence === null && answer ? 'Say how sure you are, then answer.' : 'Ctrl Enter answers'}</span>
-			<Button variant="secondary" type="submit" disabled={!ready} {busy}>Answer</Button>
+			<span class="buttons">
+				<Button variant="quiet" onclick={stuck} busy={busy === 'stuck'} disabled={busy === 'answer'}>
+					{#snippet icon()}<LifeBuoy aria-hidden="true" />{/snippet}
+					{RUNG[rung].button}
+				</Button>
+				<Button variant="secondary" type="submit" disabled={!ready || busy === 'stuck'} busy={busy === 'answer'}>Answer</Button>
+			</span>
 		</div>
 	</form>
 {/if}
@@ -192,8 +216,27 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 6px;
+		margin-inline-start: auto;
+	}
+	.asked {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 13.5px;
+		color: var(--dx-ink-2);
+	}
+	.asked :global(svg) {
+		color: var(--dx-accent-ink);
 	}
 </style>

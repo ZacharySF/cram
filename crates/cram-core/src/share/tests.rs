@@ -299,6 +299,8 @@ impl Local {
                     widget: m.widget.clone(),
                     at: m.at,
                     entry_id: String::new(),
+                    lesson: None,
+                    outline: None,
                 })
                 .collect();
             self.chat_list.push(chat.clone());
@@ -417,6 +419,8 @@ fn sharer() -> Local {
         widget: None,
         at: NOW + Ms::from(i),
         entry_id: format!("entry{i}"),
+        lesson: None,
+        outline: None,
     };
     l.chats = vec![(
         chat.clone(),

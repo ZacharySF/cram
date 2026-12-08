@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use super::lesson::{self, Guard};
 use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
 use super::tools::{self, Ctx, args, definitions, role_tools};
@@ -35,6 +36,21 @@ pub struct Live {
     closing: AtomicBool,
 }
 
+/// What the agent is blocked on: a question widget or a lesson step waiting for the learner.
+enum Pending {
+    /// `answer`: the expected answer the agent gave, never shown; grades the reply.
+    Widget { call: String, kind: WidgetKind, answer: String },
+    Lesson { call: String },
+}
+
+impl Pending {
+    fn call(&self) -> &str {
+        match self {
+            Pending::Widget { call, .. } | Pending::Lesson { call } => call,
+        }
+    }
+}
+
 struct LiveState {
     status: ChatStatus,
     /// Prompts sent whose `prompt_result` has not arrived.
@@ -42,13 +58,15 @@ struct LiveState {
     last_used: Instant,
     /// omp messageId → the stored message id the deltas stream into.
     streams: HashMap<String, String>,
-    /// Open `ask_learner` widgets → host tool call ids.
-    asks: HashMap<String, String>,
+    /// Open `ask_learner` widgets and waiting `teach_step` lessons, by widget or lesson id.
+    asks: HashMap<String, Pending>,
     /// Built-in tool calls in flight (call id → name, args), for their chat lines.
     tool_starts: HashMap<String, (String, Value)>,
     /// Learner messages and the exact text sent for them (to find their session entries).
     sent: Vec<(String, String)>,
     host_tasks: HashMap<String, AbortHandle>,
+    /// Teach first: no new question right after "I don't know" until something was taught.
+    guard: Guard,
 }
 
 impl Live {
@@ -93,6 +111,8 @@ fn message(chat_id: &str, author: Author, text: String) -> ChatMessage {
         widget: None,
         at: now_ms(),
         entry_id: String::new(),
+        lesson: None,
+        outline: None,
     }
 }
 
@@ -194,6 +214,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
             tool_starts: HashMap::new(),
             sent: Vec::new(),
             host_tasks: HashMap::new(),
+            guard: Guard::default(),
         }),
         closing: AtomicBool::new(false),
     });
@@ -206,13 +227,17 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
 }
 
 /// Sends a prompt (a follow-up while the agent is working). `message_id`: the stored learner message it carries.
-async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Option<String>) {
+/// `teach_first`: the learner said they don't know; the next question waits until something is taught.
+async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Option<String>, teach_first: bool) {
     let follow = {
         let mut st = lock(&live.st);
         st.outstanding += 1;
         st.last_used = Instant::now();
         if let Some(id) = message_id {
             st.sent.push((id, text.clone()));
+        }
+        if teach_first {
+            st.guard.owe();
         }
         // Another prompt is in flight: this one waits as a follow-up.
         st.outstanding > 1
@@ -240,7 +265,7 @@ async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Optio
 }
 
 /// Spawns (if needed) and prompts in the background; failures become the chat's Error status.
-fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<String>) {
+fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<String>, teach_first: bool) {
     let app = Arc::clone(app);
     let chat_id = chat_id.to_owned();
     tokio::spawn(async move {
@@ -249,7 +274,7 @@ fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<S
                 if !lock(&live.st).asks.is_empty() {
                     answer_asks(&app, &live, &text).await;
                 } else {
-                    deliver(&app, &live, text, message_id).await;
+                    deliver(&app, &live, text, message_id, teach_first).await;
                 }
             }
             Err(e) => set_status(&app, &chat_id, ChatStatus::Error, &e.message).await,
@@ -257,34 +282,62 @@ fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<S
     });
 }
 
-/// The learner typed in the chat while a widget was open: that text answers it.
+/// The learner typed in the chat while a widget or lesson step was open: that text answers it.
 async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
-    let open: Vec<(String, String)> = lock(&live.st).asks.drain().collect();
-    let reply = WidgetReply { answer: text.to_owned(), confidence: None, thinking: String::new() };
-    for (widget_id, call) in open {
-        let id = widget_id.clone();
-        let r = reply.clone();
-        let updated = app
-            .db
-            .call(move |c| {
-                let mut m = db::message_by_widget(c, &id)?;
-                if let Some(w) = m.widget.as_mut() {
-                    w.reply = Some(r);
+    let open: Vec<(String, Pending)> = lock(&live.st).asks.drain().collect();
+    for (id, pending) in open {
+        let (result, call, owe) = match &pending {
+            Pending::Widget { call, kind, answer } => {
+                let reply =
+                    WidgetReply { answer: text.to_owned(), confidence: None, thinking: String::new(), stuck: None };
+                let correct = lesson::known_correct(*kind, answer, text);
+                let owe = lesson::needs_teaching(&reply, correct);
+                let key = id.clone();
+                let r = reply.clone();
+                let updated = app
+                    .db
+                    .call(move |c| {
+                        let mut m = db::message_by_widget(c, &key)?;
+                        if let Some(w) = m.widget.as_mut() {
+                            w.reply = Some(r);
+                        }
+                        db::update_message(c, &m)?;
+                        Ok(m)
+                    })
+                    .await;
+                if let Ok(m) = updated {
+                    app.emit(Event::ChatMessage { message: m });
                 }
-                db::update_message(c, &m)?;
-                Ok(m)
-            })
-            .await;
-        if let Ok(m) = updated {
-            app.emit(Event::ChatMessage { message: m });
+                (lesson::widget_result(&reply, correct), call, owe)
+            }
+            Pending::Lesson { call } => {
+                let response = LessonResponse { choice: None, text: text.to_owned() };
+                let owe = lesson::wants_teaching(&response);
+                let key = id.clone();
+                let r = response.clone();
+                let updated = app
+                    .db
+                    .call(move |c| {
+                        let mut m = db::message_by_lesson(c, &key)?;
+                        if let Some(l) = m.lesson.as_mut() {
+                            l.response = Some(r);
+                        }
+                        db::update_message(c, &m)?;
+                        Ok(m)
+                    })
+                    .await;
+                if let Ok(m) = updated {
+                    app.emit(Event::ChatMessage { message: m });
+                }
+                (lesson::lesson_result(&response), call, owe)
+            }
+        };
+        if owe {
+            lock(&live.st).guard.owe();
         }
-        live.omp.tool_result(&call, &reply_json(&reply), false);
+        live.omp.tool_result(call, &result.to_string(), false);
     }
     set_status(app, &live.chat_id, ChatStatus::Working, "").await;
-}
-
-fn reply_json(r: &WidgetReply) -> String {
-    json!({ "answer": r.answer, "confidence": r.confidence, "thinking": r.thinking }).to_string()
 }
 
 /// Reads one process's frames until it exits.
@@ -292,7 +345,11 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
     while let Some(v) = rx.recv().await {
         match classify(&v) {
             Frame::TextDelta { message_id, delta } => {
-                let id = lock(&live.st).streams.entry(message_id).or_insert_with(new_id).clone();
+                let id = {
+                    let mut st = lock(&live.st);
+                    st.guard.text(&delta);
+                    st.streams.entry(message_id).or_insert_with(new_id).clone()
+                };
                 app.emit(Event::ChatDelta { chat_id: live.chat_id.clone(), message_id: id, delta });
             }
             Frame::AssistantEnd { message_id, text, error } => {
@@ -318,7 +375,7 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
                     if let Some(t) = st.host_tasks.remove(&target) {
                         t.abort();
                     }
-                    st.asks.retain(|_, call| call != &target);
+                    st.asks.retain(|_, p| p.call() != target);
                     st.status == ChatStatus::Asking && st.asks.is_empty()
                 };
                 if asking {
@@ -412,13 +469,16 @@ fn builtin_summary(name: &str, args: &Value) -> String {
 }
 
 async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, arguments: Value) {
-    if tool == "ask_learner" {
-        ask(&app, &live, &call_id, arguments).await;
-    } else {
-        let ctx = Ctx { app: Arc::clone(&app), course_id: live.course_id.clone() };
-        let out = tools::run(&ctx, &tool, arguments).await;
-        tool_line(&app, &live.chat_id, &tool, out.summary, out.ok, out.link).await;
-        live.omp.tool_result(&call_id, &out.text, !out.ok);
+    match tool.as_str() {
+        "ask_learner" => ask(&app, &live, &call_id, arguments).await,
+        "teach_step" => teach(&app, &live, &call_id, arguments).await,
+        "set_outline" => set_outline(&app, &live, &call_id, arguments).await,
+        _ => {
+            let ctx = Ctx { app: Arc::clone(&app), course_id: live.course_id.clone() };
+            let out = tools::run(&ctx, &tool, arguments).await;
+            tool_line(&app, &live.chat_id, &tool, out.summary, out.ok, out.link).await;
+            live.omp.tool_result(&call_id, &out.text, !out.ok);
+        }
     }
     lock(&live.st).host_tasks.remove(&call_id);
 }
@@ -430,6 +490,8 @@ struct AskArg {
     prompt: String,
     #[serde(default)]
     choices: Vec<String>,
+    #[serde(default)]
+    answer: String,
     #[serde(default)]
     ask_confidence: bool,
     #[serde(default)]
@@ -447,6 +509,11 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     if a.kind == WidgetKind::Choice && a.choices.len() < 2 {
         return live.omp.tool_result(call_id, "A choice question needs at least two choices.", true);
     }
+    let refused = lock(&live.st).guard.ask();
+    if let Err(e) = refused {
+        tracing::info!("chat {}: held a question back until something is taught", live.chat_id);
+        return live.omp.tool_result(call_id, e, true);
+    }
     let widget = Widget {
         id: new_id(),
         kind: a.kind,
@@ -461,8 +528,96 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     if let Err(e) = store(app, m).await {
         return live.omp.tool_result(call_id, &format!("Could not show the question: {e}"), true);
     }
-    lock(&live.st).asks.insert(widget.id, call_id.to_owned());
+    let pending = Pending::Widget { call: call_id.to_owned(), kind: a.kind, answer: a.answer };
+    lock(&live.st).asks.insert(widget.id, pending);
     set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
+}
+
+/// `teach_step`: shows a lesson card; with `checkIn` it waits for the learner's response like a question.
+async fn teach(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
+    let step = match lesson::step(new_id(), v) {
+        Ok(s) => s,
+        Err(e) => return live.omp.tool_result(call_id, &e, true),
+    };
+    let (id, outline_step, awaits) = (step.id.clone(), step.outline_step, step.awaits);
+    // Waiting before it shows: a fast click must find the call.
+    if awaits {
+        lock(&live.st).asks.insert(id.clone(), Pending::Lesson { call: call_id.to_owned() });
+    }
+    let mut m = message(&live.chat_id, Author::Agent, String::new());
+    m.lesson = Some(Box::new(step));
+    if let Err(e) = store(app, m).await {
+        lock(&live.st).asks.remove(&id);
+        return live.omp.tool_result(call_id, &format!("Could not show the lesson step: {e}"), true);
+    }
+    lock(&live.st).guard.taught();
+    if let Some(at) = outline_step {
+        let chat_id = live.chat_id.clone();
+        let moved = app
+            .db
+            .call(move |c| {
+                let Some(mut m) = db::outline_message(c, &chat_id)? else { return Ok(None) };
+                let Some(o) = m.outline.as_mut() else { return Ok(None) };
+                let at = at.min(u16::try_from(o.steps.len()).unwrap_or(u16::MAX));
+                if o.current == at {
+                    return Ok(None);
+                }
+                o.current = at;
+                db::update_message(c, &m)?;
+                Ok(Some(m))
+            })
+            .await;
+        match moved {
+            Ok(Some(m)) => app.emit(Event::ChatMessage { message: m }),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("moving the outline marker: {e}"),
+        }
+    }
+    if awaits {
+        // Unless the learner already answered while the outline moved.
+        if lock(&live.st).asks.contains_key(&id) {
+            set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
+        }
+    } else {
+        live.omp.tool_result(call_id, &json!({ "shown": true }).to_string(), false);
+    }
+}
+
+/// `set_outline`: the chat's one lesson plan, created or replaced in place.
+async fn set_outline(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
+    let outline = match lesson::outline(v) {
+        Ok(o) => o,
+        Err(e) => return live.omp.tool_result(call_id, &e, true),
+    };
+    let steps = outline.steps.len();
+    let chat_id = live.chat_id.clone();
+    let saved = app
+        .db
+        .call(move |c| {
+            let m = match db::outline_message(c, &chat_id)? {
+                Some(mut m) => {
+                    m.outline = Some(outline);
+                    db::update_message(c, &m)?;
+                    m
+                }
+                None => {
+                    let mut m = message(&chat_id, Author::Agent, String::new());
+                    m.outline = Some(outline);
+                    db::insert_message(c, &m)?;
+                    m
+                }
+            };
+            Ok(m)
+        })
+        .await;
+    match saved {
+        Ok(m) => {
+            app.emit(Event::ChatMessage { message: m });
+            let note = "Shown pinned at the top of the chat. Pass outlineStep to teach_step to move the marker.";
+            live.omp.tool_result(call_id, &json!({ "steps": steps, "note": note }).to_string(), false);
+        }
+        Err(e) => live.omp.tool_result(call_id, &format!("Could not show the outline: {e}"), true),
+    }
 }
 
 /// After a turn: link stored learner/agent messages to their omp session entries (for branching).
@@ -536,25 +691,34 @@ fn clip(text: &str, max: usize) -> String {
     if t.chars().count() <= max { t } else { format!("{}…", t.chars().take(max).collect::<String>().trim_end()) }
 }
 
-/// A prompt carrying a shared conversation's transcript (it has no omp session of its own), then the message.
-fn with_transcript(history: &[ChatMessage], text: &str) -> String {
-    let mut out = String::from(
+/// A prompt carrying a conversation's transcript, then the message: for a shared chat (it has no omp session of its
+/// own, `shared`) or a branch taken while the parent waits on the learner (its session can't be forked mid-turn).
+fn with_transcript(history: &[ChatMessage], text: &str, shared: bool) -> String {
+    let mut out = String::from(if shared {
         "This conversation was shared with the course by another learner and has no session here. \
-         Its transcript so far, for context:\n\n<transcript>\n",
-    );
+         Its transcript so far, for context:\n\n<transcript>\n"
+    } else {
+        "The conversation so far, for context:\n\n<transcript>\n"
+    });
     for m in history {
         let who = match m.author {
             Author::Learner => "Learner",
             Author::Agent => "Agent",
             Author::System => "Note",
         };
-        let body = match (&m.tool, &m.widget) {
-            (Some(t), _) => t.summary.clone(),
-            (None, Some(w)) => {
-                let reply = w.reply.as_ref().map_or_else(|| "(no answer)".to_owned(), |r| r.answer.clone());
+        let body = match (&m.tool, &m.widget, &m.lesson, &m.outline) {
+            (Some(t), ..) => t.summary.clone(),
+            (None, Some(w), ..) => {
+                let reply = match &w.reply {
+                    None => "(no answer)".to_owned(),
+                    Some(r) if r.stuck.is_some() => format!("I'm stuck ({})", db::enc(&r.stuck)),
+                    Some(r) => r.answer.clone(),
+                };
                 format!("{}\nQuestion for the learner: {}\nTheir answer: {reply}", m.text, w.prompt)
             }
-            (None, None) => m.text.clone(),
+            (None, None, Some(l), _) => cram_core::lesson::step_markdown(l),
+            (None, None, None, Some(o)) => cram_core::lesson::outline_markdown(o),
+            (None, None, None, None) => m.text.clone(),
         };
         if !body.trim().is_empty() {
             out.push_str(&format!("{who}: {}\n\n", body.trim()));
@@ -635,7 +799,7 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         send(app, &chat.id, input.message).await?;
     } else if input.role == ChatRole::Tutor && app.agents.info(app).await.available {
         set_status(app, &chat.id, ChatStatus::Working, "").await;
-        deliver_later(app, &chat.id, "Let's begin this unit.".to_owned(), None);
+        deliver_later(app, &chat.id, "Let's begin this unit.".to_owned(), None, false);
     }
     Ok(chat)
 }
@@ -658,7 +822,7 @@ pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiRes
     }
     let m = store(app, message(&chat.id, Author::Learner, shown)).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
-    deliver_later(app, &chat.id, prompt, Some(m.id));
+    deliver_later(app, &chat.id, prompt, Some(m.id), false);
     Ok(chat)
 }
 
@@ -677,12 +841,13 @@ pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
         set_status(app, chat_id, ChatStatus::Working, "").await;
     }
     // A shared transcript has no omp session: the first message starts one that knows the conversation.
+    let teach_first = lesson::dont_know(&text);
     let prompt = if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
-        with_transcript(&history, &text)
+        with_transcript(&history, &text, true)
     } else {
         text
     };
-    deliver_later(app, chat_id, prompt, Some(m.id));
+    deliver_later(app, chat_id, prompt, Some(m.id), teach_first);
     Ok(())
 }
 
@@ -782,18 +947,37 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
     let waiting = live.as_ref().and_then(|l| {
         let mut st = lock(&l.st);
-        st.asks.remove(&widget.id).map(|call| (call, st.asks.is_empty()))
+        match st.asks.remove(&widget.id) {
+            Some(Pending::Widget { call, kind, answer }) => {
+                let correct = lesson::known_correct(kind, &answer, &reply.answer);
+                if lesson::needs_teaching(&reply, correct) {
+                    st.guard.owe();
+                }
+                Some((call, correct, st.asks.is_empty()))
+            }
+            Some(other) => {
+                st.asks.insert(widget.id.clone(), other);
+                None
+            }
+            None => None,
+        }
     });
     match (live, waiting) {
-        (Some(live), Some((call, none_left))) => {
-            live.omp.tool_result(&call, &reply_json(&reply), false);
+        (Some(live), Some((call, correct, none_left))) => {
+            live.omp.tool_result(&call, &lesson::widget_result(&reply, correct).to_string(), false);
             if none_left {
                 set_status(app, &m.chat_id, ChatStatus::Working, "").await;
             }
         }
         _ => {
             // The agent is no longer waiting (process closed or stopped): the answer continues the chat.
-            let mut text = format!("My answer to your question “{}”:\n{}", widget.prompt, reply.answer);
+            let mut text = match reply.stuck {
+                Some(rung) => format!("I'm stuck on your question “{}”: {}.", widget.prompt, stuck_words(rung)),
+                None => format!("My answer to your question “{}”:\n{}", widget.prompt, reply.answer),
+            };
+            if reply.stuck.is_some() && !reply.answer.trim().is_empty() {
+                text.push_str(&format!("\nMy work so far: {}", reply.answer.trim()));
+            }
             if let Some(c) = reply.confidence {
                 text.push_str(&format!("\nHow sure I was: {}", crate::db::enc(&c)));
             }
@@ -801,7 +985,74 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
                 text.push_str(&format!("\nMy thinking: {}", reply.thinking.trim()));
             }
             set_status(app, &m.chat_id, ChatStatus::Working, "").await;
-            deliver_later(app, &m.chat_id, text, None);
+            deliver_later(app, &m.chat_id, text, None, lesson::needs_teaching(&reply, None));
+        }
+    }
+    Ok(())
+}
+
+fn stuck_words(rung: StuckRung) -> &'static str {
+    match rung {
+        StuckRung::Hint => "give me a hint",
+        StuckRung::Step => "show me the next step",
+        StuckRung::Solution => "show me the full solution, then give me a similar one",
+    }
+}
+
+/// The learner pressed a control under a lesson step (or the step's waiting call is gone: it continues the chat).
+pub async fn lesson_reply(app: &AppRef, lesson_id: String, response: LessonResponse) -> ApiResult<()> {
+    if response.choice.is_none() && response.text.trim().is_empty() {
+        return Err(ApiErr::bad("Pick one of the options, or write what you think."));
+    }
+    let r = response.clone();
+    let m = app
+        .db
+        .call(move |c| {
+            let mut m = db::message_by_lesson(c, &lesson_id)?;
+            let Some(l) = m.lesson.as_mut() else { return Err(ApiErr::not_found("Lesson step")) };
+            if l.response.is_some() {
+                return Err(ApiErr::conflict("You already answered this step."));
+            }
+            l.response = Some(r);
+            db::update_message(c, &m)?;
+            Ok(m)
+        })
+        .await?;
+    app.emit(Event::ChatMessage { message: m.clone() });
+    let Some(step) = m.lesson else { return Ok(()) };
+    let owe = lesson::wants_teaching(&response);
+    let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
+    let waiting = live.as_ref().and_then(|l| {
+        let mut st = lock(&l.st);
+        match st.asks.remove(&step.id) {
+            Some(Pending::Lesson { call }) => {
+                if owe {
+                    st.guard.owe();
+                }
+                Some((call, st.asks.is_empty()))
+            }
+            Some(other) => {
+                st.asks.insert(step.id.clone(), other);
+                None
+            }
+            None => None,
+        }
+    });
+    match (live, waiting) {
+        (Some(live), Some((call, none_left))) => {
+            live.omp.tool_result(&call, &lesson::lesson_result(&response).to_string(), false);
+            if none_left {
+                set_status(app, &m.chat_id, ChatStatus::Working, "").await;
+            }
+        }
+        _ => {
+            let said = match response.choice {
+                Some(c) => cram_core::lesson::choice_label(c).to_owned(),
+                None => response.text.trim().to_owned(),
+            };
+            let text = format!("About your lesson step “{}”: {said}", step.title);
+            set_status(app, &m.chat_id, ChatStatus::Working, "").await;
+            deliver_later(app, &m.chat_id, text, None, owe);
         }
     }
     Ok(())
@@ -826,15 +1077,16 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     let has_entry =
         |ms: &[ChatMessage]| ms[..=upto].iter().rev().find(|m| !m.entry_id.is_empty()).map(|m| m.entry_id.clone());
     let mut entry = has_entry(&messages);
-    if lock(&app.agents.pool)
-        .get(&parent_id)
-        .is_some_and(|l| matches!(l.status(), ChatStatus::Working | ChatStatus::Asking))
-    {
+    let parent_status = lock(&app.agents.pool).get(&parent_id).map(|l| l.status());
+    if parent_status == Some(ChatStatus::Working) {
         return Err(ApiErr::conflict("The agent is still answering here. Branch once it finishes."));
     }
+    // Waiting on the learner (a question or a lesson step) is mid-turn: the session can't be forked, so the branch
+    // gets the transcript instead and the parent keeps waiting.
+    let waiting = parent_status == Some(ChatStatus::Asking);
 
     let mut session_file = String::new();
-    if entry.is_some() || !parent.session_file.is_empty() {
+    if !waiting && (entry.is_some() || !parent.session_file.is_empty()) {
         let live = ensure_live(app, &parent_id, true).await?;
         if entry.is_none() || messages[..=upto].iter().any(|m| m.entry_id.is_empty() && m.author != Author::System) {
             map_entries(app, &live).await;
@@ -882,7 +1134,8 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     row.chat.excerpt = req.excerpt.clone();
     row.chat.branch_message_id = Some(req.message_id);
     // A branch of a shared transcript that was never continued has no session to fork: it gets the transcript.
-    let seed = session_file.is_empty() && parent.origin_key.is_some();
+    let shared = session_file.is_empty() && parent.origin_key.is_some() && !waiting;
+    let seed = shared || waiting;
     row.session_file = session_file;
     let chat = insert_chat(app, row).await?;
 
@@ -893,9 +1146,9 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     } else {
         format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
     };
-    let text = if seed { with_transcript(&messages[..=upto], &text) } else { text };
+    let text = if seed { with_transcript(&messages[..=upto], &text, shared) } else { text };
     let m = store(app, message(&chat.id, Author::Learner, question.to_owned())).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
-    deliver_later(app, &chat.id, text, Some(m.id));
+    deliver_later(app, &chat.id, text, Some(m.id), false);
     Ok(chat)
 }

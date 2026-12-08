@@ -806,6 +806,14 @@ pub struct ChatMessage {
     pub at: Ms,
     /// omp session entry id, for branching.
     pub entry_id: String,
+    /// A lesson step the tutor taught (`teach_step`). Absent on messages from before lessons.
+    #[serde(default)]
+    #[specta(optional)]
+    pub lesson: Option<Box<LessonStep>>,
+    /// The lesson plan (`set_outline`): shown pinned over the chat, not in the log. One per chat, updated in place.
+    #[serde(default)]
+    #[specta(optional)]
+    pub outline: Option<LessonOutline>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -861,6 +869,90 @@ pub struct WidgetReply {
     pub answer: String,
     pub confidence: Option<Confidence>,
     pub thinking: String,
+    /// "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far).
+    #[serde(default)]
+    #[specta(optional)]
+    pub stuck: Option<StuckRung>,
+}
+
+/// The stuck ladder under every tutor problem: each press asks for more help than the last.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StuckRung {
+    /// One hint, then the same problem again.
+    Hint,
+    /// The next step worked out, then they finish it.
+    Step,
+    /// The full worked solution, then a similar problem.
+    Solution,
+}
+
+/// One step of a lesson (`teach_step` host tool): what the tutor explains, always visible because it is the tool's
+/// arguments, never the model's private reasoning.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonStep {
+    pub id: Id,
+    pub title: String,
+    /// Markdown + KaTeX.
+    pub explanation: String,
+    /// A ```mermaid diagram or a short described sketch (markdown); empty when none.
+    pub picture: String,
+    /// Revealed one step at a time.
+    pub worked_example: Vec<WorkedStep>,
+    /// What the learner can do after this step.
+    pub objective: String,
+    /// The outline step (0-based) this teaches, when the chat has an outline.
+    pub outline_step: Option<u16>,
+    /// The tutor is waiting for the learner's response to this step.
+    pub awaits: bool,
+    /// Filled once the learner responded.
+    pub response: Option<LessonResponse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkedStep {
+    /// Markdown + KaTeX.
+    pub step: String,
+    /// One line: why this step.
+    pub why: String,
+}
+
+/// The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LessonChoice {
+    GotIt,
+    AnotherExample,
+    Differently,
+    TryOne,
+}
+
+/// The learner's response to a lesson step: a control, or words typed while the step waited.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonResponse {
+    pub choice: Option<LessonChoice>,
+    pub text: String,
+}
+
+/// The lesson plan (`set_outline` host tool).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonOutline {
+    pub steps: Vec<OutlineStep>,
+    /// The step being taught (0-based); `steps.len()` once every step is done.
+    pub current: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineStep {
+    pub title: String,
+    pub objective: String,
+    /// The tutor's estimate.
+    pub minutes: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1192,7 +1284,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
         AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
-        ToolNote, Widget, WidgetKind, WidgetReply, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
+        ToolNote, Widget, WidgetKind, WidgetReply, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
+        LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
         UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo, ShareOptions,
         CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
         PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,

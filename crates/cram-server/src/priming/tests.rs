@@ -151,7 +151,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);
@@ -794,6 +794,8 @@ async fn questions_from_before_hashes_heal_on_load() {
                     widget: None,
                     at: before + 1000,
                     entry_id: String::new(),
+                    lesson: None,
+                    outline: None,
                 },
             )
         })

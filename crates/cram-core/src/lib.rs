@@ -5,6 +5,7 @@
 pub mod fsrs;
 pub mod graph;
 pub mod insights;
+pub mod lesson;
 pub mod plan;
 pub mod priming;
 pub mod quiz;

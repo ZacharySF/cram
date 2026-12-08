@@ -27,6 +27,7 @@ import type {
 	Familiarity,
 	ImportPreview,
 	Insights,
+	LessonStep,
 	Memory,
 	MergeReport,
 	NextDue,
@@ -50,9 +51,11 @@ import type {
 	ReviewLog,
 	ShareOptions,
 	Source,
+	StuckRung,
 	Unit,
 	UnitState,
-	UnitStatus
+	UnitStatus,
+	Widget
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday, weekdayIndex } from '../format.ts';
 import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
@@ -1007,6 +1010,26 @@ function seed(): Db {
 		createdAt: t - 40 * MIN,
 		updatedAt: t - 35 * MIN
 	};
+	const lessonChat: Chat = {
+		id: 'chat_lesson',
+		courseId: course.id,
+		title: 'Learning Vectors and the dot product',
+		role: 'tutor',
+		unitIds: ['u_vec'],
+		parentId: null,
+		excerpt: '',
+		branchMessageId: null,
+		status: 'asking',
+		error: '',
+		createdAt: t - 12 * MIN,
+		updatedAt: t - 2 * MIN
+	};
+	const step = (sid: string, s: Omit<LessonStep, 'id' | 'awaits' | 'response'>, response: LessonStep['response'] = null): LessonStep => ({
+		id: sid,
+		awaits: true,
+		response,
+		...s
+	});
 	const m = (mid: string, chatId: string, author: ChatMessage['author'], text: string, ago: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
 		id: mid,
 		chatId,
@@ -1074,7 +1097,75 @@ function seed(): Db {
 			'agent',
 			'Because $f_x$ is *defined* that way: it asks how $f$ changes when only $x$ moves. Freezing $y=b$ turns $f$ into a one-variable function $g(x) = f(x,b)$, and $f_x(a,b) = g\'(a)$.',
 			38 * MIN
-		)
+		),
+		m('m_l0', 'chat_lesson', 'learner', 'I forgot how to do projections.', 12 * MIN),
+		m('m_l1', 'chat_lesson', 'agent', '', 11 * MIN, {
+			entryId: '',
+			outline: {
+				current: 1,
+				steps: [
+					{ title: 'The dot product', objective: 'Compute $\\vec a\\cdot\\vec b$ and read the angle from it', minutes: 5 },
+					{ title: 'Projecting onto a vector', objective: 'Find $\\operatorname{proj}_{\\vec b}\\vec a$', minutes: 8 },
+					{ title: 'Work along a direction', objective: 'Use a projection to find work done by a force', minutes: 6 }
+				]
+			}
+		}),
+		m('m_l2', 'chat_lesson', 'agent', '', 10 * MIN, {
+			entryId: '',
+			lesson: step(
+				'l_dot',
+				{
+					title: 'The dot product measures how aligned two vectors are',
+					explanation:
+						'Multiply matching components and add: $\\vec a\\cdot\\vec b = a_1b_1 + a_2b_2$. The same number is $|\\vec a||\\vec b|\\cos\\theta$, so it is large when the vectors point the same way, zero when they are perpendicular, and negative when they point apart (Stewart §12.3, p. 808).',
+					picture: '',
+					workedExample: [
+						{ step: '$\\vec a = \\langle 3, 4\\rangle$, $\\vec b = \\langle 2, 1\\rangle$', why: 'Write both in components.' },
+						{ step: '$\\vec a\\cdot\\vec b = 3\\cdot2 + 4\\cdot1 = 10$', why: 'Multiply matching components, then add.' },
+						{ step: '$\\cos\\theta = \\dfrac{10}{5\\sqrt5} \\approx 0.894$, so $\\theta \\approx 26.6^\\circ$', why: 'Divide by the lengths $|\\vec a| = 5$ and $|\\vec b| = \\sqrt5$.' }
+					],
+					objective: 'Compute a dot product and the angle it gives',
+					outlineStep: 0
+				},
+				{ choice: 'gotIt', text: '' }
+			)
+		}),
+		m('m_l3', 'chat_lesson', 'agent', '', 7 * MIN, {
+			entryId: '',
+			lesson: step(
+				'l_proj',
+				{
+					title: 'Projecting $\\vec a$ onto $\\vec b$: the shadow of $\\vec a$',
+					explanation:
+						'The projection keeps only the part of $\\vec a$ that points along $\\vec b$:\n\n$$\\operatorname{proj}_{\\vec b}\\vec a = \\frac{\\vec a\\cdot\\vec b}{|\\vec b|^2}\\,\\vec b$$\n\nThe fraction is a plain number: how many copies of $\\vec b$ the shadow is.',
+					picture: '```mermaid\ngraph LR\n  A["a"] -- "drop straight down onto b" --> P["proj_b a"]\n  P -- "lies along" --> B["b"]\n```',
+					workedExample: [
+						{ step: '$\\vec a = \\langle 3, 4\\rangle$, $\\vec b = \\langle 2, 0\\rangle$', why: 'The floor is the $x$-axis.' },
+						{ step: '$\\vec a\\cdot\\vec b = 6$, $|\\vec b|^2 = 4$', why: 'The two numbers the formula needs.' },
+						{ step: '$\\operatorname{proj}_{\\vec b}\\vec a = \\tfrac64\\langle 2,0\\rangle = \\langle 3, 0\\rangle$', why: 'Scale $\\vec b$ by $6/4$: the shadow is the $x$-part of $\\vec a$, as it should be.' }
+					],
+					objective: 'Find the projection of one vector onto another',
+					outlineStep: 1
+				},
+				{ choice: 'anotherExample', text: '' }
+			)
+		}),
+		m('m_l4', 'chat_lesson', 'agent', '', 2 * MIN, {
+			entryId: '',
+			lesson: step('l_proj2', {
+				title: 'Another one: onto a slanted vector',
+				explanation: 'Same recipe when $\\vec b$ is not along an axis. Dividing by $|\\vec b|^2$ is what makes the length of $\\vec b$ not matter.',
+				picture: 'Sketch: $\\vec b$ leans up at about $45^\\circ$; $\\vec a$ is steeper. Drop a perpendicular from the tip of $\\vec a$ onto the line of $\\vec b$; the foot of it is the tip of the projection.',
+				workedExample: [
+					{ step: '$\\vec a = \\langle 1, 3\\rangle$, $\\vec b = \\langle 1, 1\\rangle$', why: 'A slanted $\\vec b$ this time.' },
+					{ step: '$\\vec a\\cdot\\vec b = 1 + 3 = 4$', why: 'Matching components, added.' },
+					{ step: '$|\\vec b|^2 = 1^2 + 1^2 = 2$', why: 'Squared length, so no square root is needed.' },
+					{ step: '$\\operatorname{proj}_{\\vec b}\\vec a = \\tfrac42\\langle1,1\\rangle = \\langle 2, 2\\rangle$', why: 'Two copies of $\\vec b$.' }
+				],
+				objective: 'Find the projection of one vector onto another',
+				outlineStep: 1
+			})
+		})
 	];
 
 	const qCfg: QuizConfig = {
@@ -1307,7 +1398,7 @@ function seed(): Db {
 		units: [...units, ...ecenParts.units, ...freshParts.units],
 		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs],
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards],
-		chats: [builder, tutor, branch],
+		chats: [builder, tutor, branch, lessonChat],
 		messages,
 		quizzes: [proveIt, ready, passed, done],
 		logs,
@@ -1939,7 +2030,7 @@ export function createFixture(): Api {
 		const msg: ChatMessage = { id: mid, chatId: chat.id, author: 'agent', text, tool: null, widget: null, at: now(), entryId: `e_${mid}`, ...extra };
 		db.messages.push(msg);
 		emit({ type: 'chatMessage', message: msg });
-		chat.status = msg.widget && !msg.widget.reply ? 'asking' : 'ready';
+		chat.status = (msg.widget && !msg.widget.reply) || (msg.lesson?.awaits && !msg.lesson.response) ? 'asking' : 'ready';
 		chat.updatedAt = now();
 		emit({ type: 'chatStatus', chatId: chat.id, status: chat.status, error: '' });
 	}
@@ -1954,6 +2045,77 @@ export function createFixture(): Api {
 		const msg: ChatMessage = { id: id('m'), chatId: chat.id, author: 'learner', text, tool: null, widget: null, at: now(), entryId: '' };
 		db.messages.push(msg);
 		emit({ type: 'chatMessage', message: msg });
+	}
+
+	/** The tutor's projection problem, faded: the first step is done. */
+	function projectionProblem(): Widget {
+		return {
+			id: id('w'),
+			kind: 'text',
+			prompt: 'Project $\\vec a = \\langle 4, 2\\rangle$ onto $\\vec b = \\langle 0, 3\\rangle$. Done for you: $\\vec a\\cdot\\vec b = 6$. Finish it.',
+			choices: [],
+			askConfidence: true,
+			askThinking: true,
+			reply: null
+		};
+	}
+
+	function anotherExample(l: LessonStep): LessonStep {
+		return {
+			...clone(l),
+			id: id('l'),
+			title: 'One more: a vector in three dimensions',
+			explanation: 'Nothing changes in 3D: dot product on top, squared length below, times $\\vec b$.',
+			picture: '',
+			workedExample: [
+				{ step: '$\\vec a = \\langle 2, 0, 1\\rangle$, $\\vec b = \\langle 1, 2, 2\\rangle$', why: 'Three components each.' },
+				{ step: '$\\vec a\\cdot\\vec b = 2 + 0 + 2 = 4$, $|\\vec b|^2 = 9$', why: 'The two numbers the formula needs.' },
+				{ step: '$\\operatorname{proj}_{\\vec b}\\vec a = \\tfrac49\\langle 1, 2, 2\\rangle$', why: 'Leave it as a multiple of $\\vec b$.' }
+			],
+			response: null
+		};
+	}
+
+	function differently(l: LessonStep): LessonStep {
+		return {
+			...anotherExample(l),
+			title: 'The same idea with numbers first',
+			explanation:
+				'Walk along $\\vec b$ one unit at a time. $\\dfrac{\\vec a\\cdot\\vec b}{|\\vec b|}$ is how far you get before you are right under the tip of $\\vec a$; the projection is that far along $\\vec b$.'
+		};
+	}
+
+	const STUCK: Record<Exclude<StuckRung, 'solution'>, string> = {
+		hint: 'Hint: you already have $\\vec a\\cdot\\vec b$. The formula needs one more number from $\\vec b$ alone.',
+		step: 'Next step: $|\\vec b|^2 = 0^2 + 3^2 = 9$, because the formula divides by the squared length of $\\vec b$. Now finish it.'
+	};
+
+	/** The stuck ladder: a hint or the next step, then the same problem; the solution, then a similar one. */
+	async function stuckReply(chat: Chat, prompt: string, rung: StuckRung) {
+		if (rung !== 'solution') {
+			await reply(chat, STUCK[rung], { widget: { ...projectionProblem(), prompt } });
+			return;
+		}
+		await reply(chat, '', {
+			lesson: {
+				id: id('l'),
+				title: 'The whole solution',
+				explanation: 'Here is every step of that problem.',
+				picture: '',
+				workedExample: [
+					{ step: '$\\vec a\\cdot\\vec b = 4\\cdot0 + 2\\cdot3 = 6$', why: 'Matching components, added.' },
+					{ step: '$|\\vec b|^2 = 9$', why: 'Squared length of $\\vec b$.' },
+					{ step: '$\\operatorname{proj}_{\\vec b}\\vec a = \\tfrac69\\langle 0, 3\\rangle = \\langle 0, 2\\rangle$', why: 'The shadow is the $y$-part of $\\vec a$.' }
+				],
+				objective: 'Find the projection of one vector onto another',
+				outlineStep: 1,
+				awaits: false,
+				response: null
+			}
+		});
+		await reply(chat, 'A similar one, on your own.', {
+			widget: { ...projectionProblem(), prompt: 'Project $\\vec a = \\langle 5, 1\\rangle$ onto $\\vec b = \\langle 2, 0\\rangle$.' }
+		});
 	}
 
 	function cannedReply(chat: Chat, said: string): string {
@@ -2721,6 +2883,10 @@ export function createFixture(): Api {
 			m.widget.reply = clone(b);
 			emit({ type: 'chatMessage', message: clone(m) });
 			const c = chat(m.chatId);
+			if (b.stuck) {
+				void stuckReply(c, m.widget.prompt, b.stuck);
+				return;
+			}
 			const right = m.widget.kind === 'choice' ? b.answer === m.widget.choices[1] : null;
 			void reply(
 				c,
@@ -2730,6 +2896,20 @@ export function createFixture(): Api {
 						? 'Yes: with $x$ frozen, $\\dfrac{\\partial}{\\partial y}e^{xy} = x\\,e^{xy}$ by the ordinary chain rule.'
 						: 'Not quite. Freeze $x$: then $e^{xy}$ is $e^{(\\text{const})\\cdot y}$, whose derivative in $y$ is $x\\,e^{xy}$.'
 			);
+		},
+		async replyLesson(lid, b) {
+			await tick();
+			const m = db.messages.find((x) => x.lesson?.id === lid);
+			if (!m?.lesson) throw new Error('That lesson step is gone.');
+			if (m.lesson.response) throw new Error('You already answered this step.');
+			m.lesson.response = clone(b);
+			emit({ type: 'chatMessage', message: clone(m) });
+			const c = chat(m.chatId);
+			if (b.choice === 'anotherExample' || b.choice === 'differently') {
+				void reply(c, '', { lesson: b.choice === 'differently' ? differently(m.lesson) : anotherExample(m.lesson) });
+			} else {
+				void reply(c, b.choice === 'gotIt' ? 'Good. Now one with the first step done for you.' : 'Your turn.', { widget: projectionProblem() });
+			}
 		},
 		async exportCourse(cid, o) {
 			await wait(500);

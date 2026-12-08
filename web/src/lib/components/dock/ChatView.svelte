@@ -13,17 +13,20 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
+	import LessonCard from './LessonCard.svelte';
+	import LessonPlan from './LessonPlan.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat, ChatMessage } from '#lib/api/bindings.ts';
+	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
 	 * One chat: agent text unboxed, the learner's in a quiet pane, tool activity as single muted lines, inline
-	 * questions as cards, streaming text with a loader, Stop. Selecting text in any message offers "Branch from here"
-	 * (a side thread forked at that message) and "Make a card".
+	 * questions as cards, lesson steps as cards with their controls under the lesson plan pinned on top, streaming
+	 * text with a loader, Stop. Selecting text in any message offers "Branch from here" (a side thread forked at that
+	 * message) and "Make a card".
 	 */
 	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
 
@@ -39,7 +42,30 @@
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
 	const agentOff = $derived(live.agent.value?.available === false);
-	const locked = $derived(agentOff || chat.status === 'asking');
+	// the lesson plan is pinned over the log, not shown in it
+	const log = $derived(messages.filter((m) => !m.outline));
+	const outline = $derived(messages.findLast((m) => m.outline)?.outline ?? null);
+	const openWidget = $derived(messages.some((m) => m.widget && !m.widget.reply));
+	// a waiting lesson step still takes words: only an open question holds the composer
+	const locked = $derived(agentOff || (chat.status === 'asking' && openWidget));
+	const lessonWaits = $derived(chat.status === 'asking' && !openWidget);
+	// the step the tutor listens to: the newest, unanswered, with no question open after it
+	const liveLesson = $derived.by(() => {
+		if (working || openWidget) return null;
+		const last = messages.findLast((m) => m.lesson)?.lesson;
+		return last && !last.response ? last.id : null;
+	});
+	// the stuck ladder climbs across the tutor's retries of a problem: hint, next step, solution, then afresh
+	const rungs = $derived.by(() => {
+		const out = new Map<string, StuckRung>();
+		let prev: StuckRung | null = null;
+		for (const m of messages) {
+			if (!m.widget) continue;
+			out.set(m.widget.id, prev === 'hint' ? 'step' : prev === 'step' ? 'solution' : 'hint');
+			prev = m.widget.reply?.stuck ?? null;
+		}
+		return out;
+	});
 
 	let text = $state('');
 	let sending = $state(false);
@@ -128,6 +154,16 @@
 	}
 
 	const branchesAt = (m: ChatMessage) => branches.filter((b) => b.branchMessageId === m.id);
+
+	/** "Why does that work?" under a lesson step: a side thread on that step; the lesson keeps waiting. */
+	async function whyBranch(m: ChatMessage) {
+		const l = m.lesson;
+		if (!l) return;
+		const excerpt = `${l.title}: ${l.explanation}`.slice(0, 600);
+		const c = await api.branch(chat.id, { messageId: m.id, excerpt, message: 'Why does that work?' });
+		store.upsertChat(c);
+		ui.openChat(store.id, c.id);
+	}
 </script>
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
@@ -150,6 +186,7 @@
 			</div>
 		{/if}
 	</header>
+	<div class="pinned">{#if outline}<LessonPlan {outline} />{/if}</div>
 
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
@@ -168,7 +205,7 @@
 		{:else if !res.value}
 			<div class="wait"><Loader kind="breathe" size={16} label="Loading the chat" /></div>
 		{/if}
-		{#each messages as m (m.id)}
+		{#each log as m (m.id)}
 			<article class="msg {m.author}" data-mid={m.id} in:dissolve={{ duration: 200 }}>
 				{#if m.author === 'system'}
 					<p class="tool" class:bad={m.tool ? !m.tool.ok : false}>
@@ -181,7 +218,8 @@
 				{:else if m.text}
 					<div class="agent"><Markdown text={m.text} /></div>
 				{/if}
-				{#if m.widget}<WidgetCard widget={m.widget} />{/if}
+				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === liveLesson} total={outline?.steps.length ?? 0} onwhy={() => whyBranch(m)} />{/if}
+				{#if m.widget}<WidgetCard widget={m.widget} rung={rungs.get(m.widget.id)} />{/if}
 				{#each branchesAt(m) as b (b.id)}
 					<button type="button" class="branch-chip dx-chip" onclick={() => ui.openChat(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
 				{/each}
@@ -195,7 +233,7 @@
 		{#if working}
 			<p class="working"><Loader kind="spiral" size={14} label="The agent is working" /> <span class="dx-label">working</span></p>
 		{:else if chat.status === 'asking'}
-			<p class="working dx-label">Waiting for your answer above</p>
+			<p class="working dx-label">{lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
 		{/if}
@@ -208,7 +246,15 @@
 				bind:this={composer}
 				bind:value={text}
 				rows="1"
-				placeholder={agentOff ? 'The agents are off' : chat.status === 'asking' ? 'Answer the question above first' : working ? 'Add a follow-up (sent when it’s done)' : `Message the ${ROLE_LABEL[chat.role].toLowerCase()}`}
+				placeholder={agentOff
+					? 'The agents are off'
+					: locked
+						? 'Answer the question above first'
+						: lessonWaits
+							? 'Or tell the tutor what’s unclear'
+							: working
+								? 'Add a follow-up (sent when it’s done)'
+								: `Message the ${ROLE_LABEL[chat.role].toLowerCase()}`}
 				aria-label="Message"
 				disabled={locked}
 				onkeydown={(e) => {
@@ -277,7 +323,9 @@
 <style>
 	.chat {
 		display: grid;
-		grid-template-rows: auto minmax(0, 1fr) auto;
+		/* header, the pinned lesson plan (empty without one), the log, the composer */
+		grid-template-rows: auto auto minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr);
 		min-block-size: 0;
 		block-size: 100%;
 	}
@@ -339,6 +387,8 @@
 	}
 	.msg {
 		display: grid;
+		/* wide math scrolls inside its block instead of widening the dock */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 	}
 	.you {

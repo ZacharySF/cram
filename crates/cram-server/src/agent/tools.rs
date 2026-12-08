@@ -33,6 +33,8 @@ pub const TUTOR_TOOLS: &[&str] = &[
     "course_overview",
     "unit_detail",
     "learner_profile",
+    "set_outline",
+    "teach_step",
     "ask_learner",
     "add_cards",
     "update_card",
@@ -51,6 +53,8 @@ pub const GUIDE_TOOLS: &[&str] = &[
     "unlink_prereqs",
     "add_cards",
     "update_card",
+    "set_outline",
+    "teach_step",
     "ask_learner",
     "start_unit",
     "make_quiz",
@@ -192,14 +196,64 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                 "required": ["cardId"]
             }),
         ),
+        "set_outline" => (
+            "Show the lesson plan pinned at the top of the chat: the steps you will teach, each with its objective and an honest time estimate. Call it once at the start; call it again to change the plan or to set `current` (1-based) as steps complete.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "objective": { "type": "string", "description": "What they can do after this step." },
+                                "minutes": { "type": "integer", "minimum": 1 }
+                            },
+                            "required": ["title", "objective"]
+                        }
+                    },
+                    "current": { "type": "integer", "minimum": 1, "description": "The step being taught, 1-based; steps + 1 once all are done. Default 1." }
+                },
+                "required": ["steps"]
+            }),
+        ),
+        "teach_step" => (
+            "Teach one idea as a lesson card the learner always sees: explanation, an optional picture, a worked example revealed step by step, and controls (Got it, Show me another example, Explain it differently, Why does that work?, Let me try one). With checkIn (default true) it waits and returns their choice as {choice, text, next}; follow `next`. With checkIn false it returns at once.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "explanation": { "type": "string", "description": "Markdown + KaTeX. A concrete picture first, then the rule; why it works and when to use it. Cite source locators." },
+                    "picture": { "type": "string", "description": "Optional: a small ```mermaid block, or a short described sketch." },
+                    "workedExample": {
+                        "type": "array",
+                        "description": "A fully worked example, one entry per step.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "step": { "type": "string", "description": "The working, markdown + KaTeX." },
+                                "why": { "type": "string", "description": "One line: why this step." }
+                            },
+                            "required": ["step", "why"]
+                        }
+                    },
+                    "objective": { "type": "string", "description": "What they can do after this step." },
+                    "outlineStep": { "type": "integer", "minimum": 1, "description": "The outline step this teaches (1-based); moves the plan's marker." },
+                    "checkIn": { "type": "boolean", "description": "Wait for their response (default true)." }
+                },
+                "required": ["title", "explanation", "objective"]
+            }),
+        ),
         "ask_learner" => (
-            "Show the learner an inline question and wait for their answer. Returns {answer, confidence, thinking}.",
+            "Show the learner an inline question and wait for their answer. Use it only after teaching. Returns {answer, confidence, thinking, stuck?, correct?, next?}: `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` compares with your `answer`; follow `next`. Refused while you owe them teaching.",
             json!({
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["choice", "text", "predict", "explainBack"] },
                     "prompt": { "type": "string", "description": "Markdown + KaTeX." },
                     "choices": { "type": "array", "items": { "type": "string" }, "description": "For kind choice." },
+                    "answer": { "type": "string", "description": "The expected answer (a choice verbatim, or a number), never shown. Lets CRAM tell you if they got it right." },
                     "askConfidence": { "type": "boolean", "description": "Ask how sure they are before answering." },
                     "askThinking": { "type": "boolean", "description": "Show a think-out-loud field." }
                 },
@@ -345,7 +399,7 @@ fn api(e: ApiErr) -> String {
     e.message
 }
 
-/// Runs a chat tool (all but `ask_learner`, which the chat driver handles).
+/// Runs a chat tool (all but `ask_learner`, `teach_step` and `set_outline`, which the chat driver handles).
 pub async fn run(ctx: &Ctx, tool: &str, v: Value) -> Outcome {
     let result = match tool {
         "course_overview" => course_overview(ctx).await,

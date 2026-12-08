@@ -83,6 +83,8 @@
 		white-space: nowrap;
 	}
 	.ask {
+		flex: none;
+		white-space: nowrap;
 		color: var(--dx-accent-ink);
 	}
 	.none {

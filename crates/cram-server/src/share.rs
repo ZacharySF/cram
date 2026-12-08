@@ -789,6 +789,8 @@ fn apply(
                     widget: m.widget.clone().map(|w| Widget { id: new_id(), ..w }),
                     at: m.at,
                     entry_id: String::new(),
+                    lesson: None,
+                    outline: None,
                 },
             )?;
         }

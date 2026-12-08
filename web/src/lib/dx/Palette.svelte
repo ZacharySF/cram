@@ -3,6 +3,10 @@
 		id: string;
 		label: string;
 		hint?: string;
+		/** Its keyboard shortcut, shown at the end of the row. */
+		keys?: string;
+		/** Extra words it should be found by, never shown. */
+		keywords?: string;
 		/** unit: jump to it; course: switch; command: do something */
 		kind: 'unit' | 'course' | 'command';
 		run: () => void;
@@ -28,7 +32,9 @@
 		const q = query.trim().toLowerCase();
 		if (!q) return items.slice(0, 9);
 		const words = q.split(/\s+/);
-		return items.filter((i) => words.every((w) => `${i.label} ${i.hint ?? ''}`.toLowerCase().includes(w))).slice(0, 9);
+		return items
+			.filter((i) => words.every((w) => `${i.label} ${i.hint ?? ''} ${i.keywords ?? ''}`.toLowerCase().includes(w)))
+			.slice(0, 9);
 	});
 	const scrim = $derived(levelTile(20, 2, ink.scrim));
 
@@ -88,6 +94,7 @@
 					</span>
 					<span class="label">{item.label}</span>
 					{#if item.hint}<span class="hint dx-label">{item.hint}</span>{/if}
+					{#if item.keys}<kbd class="keys" aria-label={`Shortcut ${item.keys}`}>{item.keys}</kbd>{/if}
 				</button>
 			</li>
 		{:else}

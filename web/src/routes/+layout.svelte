@@ -18,7 +18,7 @@
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { isOpen } from '#lib/priming.ts';
+	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -54,8 +54,9 @@
 				out.splice(1, 0, {
 					id: 'cmd-prime',
 					kind: 'command',
-					label: isOpen(s.priming.value) ? 'Find what you know' : g.course.priming === 'done' ? 'Check what I still know' : 'Find what you know',
-					hint: isOpen(s.priming.value) ? 'pick up where you left off' : g.course.priming === 'done' ? 'the whole course again' : 'so the plan skips what you know',
+					...primeEntry(g.course.priming, s.priming.value),
+					keys: PRIME_KEY,
+					keywords: 'find what you know check what i still know priming placement diagnostic already',
 					run: () => void startPriming(s)
 				});
 			for (const u of g.units) {

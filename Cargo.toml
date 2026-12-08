@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/contract", "crates/cram-core", "crates/cram-server", "xtask"]
+members = ["apps/desktop/src-tauri", "crates/contract", "crates/cram-core", "crates/cram-server", "xtask"]
+# The desktop app needs webkitgtk and friends (`nix develop`); plain `cargo build`/`test` leaves it out.
+default-members = ["crates/contract", "crates/cram-core", "crates/cram-server", "xtask"]
 
 [workspace.package]
 edition = "2024"

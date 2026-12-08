@@ -4,17 +4,26 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crate::fsrs::{self, Params};
-use crate::graph::{order_by, topo_order, unit_states};
+use crate::graph::{known_unproven, order_by, topo_order, unit_states};
 use crate::{
     Clock, CourseView, DayOverride, HOUR, Memory, Ms, Phase, Plan, PlanDay, PlanFit, PlanItem, PlanItemKind, Rating,
     ReviewLog, Unit, UnitState, UnitStatus, day_string, weekday,
 };
+use contract::{Familiarity, PrimingStatus};
 
 const OPEN_DAYS: i64 = 14;
 const MOCK_MINUTES: u16 = 45;
 const CONSOLIDATE_MINUTES: u16 = 30;
 const CHECKPOINT_MINUTES: u16 = 10;
 const DEFAULT_LEARN_MINUTES: u16 = 45;
+/// The "Find what you know" suggestion.
+const PRIME_MINUTES: u16 = 10;
+/// Prove it: this many minutes per Known unit, at least the minimum.
+const PROVE_IT_MINUTES_PER_UNIT: u16 = 5;
+const PROVE_IT_MIN_MINUTES: u16 = 10;
+/// A Partial unit's refresher takes this share of the full learning time, at least the minimum.
+const REFRESH_SHARE: f64 = 0.4;
+const REFRESH_MIN_MINUTES: u16 = 10;
 /// Cards assumed for a unit that has none yet.
 const ESTIMATED_CARDS_PER_UNIT: u32 = 8;
 const DEFAULT_REVIEW_SECONDS: f64 = 15.0;
@@ -91,6 +100,29 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         horizon.simulate(card.memory, now.max(card.memory.due), fsrs::seed(&card.id), &mut reviews);
     }
 
+    // Priming: units the learner already knows skip learning; one short Prove it check today, or tomorrow when
+    // only tomorrow has room.
+    let mut fixed_minutes: Vec<i64> =
+        fixed.iter().map(|items| items.iter().map(|it| i64::from(it.minutes)).sum()).collect();
+    let known: Vec<&Unit> = view.units.iter().filter(|u| known_unproven(u)).collect();
+    let prove_it = (!known.is_empty()).then(|| {
+        let minutes = prove_it_minutes(known.len());
+        let room = |d: usize| i64::from(available[d]) - fixed_minutes[d] - review_minutes(reviews[d], review_seconds);
+        let fits = |d: usize| room(d) >= i64::from(minutes);
+        let d = if !fits(0) && n_days > 1 && fits(1) { 1 } else { 0 };
+        fixed_minutes[d] += i64::from(minutes);
+        notes.push(format!(
+            "Prove it on {} checks the {} you already know.",
+            day_string(today + d as i64),
+            plural(known.len(), "unit")
+        ));
+        let it = match known.as_slice() {
+            [one] => item(PlanItemKind::ProveIt, Some(one.id.clone()), format!("Prove it: {}", one.title), minutes),
+            _ => item(PlanItemKind::ProveIt, None, format!("Prove it: {}", plural(known.len(), "unit")), minutes),
+        };
+        (d, it)
+    });
+
     // Rule 4: learning, in topological order (units touched today first, so today's items stay visible).
     let touched_today = |u: &Unit| {
         u.started_at.is_some_and(|at| clock.day_number(at) == today)
@@ -103,7 +135,7 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
             let done = state_of
                 .get(u.id.as_str())
                 .is_some_and(|s| matches!(s.status, UnitStatus::Mastered | UnitStatus::Fading));
-            !done || u.mastered_at.is_some_and(|at| clock.day_number(at) == today)
+            !known_unproven(u) && (!done || u.mastered_at.is_some_and(|at| clock.day_number(at) == today))
         })
         .cloned()
         .collect();
@@ -114,7 +146,7 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         view,
         horizon: &horizon,
         available: &available,
-        fixed: &fixed,
+        fixed_minutes: &fixed_minutes,
         review_seconds,
         learn_last,
         units: to_learn.iter().map(|u| (u.id.as_str(), u)).collect(),
@@ -128,7 +160,7 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         let short_minutes: u32 = packed
             .dropped
             .iter()
-            .map(|id| u32::from(learn_minutes(packer.units[id.as_str()]) + CHECKPOINT_MINUTES))
+            .map(|id| u32::from(unit_learn_minutes(packer.units[id.as_str()]) + CHECKPOINT_MINUTES))
             .sum();
         let titles: Vec<&str> = packed.dropped.iter().map(|id| packer.units[id.as_str()].title.as_str()).collect();
         notes.push(format!(
@@ -145,7 +177,7 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
             plural(to_learn.len(), "unit"),
             day_string(today + last as i64)
         ));
-    } else if !view.units.is_empty() {
+    } else if !view.units.is_empty() && known.is_empty() {
         notes.push("Every unit is mastered: the plan is reviews only.".into());
     }
 
@@ -179,6 +211,9 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
             day.items.push(review);
         }
     }
+    if let Some((d, it)) = prove_it {
+        days[d].items.push(it);
+    }
     for (i, mut slot) in packed.slots {
         if i == 0 {
             let id = slot.unit_id.as_deref().unwrap_or_default();
@@ -190,8 +225,15 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         }
         days[i].items.push(slot);
     }
-    for (day, fixed) in days.iter_mut().zip(fixed) {
+    // Never primed and nothing started yet: suggest "Find what you know" first.
+    let nothing_started = view.units.iter().all(|u| u.started_at.is_none() && u.mastered_at.is_none() && !u.tested_out)
+        && !view.cards.iter().any(|c| c.memory.phase != Phase::New);
+    let prime = course.priming == PrimingStatus::NotStarted && !view.units.is_empty() && nothing_started;
+    for (i, (day, fixed)) in days.iter_mut().zip(fixed).enumerate() {
         day.items.extend(fixed);
+        if i == 0 && prime {
+            day.items.insert(0, item(PlanItemKind::Prime, None, "Find what you know".into(), PRIME_MINUTES));
+        }
         if day.items.is_empty() && day.available == 0 && !day.is_exam_day {
             day.items.push(item(PlanItemKind::Rest, None, "Rest".into(), 0));
         }
@@ -202,7 +244,13 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
             return PlanFit::Open;
         }
         let total: u32 = days.iter().map(|d| u32::from(d.available)).sum();
-        let used: u32 = days.iter().flat_map(|d| &d.items).map(|it| u32::from(it.minutes)).sum();
+        // The Prime suggestion replaces learning rather than adding to it, so it doesn't count toward the fit.
+        let used: u32 = days
+            .iter()
+            .flat_map(|d| &d.items)
+            .filter(|it| it.kind != PlanItemKind::Prime)
+            .map(|it| u32::from(it.minutes))
+            .sum();
         if used > 0 && f64::from(used) >= 0.85 * f64::from(total) { PlanFit::Tight } else { PlanFit::Comfortable }
     });
 
@@ -219,6 +267,35 @@ fn plural(n: usize, word: &str) -> String {
 
 fn learn_minutes(unit: &Unit) -> u16 {
     if unit.est_minutes == 0 { DEFAULT_LEARN_MINUTES } else { unit.est_minutes }
+}
+
+/// Learning minutes at a familiarity level: New (or never primed) the full time, Partial a refresher, Known none.
+pub(crate) fn learn_minutes_at(unit: &Unit, level: Option<Familiarity>) -> u16 {
+    let full = learn_minutes(unit);
+    match level {
+        None | Some(Familiarity::New) => full,
+        Some(Familiarity::Partial) => ((REFRESH_SHARE * f64::from(full)).round() as u16).max(REFRESH_MIN_MINUTES),
+        Some(Familiarity::Known) => 0,
+    }
+}
+
+/// Learning minutes for the unit's own prior.
+fn unit_learn_minutes(unit: &Unit) -> u16 {
+    learn_minutes_at(unit, unit.prior.as_ref().map(|p| p.level))
+}
+
+/// Planned minutes of learning a unit at a level, its checkpoint included. Known units take no learning time;
+/// they share one Prove it check (see [`prove_it_minutes`]).
+pub(crate) fn unit_plan_minutes(unit: &Unit, level: Option<Familiarity>) -> u32 {
+    match level {
+        Some(Familiarity::Known) => 0,
+        _ => u32::from(learn_minutes_at(unit, level) + CHECKPOINT_MINUTES),
+    }
+}
+
+/// Length of the Prove it check for `units` Known units.
+pub(crate) fn prove_it_minutes(units: usize) -> u16 {
+    PROVE_IT_MINUTES_PER_UNIT.saturating_mul(u16::try_from(units).unwrap_or(u16::MAX)).max(PROVE_IT_MIN_MINUTES)
 }
 
 fn review_minutes(count: u32, seconds: f64) -> i64 {
@@ -280,7 +357,8 @@ struct Packer<'a> {
     view: &'a CourseView<'a>,
     horizon: &'a Horizon<'a>,
     available: &'a [u16],
-    fixed: &'a [Vec<PlanItem>],
+    /// Minutes already taken per day by fixed items (mock, consolidation, Prove it).
+    fixed_minutes: &'a [i64],
     review_seconds: f64,
     learn_last: i64,
     units: HashMap<&'a str, &'a Unit>,
@@ -301,12 +379,10 @@ impl Packer<'_> {
     fn pack(&self, order: &[String], mut reviews: Vec<u32>) -> Packed {
         let h = self.horizon;
         let n_days = self.available.len();
-        let fixed_minutes: Vec<i64> =
-            self.fixed.iter().map(|items| items.iter().map(|it| i64::from(it.minutes)).sum()).collect();
         let mut learn_used = vec![0i64; n_days];
         let room = |d: usize, reviews: &[u32], learn_used: &[i64]| {
             i64::from(self.available[d])
-                - fixed_minutes[d]
+                - self.fixed_minutes[d]
                 - review_minutes(reviews[d], self.review_seconds)
                 - learn_used[d]
         };
@@ -331,7 +407,7 @@ impl Packer<'_> {
             let blocked = prereqs.iter().any(|p| !checkpoint_day.contains_key(p));
             let earliest = prereqs.iter().filter_map(|p| checkpoint_day.get(p)).max().copied().unwrap_or(0);
 
-            let total = i64::from(learn_minutes(unit));
+            let total = i64::from(unit_learn_minutes(unit));
             let mut remaining = total;
             let mut parts: Vec<(usize, i64)> = Vec::new();
             let mut d = cursor.max(earliest);
@@ -365,11 +441,14 @@ impl Packer<'_> {
             learn_used[ck] += i64::from(CHECKPOINT_MINUTES);
 
             let n = parts.len();
+            // A Partial unit gets a refresher on what was missed rather than the full lesson.
+            let verb =
+                if unit.prior.as_ref().is_some_and(|p| p.level == Familiarity::Partial) { "Refresh" } else { "Learn" };
             for (i, &(day, take)) in parts.iter().enumerate() {
                 let title = if n > 1 {
-                    format!("Learn: {} ({}/{n})", unit.title, i + 1)
+                    format!("{verb}: {} ({}/{n})", unit.title, i + 1)
                 } else {
-                    format!("Learn: {}", unit.title)
+                    format!("{verb}: {}", unit.title)
                 };
                 slots.push((day, item(PlanItemKind::Learn, Some(unit.id.clone()), title, take as u16)));
             }
@@ -644,5 +723,287 @@ mod tests {
         assert_eq!(p.days.len(), 2);
         assert!(matches!(p.fit, PlanFit::Over { short_minutes: 55 }));
         assert_eq!(day_of_kind(&p, PlanItemKind::Consolidate, None), Some(0));
+    }
+
+    /// A mid-course library: chains and a branch, one unit mastered with reviewed cards, one started, cards of
+    /// mixed phases, an exam in 18 days and one day override.
+    fn compat_fixture() -> (Course, Vec<Unit>, Vec<Prereq>, Vec<crate::Card>, Vec<CheckpointResult>) {
+        let mut course = course(Some(NOW + 18 * DAY - 2 * HOUR));
+        course.settings.daily_minutes = [90, 60, 60, 60, 45, 0, 120];
+        course.priming = contract::PrimingStatus::Skipped;
+        let mut units = vec![
+            Unit { est_minutes: 30, ..unit("limits", "Limits", 3, NOW - 20 * DAY) },
+            Unit { est_minutes: 60, ..unit("continuity", "Limits", 2, NOW - 20 * DAY + 1) },
+            Unit { est_minutes: 75, ..unit("derivative", "Derivatives", 3, NOW - 20 * DAY + 2) },
+            Unit { est_minutes: 45, ..unit("chain", "Derivatives", 3, NOW - 20 * DAY + 3) },
+            Unit { est_minutes: 0, ..unit("implicit", "Derivatives", 2, NOW - 20 * DAY + 4) },
+            Unit { est_minutes: 50, ..unit("related", "Applications", 1, NOW - 20 * DAY + 5) },
+            Unit { est_minutes: 40, ..unit("extrema", "Applications", 3, NOW - 20 * DAY + 6) },
+            Unit { est_minutes: 35, ..unit("lhopital", "Applications", 1, NOW - 20 * DAY + 7) },
+        ];
+        units[0].started_at = Some(NOW - 10 * DAY);
+        units[0].mastered_at = Some(NOW - 8 * DAY);
+        units[1].started_at = Some(NOW - 2 * DAY);
+        let prereqs = vec![
+            edge("limits", "continuity"),
+            edge("limits", "derivative"),
+            edge("derivative", "chain"),
+            edge("chain", "implicit"),
+            edge("implicit", "related"),
+            edge("derivative", "extrema"),
+            edge("continuity", "lhopital"),
+            edge("derivative", "lhopital"),
+        ];
+        let mut cards: Vec<crate::Card> =
+            (0..6).map(|i| reviewed_card(&format!("lim{i}"), "limits", 3.0 + f64::from(i), 2.0)).collect();
+        cards.push(reviewed_card("cont0", "continuity", 1.5, 1.0));
+        cards.extend((0..4).map(|i| new_card(&format!("cont{}", i + 1), "continuity")));
+        cards.extend((0..5).map(|i| new_card(&format!("der{i}"), "derivative")));
+        let checkpoints =
+            vec![CheckpointResult { unit_id: "limits".into(), score: 0.85, passed: true, at: NOW - 8 * DAY }];
+        (course, units, prereqs, cards, checkpoints)
+    }
+
+    fn item_lines(p: &Plan) -> Vec<String> {
+        p.days
+            .iter()
+            .flat_map(|d| {
+                d.items.iter().map(move |it| {
+                    format!(
+                        "{} {:?} {} {} {}{}",
+                        d.day,
+                        it.kind,
+                        it.unit_id.as_deref().unwrap_or("-"),
+                        it.title,
+                        it.minutes,
+                        if it.done { " done" } else { "" }
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// Snapshot taken with the planner as it was before priming existed: every prior `None` and priming Skipped
+    /// must plan exactly the same.
+    #[test]
+    fn unprimed_plan_is_unchanged() {
+        let (course, units, prereqs, cards, checkpoints) = compat_fixture();
+        let view =
+            CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &cards, checkpoints: &checkpoints };
+        let overrides = [DayOverride { day: "2026-12-10".into(), minutes: 20 }];
+        let p = build(&view, &overrides, &[], clock());
+        assert_eq!(
+            item_lines(&p),
+            [
+                "2026-12-07 Review - Review 9 cards 3 done",
+                "2026-12-07 Learn continuity Learn: Unit continuity 60",
+                "2026-12-07 Checkpoint continuity Checkpoint: Unit continuity 10",
+                "2026-12-07 Learn derivative Learn: Unit derivative (1/2) 17",
+                "2026-12-08 Review - Review 11 cards 3",
+                "2026-12-08 Learn derivative Learn: Unit derivative (2/2) 58",
+                "2026-12-09 Review - Review 21 cards 6",
+                "2026-12-09 Checkpoint derivative Checkpoint: Unit derivative 10",
+                "2026-12-09 Learn chain Learn: Unit chain 45",
+                "2026-12-10 Review - Review 6 cards 2",
+                "2026-12-10 Checkpoint chain Checkpoint: Unit chain 10",
+                "2026-12-11 Review - Review 9 cards 3",
+                "2026-12-11 Learn implicit Learn: Unit implicit (1/2) 42",
+                "2026-12-12 Review - Review 1 card 1",
+                "2026-12-13 Review - Review 34 cards 9",
+                "2026-12-13 Learn implicit Learn: Unit implicit (2/2) 3",
+                "2026-12-13 Checkpoint implicit Checkpoint: Unit implicit 10",
+                "2026-12-13 Learn extrema Learn: Unit extrema 40",
+                "2026-12-13 Checkpoint extrema Checkpoint: Unit extrema 10",
+                "2026-12-13 Learn related Learn: Unit related (1/2) 48",
+                "2026-12-14 Review - Review 32 cards 8",
+                "2026-12-14 Learn related Learn: Unit related (2/2) 2",
+                "2026-12-14 Checkpoint related Checkpoint: Unit related 10",
+                "2026-12-14 Learn lhopital Learn: Unit lhopital 35",
+                "2026-12-14 Checkpoint lhopital Checkpoint: Unit lhopital 10",
+                "2026-12-15 Review - Review 16 cards 4",
+                "2026-12-16 Review - Review 16 cards 4",
+                "2026-12-19 Review - Review 1 card 1",
+                "2026-12-20 Review - Review 5 cards 2",
+                "2026-12-21 Review - Review 3 cards 1",
+                "2026-12-22 Review - Review 5 cards 2",
+                "2026-12-22 Mock - Mock exam 45",
+                "2026-12-23 Review - Review 59 cards 15",
+                "2026-12-24 Consolidate - Consolidate: Unit derivative, Unit continuity, Unit limits 30",
+            ]
+        );
+        assert_eq!(p.fit, PlanFit::Comfortable);
+        assert_eq!(
+            p.notes,
+            [
+                "Mock exam on 2026-12-22, 3 days before the exam.",
+                "2026-12-24 is a light consolidation day; no new learning in the last 2 days before the exam.",
+                "All 7 units are learned by 2026-12-14.",
+            ]
+        );
+
+        // Never primed and nothing started: the same plan plus one Prime suggestion first on today.
+        let mut fresh = units.clone();
+        for u in &mut fresh {
+            (u.started_at, u.mastered_at) = (None, None);
+        }
+        let fresh_cards: Vec<_> =
+            cards.iter().map(|c| crate::Card { memory: fsrs::new_memory(NOW - DAY), ..c.clone() }).collect();
+        let skipped = CourseView { units: &fresh, cards: &fresh_cards, checkpoints: &[], ..view };
+        let mut not_started_course = course.clone();
+        not_started_course.priming = contract::PrimingStatus::NotStarted;
+        let not_started = CourseView { course: &not_started_course, ..skipped };
+        let base = build(&skipped, &overrides, &[], clock());
+        let primed = build(&not_started, &overrides, &[], clock());
+        assert!(item_lines(&base).iter().all(|l| !l.contains("Prime")));
+        let mut expected = item_lines(&base);
+        expected.insert(0, "2026-12-07 Prime - Find what you know 10".into());
+        assert_eq!(item_lines(&primed), expected);
+        assert_eq!((primed.fit, primed.notes), (base.fit, base.notes));
+    }
+
+    fn prior(level: Familiarity) -> Option<contract::Prior> {
+        Some(contract::Prior { level, source: contract::PriorSource::Asked, missed_objectives: vec![], at: NOW - HOUR })
+    }
+
+    fn learn_total(p: &Plan) -> u32 {
+        p.days
+            .iter()
+            .flat_map(|d| &d.items)
+            .filter(|it| it.kind == PlanItemKind::Learn)
+            .map(|it| u32::from(it.minutes))
+            .sum()
+    }
+
+    fn items(p: &Plan, kind: PlanItemKind) -> Vec<(usize, &PlanItem)> {
+        p.days
+            .iter()
+            .enumerate()
+            .flat_map(|(i, d)| d.items.iter().filter(move |it| it.kind == kind).map(move |it| (i, it)))
+            .collect()
+    }
+
+    #[test]
+    fn priors_shrink_the_plan() {
+        let mut course = course(Some(NOW + 20 * DAY - HOUR));
+        course.priming = contract::PrimingStatus::Done;
+        let mut units = vec![
+            unit("a", "M", 2, NOW),
+            unit("b", "M", 2, NOW + 1),
+            unit("c", "M", 2, NOW + 2),
+            Unit { est_minutes: 0, ..unit("d", "M", 2, NOW + 3) },
+        ];
+        let prereqs = [edge("a", "b"), edge("b", "c")];
+        let base = plan(&course, &units, &prereqs, &[]);
+        assert_eq!(learn_total(&base), 180);
+        assert!(items(&base, PlanItemKind::ProveIt).is_empty());
+
+        units[0].prior = prior(Familiarity::Known);
+        units[1].prior = prior(Familiarity::Partial);
+        units[2].prior = prior(Familiarity::New);
+        let p = plan(&course, &units, &prereqs, &[]);
+        // a: none; b: max(10, round(0.4 × 45)) = 18; c and d (never primed, default 45) in full.
+        assert_eq!(learn_total(&p), 18 + 45 + 45);
+        assert!(learn_days(&p, "a").is_empty());
+        assert_eq!(day_of_kind(&p, PlanItemKind::Checkpoint, Some("a")), None);
+        // The Known unit unlocks b right away; b gets a refresher and its usual checkpoint.
+        assert_eq!(learn_days(&p, "b"), [0]);
+        let titles: Vec<&str> = items(&p, PlanItemKind::Learn)
+            .iter()
+            .filter(|(_, it)| it.unit_id.as_deref() == Some("b"))
+            .map(|(_, it)| it.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Refresh: Unit b"]);
+        assert!(day_of_kind(&p, PlanItemKind::Checkpoint, Some("b")).is_some());
+        assert!(
+            items(&p, PlanItemKind::Learn)
+                .iter()
+                .all(|(_, it)| it.title.starts_with("Learn: ") || it.unit_id.as_deref() == Some("b"))
+        );
+        // One Prove it for the Known unit, today.
+        let prove = items(&p, PlanItemKind::ProveIt);
+        assert_eq!(prove.len(), 1);
+        let (day, it) = prove[0];
+        assert_eq!(
+            (day, it.unit_id.as_deref(), it.title.as_str(), it.minutes, it.done),
+            (0, Some("a"), "Prove it: Unit a", 10, false)
+        );
+        assert!(p.notes.iter().any(|n| n == "Prove it on 2026-12-07 checks the 1 unit you already know."));
+        // Planned minutes agree with the priming estimate.
+        let view = CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &[], checkpoints: &[] };
+        assert_eq!(crate::priming::learning_minutes(&view, &[]), 10 + 28 + 55 + 55);
+
+        // Proven: no more Prove it, and it counts as mastered.
+        units[0].tested_out = true;
+        let p = plan(&course, &units, &prereqs, &[]);
+        assert!(items(&p, PlanItemKind::ProveIt).is_empty());
+        assert!(learn_days(&p, "a").is_empty());
+
+        // Everything known: only Prove it, no "every unit is mastered" claim.
+        let all_known: Vec<Unit> =
+            units.iter().map(|u| Unit { prior: prior(Familiarity::Known), tested_out: false, ..u.clone() }).collect();
+        let p = plan(&course, &all_known, &prereqs, &[]);
+        assert_eq!(learn_total(&p), 0);
+        let prove = items(&p, PlanItemKind::ProveIt);
+        assert_eq!(prove.len(), 1);
+        assert_eq!(
+            (prove[0].1.unit_id.as_deref(), prove[0].1.title.as_str(), prove[0].1.minutes),
+            (None, "Prove it: 4 units", 20)
+        );
+        assert!(!p.notes.iter().any(|n| n.contains("Every unit is mastered")));
+    }
+
+    #[test]
+    fn prove_it_goes_today_or_tomorrow() {
+        let mut course = course(Some(NOW + 20 * DAY - HOUR));
+        course.priming = contract::PrimingStatus::Done;
+        let units: Vec<Unit> = ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| Unit { prior: prior(Familiarity::Known), ..unit(id, "M", 2, NOW + i as Ms) })
+            .collect();
+        let prove_day = |course: &Course| {
+            let p = plan(course, &units, &[], &[]);
+            let prove = items(&p, PlanItemKind::ProveIt);
+            assert_eq!(prove.len(), 1);
+            assert_eq!((prove[0].1.title.as_str(), prove[0].1.minutes), ("Prove it: 3 units", 15));
+            prove[0].0
+        };
+        assert_eq!(prove_day(&course), 0);
+        // Today (a Monday) has 10 minutes: tomorrow has room.
+        course.settings.daily_minutes[0] = 10;
+        assert_eq!(prove_day(&course), 1);
+        // Neither has room: still today.
+        course.settings.daily_minutes[1] = 10;
+        assert_eq!(prove_day(&course), 0);
+    }
+
+    #[test]
+    fn prime_is_offered_only_before_anything_starts() {
+        let course = course(Some(NOW + 20 * DAY - HOUR));
+        assert_eq!(course.priming, contract::PrimingStatus::NotStarted);
+        let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
+        let p = plan(&course, &units, &[], &[]);
+        let first = &p.days[0].items[0];
+        assert_eq!(
+            (first.kind, first.title.as_str(), first.minutes, first.done),
+            (PlanItemKind::Prime, "Find what you know", 10, false)
+        );
+        assert_eq!(items(&p, PlanItemKind::Prime).len(), 1);
+        // No units: nothing to prime.
+        assert!(items(&plan(&course, &[], &[], &[]), PlanItemKind::Prime).is_empty());
+        // A reviewed card or a started unit means learning has begun.
+        assert!(
+            items(&plan(&course, &units, &[], &[reviewed_card("k", "a", 3.0, 1.0)]), PlanItemKind::Prime).is_empty()
+        );
+        units[1].started_at = Some(NOW - DAY);
+        assert!(items(&plan(&course, &units, &[], &[]), PlanItemKind::Prime).is_empty());
+        // Skipped, in progress or done: no suggestion.
+        units[1].started_at = None;
+        for status in
+            [contract::PrimingStatus::Skipped, contract::PrimingStatus::InProgress, contract::PrimingStatus::Done]
+        {
+            let c = Course { priming: status, ..course.clone() };
+            assert!(items(&plan(&c, &units, &[], &[]), PlanItemKind::Prime).is_empty(), "{status:?}");
+        }
     }
 }

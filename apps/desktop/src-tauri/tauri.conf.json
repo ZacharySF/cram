@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CRAM",
+  "mainBinaryName": "cram-desktop",
+  "version": "0.1.0",
+  "identifier": "cc.songseeker.cram",
+  "build": {
+    "beforeBuildCommand": "pnpm --dir ../../web install --frozen-lockfile && pnpm --dir ../../web build"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "category": "Education",
+    "shortDescription": "Study maps, spaced repetition and agent tutors",
+    "longDescription": "CRAM turns a course's syllabus, textbooks and notes into a map of units with prerequisites, teaches each unit with an omp agent, keeps it in memory with exam-aware spaced repetition, and plans every day to the exam.",
+    "homepage": "https://github.com/nunera/cram",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "cram.desktop"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["cram"]
+      }
+    }
+  }
+}

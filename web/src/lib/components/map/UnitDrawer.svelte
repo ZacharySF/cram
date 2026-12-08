@@ -5,6 +5,7 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import Lock from '@lucide/svelte/icons/lock';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
@@ -15,10 +16,11 @@
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Card } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, reviewUnits } from '#lib/actions.ts';
+	import type { Card, Familiarity } from '#lib/api/bindings.ts';
+	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { ancestors, dependents, STATUS_ABOUT, STATUS_WORD, clozeHide } from '#lib/model.ts';
 	import { minutes, pct, recallWords, until } from '#lib/format.ts';
+	import { LEVELS, priorWords } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/** Everything about one unit, editable, with the ways to learn and prove it. */
@@ -32,6 +34,32 @@
 	const unlocks = $derived(dependents(g.prereqs, unitId));
 	const agentOff = $derived(live.agent.value?.available === false);
 	const exam = $derived(g.course.examAt !== null);
+	const prior = $derived(unit ? priorWords(unit) : null);
+	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
+	const branch = $derived(ancestors(g.prereqs, unitId));
+
+	let priorBusy = $state(false);
+	async function setPrior(level: Familiarity) {
+		if (!unit) return;
+		priorBusy = true;
+		try {
+			const u = await api.patchPrior(unit.id, { level });
+			const i = g.units.findIndex((x) => x.id === u.id);
+			if (i >= 0) g.units[i] = u;
+		} catch (err) {
+			ui.say(`Couldn’t change it: ${message(err)}`);
+		} finally {
+			priorBusy = false;
+		}
+	}
+
+	// "Check what I still know": this unit alone, or with everything it builds on
+	let checking = $state(false);
+	async function check(ids: string[]) {
+		checking = false;
+		onclose();
+		await startPriming(store, ids);
+	}
 
 	let editing = $state(false);
 	let f = $state({ title: '', summary: '', objectives: '', module: '', estMinutes: 45, weight: 2 });
@@ -209,6 +237,23 @@
 				{/if}
 			{/if}
 
+			{#if prior && unit.prior}
+				<section class="prior {unit.prior.level}" aria-labelledby="prior-head">
+					<h3 id="prior-head" class="dx-label">What you already knew</h3>
+					<p>{prior.text}</p>
+					{#if prior.objectives.length}
+						<ul class="objectives">
+							{#each prior.objectives as o, i (i)}<li><Markdown text={o} inline /></li>{/each}
+						</ul>
+					{/if}
+					{#if !proven}
+						<div class="change" aria-busy={priorBusy || undefined}>
+							<Segmented options={LEVELS} value={unit.prior.level} onchange={setPrior} label="What you know of this unit" />
+						</div>
+					{/if}
+				</section>
+			{/if}
+
 			{#if st}
 				<section class="stats">
 					<div class="stat">
@@ -238,7 +283,18 @@
 				<Button variant="quiet" disabled={agentOff} onclick={() => newQuiz(store, 'pretest', [unitId])}>Pretest</Button>
 				<Button variant="quiet" disabled={agentOff} onclick={() => newQuiz(store, 'placement', [unitId])}>I already know this</Button>
 				<Button variant="quiet" disabled={!st?.cardsTotal} onclick={() => reviewUnits(store.id, [unitId, ...ancestors(g.prereqs, unitId)], true)}>Review this branch</Button>
-				<Button variant="quiet" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [unitId])}>Practice</Button>
+				<Button variant="quiet" onclick={() => newQuiz(store, 'practice', [unitId])} disabled={agentOff}>Practice</Button>
+				<Button variant="quiet" onclick={() => (branch.length ? (checking = !checking) : check([unitId]))} aria-expanded={branch.length ? checking : undefined}>
+					{#snippet icon()}<ScanSearch />{/snippet}
+					Check what I still know
+				</Button>
+				{#if checking}
+					<div class="scope dx-pane" transition:dissolve={{ duration: 140 }}>
+						<span class="dx-label">Check</span>
+						<button type="button" class="dx-link" onclick={() => check([unitId])}>Just this unit</button>
+						<button type="button" class="dx-link" onclick={() => check([unitId, ...branch])}>This unit and the {branch.length} {branch.length === 1 ? 'unit' : 'units'} it builds on</button>
+					</div>
+				{/if}
 			</section>
 
 			<section>
@@ -403,6 +459,30 @@
 		display: grid;
 		gap: 4px;
 		font-size: 14px;
+	}
+	.prior {
+		padding: 12px;
+		border: 1px solid var(--dx-line-2);
+		font-size: 14px;
+	}
+	.prior.known {
+		border-style: dashed;
+		border-color: var(--dx-accent);
+	}
+	.prior.partial {
+		border-color: var(--dx-a3);
+	}
+	.change[aria-busy='true'] {
+		opacity: 0.6;
+		pointer-events: none;
+	}
+	.scope {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+		padding: 10px 12px;
 	}
 	.stats {
 		grid-template-columns: 1fr 1fr;

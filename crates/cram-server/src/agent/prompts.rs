@@ -12,12 +12,14 @@ const TUTOR: &str = include_str!("../../prompts/tutor.md");
 const GUIDE: &str = include_str!("../../prompts/guide.md");
 const QUIZ_WRITER: &str = include_str!("../../prompts/quiz_writer.md");
 const GRADER: &str = include_str!("../../prompts/grader.md");
+const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 
 #[derive(Clone, Copy)]
 pub enum Prompt {
     Chat(ChatRole),
     QuizWriter,
     Grader,
+    PrimingWriter,
 }
 
 impl Prompt {
@@ -28,6 +30,7 @@ impl Prompt {
             Prompt::Chat(ChatRole::Guide) => GUIDE,
             Prompt::QuizWriter => QUIZ_WRITER,
             Prompt::Grader => GRADER,
+            Prompt::PrimingWriter => PRIMING_WRITER,
         }
     }
 }

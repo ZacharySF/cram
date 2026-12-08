@@ -11,6 +11,8 @@
 	$effect(() => {
 		store.graph.ensure();
 		store.plan.ensure();
+		// an open "Find what you know" session resumes after a reload
+		store.priming.ensure();
 	});
 	const title = $derived(store.graph.value?.course.title);
 </script>

@@ -13,8 +13,12 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
-const MIGRATIONS: &[&str] =
-    &[include_str!("../migrations/001_init.sql"), include_str!("../migrations/002_sharing.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_sharing.sql"),
+    include_str!("../migrations/003_priming.sql"),
+    include_str!("../migrations/004_priming_hash.sql"),
+];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
@@ -106,6 +110,7 @@ fn course_row(r: &Row) -> rusqlite::Result<Course> {
         origin: opt_json(r.get("origin_json")?)?,
         // `stale` is computed by `share::course_out` where a course leaves the server.
         share: opt_json(r.get("share_json")?)?,
+        priming: dec(r.get("priming")?)?,
     })
 }
 
@@ -136,6 +141,7 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         tested_out: r.get("tested_out")?,
         mastered_at: r.get("mastered_at")?,
         started_at: r.get("started_at")?,
+        prior: opt_json(r.get("prior_json")?)?,
         created_at: r.get("created_at")?,
     })
 }
@@ -267,8 +273,8 @@ pub fn course(c: &Connection, id: &str) -> ApiResult<Course> {
 
 pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
-        "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at, origin_json, share_json) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at, origin_json, share_json, \
+         priming) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             x.id,
             x.title,
@@ -278,7 +284,8 @@ pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
             to_json(&x.settings),
             x.created_at,
             x.origin.as_ref().map(to_json),
-            x.share.as_ref().map(to_json)
+            x.share.as_ref().map(to_json),
+            enc(&x.priming)
         ],
     )?;
     Ok(())
@@ -286,8 +293,8 @@ pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
 
 pub fn update_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
-        "UPDATE courses SET title=?2, subject=?3, exam_at=?4, exam_label=?5, settings=?6 WHERE id=?1",
-        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings)],
+        "UPDATE courses SET title=?2, subject=?3, exam_at=?4, exam_label=?5, settings=?6, priming=?7 WHERE id=?1",
+        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings), enc(&x.priming)],
     )?;
     Ok(())
 }
@@ -441,7 +448,8 @@ pub fn unit(c: &Connection, id: &str) -> ApiResult<Unit> {
 pub fn insert_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
     c.execute(
         "INSERT INTO units (id, course_id, title, summary, objectives, est_minutes, weight, source_refs, module, pos, \
-         tested_out, mastered_at, started_at, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+         tested_out, mastered_at, started_at, created_at, prior_json) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         params![
             u.id,
             u.course_id,
@@ -456,7 +464,8 @@ pub fn insert_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
             u.tested_out,
             u.mastered_at,
             u.started_at,
-            u.created_at
+            u.created_at,
+            u.prior.as_ref().map(to_json)
         ],
     )?;
     Ok(())
@@ -465,7 +474,7 @@ pub fn insert_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
 pub fn update_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
     c.execute(
         "UPDATE units SET title=?2, summary=?3, objectives=?4, est_minutes=?5, weight=?6, source_refs=?7, module=?8, \
-         pos=?9, tested_out=?10, mastered_at=?11, started_at=?12 WHERE id=?1",
+         pos=?9, tested_out=?10, mastered_at=?11, started_at=?12, prior_json=?13 WHERE id=?1",
         params![
             u.id,
             u.title,
@@ -478,7 +487,8 @@ pub fn update_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
             u.pos.as_ref().map(to_json),
             u.tested_out,
             u.mastered_at,
-            u.started_at
+            u.started_at,
+            u.prior.as_ref().map(to_json)
         ],
     )?;
     Ok(())
@@ -816,4 +826,296 @@ pub fn replace_overrides(c: &mut Connection, course_id: &str, list: &[DayOverrid
     }
     tx.commit()?;
     Ok(())
+}
+
+// ───────────────────────────── priming ─────────────────────────────
+
+/// A priming session as stored: the wire `PrimingSession` is built from it by `priming::session_out`.
+#[derive(Debug, Clone)]
+pub struct SessionRow {
+    pub id: Id,
+    pub course_id: Id,
+    pub mode: PrimingMode,
+    pub status: PrimingSessionStatus,
+    pub unit_ids: Vec<Id>,
+    pub beliefs: Vec<UnitBelief>,
+    pub current_id: Option<Id>,
+    /// Bank question ids asked so far, in order.
+    pub asked: Vec<Id>,
+    /// The course's priming status before the session.
+    pub previous: PrimingStatus,
+    pub plan_minutes_before: u32,
+    pub error: String,
+    pub created_at: Ms,
+}
+
+fn session_row(r: &Row) -> rusqlite::Result<SessionRow> {
+    Ok(SessionRow {
+        id: r.get("id")?,
+        course_id: r.get("course_id")?,
+        mode: dec(r.get("mode")?)?,
+        status: dec(r.get("status")?)?,
+        unit_ids: from_json(r.get("unit_ids")?)?,
+        beliefs: from_json(r.get("beliefs")?)?,
+        current_id: r.get("current_id")?,
+        asked: from_json(r.get("asked")?)?,
+        previous: dec(r.get("previous")?)?,
+        plan_minutes_before: r.get("plan_minutes_before")?,
+        error: r.get("error")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+pub fn insert_session(c: &Connection, s: &SessionRow) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO priming_sessions (id, course_id, mode, status, unit_ids, beliefs, current_id, asked, previous, \
+         plan_minutes_before, error, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![
+            s.id,
+            s.course_id,
+            enc(&s.mode),
+            enc(&s.status),
+            to_json(&s.unit_ids),
+            to_json(&s.beliefs),
+            s.current_id,
+            to_json(&s.asked),
+            enc(&s.previous),
+            s.plan_minutes_before,
+            s.error,
+            s.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn update_session(c: &Connection, s: &SessionRow) -> ApiResult<()> {
+    c.execute(
+        "UPDATE priming_sessions SET status=?2, beliefs=?3, current_id=?4, asked=?5, error=?6 WHERE id=?1",
+        params![s.id, enc(&s.status), to_json(&s.beliefs), s.current_id, to_json(&s.asked), s.error],
+    )?;
+    Ok(())
+}
+
+pub fn session(c: &Connection, id: &str) -> ApiResult<SessionRow> {
+    one(c, "SELECT * FROM priming_sessions WHERE id = ?1", [id], session_row, "Priming session")
+}
+
+/// Sessions of a course still Preparing or Ready, newest first.
+pub fn open_sessions(c: &Connection, course_id: &str) -> ApiResult<Vec<SessionRow>> {
+    all(
+        c,
+        "SELECT * FROM priming_sessions WHERE course_id = ?1 AND status IN ('preparing', 'ready') \
+         ORDER BY created_at DESC, rowid DESC",
+        [course_id],
+        session_row,
+    )
+}
+
+fn bank_row(r: &Row) -> rusqlite::Result<cram_core::priming::BankQuestion> {
+    Ok(cram_core::priming::BankQuestion {
+        id: r.get("id")?,
+        unit_id: r.get("unit_id")?,
+        tier: dec(r.get("tier")?)?,
+        kind: dec(r.get("kind")?)?,
+        prompt: r.get("prompt")?,
+        choices: from_json(r.get("choices")?)?,
+        answer: r.get("answer")?,
+        tolerance: r.get("tolerance")?,
+        explanation: r.get("explanation")?,
+        objective: r.get("objective")?,
+    })
+}
+
+/// The course's whole priming question bank (stale questions included), in the order it was written.
+pub fn bank(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core::priming::BankQuestion>> {
+    all(c, "SELECT * FROM priming_questions WHERE course_id = ?1 ORDER BY created_at, rowid", [course_id], bank_row)
+}
+
+/// A bank question with what decides whether it is still fresh.
+pub struct BankRow {
+    pub question: cram_core::priming::BankQuestion,
+    /// The unit's content hash when the question was written; '' for questions written before hashes existed.
+    pub unit_hash: String,
+    pub created_at: Ms,
+    /// Some session has an answer to it (then it is kept even when stale: the answer still counts).
+    pub answered: bool,
+}
+
+fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
+    Ok(BankRow {
+        question: bank_row(r)?,
+        unit_hash: r.get("unit_hash")?,
+        created_at: r.get("created_at")?,
+        answered: r.get("answered")?,
+    })
+}
+
+pub fn bank_rows(c: &Connection, course_id: &str) -> ApiResult<Vec<BankRow>> {
+    all(
+        c,
+        "SELECT q.*, EXISTS (SELECT 1 FROM priming_answers a WHERE a.question_id = q.id) AS answered \
+         FROM priming_questions q WHERE q.course_id = ?1 ORDER BY q.created_at, q.rowid",
+        [course_id],
+        bank_full_row,
+    )
+}
+
+pub fn insert_bank_question(
+    c: &Connection,
+    course_id: &str,
+    q: &cram_core::priming::BankQuestion,
+    unit_hash: &str,
+    at: Ms,
+) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO priming_questions (id, course_id, unit_id, tier, kind, prompt, choices, answer, tolerance, \
+         explanation, objective, created_at, unit_hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![
+            q.id,
+            course_id,
+            q.unit_id,
+            enc(&q.tier),
+            enc(&q.kind),
+            q.prompt,
+            to_json(&q.choices),
+            q.answer,
+            q.tolerance,
+            q.explanation,
+            q.objective,
+            at,
+            unit_hash
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_bank_question(c: &Connection, id: &str) -> ApiResult<()> {
+    c.execute("DELETE FROM priming_questions WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn set_bank_hash(c: &Connection, id: &str, unit_hash: &str) -> ApiResult<()> {
+    c.execute("UPDATE priming_questions SET unit_hash = ?2 WHERE id = ?1", params![id, unit_hash])?;
+    Ok(())
+}
+
+/// When agents edited units by title, from the chats' tool lines ("Updated <title>"): (at, title).
+pub fn agent_unit_edits(c: &Connection, course_id: &str) -> ApiResult<Vec<(Ms, String)>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT m.at, json_extract(m.tool, '$.summary') FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND json_extract(m.tool, '$.name') = 'update_unit' \
+         AND json_extract(m.tool, '$.ok') = 1",
+    )?;
+    let rows = stmt
+        .query_map([course_id], |r| Ok((r.get::<_, Ms>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter_map(|(at, s)| s.strip_prefix("Updated ").map(|t| (at, t.to_owned()))).collect())
+}
+
+/// One answer in a priming session.
+#[derive(Debug, Clone)]
+pub struct PrimingAnswerRow {
+    pub session_id: Id,
+    pub question_id: Id,
+    pub unit_id: Id,
+    pub response: String,
+    pub correct: bool,
+    pub confidence: Option<Confidence>,
+    pub dont_know: bool,
+    pub elapsed_ms: u32,
+    pub at: Ms,
+}
+
+fn priming_answer_row(r: &Row) -> rusqlite::Result<PrimingAnswerRow> {
+    Ok(PrimingAnswerRow {
+        session_id: r.get("session_id")?,
+        question_id: r.get("question_id")?,
+        unit_id: r.get("unit_id")?,
+        response: r.get("response")?,
+        correct: r.get("correct")?,
+        confidence: r.get::<_, Option<String>>("confidence")?.map(dec).transpose()?,
+        dont_know: r.get("dont_know")?,
+        elapsed_ms: r.get("elapsed_ms")?,
+        at: r.get("at")?,
+    })
+}
+
+pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO priming_answers (session_id, question_id, unit_id, response, correct, confidence, \
+         dont_know, elapsed_ms, at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            a.session_id,
+            a.question_id,
+            a.unit_id,
+            a.response,
+            a.correct,
+            a.confidence.as_ref().map(enc),
+            a.dont_know,
+            a.elapsed_ms,
+            a.at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn session_answers(c: &Connection, session_id: &str) -> ApiResult<Vec<PrimingAnswerRow>> {
+    all(c, "SELECT * FROM priming_answers WHERE session_id = ?1 ORDER BY at", [session_id], priming_answer_row)
+}
+
+/// A unit's answers from finished priming sessions, oldest first.
+pub fn unit_priming_answers(c: &Connection, unit_id: &str) -> ApiResult<Vec<PrimingAnswerRow>> {
+    all(
+        c,
+        "SELECT a.* FROM priming_answers a JOIN priming_sessions s ON s.id = a.session_id \
+         WHERE a.unit_id = ?1 AND s.status = 'done' ORDER BY a.at",
+        [unit_id],
+        priming_answer_row,
+    )
+}
+
+pub fn bank_question(c: &Connection, id: &str) -> ApiResult<cram_core::priming::BankQuestion> {
+    one(c, "SELECT * FROM priming_questions WHERE id = ?1", [id], bank_row, "Question")
+}
+
+pub fn set_prove_it(c: &Connection, quiz_id: &str) -> ApiResult<()> {
+    c.execute("UPDATE quizzes SET prove_it = 1 WHERE id = ?1", [quiz_id])?;
+    Ok(())
+}
+
+pub fn is_prove_it(c: &Connection, quiz_id: &str) -> ApiResult<bool> {
+    Ok(c.query_row("SELECT prove_it FROM quizzes WHERE id = ?1", [quiz_id], |r| r.get(0)).optional()?.unwrap_or(false))
+}
+
+/// The course's Prove it quizzes not finished yet (Writing, Ready, Failed, In progress or Grading).
+pub fn unfinished_prove_its(c: &Connection, course_id: &str) -> ApiResult<Vec<Quiz>> {
+    all(
+        c,
+        "SELECT * FROM quizzes WHERE course_id = ?1 AND prove_it = 1 \
+         AND status IN ('writing', 'ready', 'failed', 'inProgress', 'grading')",
+        [course_id],
+        quiz_row,
+    )
+}
+
+/// A unit's cards that were seeded by priming and never reviewed since: memory past New with no review log.
+pub fn seeded_unreviewed(c: &Connection, unit_id: &str) -> ApiResult<Vec<Card>> {
+    let cards = all(
+        c,
+        "SELECT * FROM cards WHERE unit_id = ?1 \
+         AND NOT EXISTS (SELECT 1 FROM review_logs l WHERE l.card_id = cards.id) ORDER BY created_at, rowid",
+        [unit_id],
+        card_row,
+    )?;
+    Ok(cards.into_iter().filter(|x| x.memory.reps > 0).collect())
+}
+
+/// The course's quizzes that can go into a share: all but Prove it quizzes.
+pub fn shareable_quizzes(c: &Connection, course_id: &str) -> ApiResult<Vec<Quiz>> {
+    all(
+        c,
+        "SELECT * FROM quizzes WHERE course_id = ?1 AND prove_it = 0 ORDER BY created_at DESC, rowid DESC",
+        [course_id],
+        quiz_row,
+    )
 }

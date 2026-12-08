@@ -6,6 +6,7 @@ pub mod fsrs;
 pub mod graph;
 pub mod insights;
 pub mod plan;
+pub mod priming;
 pub mod quiz;
 pub mod session;
 pub mod share;

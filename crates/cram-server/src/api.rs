@@ -24,6 +24,7 @@ use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::priming;
 use crate::share;
 
 type S = State<AppRef>;
@@ -57,6 +58,14 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}/plan", get(plan))
         .route("/courses/{id}/overrides", axum::routing::put(overrides))
         .route("/courses/{id}/insights", get(insights))
+        .route("/courses/{id}/priming", get(current_priming).post(start_priming))
+        .route("/courses/{id}/priming/skip", post(skip_priming))
+        .route("/priming/{id}", get(priming_session))
+        .route("/priming/{id}/answer", post(priming_answer))
+        .route("/priming/{id}/rate", post(priming_rate))
+        .route("/priming/{id}/finish", post(finish_priming))
+        .route("/priming/{id}/abandon", post(abandon_priming))
+        .route("/units/{id}/prior", patch(patch_prior))
         .route("/courses/{id}/chats", get(chats))
         .route("/chats", post(create_chat))
         .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
@@ -274,15 +283,20 @@ async fn build(State(app): S, Path(id): Path<String>, body: Option<Json<BuildReq
 // ───────────────────────────── units, prereqs, cards ─────────────────────────────
 
 async fn create_unit(State(app): S, Path(id): Path<String>, Json(b): Json<UnitInput>) -> J<Unit> {
-    Ok(Json(app.create_unit(id, b).await?))
+    let unit = app.create_unit(id, b).await?;
+    priming::content_changed(&app, &unit.course_id);
+    Ok(Json(unit))
 }
 
 async fn patch_unit(State(app): S, Path(id): Path<String>, Json(b): Json<UnitPatch>) -> J<Unit> {
-    Ok(Json(app.patch_unit(id, b).await?))
+    let unit = app.patch_unit(id, b).await?;
+    priming::content_changed(&app, &unit.course_id);
+    Ok(Json(unit))
 }
 
 async fn delete_unit(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    app.delete_unit(id).await?;
+    let unit = app.delete_unit(id).await?;
+    priming::content_changed(&app, &unit.course_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -390,6 +404,45 @@ async fn insights(State(app): S, Path(id): Path<String>) -> J<Insights> {
     Ok(Json(app.insights(id).await?))
 }
 
+// ───────────────────────────── priming ─────────────────────────────
+
+async fn start_priming(State(app): S, Path(id): Path<String>, body: Option<Json<StartPriming>>) -> J<PrimingSession> {
+    Ok(Json(priming::start(&app, id, body.map(|Json(b)| b).unwrap_or_default()).await?))
+}
+
+async fn current_priming(State(app): S, Path(id): Path<String>) -> J<Option<PrimingSession>> {
+    Ok(Json(priming::current(&app, id).await?))
+}
+
+async fn skip_priming(State(app): S, Path(id): Path<String>) -> J<Course> {
+    Ok(Json(priming::skip(&app, id).await?))
+}
+
+async fn priming_session(State(app): S, Path(id): Path<String>) -> J<PrimingSession> {
+    Ok(Json(priming::get(&app, id).await?))
+}
+
+async fn priming_answer(State(app): S, Path(id): Path<String>, Json(b): Json<PrimingAnswer>) -> J<PrimingSession> {
+    Ok(Json(priming::answer(&app, id, b).await?))
+}
+
+async fn priming_rate(State(app): S, Path(id): Path<String>, Json(b): Json<SelfRating>) -> J<PrimingSession> {
+    Ok(Json(priming::rate(&app, id, b).await?))
+}
+
+async fn finish_priming(State(app): S, Path(id): Path<String>) -> J<PrimingResult> {
+    Ok(Json(priming::finish(&app, id).await?))
+}
+
+async fn abandon_priming(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    priming::abandon(&app, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn patch_prior(State(app): S, Path(id): Path<String>, Json(b): Json<PriorPatch>) -> J<Unit> {
+    Ok(Json(priming::patch_prior(&app, id, b).await?))
+}
+
 // ───────────────────────────── chats ─────────────────────────────
 
 async fn chats(State(app): S, Path(id): Path<String>) -> J<Vec<Chat>> {
@@ -493,7 +546,10 @@ async fn check_update(State(app): S, Path(id): Path<String>) -> J<UpdateCheck> {
 }
 
 async fn apply_update(State(app): S, Path(id): Path<String>) -> J<MergeReport> {
-    Ok(Json(app.apply_update(id).await?))
+    let report = app.apply_update(id.clone()).await?;
+    // The merge can rewrite units' content.
+    priming::content_changed(&app, &id);
+    Ok(Json(report))
 }
 
 /// Multipart `file` (a `.cram`), or JSON `ImportFromUrl`.
@@ -530,7 +586,10 @@ async fn import_preview(State(app): S, req: Request) -> J<ImportPreview> {
 }
 
 async fn import(State(app): S, Path(token): Path<String>) -> J<Course> {
-    Ok(Json(app.import(token).await?))
+    let course = app.import(token).await?;
+    // Importing a share already here merges into that course, which can rewrite units' content.
+    priming::content_changed(&app, &course.id);
+    Ok(Json(course))
 }
 
 // ───────────────────────────── events ─────────────────────────────

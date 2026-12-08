@@ -230,7 +230,9 @@ describe('pages', () => {
 		const html = await res.text();
 		expect(html).not.toContain('<script>alert(1)</script>');
 		expect(html).toContain('MATH 251 &lt;script&gt;alert(1)&lt;/script&gt;');
+		expect(html).toContain(`href="cram://import?share=${encodeURIComponent(share.url)}"`);
 		expect(html).toContain(`href="http://127.0.0.1:7357/import?share=${encodeURIComponent(share.url)}"`);
+		expect(html).toContain('Running CRAM in a browser instead?');
 		expect(html).toContain(`href="/v1/shares/${share.id}/bundle" download`);
 		expect(html).toContain('Partial derivatives');
 		expect(html).toContain('Final');

@@ -6,6 +6,8 @@
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import Moon from '@lucide/svelte/icons/moon';
 	import Check from '@lucide/svelte/icons/check';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
+	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
@@ -15,7 +17,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { DayOverride, PlanDay, PlanItem, PlanItemKind } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, reviewUnits } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, openProveIt, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { dayStart, minutes, shortDate, time, weekday, weekdayIndex } from '#lib/format.ts';
 	import { PLAN_KIND_LABEL } from '#lib/model.ts';
 
@@ -28,7 +30,16 @@
 	const plan = $derived(store.plan);
 	const settings = $derived(g.course.settings);
 
-	const ICON = { learn: GraduationCap, review: Layers, checkpoint: Flag, mock: FileQuestion, consolidate: Repeat, rest: Moon } satisfies Record<PlanItemKind, unknown>;
+	const ICON = {
+		learn: GraduationCap,
+		review: Layers,
+		checkpoint: Flag,
+		mock: FileQuestion,
+		consolidate: Repeat,
+		rest: Moon,
+		prime: ScanSearch,
+		proveIt: BadgeCheck
+	} satisfies Record<PlanItemKind, unknown>;
 
 	const fit = $derived.by(() => {
 		const p = plan.value;
@@ -88,16 +99,24 @@
 		}
 	}
 
-	function act(item: PlanItem, d: PlanDay, i: number) {
+	function act(item: PlanItem, i: number) {
 		if (item.kind === 'learn' && item.unitId) void learnWithTutor(store, item.unitId);
 		else if (item.kind === 'checkpoint' && item.unitId) newQuiz(store, 'checkpoint', [item.unitId]);
 		else if (item.kind === 'mock') newQuiz(store, 'mock', []);
 		else if (item.kind === 'review' && i === 0) reviewUnits(store.id);
 		else if (item.kind === 'consolidate') reviewUnits(store.id, g.states.filter((s) => s.status === 'fading').map((s) => s.unitId), true);
-		void d;
+		else if (item.kind === 'prime') void startPriming(store);
+		else if (item.kind === 'proveIt') void openProveIt(store);
 	}
 	const actionable = (item: PlanItem, i: number) =>
-		!item.done && ((item.kind === 'learn' && !!item.unitId) || (item.kind === 'checkpoint' && !!item.unitId) || item.kind === 'mock' || item.kind === 'consolidate' || (item.kind === 'review' && i === 0));
+		!item.done &&
+		((item.kind === 'learn' && !!item.unitId) ||
+			(item.kind === 'checkpoint' && !!item.unitId) ||
+			item.kind === 'mock' ||
+			item.kind === 'consolidate' ||
+			item.kind === 'prime' ||
+			item.kind === 'proveIt' ||
+			(item.kind === 'review' && i === 0));
 	const used = (d: PlanDay) => d.items.reduce((s, x) => s + x.minutes, 0);
 </script>
 
@@ -163,7 +182,7 @@
 								{@const Icon = ICON[it.kind]}
 								<li class:done={it.done} class={it.kind}>
 									{#if actionable(it, i)}
-										<button type="button" class="item go" onclick={() => act(it, d, i)} title={`Start: ${it.title}`}>
+										<button type="button" class="item go" onclick={() => act(it, i)} title={`Start: ${it.title}`}>
 											<Icon aria-hidden="true" />
 											<span class="t">{it.title}</span>
 											<span class="m dx-label num">{it.minutes ? minutes(it.minutes) : ''}</span>
@@ -339,7 +358,9 @@
 		border-color: var(--dx-accent);
 	}
 	.learn .item :global(svg),
-	.checkpoint .item :global(svg) {
+	.checkpoint .item :global(svg),
+	.prime .item :global(svg),
+	.proveIt .item :global(svg) {
 		color: var(--dx-accent-ink);
 	}
 	.mock .item :global(svg),

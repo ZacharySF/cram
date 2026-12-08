@@ -4,7 +4,7 @@
  * these stores and call `api` for writes; the events keep every open view current.
  */
 import { api, type StreamState } from './client.ts';
-import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, Quiz, UpdateCheck } from './bindings.ts';
+import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, PrimingResult, PrimingSession, Quiz, UpdateCheck } from './bindings.ts';
 
 /** An imported course asks its share for a newer revision at most this often. */
 export const UPDATE_EVERY = 10 * 60_000;
@@ -82,6 +82,10 @@ export class CourseStore {
 	/** The update revision the learner chose "Later" for; the banner stays away until a newer one. */
 	updateLater = $state(0);
 	#updateAt = 0;
+	/** "Find what you know": the course's open session (resumed after a reload), or the one just finished. */
+	readonly priming: Resource<PrimingSession | null>;
+	/** What the last finished session found, shown on the map until the learner moves on. */
+	primingResult = $state<PrimingResult | null>(null);
 
 	constructor(id: string) {
 		this.id = id;
@@ -90,6 +94,20 @@ export class CourseStore {
 		this.plan = new Resource(() => api.plan(id));
 		this.insights = new Resource(() => api.insights(id));
 		this.update = new Resource(() => api.checkUpdate(id));
+		this.priming = new Resource(() => api.openPriming(id));
+	}
+
+	/**
+	 * Takes a session the server sent (a response or an event's refetch). A slower, older copy of the same session never
+	 * replaces a newer one: answers only go up, and a finished session stays finished.
+	 */
+	setPriming(s: PrimingSession): void {
+		const cur = this.priming.value;
+		if (cur && cur.id === s.id) {
+			const closed = (x: PrimingSession) => x.status === 'done' || x.status === 'abandoned';
+			if (s.answered < cur.answered || (closed(cur) && !closed(s))) return;
+		} else if (cur && (cur.status === 'preparing' || cur.status === 'ready') && s.createdAt < cur.createdAt) return;
+		this.priming.value = s;
 	}
 
 	/** Checks the origin share for an update, unless it was checked in the last ten minutes (or `force`). */
@@ -218,6 +236,21 @@ export class CourseStore {
 				if (this.plan.value) void this.plan.load();
 				void live.courses.load();
 				break;
+			case 'primingChanged':
+				void api.primingSession(e.sessionId).then(
+					(s) => {
+						const before = this.priming.value;
+						this.setPriming(s);
+						// finishing or stopping changes the course's priming state, the units' priors and the plan
+						if ((s.status === 'done' || s.status === 'abandoned') && before?.id === s.id && before.status !== s.status) {
+							void this.graph.load();
+							if (this.plan.value) void this.plan.load();
+							void live.courses.load();
+						}
+					},
+					() => void this.priming.load()
+				);
+				break;
 		}
 	}
 }
@@ -284,6 +317,7 @@ class Live {
 			if (s.plan.value) void s.plan.load();
 			if (s.quizzes.value) void s.quizzes.load();
 			for (const r of s.messages.values()) void r.load();
+			if (s.priming.value !== undefined) void s.priming.load();
 		}
 	}
 }

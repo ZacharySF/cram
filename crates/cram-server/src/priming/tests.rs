@@ -1,0 +1,808 @@
+//! Priming against a real database, without agents: self-sort, a question session over a stored bank, Prove it
+//! grading per unit, abandon/skip, and the migration of a pre-priming database.
+
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::agent::Agents;
+use crate::app::App;
+use crate::db::Db;
+use crate::share::Imports;
+use crate::share_client::ShareClient;
+
+fn app(tag: &str) -> Arc<App> {
+    let data = std::env::temp_dir().join(format!("cram-priming-{tag}-{}", new_id()));
+    std::fs::create_dir_all(data.join("courses")).expect("data dir");
+    let (events, _) = broadcast::channel(256);
+    Arc::new(App {
+        db: Db::open(&data.join("cram.db")).expect("db"),
+        events,
+        data,
+        agents: Agents::new(None),
+        shutdown: CancellationToken::new(),
+        share: ShareClient::new("http://127.0.0.1:9"),
+        imports: Imports::default(),
+    })
+}
+
+/// Three chained units (Limits → Derivatives → Integrals), two objectives and two cards each.
+async fn course(app: &Arc<App>) -> (Course, Vec<Unit>) {
+    let course = app
+        .create_course(NewCourse {
+            title: "Calculus".into(),
+            subject: "MATH 151".into(),
+            exam_at: Some(now_ms() + 30 * 86_400_000),
+            exam_label: "Final exam".into(),
+            settings: None,
+        })
+        .await
+        .expect("course");
+    let mut units = Vec::new();
+    for title in ["Limits", "Derivatives", "Integrals"] {
+        let input = UnitInput {
+            title: title.into(),
+            summary: format!("{title} summary"),
+            objectives: vec![format!("Compute {title}"), format!("Explain {title}")],
+            est_minutes: 60,
+            weight: 2,
+            module: "Calculus".into(),
+            source_refs: vec![],
+        };
+        units.push(app.create_unit(course.id.clone(), input).await.expect("unit"));
+    }
+    app.link(Prereq { from: units[0].id.clone(), to: units[1].id.clone() }).await.expect("edge");
+    app.link(Prereq { from: units[1].id.clone(), to: units[2].id.clone() }).await.expect("edge");
+    for u in &units {
+        let cards = (1..=2)
+            .map(|i| CardInput {
+                unit_id: u.id.clone(),
+                kind: CardKind::Basic,
+                front: format!("{} card {i}", u.title),
+                back: "answer".into(),
+                explanation: String::new(),
+                hint: String::new(),
+                source_locator: String::new(),
+            })
+            .collect();
+        app.create_cards(u.id.clone(), cards, Origin::User).await.expect("cards");
+    }
+    (course, units)
+}
+
+/// A stored bank: per unit one mcq per tier, the right answer always choice 0.
+async fn bank_for(app: &Arc<App>, course_id: &str, units: &[Unit]) {
+    let (id, units) = (course_id.to_owned(), units.to_vec());
+    app.db
+        .call(move |c| {
+            for u in &units {
+                for tier in [PrimingTier::Recall, PrimingTier::Core, PrimingTier::Stretch] {
+                    let q = BankQuestion {
+                        id: new_id(),
+                        unit_id: u.id.clone(),
+                        tier,
+                        kind: QuestionKind::Mcq,
+                        prompt: format!("{} {}?", u.title, db::enc(&tier)),
+                        choices: vec!["right".into(), "wrong".into(), "also wrong".into(), "no".into()],
+                        answer: "0".into(),
+                        tolerance: 0.0,
+                        explanation: "Because.".into(),
+                        objective: u.objectives[0].clone(),
+                    };
+                    db::insert_bank_question(c, &id, &q, &content_hash(u), now_ms())?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .expect("bank");
+}
+
+async fn units_of(app: &Arc<App>, course_id: &str) -> Vec<Unit> {
+    let id = course_id.to_owned();
+    app.db.call(move |c| db::units(c, &id)).await.expect("units")
+}
+
+async fn course_of(app: &Arc<App>, course_id: &str) -> Course {
+    let id = course_id.to_owned();
+    app.db.call(move |c| db::course(c, &id)).await.expect("course")
+}
+
+async fn unit_cards(app: &Arc<App>, unit_id: &str) -> Vec<Card> {
+    let id = unit_id.to_owned();
+    app.db.call(move |c| db::unit_cards(c, &id)).await.expect("cards")
+}
+
+fn level(units: &[Unit], id: &str) -> Option<Familiarity> {
+    units.iter().find(|u| u.id == id).and_then(|u| u.prior.as_ref()).map(|p| p.level)
+}
+
+#[tokio::test]
+async fn pre_priming_database_migrates_additively() {
+    let dir = std::env::temp_dir().join(format!("cram-priming-migrate-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("cram.db");
+    {
+        let c = Connection::open(&path).expect("open");
+        c.execute_batch(include_str!("../../migrations/001_init.sql")).expect("001");
+        c.execute_batch(include_str!("../../migrations/002_sharing.sql")).expect("002");
+        c.pragma_update(None, "user_version", 2).expect("version");
+        c.execute(
+            "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at) \
+             VALUES ('c1', 'Old', 'MATH 151', NULL, 'Final exam', ?1, 1)",
+            [db::to_json(&crate::ops::default_settings())],
+        )
+        .expect("course");
+        c.execute(
+            "INSERT INTO units (id, course_id, title, summary, objectives, est_minutes, weight, source_refs, module, \
+             created_at) VALUES ('u1', 'c1', 'Limits', '', '[]', 45, 2, '[]', '', 1)",
+            [],
+        )
+        .expect("unit");
+    }
+    let db = Db::open(&path).expect("migrate");
+    let (course, units, version) = db
+        .call(|c| {
+            let v: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            Ok((db::course(c, "c1")?, db::units(c, "c1")?, v))
+        })
+        .await
+        .expect("read");
+    assert_eq!(version, 4);
+    assert_eq!(course.priming, PrimingStatus::NotStarted);
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].prior, None);
+}
+
+#[tokio::test]
+async fn self_sort_sets_priors_seeds_known_cards_and_plans_prove_it() {
+    let app = app("selfsort");
+    let (course, units) = course(&app).await;
+    let plan = app.plan(course.id.clone()).await.expect("plan");
+    assert_eq!(plan.days[0].items[0].kind, PlanItemKind::Prime, "an unprimed course is offered priming first");
+
+    // No agents: the session sorts by hand.
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    assert_eq!(s.mode, PrimingMode::SelfSort);
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    assert!(s.current.is_none());
+    assert_eq!(course_of(&app, &course.id).await.priming, PrimingStatus::InProgress);
+    let resumed = current(&app, course.id.clone()).await.expect("current").expect("open session");
+    assert_eq!(resumed.id, s.id);
+
+    let s = rate(&app, s.id.clone(), SelfRating { unit_id: units[0].id.clone(), level: Familiarity::Known })
+        .await
+        .expect("rate");
+    let s = rate(&app, s.id.clone(), SelfRating { unit_id: units[1].id.clone(), level: Familiarity::Partial })
+        .await
+        .expect("rate");
+    assert!(s.plan_minutes_now < s.plan_minutes_before, "{} < {}", s.plan_minutes_now, s.plan_minutes_before);
+
+    let r = finish(&app, s.id.clone()).await.expect("finish");
+    assert_eq!((r.known, r.partial, r.new), (1, 1, 1));
+    assert_eq!(r.session.status, PrimingSessionStatus::Done);
+    assert_eq!(r.prove_it_quiz_id, None, "no agent to write the Prove it quiz");
+    assert_eq!(course_of(&app, &course.id).await.priming, PrimingStatus::Done);
+    assert!(current(&app, course.id.clone()).await.expect("current").is_none());
+
+    let after = units_of(&app, &course.id).await;
+    assert_eq!(level(&after, &units[0].id), Some(Familiarity::Known));
+    assert_eq!(level(&after, &units[1].id), Some(Familiarity::Partial));
+    assert_eq!(level(&after, &units[2].id), Some(Familiarity::New));
+    assert!(unit_cards(&app, &units[0].id).await.iter().all(|c| c.memory.reps == 1 && c.memory.phase == Phase::Review));
+    assert!(unit_cards(&app, &units[1].id).await.iter().all(|c| c.memory.reps == 0));
+
+    let plan = app.plan(course.id.clone()).await.expect("plan");
+    let items: Vec<&PlanItem> = plan.days.iter().flat_map(|d| &d.items).collect();
+    assert!(items.iter().all(|i| i.kind != PlanItemKind::Prime));
+    assert!(items.iter().any(|i| i.kind == PlanItemKind::ProveIt));
+    assert!(!items.iter().any(|i| i.kind == PlanItemKind::Learn && i.unit_id.as_deref() == Some(&units[0].id)));
+
+    // A finished session can't be finished again.
+    assert!(finish(&app, s.id).await.is_err());
+}
+
+#[tokio::test]
+async fn question_session_over_a_stored_bank() {
+    let app = app("questions");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+
+    // The bank is complete, so no agent is needed.
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    assert_eq!(s.mode, PrimingMode::Questions);
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    let q = s.current.clone().expect("a question");
+    assert!(s.remaining_estimate > 0);
+
+    // A confident miss first, then right and sure until nothing is left to ask.
+    let mut s = answer(
+        &app,
+        s.id.clone(),
+        PrimingAnswer {
+            question_id: q.id.clone(),
+            response: "1".into(),
+            confidence: Some(Confidence::Sure),
+            dont_know: false,
+            elapsed_ms: 1000,
+        },
+    )
+    .await
+    .expect("answer");
+    assert_eq!(s.answered, 1);
+    // Sent twice: counted once.
+    let again = answer(
+        &app,
+        s.id.clone(),
+        PrimingAnswer {
+            question_id: q.id.clone(),
+            response: "1".into(),
+            confidence: Some(Confidence::Sure),
+            dont_know: false,
+            elapsed_ms: 1000,
+        },
+    )
+    .await
+    .expect("repeat");
+    assert_eq!(again.answered, 1);
+    let mut guard = 0;
+    while let Some(q) = s.current.clone() {
+        guard += 1;
+        assert!(guard < 20, "the session must end");
+        s = answer(
+            &app,
+            s.id.clone(),
+            PrimingAnswer {
+                question_id: q.id,
+                response: "0".into(),
+                confidence: Some(Confidence::Sure),
+                dont_know: false,
+                elapsed_ms: 1000,
+            },
+        )
+        .await
+        .expect("answer");
+    }
+    assert!(s.beliefs.iter().all(|b| b.settled));
+
+    let r = finish(&app, s.id.clone()).await.expect("finish");
+    assert_eq!(r.known + r.partial + r.new, 3);
+    assert_eq!(r.confident_misses.len(), 1);
+    assert_eq!(r.confident_misses[0].response, "wrong");
+    assert_eq!(r.confident_misses[0].answer, "right");
+}
+
+#[tokio::test]
+async fn prove_it_grades_each_unit_on_its_own() {
+    let app = app("proveit");
+    let (course, units) = course(&app).await;
+    for u in &units[..2] {
+        patch_prior(&app, u.id.clone(), PriorPatch { level: Some(Familiarity::Known) }).await.expect("prior");
+    }
+    assert!(unit_cards(&app, &units[1].id).await.iter().all(|c| c.memory.reps == 1), "known cards are seeded");
+
+    let question = |unit: &Unit, objective: &str| Question {
+        id: new_id(),
+        unit_id: unit.id.clone(),
+        kind: QuestionKind::Mcq,
+        prompt: "?".into(),
+        choices: vec!["a".into(), "b".into()],
+        answer: "0".into(),
+        tolerance: 0.0,
+        explanation: String::new(),
+        objective: objective.into(),
+        difficulty: 2,
+    };
+    let questions = vec![
+        question(&units[0], "Compute Limits"),
+        question(&units[0], "Explain Limits"),
+        question(&units[1], "Compute Derivatives"),
+        question(&units[1], "Explain Derivatives"),
+    ];
+    let scores = [1.0, 1.0, 1.0, 0.0];
+    let answers = questions
+        .iter()
+        .zip(scores)
+        .map(|(q, s)| Answer {
+            question_id: q.id.clone(),
+            response: if s > 0.5 { "0" } else { "1" }.into(),
+            confidence: None,
+            score: Some(s),
+            feedback: String::new(),
+            graded_by: GradedBy::Auto,
+            elapsed_ms: 0,
+        })
+        .collect();
+    let mut config =
+        cram_core::quiz::default_config(QuizKind::Placement, vec![units[0].id.clone(), units[1].id.clone()], &course);
+    config.pass_mark = 0.8;
+    let quiz = Quiz {
+        id: new_id(),
+        course_id: course.id.clone(),
+        title: "Prove it".into(),
+        config,
+        status: QuizStatus::Grading,
+        questions,
+        answers,
+        score: None,
+        passed: None,
+        created_at: now_ms(),
+        started_at: Some(now_ms()),
+        finished_at: Some(now_ms()),
+        error: String::new(),
+    };
+    // A stale Prove it quiz from an earlier write that failed.
+    let mut stale = quiz.clone();
+    stale.id = new_id();
+    stale.status = QuizStatus::Failed;
+    let (q, s) = (quiz.clone(), stale.clone());
+    app.db
+        .call(move |c| {
+            db::insert_quiz(c, &q)?;
+            db::set_prove_it(c, &q.id)?;
+            db::insert_quiz(c, &s)?;
+            db::set_prove_it(c, &s.id)
+        })
+        .await
+        .expect("quiz");
+    let exists = |id: String| {
+        let app = Arc::clone(&app);
+        async move { app.db.call(move |c| db::quiz(c, &id)).await.is_ok() }
+    };
+    // The map edits' refresh leaves everything alone while a Prove it quiz is being taken.
+    tokio::time::sleep(PROVE_IT_DEBOUNCE + Duration::from_millis(300)).await;
+    assert!(exists(stale.id.clone()).await);
+
+    let done = workers::finish(&app, quiz.id.clone()).await.expect("settle");
+    assert_eq!(done.status, QuizStatus::Done);
+    assert_eq!(done.passed, Some(false), "0.75 overall is below the pass mark");
+    // Settling refreshes the Prove it quiz: nothing is left to prove, so the stale one goes.
+    tokio::time::sleep(PROVE_IT_DEBOUNCE + Duration::from_millis(300)).await;
+    assert!(!exists(stale.id.clone()).await, "settling a Prove it quiz refreshes the next one");
+
+    let after = units_of(&app, &course.id).await;
+    let proven = after.iter().find(|u| u.id == units[0].id).expect("unit");
+    assert!(proven.tested_out);
+    assert_eq!(proven.prior.as_ref().map(|p| p.source), Some(PriorSource::Proven));
+    let failed = after.iter().find(|u| u.id == units[1].id).expect("unit");
+    assert!(!failed.tested_out);
+    let prior = failed.prior.as_ref().expect("prior");
+    assert_eq!(prior.level, Familiarity::Partial);
+    assert_eq!(prior.missed_objectives, ["Explain Derivatives"]);
+    assert!(unit_cards(&app, &units[1].id).await.iter().all(|c| c.memory.reps == 0), "seeded cards back to New");
+    assert!(unit_cards(&app, &units[0].id).await.iter().all(|c| c.memory.reps == 1));
+
+    // Prove it quizzes are progress: never shared.
+    let id = course.id.clone();
+    let shared = app.db.call(move |c| db::shareable_quizzes(c, &id)).await.expect("quizzes");
+    assert!(shared.is_empty());
+}
+
+#[tokio::test]
+async fn abandon_restores_and_skip_sticks() {
+    let app = app("abandon");
+    let (course, _) = course(&app).await;
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    abandon(&app, s.id.clone()).await.expect("abandon");
+    assert_eq!(course_of(&app, &course.id).await.priming, PrimingStatus::NotStarted);
+    assert_eq!(get(&app, s.id.clone()).await.expect("get").status, PrimingSessionStatus::Abandoned);
+
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    let c = skip(&app, course.id.clone()).await.expect("skip");
+    assert_eq!(c.priming, PrimingStatus::Skipped);
+    assert_eq!(get(&app, s.id).await.expect("get").status, PrimingSessionStatus::Abandoned);
+    let plan = app.plan(course.id).await.expect("plan");
+    assert!(plan.days.iter().flat_map(|d| &d.items).all(|i| i.kind != PlanItemKind::Prime));
+}
+
+#[test]
+fn bank_validation_needs_every_tier_and_verbatim_objectives() {
+    let unit = Unit {
+        id: "u".into(),
+        course_id: "c".into(),
+        title: "Limits".into(),
+        summary: String::new(),
+        objectives: vec!["Compute a limit".into()],
+        est_minutes: 30,
+        weight: 2,
+        source_refs: vec![],
+        module: String::new(),
+        pos: None,
+        tested_out: false,
+        mastered_at: None,
+        started_at: None,
+        prior: None,
+        created_at: 0,
+    };
+    let q = |tier: &str, objective: &str| {
+        json!({ "unitId": "u", "tier": tier, "kind": "mcq", "prompt": "?", "choices": ["a", "b", "c", "d"],
+                "answer": "2", "explanation": "why", "objective": objective })
+    };
+    let all = json!({ "questions": [q("recall", "compute a limit"), q("core", "Compute a limit"), q("stretch", "Compute a limit")] });
+    let bank = validate_bank(all, std::slice::from_ref(&unit)).expect("valid");
+    assert_eq!(bank.len(), 3);
+    assert!(bank.iter().all(|b| b.objective == "Compute a limit" && b.answer == "2"));
+
+    let missing = json!({ "questions": [q("recall", "Compute a limit"), q("core", "Compute a limit")] });
+    assert!(validate_bank(missing, std::slice::from_ref(&unit)).expect_err("stretch missing").contains("stretch"));
+    let invented = json!({ "questions": [q("recall", "Something else"), q("core", "Compute a limit"), q("stretch", "Compute a limit")] });
+    assert!(validate_bank(invented, std::slice::from_ref(&unit)).is_err());
+    let short = json!({ "questions": [
+        { "unitId": "u", "tier": "recall", "kind": "short", "prompt": "?", "answer": "x", "explanation": "", "objective": "Compute a limit" }
+    ] });
+    assert!(validate_bank(short, std::slice::from_ref(&unit)).is_err(), "only instantly gradable kinds");
+}
+
+fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
+    let course = Course {
+        id: "c".into(),
+        title: String::new(),
+        subject: String::new(),
+        exam_at: None,
+        exam_label: String::new(),
+        settings: crate::ops::default_settings(),
+        created_at: 0,
+        origin: None,
+        share: None,
+        priming: PrimingStatus::Done,
+    };
+    Quiz {
+        id: id.into(),
+        course_id: "c".into(),
+        title: "Prove it".into(),
+        config: cram_core::quiz::default_config(
+            QuizKind::Placement,
+            units.iter().map(|u| (*u).to_owned()).collect(),
+            &course,
+        ),
+        status,
+        questions: vec![],
+        answers: vec![],
+        score: None,
+        passed: None,
+        created_at: 0,
+        started_at: None,
+        finished_at: None,
+        error: String::new(),
+    }
+}
+
+#[test]
+fn the_prove_it_item_always_gets_a_quiz() {
+    let ids = |xs: &[&str]| xs.iter().map(|x| (*x).to_owned()).collect::<Vec<Id>>();
+    // Marked Known on the map with no quiz yet: write one.
+    assert_eq!(prove_it_plan(ids(&["a"]), &[]), ProveItPlan::Renew { delete: vec![], create: ids(&["a"]) });
+    // Already right: keep it.
+    let ready = prove_it_quiz("q", QuizStatus::Ready, &["a", "b"]);
+    assert_eq!(prove_it_plan(ids(&["b", "a"]), std::slice::from_ref(&ready)), ProveItPlan::Keep("q".into()));
+    // Another unit became Known: replace the unstarted one.
+    assert_eq!(
+        prove_it_plan(ids(&["a", "b", "c"]), std::slice::from_ref(&ready)),
+        ProveItPlan::Renew { delete: ids(&["q"]), create: ids(&["a", "b", "c"]) }
+    );
+    // Nothing Known any more: remove it.
+    assert_eq!(
+        prove_it_plan(vec![], std::slice::from_ref(&ready)),
+        ProveItPlan::Renew { delete: ids(&["q"]), create: vec![] }
+    );
+    // A failed write is retried.
+    let failed = prove_it_quiz("f", QuizStatus::Failed, &["a"]);
+    assert_eq!(prove_it_plan(ids(&["a"]), &[failed]), ProveItPlan::Renew { delete: ids(&["f"]), create: ids(&["a"]) });
+    // One being taken stays until it's finished.
+    let taking = prove_it_quiz("t", QuizStatus::InProgress, &["a"]);
+    assert_eq!(prove_it_plan(ids(&["a", "b"]), &[taking]), ProveItPlan::Keep("t".into()));
+}
+
+#[tokio::test]
+async fn a_burst_of_map_clicks_runs_one_refresh() {
+    let runs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let key = format!("burst-{}", new_id());
+    for _ in 0..5 {
+        let runs = Arc::clone(&runs);
+        debounce(&key, Duration::from_millis(100), async move {
+            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+fn fake_question(unit_id: &str, tier: PrimingTier, objective: &str) -> BankQuestion {
+    BankQuestion {
+        id: new_id(),
+        unit_id: unit_id.into(),
+        tier,
+        kind: QuestionKind::Mcq,
+        prompt: format!("{unit_id} {}?", db::enc(&tier)),
+        choices: vec!["right".into(), "wrong".into(), "also wrong".into(), "no".into()],
+        answer: "0".into(),
+        tolerance: 0.0,
+        explanation: "Because.".into(),
+        objective: objective.into(),
+    }
+}
+
+/// Writer calls (units per call), and how many times each batch was tried.
+static CALLS: LazyLock<Mutex<Vec<Vec<Id>>>> = LazyLock::new(Mutex::default);
+
+/// Takes 15 ms per unit; the first try of any batch holding a unit titled "Flaky" fails.
+fn fake_writer(app: AppRef, course_id: Id, units: Vec<Id>) -> BoxFuture<'static, Result<Vec<BankQuestion>, String>> {
+    Box::pin(async move {
+        let first_try = {
+            let mut calls = lock(&CALLS);
+            let first = !calls.contains(&units);
+            calls.push(units.clone());
+            first
+        };
+        tokio::time::sleep(Duration::from_millis(15 * units.len() as u64)).await;
+        let id = course_id.clone();
+        let all = app.db.call(move |c| db::units(c, &id)).await.map_err(|e| e.message)?;
+        let ours: Vec<&Unit> = all.iter().filter(|u| units.contains(&u.id)).collect();
+        if first_try && ours.iter().any(|u| u.title == "Flaky") {
+            return Err("the agent stopped without calling submit_priming_questions".into());
+        }
+        Ok(ours
+            .iter()
+            .flat_map(|u| {
+                [PrimingTier::Recall, PrimingTier::Core, PrimingTier::Stretch]
+                    .map(|t| fake_question(&u.id, t, &u.objectives[0]))
+            })
+            .collect())
+    })
+}
+
+#[test]
+fn batches_are_even() {
+    let ids = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<Id>>();
+    let sizes = |n: usize| batches(&ids(n)).iter().map(Vec::len).collect::<Vec<_>>();
+    assert_eq!(sizes(26), [7, 7, 6, 6]);
+    assert_eq!(sizes(8), [8]);
+    assert_eq!(sizes(9), [5, 4]);
+    assert_eq!(sizes(17), [6, 6, 5]);
+    assert!(sizes(0).is_empty());
+}
+
+#[tokio::test]
+async fn the_first_batch_to_land_is_a_full_one_and_failed_batches_retry() {
+    let app = app("batches");
+    let course = app
+        .create_course(NewCourse {
+            title: "Big".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: None,
+        })
+        .await
+        .expect("course");
+    let mut ids = Vec::new();
+    for i in 0..20 {
+        let input = UnitInput {
+            title: if i == 3 { "Flaky".into() } else { format!("Unit {i}") },
+            summary: String::new(),
+            objectives: vec![format!("Do {i}")],
+            est_minutes: 30,
+            weight: 2,
+            module: String::new(),
+            source_refs: vec![],
+        };
+        ids.push(app.create_unit(course.id.clone(), input).await.expect("unit").id);
+    }
+    // 20 units → 7, 7, 6. Before the fix the tail batch could take a slot first and land first with 2 units.
+    write_bank_with(&app, &course.id, ids.clone(), fake_writer);
+    let landings = |app: Arc<App>, id: Id| async move {
+        app.db
+            .call(move |c| {
+                let mut s = c.prepare(
+                    "SELECT count(DISTINCT unit_id) FROM priming_questions WHERE course_id = ?1 \
+                     GROUP BY created_at ORDER BY created_at",
+                )?;
+                let v = s.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(v)
+            })
+            .await
+            .expect("landings")
+    };
+    for _ in 0..100 {
+        if !writing(&course.id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!writing(&course.id));
+    let landed = landings(Arc::clone(&app), course.id.clone()).await;
+    assert_eq!(landed.iter().sum::<i64>(), 20, "every unit banked, the failed batch on its retry: {landed:?}");
+    assert!(landed[0] >= 6, "the first landing is a full batch: {landed:?}");
+    let calls: Vec<Vec<Id>> = lock(&CALLS).iter().filter(|c| ids.contains(&c[0])).cloned().collect();
+    assert_eq!(calls[0], ids[..7], "batches start in learning order");
+    assert_eq!(calls.iter().filter(|c| c.contains(&ids[3])).count(), 2, "the failed batch was tried again");
+}
+
+#[tokio::test]
+async fn a_session_waits_for_pending_questions_instead_of_ending() {
+    let app = app("waiting");
+    let (course, units) = course(&app).await;
+    // Only Limits is banked; the other two are still being written.
+    bank_for(&app, &course.id, &units[..1]).await;
+    lock(&FLIGHTS).entry(course.id.clone()).or_default().units.extend([units[1].id.clone(), units[2].id.clone()]);
+
+    let s = start(&app, course.id.clone(), StartPriming { unit_ids: vec![], mode: Some(PrimingMode::Questions) })
+        .await
+        .expect("start");
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    let q = s.current.clone().expect("a Limits question");
+    assert_eq!(q.unit_id, units[0].id);
+    let s = answer(
+        &app,
+        s.id.clone(),
+        PrimingAnswer {
+            question_id: q.id,
+            response: "0".into(),
+            confidence: Some(Confidence::Sure),
+            dont_know: false,
+            elapsed_ms: 1000,
+        },
+    )
+    .await
+    .expect("answer");
+    // Limits is settled; the rest have no questions yet but are coming: wait, don't end.
+    assert!(s.current.is_none());
+    assert_eq!(s.status, PrimingSessionStatus::Preparing, "never Ready with nothing to ask while writers work");
+    assert!(s.remaining_estimate > 0);
+
+    // The next batch lands.
+    bank_for(&app, &course.id, &units[1..]).await;
+    lock(&FLIGHTS).remove(&course.id);
+    refresh(&app, &course.id, true).await;
+    let s = get(&app, s.id).await.expect("get");
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    assert!(s.current.is_some(), "asking again once questions land");
+}
+
+async fn bank_rows_of(app: &Arc<App>, course_id: &str) -> Vec<db::BankRow> {
+    let id = course_id.to_owned();
+    app.db.call(move |c| db::bank_rows(c, &id)).await.expect("bank")
+}
+
+#[tokio::test]
+async fn an_edited_unit_never_gets_a_stale_question_and_is_rewritten() {
+    let app = app("stale");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    let q = s.current.clone().expect("question");
+    let unit_id = q.unit_id.clone();
+    // Core wrong: the unit stays unsettled and its Recall question is asked next.
+    let s = answer(
+        &app,
+        s.id.clone(),
+        PrimingAnswer {
+            question_id: q.id.clone(),
+            response: "1".into(),
+            confidence: Some(Confidence::Unsure),
+            dont_know: false,
+            elapsed_ms: 1000,
+        },
+    )
+    .await
+    .expect("answer");
+    let asking = s.current.clone().expect("next question");
+    assert_eq!(asking.unit_id, unit_id);
+
+    // The unit is rewritten (3D → 2D, say) while its question is on screen.
+    app.patch_unit(unit_id.clone(), UnitPatch { summary: Some("Now in the plane.".into()), ..UnitPatch::default() })
+        .await
+        .expect("edit");
+    // Seen at once by any read, before anything is swept.
+    let seen = get_without_refresh(&app, &s.id).await;
+    assert_ne!(
+        seen.current.as_ref().map(|c| c.id.clone()),
+        Some(asking.id.clone()),
+        "a stale question is never current"
+    );
+
+    refresh_with(&app, &course.id, false, Some(fake_writer)).await;
+    let rows = bank_rows_of(&app, &course.id).await;
+    let old: Vec<&db::BankRow> = rows.iter().filter(|r| r.question.unit_id == unit_id).collect();
+    assert!(old.iter().any(|r| r.question.id == q.id), "the answered question is kept");
+    assert!(!old.iter().any(|r| r.question.id == asking.id), "unasked stale questions are dropped");
+    let s = get(&app, s.id.clone()).await.expect("get");
+    assert_eq!(s.answered, 1, "the answer on the stale question still counts");
+    assert_ne!(s.current.as_ref().map(|c| c.id.clone()), Some(asking.id.clone()));
+
+    // The rewrite lands with the unit's new hash, and the unit can be asked again.
+    for _ in 0..100 {
+        if !writing(&course.id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let edited = units_of(&app, &course.id).await.into_iter().find(|u| u.id == unit_id).expect("unit");
+    let rows = bank_rows_of(&app, &course.id).await;
+    let fresh: Vec<&db::BankRow> =
+        rows.iter().filter(|r| r.question.unit_id == unit_id && r.unit_hash == content_hash(&edited)).collect();
+    assert_eq!(fresh.len(), 3, "one rewrite: recall, core and stretch");
+    let s = get(&app, s.id).await.expect("get");
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    let next = s.current.expect("asking again");
+    assert!(rows.iter().any(|r| r.question.id == next.id && !r.unit_hash.is_empty() && !r.answered));
+}
+
+/// The session as stored, shown against the fresh bank, without the refresh `get` runs first.
+async fn get_without_refresh(app: &Arc<App>, id: &str) -> PrimingSession {
+    let id = id.to_owned();
+    app.db
+        .call(move |c| {
+            let (mut row, s, bank) = load(c, &id)?;
+            advance(&mut row, &s, &bank, false);
+            Ok(session_out(&s, &row, &bank))
+        })
+        .await
+        .expect("session")
+}
+
+#[tokio::test]
+async fn questions_from_before_hashes_heal_on_load() {
+    let app = app("legacy");
+    let (course, units) = course(&app).await;
+    let (id, us) = (course.id.clone(), units.clone());
+    let before = now_ms();
+    // Written before hashes: one still fits, one's objective is gone, one's unit an agent edited later.
+    app.db
+        .call(move |c| {
+            for (u, objective) in [(&us[0], us[0].objectives[0].clone()), (&us[1], "Compute in 3D".to_owned())] {
+                let q = BankQuestion { objective, ..fake_question(&u.id, PrimingTier::Core, "") };
+                db::insert_bank_question(c, &id, &q, "", before)?;
+            }
+            let q = fake_question(&us[2].id, PrimingTier::Core, &us[2].objectives[0]);
+            db::insert_bank_question(c, &id, &q, "", before)?;
+            let row = db::ChatRow {
+                chat: Chat {
+                    id: new_id(),
+                    course_id: id.clone(),
+                    title: "Building the map".into(),
+                    role: ChatRole::Builder,
+                    unit_ids: vec![],
+                    parent_id: None,
+                    excerpt: String::new(),
+                    branch_message_id: None,
+                    status: ChatStatus::Idle,
+                    error: String::new(),
+                    created_at: before,
+                    updated_at: before,
+                },
+                session_file: String::new(),
+                origin_key: None,
+            };
+            db::insert_chat(c, &row)?;
+            db::insert_message(
+                c,
+                &ChatMessage {
+                    id: new_id(),
+                    chat_id: row.chat.id.clone(),
+                    author: Author::System,
+                    text: String::new(),
+                    tool: Some(ToolNote {
+                        name: "update_unit".into(),
+                        summary: format!("Updated {}", us[2].title),
+                        ok: true,
+                    }),
+                    widget: None,
+                    at: before + 1000,
+                    entry_id: String::new(),
+                },
+            )
+        })
+        .await
+        .expect("legacy bank");
+    // What a GET does first after the server restarts on such a bank.
+    refresh(&app, &course.id, false).await;
+    let rows = bank_rows_of(&app, &course.id).await;
+    assert_eq!(rows.len(), 1, "both stale questions dropped");
+    assert_eq!(rows[0].question.unit_id, units[0].id);
+    assert_eq!(rows[0].unit_hash, content_hash(&units[0]), "the fresh one is stamped");
+}

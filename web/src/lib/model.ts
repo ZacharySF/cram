@@ -105,7 +105,9 @@ export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
 	checkpoint: 'Checkpoint',
 	mock: 'Mock exam',
 	consolidate: 'Consolidate',
-	rest: 'Rest'
+	rest: 'Rest',
+	prime: 'Find what you know',
+	proveIt: 'Prove it'
 };
 
 export const CONFIDENCES: readonly { value: Confidence; label: string; key: string }[] = [

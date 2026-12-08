@@ -1,0 +1,29 @@
+[package]
+name = "cram-desktop"
+version = "0.1.0"
+description = "CRAM desktop app: the CRAM server in-process with one window on it"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cram-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.1", features = [] }
+
+[dependencies]
+cram-server = { path = "../../../crates/cram-server" }
+anyhow = "1"
+# generate_context! expands to serde_json for plugin config.
+serde_json.workspace = true
+# Tauri 2.12 set (stack skill); upgrade together.
+tauri = { version = "=2.12.1", features = [] }
+tauri-plugin-deep-link = "=2.6.3"
+tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints]
+workspace = true

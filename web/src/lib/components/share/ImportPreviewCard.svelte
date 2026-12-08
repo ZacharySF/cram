@@ -73,7 +73,8 @@
 			ui.selected = [];
 			ondone?.();
 			await goto(`/c/${c.id}`);
-			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : `Added ${c.title}${p.author ? ` from ${p.author}` : ''}. Start anywhere on the map.`);
+			// a new course arrives never primed: the map offers "Find what you know" before anything is planned
+			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : `Added ${c.title}${p.author ? ` from ${p.author}` : ''}. Find what you already know first, or start anywhere on the map.`);
 		} catch (e) {
 			error = message(e);
 		} finally {

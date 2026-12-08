@@ -202,7 +202,24 @@ The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-se
 
 ## Run it
 
-You need Rust 1.96 or newer, Node 22.17+ with pnpm, and [oh-my-pi](https://github.com/can1357/oh-my-pi) with a model set up.
+CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents need [oh-my-pi](https://github.com/can1357/oh-my-pi) with a model set up.
+
+### Desktop app (Linux)
+
+- **Nix:** `nix run github:nunera/cram#cram-desktop`. Install omp yourself; the app uses the one on your `PATH`.
+- **AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases), once one is published. They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. On NixOS, use the Nix line above instead.
+- **From source:** with the Tauri CLI (`cargo install tauri-cli --version '^2' --locked`) and the [Tauri Linux dependencies](https://v2.tauri.app/start/prerequisites/#linux), or inside `nix develop`:
+
+  ```bash
+  cd apps/desktop
+  cargo tauri build          # builds the UI first; AppImage and .deb land in target/release/bundle/
+  ```
+
+The app runs the server inside itself on `127.0.0.1:7357` (or a free port if that one is busy) and stops it, agents included, when you close the window. If `cram` is already running from a terminal, the app opens a window on that one instead. **Open in CRAM** on a share page opens the app through its `cram://` link. Set `CRAM_DATA` to use a different library folder and `CRAM_PORT` to use a different port.
+
+### Command line
+
+You need Rust 1.96 or newer and Node 22.17+ with pnpm. With Nix, `nix run github:nunera/cram` does all of this.
 
 ```bash
 # from a checkout of this repo

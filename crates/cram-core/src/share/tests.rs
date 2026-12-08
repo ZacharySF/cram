@@ -1,7 +1,10 @@
 use super::*;
 use crate::testutil::{NOW, course, edge, new_card, reviewed_card, unit};
 use crate::{DAY, fsrs};
-use contract::{Answer, ChatStatus, GradedBy, Origin, Question, QuizConfig, SourceRef};
+use contract::{
+    Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, Prior, PriorSource, Question, QuizConfig,
+    SourceRef,
+};
 
 /// An in-memory course that applies plans the way the server does.
 #[derive(Clone)]
@@ -146,6 +149,7 @@ impl Local {
                 tested_out: false,
                 mastered_at: None,
                 started_at: None,
+                prior: None,
                 created_at: NOW,
             });
             self.track(&id, &u.key, unit_hash(u));
@@ -646,6 +650,42 @@ fn removed_unit_with_checkpoint_or_own_card_is_kept() {
     b2.prereqs.clear();
     let (_, report) = plan_merge(&l.view(), &b2);
     assert_eq!(report.units_kept, vec!["Unit b", "Unit c"]);
+    assert!(report.units_removed.is_empty());
+}
+
+#[test]
+fn priors_and_priming_are_progress_never_shared() {
+    let plain = export(&sharer().content(), &options(), 1, NOW);
+    let mut primed = sharer();
+    primed.course.priming = PrimingStatus::Done;
+    for u in &mut primed.units {
+        u.prior = Some(Prior {
+            level: Familiarity::Partial,
+            source: PriorSource::Asked,
+            missed_objectives: vec!["LEAKED-PRIOR".into()],
+            at: NOW,
+        });
+    }
+    let b = export(&primed.content(), &options(), 1, NOW);
+    assert_eq!(b, plain, "priors and priming change nothing in the bundle");
+    let json = bundle_json(&b);
+    for leak in ["LEAKED-PRIOR", "\"prior\"", "\"priming\"", "missedObjectives"] {
+        assert!(!json.contains(leak), "bundle contains {leak}");
+    }
+    // Imported units arrive unprimed.
+    assert!(Local::imported(&b).units.iter().all(|u| u.prior.is_none()));
+
+    // A unit you primed is yours: when upstream removes it, it stays.
+    let mut l = Local::imported(&plain);
+    let uc = l.unit_id("c");
+    l.units.iter_mut().find(|u| u.id == uc).expect("unit").prior =
+        Some(Prior { level: Familiarity::Known, source: PriorSource::SelfRated, missed_objectives: vec![], at: NOW });
+    let mut b2 = plain.clone();
+    b2.units.retain(|u| u.key != "c");
+    b2.cards.retain(|c| c.unit_key != "c");
+    b2.prereqs.retain(|p| p.to != "c");
+    let (_, report) = plan_merge(&l.view(), &b2);
+    assert_eq!(report.units_kept, vec!["Unit c"]);
     assert!(report.units_removed.is_empty());
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import { goto } from '$app/navigation';
@@ -11,9 +12,13 @@
 	import MapView from '#lib/components/map/MapView.svelte';
 	import UnitDrawer from '#lib/components/map/UnitDrawer.svelte';
 	import UpdateBanner from '#lib/components/share/UpdateBanner.svelte';
+	import PrimingOffer from '#lib/components/priming/PrimingOffer.svelte';
+	import PrimingPanel from '#lib/components/priming/PrimingPanel.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
+	import type { Familiarity } from '#lib/api/bindings.ts';
 	import { newQuiz, reviewUnits } from '#lib/actions.ts';
+	import { isOpen, priorCells, sessionCells, type PrimeView } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -21,6 +26,63 @@
 	const open = $derived(page.url.searchParams.get('unit'));
 	const building = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
 	const agentOff = $derived(live.agent.value?.available === false);
+
+	// finding what you know: the open session (resumed after a reload) or the result of the one just finished
+	const session = $derived(isOpen(store.priming.value) ? store.priming.value : null);
+	const result = $derived(session ? null : store.primingResult);
+	const priming = $derived(!!session || !!result);
+	const prime = $derived.by((): PrimeView | null => {
+		if (session) return { cells: sessionCells(session), onrate: rateInSession };
+		if (result) return { cells: priorCells(g.units, result.session.unitIds), onrate: ratePrior };
+		return null;
+	});
+	// the session needs the room: the agent dock folds away while it's on the map and comes back as it was after
+	// (not saved, so the learner's own dock setting is untouched)
+	let dockBefore: boolean | null = null;
+	$effect(() => {
+		const on = priming;
+		untrack(() => {
+			if (on && dockBefore === null) {
+				dockBefore = ui.dockOpen;
+				ui.dockOpen = false;
+			} else if (!on && dockBefore !== null) {
+				ui.dockOpen = dockBefore;
+				dockBefore = null;
+			}
+		});
+	});
+	$effect(() => () => {
+		if (dockBefore !== null) ui.dockOpen = dockBefore;
+		dockBefore = null;
+	});
+	// offered on a course that was never primed, once the builder is done and no session is open
+	let offerHidden = $state(false);
+	const offer = $derived(
+		!priming &&
+			!offerHidden &&
+			!building &&
+			g.units.length > 0 &&
+			store.priming.value !== undefined &&
+			(g.course.priming === 'notStarted' || g.course.priming === 'inProgress')
+	);
+
+	async function rateInSession(unitId: string, level: Familiarity) {
+		if (!session) return;
+		try {
+			store.setPriming(await api.ratePriming(session.id, { unitId, level }));
+		} catch (err) {
+			ui.say(`Couldn’t change it: ${message(err)}`);
+		}
+	}
+	async function ratePrior(unitId: string, level: Familiarity) {
+		try {
+			const u = await api.patchPrior(unitId, { level });
+			const i = g.units.findIndex((x) => x.id === u.id);
+			if (i >= 0) g.units[i] = u;
+		} catch (err) {
+			ui.say(`Couldn’t change it: ${message(err)}`);
+		}
+	}
 
 	function show(id: string | null) {
 		const u = new URL(page.url.href);
@@ -80,9 +142,12 @@
 	const modules = $derived([...new Set(g.units.map((u) => u.module).filter(Boolean))]);
 </script>
 
-<section class="stage dx-pane" aria-label="Map">
+<section class="stage dx-pane" class:priming aria-label="Map">
 	{#if g.units.length}
-		<MapView {store} {open} onopen={(id) => show(id)} />
+		<div class="field">
+			<MapView {store} {open} {prime} onopen={(id) => show(id)} />
+			{#if offer}<PrimingOffer {store} onclose={() => (offerHidden = true)} />{/if}
+		</div>
 	{:else}
 		<div class="empty">
 			<div class="band" aria-hidden="true"><DotField energy={building ? 0.9 : 0.1} /></div>
@@ -102,26 +167,30 @@
 		</div>
 	{/if}
 
-	<UpdateBanner {store} />
+	{#if !priming}
+		<UpdateBanner {store} />
 
-	{#if g.units.length}
-		<div class="corner">
-			<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
-		</div>
-	{/if}
+		{#if g.units.length}
+			<div class="corner">
+				<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
+			</div>
+		{/if}
 
-	{#if ui.selected.length}
-		<div class="selection dx-pane dx-raised" role="toolbar" aria-label="Selected units" transition:dissolve={{ duration: 160 }}>
-			<span class="dx-label num">{ui.selected.length} selected</span>
-			<Button variant="secondary" onclick={() => reviewUnits(store.id, [...ui.selected], true)}>Review these</Button>
-			<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [...ui.selected])}>Quiz on these</Button>
-			<Button variant="quiet" disabled={agentOff} onclick={() => (ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: 'guide' })}>Chat about these</Button>
-			<button type="button" class="dx-icon" aria-label="Clear the selection" onclick={() => (ui.selected = [])}><X /></button>
-		</div>
-	{/if}
+		{#if ui.selected.length}
+			<div class="selection dx-pane dx-raised" role="toolbar" aria-label="Selected units" transition:dissolve={{ duration: 160 }}>
+				<span class="dx-label num">{ui.selected.length} selected</span>
+				<Button variant="secondary" onclick={() => reviewUnits(store.id, [...ui.selected], true)}>Review these</Button>
+				<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [...ui.selected])}>Quiz on these</Button>
+				<Button variant="quiet" disabled={agentOff} onclick={() => (ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: 'guide' })}>Chat about these</Button>
+				<button type="button" class="dx-icon" aria-label="Clear the selection" onclick={() => (ui.selected = [])}><X /></button>
+			</div>
+		{/if}
 
-	{#if open}
-		{#key open}<UnitDrawer {store} unitId={open} onclose={() => show(null)} onopen={(id) => show(id)} />{/key}
+		{#if open}
+			{#key open}<UnitDrawer {store} unitId={open} onclose={() => show(null)} onopen={(id) => show(id)} />{/key}
+		{/if}
+	{:else}
+		<div class="side"><PrimingPanel {store} onrate={(id, level) => prime?.onrate(id, level)} /></div>
 	{/if}
 </section>
 
@@ -166,6 +235,34 @@
 		inset: 0;
 		overflow: hidden;
 		background: oklch(0.1 var(--dx-c) var(--dx-h) / 0.88);
+	}
+	/* while finding what you know, the map keeps the left and the questions take the right */
+	.stage {
+		--side: min(460px, 46%);
+	}
+	.field {
+		position: absolute;
+		inset: 0;
+	}
+	.stage.priming .field {
+		inset-inline-end: var(--side);
+	}
+	.side {
+		position: absolute;
+		inset-block: 0;
+		inset-inline-end: 0;
+		inline-size: var(--side);
+		z-index: 5;
+	}
+	@media (max-width: 760px) {
+		.stage.priming .field {
+			inset: 0 0 auto;
+			block-size: 36%;
+		}
+		.side {
+			inset: 36% 0 0;
+			inline-size: auto;
+		}
 	}
 	.empty {
 		position: relative;

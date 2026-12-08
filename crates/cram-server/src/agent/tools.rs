@@ -15,6 +15,7 @@ use crate::app::{AppRef, Snapshot, clock, new_id, now_ms};
 use crate::db::{self, enc};
 use crate::error::ApiErr;
 use crate::ops::{LOOP_MESSAGE, apply_unit_patch};
+use crate::priming;
 
 pub const BUILDER_TOOLS: &[&str] = &[
     "course_overview",
@@ -128,7 +129,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
             empty,
         ),
         "unit_detail" => (
-            "One unit: summary, objectives, sources, its cards, checkpoint history, weak objectives, recent mistakes and confident errors.",
+            "One unit: summary, objectives, sources, its cards, checkpoint history, weak objectives, recent mistakes and confident errors, and what priming found (prior level, missed objectives, priming answers, confident misses).",
             unit_id,
         ),
         "learner_profile" => {
@@ -242,6 +243,33 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                                 "difficulty": { "type": "integer", "minimum": 1, "maximum": 3 }
                             },
                             "required": ["unitId", "kind", "prompt", "answer", "explanation", "objective"]
+                        }
+                    }
+                },
+                "required": ["questions"]
+            }),
+        ),
+        "submit_priming_questions" => (
+            "Deliver the priming questions for every unit (recall, core and stretch each), all in one call.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "questions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unitId": { "type": "string" },
+                                "tier": { "type": "string", "enum": ["recall", "core", "stretch"] },
+                                "kind": { "type": "string", "enum": ["mcq", "trueFalse", "numeric"] },
+                                "prompt": { "type": "string" },
+                                "choices": { "type": "array", "items": { "type": "string" } },
+                                "answer": { "type": "string" },
+                                "tolerance": { "type": "number" },
+                                "explanation": { "type": "string" },
+                                "objective": { "type": "string" }
+                            },
+                            "required": ["unitId", "tier", "kind", "prompt", "answer", "explanation", "objective"]
                         }
                     }
                 },
@@ -393,6 +421,7 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
                 "recall": st.and_then(|x| x.recall).map(round2),
                 "cards": st.map(|x| x.cards_total), "cardsDue": st.map(|x| x.cards_due),
                 "testedOut": u.tested_out, "mastered": u.mastered_at.is_some(), "started": u.started_at.is_some(),
+                "prior": u.prior.as_ref().map(|p| enc(&p.level)),
             })
         })
         .collect();
@@ -410,7 +439,7 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
             "title": c.title, "subject": c.subject, "exam": exam_line(c, clk),
             "examAt": c.exam_at.map(day_text), "daysLeft": days_left(c, clk),
             "targetRetention": c.settings.target_retention, "masteryThreshold": c.settings.mastery_threshold,
-            "gating": enc(&c.settings.gating),
+            "gating": enc(&c.settings.gating), "priming": enc(&c.priming),
         },
         "today": clk.today(),
         "units": units,
@@ -430,8 +459,23 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let a: UnitArg = args("unit_detail", v)?;
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
-    let id = ctx.course_id.clone();
-    let logs = ctx.app.db.call(move |c| db::logs(c, &id)).await.map_err(api)?;
+    let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
+    let (logs, primed) = ctx
+        .app
+        .db
+        .call(move |c| {
+            let answers = db::unit_priming_answers(c, &uid)?;
+            let mut primed = Vec::with_capacity(answers.len());
+            for a in answers {
+                // A question rewritten since (its unit edited) is gone with its answers' meaning.
+                if let Ok(q) = db::bank_question(c, &a.question_id) {
+                    primed.push((a, q));
+                }
+            }
+            Ok((db::logs(c, &id)?, primed))
+        })
+        .await
+        .map_err(api)?;
     let clk = clock();
     let ins = insights::build(&s.view(), &logs, &s.quizzes, clk);
     let state = graph::unit_states(&s.view(), clk).into_iter().find(|x| x.unit_id == unit.id);
@@ -454,6 +498,24 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .map(|q| json!({ "quizId": q.id, "kind": enc(&q.config.kind), "score": q.score.map(round2), "passed": q.passed, "at": q.finished_at.map(day_text) }))
         .collect();
     let mistakes: Vec<&Mistake> = ins.mistakes.iter().filter(|m| m.unit_id == unit.id).take(10).collect();
+    let priming_answers: Vec<Value> = primed
+        .iter()
+        .map(|(a, q)| {
+            json!({
+                "tier": enc(&q.tier), "objective": q.objective, "prompt": q.prompt,
+                "response": if a.dont_know { "(hasn't learned this yet)".to_owned() } else { priming::shown(q, &a.response) },
+                "answer": priming::shown(q, &q.answer), "correct": a.correct,
+                "confidence": a.confidence.as_ref().map(enc), "at": day_text(a.at),
+            })
+        })
+        .collect();
+    let confident_misses: Vec<Value> = primed
+        .iter()
+        .filter(|(a, _)| priming::confident_miss(a))
+        .map(|(a, q)| {
+            json!({ "prompt": q.prompt, "response": priming::shown(q, &a.response), "answer": priming::shown(q, &q.answer), "explanation": q.explanation, "objective": q.objective })
+        })
+        .collect();
     let out = json!({
         "unit": {
             "id": unit.id, "title": unit.title, "summary": unit.summary, "objectives": unit.objectives,
@@ -466,6 +528,9 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "weakObjectives": ins.weak_objectives.iter().filter(|w| w.unit_id == unit.id).map(|w| json!({ "objective": w.objective, "score": round2(w.score), "attempts": w.attempts })).collect::<Vec<_>>(),
         "recentMistakes": mistakes.iter().map(|m| json!({ "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "at": day_text(m.at) })).collect::<Vec<_>>(),
         "confidentErrors": mistakes.iter().filter(|m| m.confident).count(),
+        "prior": unit.prior.as_ref().map(|p| json!({ "level": enc(&p.level), "source": enc(&p.source), "missedObjectives": p.missed_objectives, "at": day_text(p.at) })),
+        "primingAnswers": priming_answers,
+        "primingConfidentMisses": confident_misses,
     });
     Ok(Outcome::ok(out, format!("Looked at {}", unit.title)))
 }
@@ -577,6 +642,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     tested_out: false,
                     mastered_at: None,
                     started_at: None,
+                    prior: None,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };
                 db::insert_unit(&tx, &unit)?;
@@ -612,6 +678,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .await
         .map_err(api)?;
     ctx.app.graph_changed(&ctx.course_id);
+    priming::content_changed(&ctx.app, &ctx.course_id);
     let mut summary = format!("Added {} to the map", plural(created.len(), "unit"));
     if linked > 0 {
         summary = format!("Added {} and {} to the map", plural(created.len(), "unit"), plural(linked, "link"));
@@ -644,6 +711,7 @@ async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let u = unit.clone();
     ctx.app.db.call(move |c| db::update_unit(c, &u)).await.map_err(api)?;
     ctx.app.graph_changed(&ctx.course_id);
+    priming::content_changed(&ctx.app, &ctx.course_id);
     Ok(Outcome::ok(json!({ "updated": unit.id }), format!("Updated {}", unit.title)))
 }
 
@@ -652,6 +720,7 @@ async fn delete_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     ctx.app.delete_unit(unit.id.clone()).await.map_err(api)?;
+    priming::content_changed(&ctx.app, &ctx.course_id);
     Ok(Outcome::ok(json!({ "deleted": unit.id }), format!("Removed {}", unit.title)))
 }
 

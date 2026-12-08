@@ -122,7 +122,8 @@ fn load_content(
     let units = db::units(c, id)?;
     let prereqs = db::prereqs(c, id)?;
     let cards = db::cards(c, id)?;
-    let quizzes = if options.include_quizzes { db::quizzes(c, id)? } else { Vec::new() };
+    // A Prove it quiz is priming progress: never shared.
+    let quizzes = if options.include_quizzes { db::shareable_quizzes(c, id)? } else { Vec::new() };
     let sources = db::sources(c, id)?;
     let chats = if options.include_chats {
         let mut out = Vec::new();
@@ -399,6 +400,7 @@ impl App {
                     created_at: now,
                     origin: Some(origin.clone()),
                     share: None,
+                    priming: PrimingStatus::NotStarted,
                 };
                 for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
                     tokio::fs::create_dir_all(dir).await?;
@@ -615,6 +617,7 @@ fn apply(
             tested_out: false,
             mastered_at: None,
             started_at: None,
+            prior: None,
             created_at: now,
         };
         db::insert_unit(tx, &unit)?;

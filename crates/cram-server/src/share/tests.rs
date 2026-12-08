@@ -133,7 +133,7 @@ fn app(base: &str, tag: &str) -> Arc<App> {
         db: Db::open(&data.join("cram.db")).expect("db"),
         events,
         data,
-        agents: Agents::default(),
+        agents: Agents::new(None),
         shutdown: CancellationToken::new(),
         share: ShareClient::new(base),
         imports: Imports::default(),

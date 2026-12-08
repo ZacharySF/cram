@@ -351,6 +351,10 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
                 }
                 if idle {
                     map_entries(&app, &live).await;
+                    if status != "error" {
+                        // A Builder turn may have made the map: write its priming questions ahead of Start.
+                        crate::priming::after_builder_turn(&app, &live.chat_id);
+                    }
                 }
             }
             Frame::SessionSettled => {

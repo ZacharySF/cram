@@ -172,7 +172,25 @@ fn quiz_title(kind: QuizKind, units: &[&Unit]) -> String {
 }
 
 /// Validates the config, allocates questions per unit, stores the quiz as Writing and starts its writer.
-pub async fn create_quiz(app: &AppRef, course_id: String, mut config: QuizConfig) -> ApiResult<Quiz> {
+pub async fn create_quiz(app: &AppRef, course_id: String, config: QuizConfig) -> ApiResult<Quiz> {
+    create(app, course_id, config, false).await
+}
+
+/// The Prove it quiz of a priming session: a Placement quiz over `unit_ids`, 2 questions per unit, no immediate
+/// feedback, pass mark = the course's mastery threshold. Graded per unit when it is finished.
+pub async fn create_prove_it(app: &AppRef, course: &Course, unit_ids: Vec<Id>) -> ApiResult<Quiz> {
+    let count = u8::try_from((unit_ids.len() * 2).min(60)).unwrap_or(60);
+    let config = QuizConfig {
+        count,
+        kinds: vec![QuestionKind::Mcq, QuestionKind::Numeric, QuestionKind::Short],
+        feedback: FeedbackTiming::End,
+        pass_mark: course.settings.mastery_threshold,
+        ..quiz::default_config(QuizKind::Placement, unit_ids, course)
+    };
+    create(app, course.id.clone(), config, true).await
+}
+
+async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_it: bool) -> ApiResult<Quiz> {
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
@@ -210,7 +228,7 @@ pub async fn create_quiz(app: &AppRef, course_id: String, mut config: QuizConfig
             let q = Quiz {
                 id: new_id(),
                 course_id: id.clone(),
-                title: quiz_title(config.kind, &scope),
+                title: if prove_it { "Prove it".to_owned() } else { quiz_title(config.kind, &scope) },
                 config,
                 status: QuizStatus::Writing,
                 questions: Vec::new(),
@@ -223,6 +241,9 @@ pub async fn create_quiz(app: &AppRef, course_id: String, mut config: QuizConfig
                 error: String::new(),
             };
             db::insert_quiz(c, &q)?;
+            if prove_it {
+                db::set_prove_it(c, &q.id)?;
+            }
             Ok(q)
         })
         .await?;
@@ -324,7 +345,7 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct QuestionArg {
+pub(crate) struct QuestionArg {
     unit_id: String,
     kind: QuestionKind,
     prompt: String,
@@ -362,101 +383,104 @@ fn validate_questions(
     if a.questions.len() != total {
         return Err(format!("You sent {} questions; the quiz needs exactly {total}.", a.questions.len()));
     }
-    let mut out = Vec::with_capacity(total);
-    for (i, q) in a.questions.into_iter().enumerate() {
-        let n = i + 1;
-        if !units.contains(&q.unit_id) {
-            return Err(format!("Question {n} has unitId “{}”, which is not one of this quiz's units.", q.unit_id));
-        }
-        if !allowed.contains(&q.kind) {
-            return Err(format!(
-                "Question {n} is a {} question; allowed kinds: {}.",
-                enc(&q.kind),
-                allowed.iter().map(enc).collect::<Vec<_>>().join(", ")
-            ));
-        }
-        if q.prompt.trim().is_empty() {
-            return Err(format!("Question {n} has no prompt."));
-        }
-        let mut answer = match &q.answer {
-            Value::String(s) => s.trim().to_owned(),
-            Value::Number(x) => x.to_string(),
-            Value::Bool(b) => if *b { "0" } else { "1" }.to_owned(),
-            Value::Array(xs) => {
-                xs.iter().map(|x| x.to_string().trim_matches('"').to_owned()).collect::<Vec<_>>().join(",")
-            }
-            _ => String::new(),
-        };
-        let mut choices = q.choices;
-        let mut tolerance = q.tolerance;
-        match q.kind {
-            QuestionKind::Mcq => {
-                if choices.len() < 2 {
-                    return Err(format!("Question {n} (mcq) needs at least 2 choices."));
-                }
-                if index_list(&answer, choices.len()).is_none_or(|l| l.len() != 1) {
-                    return Err(format!(
-                        "Question {n} (mcq): answer must be one choice index as text, 0 to {}.",
-                        choices.len() - 1
-                    ));
-                }
-            }
-            QuestionKind::MultiSelect => {
-                if choices.len() < 2 {
-                    return Err(format!("Question {n} (multiSelect) needs choices."));
-                }
-                let Some(mut list) = index_list(&answer, choices.len()) else {
-                    return Err(format!("Question {n} (multiSelect): answer must be comma-separated choice indices."));
-                };
-                list.sort_unstable();
-                list.dedup();
-                answer = list.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
-            }
-            QuestionKind::TrueFalse => {
-                choices = vec!["True".to_owned(), "False".to_owned()];
-                answer = match answer.to_lowercase().as_str() {
-                    "0" | "true" => "0".to_owned(),
-                    "1" | "false" => "1".to_owned(),
-                    _ => {
-                        return Err(format!("Question {n} (trueFalse): answer must be \"0\" (true) or \"1\" (false)."));
-                    }
-                };
-            }
-            QuestionKind::Numeric => {
-                if answer.parse::<f64>().is_err() {
-                    return Err(format!("Question {n} (numeric): answer must be a plain number, got “{answer}”."));
-                }
-                if tolerance.is_nan() || tolerance <= 0.0 {
-                    tolerance = 0.01;
-                }
-            }
-            QuestionKind::Cloze => {
-                if !q.prompt.contains("{{") {
-                    return Err(format!("Question {n} (cloze): the prompt needs a {{{{blank}}}}."));
-                }
-            }
-            QuestionKind::Short | QuestionKind::Explain | QuestionKind::Problem => {}
-        }
-        if answer.is_empty() {
-            return Err(format!("Question {n} has no answer."));
-        }
-        if !matches!(q.kind, QuestionKind::Mcq | QuestionKind::MultiSelect | QuestionKind::TrueFalse) {
-            choices.clear();
-        }
-        out.push(Question {
-            id: new_id(),
-            unit_id: q.unit_id,
-            kind: q.kind,
-            prompt: q.prompt,
-            choices,
-            answer,
-            tolerance,
-            explanation: q.explanation,
-            objective: q.objective,
-            difficulty: q.difficulty.clamp(1, 3),
-        });
+    a.questions.into_iter().enumerate().map(|(i, q)| validate_question(i + 1, q, allowed, units)).collect()
+}
+
+/// Checks question number `n` and normalizes its answer (choice indices, true/false, numbers).
+pub(crate) fn validate_question(
+    n: usize,
+    q: QuestionArg,
+    allowed: &HashSet<QuestionKind>,
+    units: &HashSet<String>,
+) -> Result<Question, String> {
+    if !units.contains(&q.unit_id) {
+        return Err(format!("Question {n} has unitId “{}”, which is not one of this quiz's units.", q.unit_id));
     }
-    Ok(out)
+    if !allowed.contains(&q.kind) {
+        return Err(format!(
+            "Question {n} is a {} question; allowed kinds: {}.",
+            enc(&q.kind),
+            allowed.iter().map(enc).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if q.prompt.trim().is_empty() {
+        return Err(format!("Question {n} has no prompt."));
+    }
+    let mut answer = match &q.answer {
+        Value::String(s) => s.trim().to_owned(),
+        Value::Number(x) => x.to_string(),
+        Value::Bool(b) => if *b { "0" } else { "1" }.to_owned(),
+        Value::Array(xs) => xs.iter().map(|x| x.to_string().trim_matches('"').to_owned()).collect::<Vec<_>>().join(","),
+        _ => String::new(),
+    };
+    let mut choices = q.choices;
+    let mut tolerance = q.tolerance;
+    match q.kind {
+        QuestionKind::Mcq => {
+            if choices.len() < 2 {
+                return Err(format!("Question {n} (mcq) needs at least 2 choices."));
+            }
+            if index_list(&answer, choices.len()).is_none_or(|l| l.len() != 1) {
+                return Err(format!(
+                    "Question {n} (mcq): answer must be one choice index as text, 0 to {}.",
+                    choices.len() - 1
+                ));
+            }
+        }
+        QuestionKind::MultiSelect => {
+            if choices.len() < 2 {
+                return Err(format!("Question {n} (multiSelect) needs choices."));
+            }
+            let Some(mut list) = index_list(&answer, choices.len()) else {
+                return Err(format!("Question {n} (multiSelect): answer must be comma-separated choice indices."));
+            };
+            list.sort_unstable();
+            list.dedup();
+            answer = list.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        }
+        QuestionKind::TrueFalse => {
+            choices = vec!["True".to_owned(), "False".to_owned()];
+            answer = match answer.to_lowercase().as_str() {
+                "0" | "true" => "0".to_owned(),
+                "1" | "false" => "1".to_owned(),
+                _ => {
+                    return Err(format!("Question {n} (trueFalse): answer must be \"0\" (true) or \"1\" (false)."));
+                }
+            };
+        }
+        QuestionKind::Numeric => {
+            if answer.parse::<f64>().is_err() {
+                return Err(format!("Question {n} (numeric): answer must be a plain number, got “{answer}”."));
+            }
+            if tolerance.is_nan() || tolerance <= 0.0 {
+                tolerance = 0.01;
+            }
+        }
+        QuestionKind::Cloze => {
+            if !q.prompt.contains("{{") {
+                return Err(format!("Question {n} (cloze): the prompt needs a {{{{blank}}}}."));
+            }
+        }
+        QuestionKind::Short | QuestionKind::Explain | QuestionKind::Problem => {}
+    }
+    if answer.is_empty() {
+        return Err(format!("Question {n} has no answer."));
+    }
+    if !matches!(q.kind, QuestionKind::Mcq | QuestionKind::MultiSelect | QuestionKind::TrueFalse) {
+        choices.clear();
+    }
+    Ok(Question {
+        id: new_id(),
+        unit_id: q.unit_id,
+        kind: q.kind,
+        prompt: q.prompt,
+        choices,
+        answer,
+        tolerance,
+        explanation: q.explanation,
+        objective: q.objective,
+        difficulty: q.difficulty.clamp(1, 3),
+    })
 }
 
 /// Deterministic shuffle of question order and of mcq/multiSelect choices (answers remapped).
@@ -551,9 +575,18 @@ pub async fn finish(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
     if quiz.status == QuizStatus::Done {
         return Ok(quiz);
     }
-    let quiz = app.settle_quiz(quiz_id).await?;
+    let quiz = settle(app, quiz_id).await?;
     if quiz.status == QuizStatus::Grading {
         start_grading(app, &quiz.id);
+    }
+    Ok(quiz)
+}
+
+/// Settles a quiz; a settled Prove it quiz can leave Known units unproven, so the Prove it quiz is refreshed.
+async fn settle(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
+    let quiz = app.settle_quiz(quiz_id).await?;
+    if quiz.status == QuizStatus::Done && quiz.config.kind == QuizKind::Placement {
+        crate::priming::refresh_prove_it_later(app, &quiz.course_id);
     }
     Ok(quiz)
 }
@@ -588,7 +621,7 @@ fn start_grading(app: &AppRef, quiz_id: &str) {
         match recorded {
             Ok(course_id) => {
                 app.emit(Event::QuizChanged { course_id, quiz_id: quiz_id.clone() });
-                if let Err(e) = app.settle_quiz(quiz_id).await {
+                if let Err(e) = settle(&app, quiz_id).await {
                     tracing::warn!("settling a quiz: {e}");
                 }
             }

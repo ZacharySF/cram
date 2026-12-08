@@ -1,7 +1,7 @@
 //! Test fixtures.
 
 use crate::{Card, CardKind, Clock, Course, CourseSettings, DAY, Gating, HOUR, Memory, Ms, Phase, Prereq, Unit, fsrs};
-use contract::Origin;
+use contract::{Origin, PrimingStatus};
 
 /// 2026-12-07 (a Monday) 10:00 UTC.
 pub const NOW: Ms = 20_794 * DAY + 10 * HOUR;
@@ -32,6 +32,7 @@ pub fn course(exam_at: Option<Ms>) -> Course {
         created_at: NOW - 30 * DAY,
         origin: None,
         share: None,
+        priming: PrimingStatus::NotStarted,
     }
 }
 
@@ -50,6 +51,7 @@ pub fn unit(id: &str, module: &str, weight: u8, created_at: Ms) -> Unit {
         tested_out: false,
         mastered_at: None,
         started_at: None,
+        prior: None,
         created_at,
     }
 }

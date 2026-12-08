@@ -2,7 +2,10 @@
  * Development-only demo data behind the same `Api` interface as the server: a MATH 251 (Calculus III) course with
  * a unit map, prerequisites, cards with memory, chats (one asking an inline question, one branch), quizzes, a plan
  * and insights, published as a share link that has changed since; and ECEN 214, imported from a classmate's link,
- * with her next revision waiting. Import previews answer the demo share links (k3x9m2q7td, r8vb4n6c1p, h7q2w9xk3m)
+ * with her next revision waiting (priming skipped at import). MATH 251 was primed a week ago (priors on its later
+ * units, a Prove it quiz waiting); MATH 253 is the same map made before priming existed, so it offers "Find what you
+ * know" and runs a whole session (questions written on Start, adaptive next question, result). Import previews answer
+ * the demo share links (k3x9m2q7td, r8vb4n6c1p, h7q2w9xk3m)
  * and any `.cram` file. Writes mutate it in memory and emit the same events the server would, with agent replies streamed
  * word by word, so every screen can be exercised and screenshotted without `cram` running. Loaded only when
  * `?fixture=1` or `VITE_FIXTURE=1` is set in a dev build; the UI labels it "Demo data".
@@ -16,10 +19,12 @@ import type {
 	Chat,
 	ChatMessage,
 	CheckResult,
+	ConfidentMiss,
 	Course,
 	CourseGraph,
 	CourseSettings,
 	Event,
+	Familiarity,
 	ImportPreview,
 	Insights,
 	Memory,
@@ -29,6 +34,14 @@ import type {
 	PlanDay,
 	PlanItem,
 	Prereq,
+	PrimingAnswer,
+	PrimingMode,
+	PrimingResult,
+	PrimingSession,
+	PrimingStatus,
+	PrimingTier,
+	Prior,
+	PriorSource,
 	Question,
 	Quiz,
 	QuizConfig,
@@ -572,6 +585,7 @@ function plant(courseId: string, seeds: SharedSeed[], edges: [string, string][],
 		testedOut: false,
 		masteredAt: null,
 		startedAt: null,
+		prior: null,
 		createdAt: at + i
 	}));
 	const prereqs: Prereq[] = edges.filter(([a, b]) => seeds.some((s) => s.key === a) && seeds.some((s) => s.key === b)).map(([a, b]) => ({ from: uid(a), to: uid(b) }));
@@ -658,6 +672,125 @@ function zip(entries: [string, string][]): Blob {
 const recall = (m: Memory, at: number) =>
 	m.phase === 'new' || m.lastReview === null ? 1 : Math.pow(1 + (19 / 81) * ((at - m.lastReview) / DAY / Math.max(0.1, m.stability)), -0.5);
 
+/** A question the priming writer would have written for a unit (the answer stays here, like on the server). */
+type BankQuestion = Omit<Question, 'difficulty'> & { tier: PrimingTier };
+type BankSeed = [kind: 'mcq' | 'trueFalse' | 'numeric', prompt: string, choices: string[], answer: string, explanation: string, objective: number];
+const TF = ['True', 'False'];
+/**
+ * Recall, Core and Stretch for every MATH 251 unit, keyed like UNITS. Multiple-choice answers are written first
+ * and rotated into place, so the right one isn't always the first choice.
+ */
+const BANK: Record<string, [recall: BankSeed, core: BankSeed, stretch: BankSeed]> = {
+	vec: [
+		['mcq', 'For $\\mathbf a=\\langle a_1,a_2,a_3\\rangle$ and $\\mathbf b=\\langle b_1,b_2,b_3\\rangle$, $\\mathbf a\\cdot\\mathbf b$ is', ['$a_1b_1+a_2b_2+a_3b_3$', '$\\langle a_1b_1, a_2b_2, a_3b_3\\rangle$', '$|\\mathbf a|+|\\mathbf b|$', '$a_1b_2-a_2b_1$'], '0', 'The dot product is a number: multiply matching components and add.', 0],
+		['numeric', 'Compute $\\langle 1,2,2\\rangle\\cdot\\langle 3,0,4\\rangle$.', [], '11', '$3 + 0 + 8 = 11$.', 0],
+		['mcq', 'The scalar projection of $\\mathbf b=\\langle 3,4,0\\rangle$ onto $\\mathbf a=\\langle 1,0,0\\rangle$ is', ['$3$', '$4$', '$5$', '$\\langle 3,0,0\\rangle$'], '0', '$\\mathbf a\\cdot\\mathbf b/|\\mathbf a| = 3$. The vector $\\langle 3,0,0\\rangle$ is the vector projection, not the scalar one.', 2]
+	],
+	cross: [
+		['trueFalse', '$\\mathbf a\\times\\mathbf b$ is orthogonal to both $\\mathbf a$ and $\\mathbf b$.', TF, '0', 'That is what the cross product is built for; its direction follows the right-hand rule.', 0],
+		['mcq', '$\\langle 1,0,0\\rangle\\times\\langle 0,1,0\\rangle =$', ['$\\langle 0,0,1\\rangle$', '$\\langle 0,0,-1\\rangle$', '$0$', '$\\langle 1,1,0\\rangle$'], '0', '$\\mathbf i\\times\\mathbf j=\\mathbf k$; swapping the order gives $-\\mathbf k$.', 0],
+		['numeric', 'Area of the parallelogram spanned by $\\langle 2,0,0\\rangle$ and $\\langle 1,3,0\\rangle$?', [], '6', 'The cross product is $\\langle 0,0,6\\rangle$, length 6.', 1]
+	],
+	planes: [
+		['mcq', 'A normal vector to the plane $2x - y + 3z = 7$ is', ['$\\langle 2,-1,3\\rangle$', '$\\langle 2,1,3\\rangle$', '$\\langle 7,7,7\\rangle$', '$\\langle -1,3,7\\rangle$'], '0', 'Read the coefficients of $x$, $y$, $z$.', 0],
+		['mcq', 'The plane through $(1,0,2)$ with normal $\\langle 1,1,1\\rangle$ is', ['$x+y+z=3$', '$x+y+z=0$', '$x+2z=1$', '$x+y+z=1$'], '0', '$1(x-1)+1(y-0)+1(z-2)=0$, so $x+y+z=3$.', 0],
+		['numeric', 'Distance from the origin to the plane $2x+y+2z=9$?', [], '3', '$|{-9}|/\\sqrt{4+1+4} = 9/3 = 3$.', 2]
+	],
+	curves: [
+		['mcq', 'If $\\mathbf r(t)=\\langle t^2, \\sin t, e^t\\rangle$, then $\\mathbf r\'(t)=$', ['$\\langle 2t,\\cos t, e^t\\rangle$', '$\\langle t, -\\cos t, e^t\\rangle$', '$\\langle 2t, \\sin t, e^t\\rangle$', '$2t+\\cos t+e^t$'], '0', 'Differentiate each component; the result is still a vector.', 0],
+		['numeric', 'Arc length of $\\mathbf r(t)=\\langle 3t,4t\\rangle$ for $0\\le t\\le 2$?', [], '10', '$|\\mathbf r\'(t)| = 5$ over an interval of length 2.', 1],
+		['mcq', 'The unit tangent of $\\mathbf r(t)=\\langle \\cos t,\\sin t, t\\rangle$ is', ['$\\tfrac{1}{\\sqrt2}\\langle -\\sin t,\\cos t,1\\rangle$', '$\\langle -\\sin t,\\cos t,1\\rangle$', '$\\langle \\cos t,\\sin t,0\\rangle$', '$\\tfrac12\\langle -\\sin t,\\cos t,1\\rangle$'], '0', '$\\mathbf r\'=\\langle -\\sin t,\\cos t,1\\rangle$ has length $\\sqrt2$; divide by it.', 2]
+	],
+	multi: [
+		['mcq', 'The level curves of $f(x,y)=x^2+y^2$ are', ['circles centred at the origin', 'parallel lines', 'parabolas', 'hyperbolas'], '0', '$x^2+y^2=k$ is a circle of radius $\\sqrt k$.', 0],
+		['trueFalse', 'If $f\\to L$ along every straight line through the origin, then $\\lim_{(x,y)\\to(0,0)} f = L$.', TF, '1', 'Lines are not enough: $\\dfrac{x^2y}{x^4+y^2}$ is 0 along every line but $\\tfrac12$ along $y=x^2$.', 1],
+		['mcq', 'Along $y=mx$, $\\dfrac{xy}{x^2+y^2}$ tends to', ['$\\dfrac{m}{1+m^2}$', '$0$', '$m$', '$1$'], '0', 'Substitute: $\\dfrac{mx^2}{x^2(1+m^2)}$. It depends on $m$, so the limit does not exist.', 1]
+	],
+	partials: [
+		['mcq', 'For $f(x,y)=x^2y+\\sin y$, $f_x=$', ['$2xy$', '$x^2+\\cos y$', '$2xy+\\cos y$', '$x^2$'], '0', 'Hold $y$ fixed: $\\sin y$ is a constant.', 0],
+		['numeric', 'For $f(x,y)=x^2+3xy$, compute $f_y(2,1)$.', [], '6', '$f_y = 3x$, so $f_y(2,1)=6$.', 0],
+		['mcq', 'Using the linearization of $f(x,y)=\\sqrt{x^2+y^2}$ at $(3,4)$, $f(3.1,3.9)\\approx$', ['$4.98$', '$5.02$', '$5$', '$4.9$'], '0', '$L = 5 + \\tfrac35(0.1) + \\tfrac45(-0.1) = 4.98$.', 2]
+	],
+	gradient: [
+		['mcq', '$\\nabla f$ for $f(x,y)=x^2+y^2$ is', ['$\\langle 2x,2y\\rangle$', '$2x+2y$', '$\\langle x^2,y^2\\rangle$', '$\\langle 2,2\\rangle$'], '0', 'The gradient collects the partial derivatives into a vector.', 1],
+		['numeric', 'Directional derivative of $f(x,y)=x^2+y^2$ at $(1,2)$ in the direction of $\\langle 3,4\\rangle$?', [], '4.4', '$\\nabla f(1,2)=\\langle 2,4\\rangle$, unit direction $\\langle 0.6,0.8\\rangle$: $1.2+3.2=4.4$.', 1],
+		['mcq', 'If $z=f(x,y)$ with $x=s^2$ and $y=st$, then $\\partial z/\\partial t=$', ['$s\\,f_y$', '$2s\\,f_x + t\\,f_y$', '$t\\,f_y$', '$s\\,f_x$'], '0', 'Only $y$ depends on $t$, and $\\partial y/\\partial t = s$.', 0]
+	],
+	extrema: [
+		['mcq', 'At a critical point with $D=f_{xx}f_{yy}-f_{xy}^2<0$, $f$ has', ['a saddle point', 'a local minimum', 'a local maximum', 'no conclusion'], '0', 'A negative discriminant means the surface curves up one way and down another.', 0],
+		['mcq', '$f(x,y)=x^2+y^2-2x$ has a critical point at $(1,0)$. It is', ['a local minimum', 'a local maximum', 'a saddle point', 'not a critical point'], '0', '$D = 2\\cdot2 - 0 = 4 > 0$ and $f_{xx}=2>0$.', 0],
+		['numeric', 'Maximize $f=xy$ subject to $x+y=10$. The maximum value?', [], '25', '$\\nabla f=\\lambda\\nabla g$ gives $y=x$, so $x=y=5$ and $f=25$.', 1]
+	],
+	double: [
+		['mcq', '$\\int_0^1\\!\\int_0^2 1\\,dy\\,dx$ is the area of', ['a 1 by 2 rectangle', 'a unit disk', 'a triangle', 'a 2 by 2 square'], '0', 'Integrating 1 over a region gives its area.', 0],
+		['numeric', '$\\int_0^1\\!\\int_0^2 xy\\,dy\\,dx =$', [], '1', 'Inner: $\\int_0^2 xy\\,dy = 2x$. Outer: $\\int_0^1 2x\\,dx = 1$.', 0],
+		['mcq', 'In polar coordinates, $dA=$', ['$r\\,dr\\,d\\theta$', '$dr\\,d\\theta$', '$r^2\\,dr\\,d\\theta$', '$\\theta\\,dr\\,d\\theta$'], '0', 'A polar patch is about $r\\,\\Delta\\theta$ by $\\Delta r$.', 1]
+	],
+	triple: [
+		['mcq', 'Which coordinates fit the ball $x^2+y^2+z^2\\le 4$ best?', ['spherical', 'cylindrical', 'rectangular', 'polar'], '0', 'The region is $\\rho\\le 2$: one bound in spherical coordinates.', 0],
+		['mcq', 'In spherical coordinates, $dV=$', ['$\\rho^2\\sin\\varphi\\,d\\rho\\,d\\varphi\\,d\\theta$', '$\\rho\\,d\\rho\\,d\\varphi\\,d\\theta$', '$\\rho^2\\,d\\rho\\,d\\varphi\\,d\\theta$', '$r\\,dr\\,d\\theta\\,dz$'], '0', 'The last one is cylindrical; spherical needs $\\rho^2\\sin\\varphi$.', 1],
+		['numeric', 'The volume of a ball of radius 3, divided by $\\pi$?', [], '36', '$\\tfrac43\\pi\\cdot 27 = 36\\pi$.', 1]
+	],
+	line: [
+		['trueFalse', '$\\int_C \\nabla f\\cdot d\\mathbf r$ depends only on the endpoints of $C$.', TF, '0', 'The fundamental theorem for line integrals: $f(\\text{end}) - f(\\text{start})$.', 1],
+		['mcq', '$\\mathbf F=\\langle 2xy, x^2\\rangle$ is conservative with potential', ['$x^2y$', '$xy^2$', '$2x^2y$', '$x^2+y^2$'], '0', '$\\partial_x(x^2y)=2xy$ and $\\partial_y(x^2y)=x^2$.', 1],
+		['numeric', 'By Green’s theorem, $\\oint_C x\\,dy$ around the unit square, counterclockwise, equals', [], '1', '$\\oint x\\,dy = \\iint 1\\,dA$, the area.', 2]
+	],
+	curl: [
+		['mcq', '$\\operatorname{div}\\langle P,Q,R\\rangle=$', ['$P_x+Q_y+R_z$', '$\\langle P_x,Q_y,R_z\\rangle$', '$\\nabla\\times\\mathbf F$', '$PQR$'], '0', 'Divergence is a number at each point: the sum of the matching partials.', 0],
+		['numeric', '$\\operatorname{div}\\langle x^2, yz, z\\rangle$ at $(1,1,1)$?', [], '4', '$2x + z + 1 = 4$.', 0],
+		['mcq', 'A field with zero curl everywhere on $\\mathbb R^3$ is', ['conservative', 'incompressible', 'constant', 'zero'], '0', 'On all of $\\mathbb R^3$, curl-free means it has a potential.', 1]
+	],
+	div: [
+		['mcq', 'The divergence theorem turns the flux through a closed surface into', ['a triple integral of the divergence', 'a line integral of the curl', 'a double integral of the curl', 'a single integral'], '0', '$\\iint_S \\mathbf F\\cdot d\\mathbf S = \\iiint_E \\operatorname{div}\\mathbf F\\,dV$.', 0],
+		['numeric', 'Flux of $\\mathbf F=\\langle x,y,z\\rangle$ out of the unit cube $[0,1]^3$?', [], '3', '$\\operatorname{div}\\mathbf F = 3$ over a volume of 1.', 0],
+		['mcq', 'The divergence theorem helps most when the surface is', ['closed and the divergence is simple', 'open with a boundary curve', 'a single flat disk', 'not orientable'], '0', 'It needs a closed surface; it pays off when $\\operatorname{div}\\mathbf F$ is easy to integrate.', 1]
+	]
+};
+const TIERS: PrimingTier[] = ['recall', 'core', 'stretch'];
+
+/** The bank for one unit, if the writer has MATH 251 questions for it (matched by title, as a fresh plant keeps it). */
+function bankFor(u: Unit): BankQuestion[] {
+	const k = UNITS.findIndex((s) => s.title === u.title);
+	const seeds = k >= 0 ? BANK[UNITS[k].key] : undefined;
+	if (!seeds) return [];
+	return seeds.map(([kind, prompt, choices, answer, explanation, objective], ti) => {
+		const tier = TIERS[ti];
+		let out = choices;
+		let ans = answer;
+		if (kind === 'mcq') {
+			// rotate the right answer (written first) to a fixed, varied place
+			const r = (k + ti * 2) % choices.length;
+			out = [...choices.slice(choices.length - r), ...choices.slice(0, choices.length - r)];
+			ans = String(r);
+		}
+		return {
+			id: `pq_${u.id}_${tier}`,
+			unitId: u.id,
+			tier,
+			kind,
+			prompt,
+			choices: out,
+			answer: ans,
+			tolerance: 0.01,
+			explanation,
+			objective: u.objectives[objective] ?? u.objectives[0] ?? u.title
+		};
+	});
+}
+
+/** What MATH 251's priming session a week ago found for the units not yet mastered. */
+const SEED_PRIORS: Record<string, Omit<Prior, 'at'>> = {
+	partials: { level: 'partial', source: 'asked', missedObjectives: ['Use the linearization to estimate values'] },
+	gradient: { level: 'known', source: 'asked', missedObjectives: [] },
+	extrema: { level: 'new', source: 'asked', missedObjectives: [] },
+	double: { level: 'known', source: 'asked', missedObjectives: [] },
+	triple: { level: 'partial', source: 'asked', missedObjectives: ['Use $dV=\\rho^2\\sin\\varphi\\,d\\rho\\,d\\varphi\\,d\\theta$'] },
+	line: { level: 'new', source: 'inferred', missedObjectives: [] },
+	curl: { level: 'partial', source: 'selfRated', missedObjectives: [] },
+	div: { level: 'new', source: 'unreached', missedObjectives: [] }
+};
+
 type Db = {
 	agent: AgentInfo;
 	courses: Course[];
@@ -671,6 +804,12 @@ type Db = {
 	logs: ReviewLog[];
 	overrides: Map<string, Map<string, number>>;
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
+	/** Units whose priming questions are written, per course. */
+	banked: Map<string, Set<string>>;
+	/** Quizzes that are Prove it checks (the server's `prove_it` flag). */
+	proveIts: Set<string>;
+	/** Cards seeded as known by priming and not reviewed since: reset if Prove it fails. */
+	seeded: Set<string>;
 };
 
 function seed(): Db {
@@ -701,7 +840,9 @@ function seed(): Db {
 				note: 'Chapters 12–16 for the Fall 26 final, the way Prof. Lee teaches them.'
 			},
 			stale: true
-		}
+		},
+		// primed a week ago; Prove it is waiting for the two units marked known
+		priming: 'done'
 	};
 	const other: Course = {
 		id: 'phys206',
@@ -712,7 +853,8 @@ function seed(): Db {
 		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
 		createdAt: t - 30 * DAY,
 		origin: null,
-		share: null
+		share: null,
+		priming: 'notStarted'
 	};
 	// imported from Priya's link five days ago; she has since published revision 4
 	const ecen: Course = {
@@ -724,7 +866,9 @@ function seed(): Db {
 		settings: clone(SETTINGS),
 		createdAt: t - 5 * DAY,
 		origin: { shareId: ECEN_SHARE, url: `${SHARE_BASE}/s/${ECEN_SHARE}`, author: 'Priya', revision: 3, importedAt: t - 5 * DAY },
-		share: null
+		share: null,
+		// "Skip, teach me everything" at import: no offer, every unit planned as new
+		priming: 'skipped'
 	};
 	const ecenParts = plant(ecen.id, ECEN_UNITS, ECEN_EDGES, t - 5 * DAY);
 	// started "Dependent sources" (so it is kept when the update drops it) and rewrote one KCL card (a kept edit)
@@ -732,6 +876,20 @@ function seed(): Db {
 	ecenParts.units.find((u) => u.id === 'u_ecen214_kcl')!.startedAt = t - 3 * DAY;
 	const edited = ecenParts.cards.find((c) => c.id === 'c_ecen214_kcl_1')!;
 	edited.explanation = 'Same current through both resistors; the bigger resistor takes the bigger share of the voltage.';
+	// made before priming existed: a full map, nothing reviewed, never primed (like a real library upgraded in place)
+	const fresh: Course = {
+		id: 'math253',
+		title: 'MATH 253',
+		subject: 'Engineering Mathematics III',
+		examAt: today + 16 * DAY + 10 * HOUR,
+		examLabel: 'Final exam',
+		settings: clone(SETTINGS),
+		createdAt: t - 2 * DAY,
+		origin: null,
+		share: null,
+		priming: 'notStarted'
+	};
+	const freshParts = plant(fresh.id, UNITS, EDGES, t - 2 * DAY);
 	const sources: Source[] = [
 		['MATH251-Fall26-syllabus.pdf', 'syllabus', 182_000],
 		['Stewart-Calculus-9e-ch12-16.pdf', 'textbook', 24_800_000],
@@ -764,6 +922,7 @@ function seed(): Db {
 			testedOut: false,
 			masteredAt: s.mastered === null ? null : t - s.mastered * DAY,
 			startedAt: s.started === null ? null : t - s.started * DAY,
+			prior: SEED_PRIORS[s.key] ? { ...SEED_PRIORS[s.key], at: t - 7 * DAY } : null,
 			createdAt: t - 22 * DAY + i * 1000
 		};
 	});
@@ -1118,22 +1277,48 @@ function seed(): Db {
 		}
 	}
 
+	// the Prove it check the week-old priming session wrote for the two units marked known
+	const proveUnits = units.filter((u) => u.prior?.level === 'known' && !u.testedOut);
+	const proveIt: Quiz = {
+		id: 'quiz_prove',
+		courseId: course.id,
+		title: 'Prove it',
+		config: { ...qCfg, kind: 'placement', unitIds: proveUnits.map((u) => u.id), includePrereqs: false, count: proveUnits.length * 2, kinds: ['mcq', 'numeric'], askConfidence: false },
+		status: 'ready',
+		questions: proveUnits.flatMap((u) =>
+			bankFor(u)
+				.filter((q) => q.tier !== 'recall')
+				.map(({ tier, ...q }) => ({ ...q, id: `prove_${q.id}`, difficulty: tier === 'stretch' ? 2 : 1 }))
+		),
+		answers: [],
+		score: null,
+		passed: null,
+		createdAt: t - 7 * DAY,
+		startedAt: null,
+		finishedAt: null,
+		error: ''
+	};
+
 	return {
 		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6'], running: 1, error: '' },
-		courses: [course, other, ecen],
+		courses: [course, other, ecen, fresh],
 		sources,
-		units: [...units, ...ecenParts.units],
-		prereqs: [...prereqs, ...ecenParts.prereqs],
-		cards: [...cards, ...ecenParts.cards],
+		units: [...units, ...ecenParts.units, ...freshParts.units],
+		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs],
+		cards: [...cards, ...ecenParts.cards, ...freshParts.cards],
 		chats: [builder, tutor, branch],
 		messages,
-		quizzes: [ready, passed, done],
+		quizzes: [proveIt, ready, passed, done],
 		logs,
 		overrides: new Map(),
 		checkpoints: [
 			{ unitId: 'u_multi', score: 1, passed: true, at: t - 6 * DAY },
 			...['u_vec', 'u_cross', 'u_planes', 'u_curves'].map((u, i) => ({ unitId: u, score: 0.85 + i * 0.03, passed: true, at: t - (16 - i * 2) * DAY }))
-		]
+		],
+		// MATH 251's questions were written when it was primed; MATH 253's are written when Start is pressed
+		banked: new Map([[course.id, new Set(units.map((u) => u.id))]]),
+		proveIts: new Set([proveIt.id]),
+		seeded: new Set()
 	};
 }
 
@@ -1153,6 +1338,8 @@ export function createFixture(): Api {
 		const ids = new Set(unitsOf(cid).map((u) => u.id));
 		return db.prereqs.filter((p) => ids.has(p.from) && ids.has(p.to));
 	};
+	/** Marked known (by a session or by hand) and not yet confirmed by Prove it or a checkpoint. */
+	const knownUnproven = (u: Unit | undefined) => !!u && u.prior?.level === 'known' && !u.testedOut && u.masteredAt === null;
 
 	function states(cid: string): UnitState[] {
 		const c = course(cid);
@@ -1170,9 +1357,11 @@ export function createFixture(): Api {
 			const r = reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, t), 0) / reviewed.length : null;
 			const rExam = c.examAt && reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, c.examAt!), 0) / reviewed.length : null;
 			const best = Math.max(0, ...db.checkpoints.filter((k) => k.unitId === uid).map((k) => k.score));
-			const blockedBy = pre.filter((p) => p.to === uid && !['mastered', 'fading'].includes(base.get(p.from) ?? 'locked')).map((p) => p.from);
+			// a unit the learner knows (not proven yet) counts as done for what builds on it
+			const blockedBy = pre.filter((p) => p.to === uid && !['mastered', 'fading'].includes(base.get(p.from) ?? 'locked') && !knownUnproven(us.find((x) => x.id === p.from))).map((p) => p.from);
 			let status: UnitStatus;
 			if (u.masteredAt !== null || u.testedOut) status = r !== null && r < target - 0.1 ? 'fading' : 'mastered';
+			else if (knownUnproven(u)) status = 'ready';
 			else if (blockedBy.length && c.settings.gating === 'strict') status = 'locked';
 			else if (u.startedAt !== null || reviewed.length) status = 'learning';
 			else status = 'ready';
@@ -1210,18 +1399,34 @@ export function createFixture(): Api {
 		return { again: t + 10 * MIN, hard: t + Math.round(s * 1.2) * DAY, good: t + Math.round(s * 2.5) * DAY, easy: t + Math.round(s * 4) * DAY };
 	}
 
-	function plan(cid: string): Plan {
+	/**
+	 * The plan, with each unit's prior (or `levels` in its place: the plan a session's beliefs would give). Known units
+	 * get one Prove it instead of lessons, Some of it a shorter refresher; a course never primed starts with
+	 * "Find what you know".
+	 */
+	function plan(cid: string, levels?: Map<string, Familiarity | null>): Plan {
 		const c = course(cid);
 		const t = now();
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
-		const order = topoOrder(us, prereqsOf(cid)).filter((u) => !['mastered', 'fading'].includes(st.find((s) => s.unitId === u)!.status));
+		const levelOf = (u: Unit) => (levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
+		const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
+		const toProve = us.filter((u) => !proven(u) && levelOf(u) === 'known');
+		const order = topoOrder(us, prereqsOf(cid)).filter(
+			(id) => !['mastered', 'fading'].includes(st.find((s) => s.unitId === id)!.status) && !toProve.some((u) => u.id === id)
+		);
 		const ov = db.overrides.get(cid) ?? new Map<string, number>();
 		const last = c.examAt ? startOfToday(c.examAt) : today + 13 * DAY;
 		const days: PlanDay[] = [];
-		const queue = order.map((u) => ({ id: u, left: us.find((x) => x.id === u)!.estMinutes, part: 0, parts: 0 }));
-		for (const q of queue) q.parts = 1;
+		const queue = order.map((id) => {
+			const u = us.find((x) => x.id === id)!;
+			const refresh = levelOf(u) === 'partial';
+			return { id, left: refresh ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes, refresh, part: 0, parts: 1 };
+		});
+		const prime = c.priming === 'notStarted' && us.length > 0 && us.every((u) => u.startedAt === null);
+		let prove = toProve.length > 0;
+		const proveMinutes = Math.max(10, 5 * toProve.length);
 		let short = 0;
 		let used = 0;
 		let avail = 0;
@@ -1238,6 +1443,13 @@ export function createFixture(): Api {
 				const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
 				items.push({ kind: 'review', unitId: null, title: i === 0 ? `Review ${dueNow} cards` : 'Review', minutes: Math.min(room, rev), done: i === 0 && dueNow === 0 });
 				room -= Math.min(room, rev);
+				if (prime && i === 0) items.unshift({ kind: 'prime', unitId: null, title: 'Find what you know', minutes: 0, done: false });
+				if (prove && i <= 1 && (room >= proveMinutes || i === 1)) {
+					const one = toProve.length === 1 ? toProve[0] : null;
+					items.push({ kind: 'proveIt', unitId: one?.id ?? null, title: one ? `Prove it: ${one.title}` : `Prove it: the ${toProve.length} units you know`, minutes: proveMinutes, done: false });
+					room -= Math.min(room, proveMinutes);
+					prove = false;
+				}
 				if (c.examAt && daysLeft === c.settings.mockExamDaysBefore && room >= 45) {
 					items.push({ kind: 'mock', unitId: null, title: 'Mock exam', minutes: 45, done: false });
 					room -= 45;
@@ -1254,7 +1466,8 @@ export function createFixture(): Api {
 						q.part++;
 						const split = take < q.left || q.part > 1;
 						if (split && q.parts < q.part) q.parts = q.part;
-						items.push({ kind: 'learn', unitId: q.id, title: `Learn: ${u.title}${split ? ` (${q.part})` : ''}`, minutes: take, done: false });
+						const label = q.refresh ? 'Refresh' : 'Learn';
+						items.push({ kind: 'learn', unitId: q.id, title: `${label}: ${u.title}${split ? ` (${q.part})` : ''}`, minutes: take, done: false });
 						q.left -= take;
 						room -= take;
 						if (q.left <= 0) {
@@ -1283,6 +1496,367 @@ export function createFixture(): Api {
 		const [y, m, d] = day.split('-').map(Number);
 		return new Date(y, m - 1, d).getTime();
 	};
+
+	// ── "Find what you know" (docs/priming.md): the same rules as cram-core::priming, small enough to read ──
+	type Run = {
+		s: PrimingSession;
+		/** The course's priming state before this session (Stop puts it back). */
+		prev: PrimingStatus;
+		bank: BankQuestion[];
+		asked: Set<string>;
+		/** The tier to ask next for a unit already asked once. */
+		stage: Map<string, PrimingTier>;
+		coreObjective: Map<string, string>;
+		/** Sure and wrong somewhere: never Known by inference. */
+		noKnown: Set<string>;
+		misses: ConfidentMiss[];
+		timers: number[];
+	};
+	const runs = new Map<string, Run>();
+	const run = (sid: string) => {
+		const r = runs.get(sid);
+		if (!r) throw new Error('That session no longer exists.');
+		return r;
+	};
+	const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
+	const openRun = (cid: string) => [...runs.values()].find((r) => r.s.courseId === cid && ['preparing', 'ready', 'failed'].includes(r.s.status));
+
+	function descendants(pre: Prereq[], id: string): string[] {
+		const out: string[] = [];
+		const seen = new Set([id]);
+		let frontier = [id];
+		while (frontier.length) {
+			const next: string[] = [];
+			for (const f of frontier)
+				for (const p of pre)
+					if (p.from === f && !seen.has(p.to)) {
+						seen.add(p.to);
+						out.push(p.to);
+						next.push(p.to);
+					}
+			frontier = next;
+		}
+		return out;
+	}
+
+	/** At most max(8, ⌈1.6√n⌉ × 3) questions, never more than two per unit. */
+	const questionCap = (n: number) => Math.min(2 * n, Math.max(8, Math.ceil(1.6 * Math.sqrt(n)) * 3));
+
+	/** Learning minutes the plan holds for these levels (each unit's prior where `levels` says nothing). */
+	function learningMinutes(cid: string, levels?: Map<string, Familiarity | null>): number {
+		let m = 0;
+		for (const u of unitsOf(cid)) {
+			if (proven(u)) continue;
+			const l = levels?.has(u.id) ? levels.get(u.id) : (u.prior?.level ?? null);
+			m += l === 'known' ? 0 : l === 'partial' ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes;
+		}
+		return m;
+	}
+
+	/** The levels the session has settled so far, for the live plan line. */
+	function beliefLevels(r: Run): Map<string, Familiarity | null> {
+		return new Map(r.s.beliefs.filter((b) => b.settled && b.level).map((b) => [b.unitId, b.level]));
+	}
+
+	const belief = (r: Run, uid: string) => r.s.beliefs.find((b) => b.unitId === uid)!;
+	function settle(r: Run, uid: string, level: Familiarity, source: PriorSource, missed: string[] = []) {
+		const b = belief(r, uid);
+		Object.assign(b, { level, settled: true, source, missedObjectives: missed });
+		r.stage.delete(uid);
+	}
+	/** Known spreads to every unsettled prerequisite; New to every unsettled unit built on it. */
+	function spread(r: Run, uid: string, level: 'known' | 'new') {
+		const pre = prereqsOf(r.s.courseId);
+		for (const id of level === 'known' ? ancestors(pre, uid) : descendants(pre, uid)) {
+			const b = r.s.beliefs.find((x) => x.unitId === id);
+			if (!b || b.settled || (level === 'known' && r.noKnown.has(id))) continue;
+			settle(r, id, level, 'inferred');
+		}
+	}
+
+	function bankQuestion(r: Run, uid: string, tier: PrimingTier): BankQuestion | undefined {
+		if (!db.banked.get(r.s.courseId)?.has(uid)) return undefined;
+		return r.bank.find((q) => q.unitId === uid && q.tier === tier && !r.asked.has(q.id));
+	}
+
+	/**
+	 * The next question: a pending follow-up (Stretch after an unsure Core, Recall after a wrong one), else the Core
+	 * of the unsettled unit that would settle the most (weight × (1 + unsettled ancestors + descendants)), ties to the
+	 * one nearest the middle of its chain, then by id.
+	 */
+	function nextQuestion(r: Run): BankQuestion | null {
+		if (r.s.answered >= questionCap(r.s.unitIds.length)) return null;
+		for (const [uid, tier] of r.stage) {
+			const q = belief(r, uid).settled ? undefined : bankQuestion(r, uid, tier);
+			if (q) return q;
+		}
+		const cid = r.s.courseId;
+		const pre = prereqsOf(cid).filter((p) => r.s.unitIds.includes(p.from) && r.s.unitIds.includes(p.to));
+		const unsettled = new Set(r.s.beliefs.filter((b) => !b.settled).map((b) => b.unitId));
+		const order = topoOrder(unitsOf(cid).filter((u) => r.s.unitIds.includes(u.id)), pre);
+		const depth = new Map<string, number>();
+		for (const id of order) depth.set(id, Math.max(0, ...pre.filter((p) => p.to === id).map((p) => (depth.get(p.from) ?? 0) + 1)));
+		const deepest = Math.max(0, ...depth.values());
+		let best: { q: BankQuestion; score: number; mid: number; id: string } | null = null;
+		for (const id of unsettled) {
+			const q = belief(r, id).asked === 0 ? bankQuestion(r, id, 'core') : undefined;
+			if (!q) continue;
+			const u = db.units.find((x) => x.id === id)!;
+			const reach = [...ancestors(pre, id), ...descendants(pre, id)].filter((x) => unsettled.has(x)).length;
+			const cand = { q, score: u.weight * (1 + reach), mid: Math.abs((depth.get(id) ?? 0) - deepest / 2), id };
+			if (!best || cand.score > best.score || (cand.score === best.score && (cand.mid < best.mid || (cand.mid === best.mid && cand.id < best.id)))) best = cand;
+		}
+		return best?.q ?? null;
+	}
+
+	/** Recomputes what the learner sees: the current question, "about N more" and the live plan minutes. */
+	function refresh(r: Run) {
+		const s = r.s;
+		const q = s.status === 'ready' && s.mode === 'questions' ? nextQuestion(r) : null;
+		const unit = q ? db.units.find((u) => u.id === q.unitId) : undefined;
+		s.current = q ? { id: q.id, unitId: q.unitId, unitTitle: unit?.title ?? '', tier: q.tier, kind: q.kind, prompt: q.prompt, choices: q.choices } : null;
+		const open = s.beliefs.filter((b) => !b.settled && !!r.bank.some((x) => x.unitId === b.unitId)).length;
+		s.remainingEstimate = q ? Math.max(1, Math.min(questionCap(s.unitIds.length) - s.answered, r.stage.size + Math.ceil(open * 0.55))) : 0;
+		s.planMinutesNow = learningMinutes(s.courseId, beliefLevels(r));
+	}
+	const changed = (r: Run) => emit({ type: 'primingChanged', courseId: r.s.courseId, sessionId: r.s.id });
+
+	function gradePriming(q: BankQuestion, response: string): boolean {
+		if (q.kind === 'numeric') {
+			const a = Number(q.answer);
+			const v = Number(response.replace(/,/g, '').trim());
+			return Number.isFinite(v) && Math.abs(v - a) <= Math.max(1e-9, Math.abs(a) * q.tolerance);
+		}
+		return response.trim() === q.answer;
+	}
+	const shown = (q: BankQuestion, response: string) => (q.kind === 'numeric' ? response : (q.choices[Number(response)] ?? response));
+
+	function startRun(cid: string, body: { unitIds?: string[]; mode?: PrimingMode | null }): PrimingSession {
+		const c = course(cid);
+		const open = openRun(cid);
+		if (open) return clone(open.s);
+		const us = unitsOf(cid);
+		if (!us.length) throw new Error('This course has no units yet.');
+		const scope = body.unitIds?.length ? us.filter((u) => body.unitIds!.includes(u.id)) : us;
+		const mode: PrimingMode = body.mode ?? (db.agent.available ? 'questions' : 'selfSort');
+		const r: Run = {
+			s: {
+				id: id('prime'),
+				courseId: cid,
+				mode,
+				status: 'ready',
+				unitIds: scope.map((u) => u.id),
+				beliefs: scope.map((u) =>
+					proven(u)
+						? { unitId: u.id, level: 'known', settled: true, source: 'proven', asked: 0, missedObjectives: [] }
+						: { unitId: u.id, level: null, settled: false, source: 'unreached', asked: 0, missedObjectives: [] }
+				),
+				current: null,
+				answered: 0,
+				remainingEstimate: 0,
+				planMinutesBefore: learningMinutes(cid),
+				planMinutesNow: 0,
+				error: '',
+				createdAt: now()
+			},
+			prev: c.priming,
+			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor) : [],
+			asked: new Set(),
+			stage: new Map(),
+			coreObjective: new Map(),
+			noKnown: new Set(),
+			misses: [],
+			timers: []
+		};
+		runs.set(r.s.id, r);
+		c.priming = 'inProgress';
+		// an existing course's questions are written now, about eight units at a time; the first batch opens it
+		const banked = db.banked.get(cid) ?? new Set<string>();
+		db.banked.set(cid, banked);
+		const order = topoOrder(scope, prereqsOf(cid));
+		const missing = order.filter((uid) => r.bank.some((q) => q.unitId === uid) && !banked.has(uid));
+		if (mode === 'questions' && missing.length) {
+			r.s.status = 'preparing';
+			for (let i = 0; i * 8 < missing.length; i++) {
+				const batch = missing.slice(i * 8, i * 8 + 8);
+				r.timers.push(
+					window.setTimeout(
+						() => {
+							if (r.s.status !== 'preparing' && r.s.status !== 'ready') return;
+							for (const uid of batch) banked.add(uid);
+							r.s.status = 'ready';
+							refresh(r);
+							changed(r);
+						},
+						4000 + i * 3500
+					)
+				);
+			}
+		}
+		refresh(r);
+		changed(r);
+		emit({ type: 'courseChanged', courseId: cid });
+		return clone(r.s);
+	}
+
+	function answerRun(sid: string, a: PrimingAnswer): PrimingSession {
+		const r = run(sid);
+		const q = r.bank.find((x) => x.id === a.questionId);
+		if (!q || r.s.current?.id !== q.id) throw new Error('That question was already answered. The next one is on screen.');
+		const uid = q.unitId;
+		r.asked.add(q.id);
+		r.s.answered++;
+		belief(r, uid).asked++;
+		const coreObj = r.coreObjective.get(uid) ?? q.objective;
+		if (a.dontKnow) {
+			settle(r, uid, 'new', 'asked');
+			spread(r, uid, 'new');
+		} else {
+			const right = gradePriming(q, a.response);
+			const sure = a.confidence === 'sure';
+			if (!right && sure) {
+				r.noKnown.add(uid);
+				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, a.response), answer: shown(q, q.answer), explanation: q.explanation });
+			}
+			const has = (tier: PrimingTier) => r.bank.some((x) => x.unitId === uid && x.tier === tier && !r.asked.has(x.id));
+			if (q.tier === 'core') {
+				r.coreObjective.set(uid, q.objective);
+				if (right && sure) {
+					settle(r, uid, 'known', 'asked');
+					spread(r, uid, 'known');
+				} else if (right) {
+					if (has('stretch')) r.stage.set(uid, 'stretch');
+					else settle(r, uid, 'partial', 'asked');
+				} else if (has('recall')) r.stage.set(uid, 'recall');
+				else {
+					settle(r, uid, 'new', 'asked');
+					spread(r, uid, 'new');
+				}
+			} else if (q.tier === 'stretch') {
+				if (right && !r.noKnown.has(uid)) {
+					settle(r, uid, 'known', 'asked');
+					spread(r, uid, 'known');
+				} else settle(r, uid, 'partial', 'asked', right ? [] : [q.objective]);
+			} else if (right) settle(r, uid, 'partial', 'asked', [coreObj]);
+			else {
+				settle(r, uid, 'new', 'asked');
+				spread(r, uid, 'new');
+			}
+		}
+		refresh(r);
+		changed(r);
+		return clone(r.s);
+	}
+
+	function finishRun(sid: string): PrimingResult {
+		const r = run(sid);
+		const cid = r.s.courseId;
+		const c = course(cid);
+		const t = now();
+		const readyDay = (p: Plan) => (c.examAt ? ([...p.days].reverse().find((d) => d.items.some((i) => ['learn', 'checkpoint', 'proveIt'].includes(i.kind)))?.day ?? null) : null);
+		const before = readyDay(plan(cid));
+		const scope = unitsOf(cid).filter((u) => r.s.unitIds.includes(u.id));
+		for (const u of scope) {
+			if (proven(u)) continue;
+			const b = belief(r, u.id);
+			u.prior = b.settled && b.level ? { level: b.level, source: b.source, missedObjectives: b.missedObjectives, at: t } : { level: 'new', source: 'unreached', missedObjectives: [], at: t };
+			if (u.prior.level !== 'known') continue;
+			// a known unit's cards come back spaced, as after one Good review today, not daily
+			for (const card of db.cards)
+				if (card.unitId === u.id && card.memory.reps === 0) {
+					card.memory = { phase: 'review', stability: 3.2, difficulty: 5, due: t + 3 * DAY, lastReview: t, reps: 1, lapses: 0 };
+					db.seeded.add(card.id);
+				}
+		}
+		for (const x of r.timers) clearTimeout(x);
+		c.priming = 'done';
+		Object.assign(r.s, { status: 'done', current: null, remainingEstimate: 0, planMinutesNow: learningMinutes(cid) });
+		const known = scope.filter(knownUnproven);
+		let proveItQuizId: string | null = null;
+		if (known.length) {
+			const q: Quiz = {
+				id: id('quiz'),
+				courseId: cid,
+				title: 'Prove it',
+				config: { ...defaultPlacement(c, known.map((u) => u.id)), count: known.length * 2 },
+				status: 'writing',
+				questions: [],
+				answers: [],
+				score: null,
+				passed: null,
+				createdAt: t,
+				startedAt: null,
+				finishedAt: null,
+				error: ''
+			};
+			db.quizzes.push(q);
+			db.proveIts.add(q.id);
+			proveItQuizId = q.id;
+			void wait(1500).then(() => {
+				q.questions = known.flatMap((u) =>
+					bankFor(u)
+						.filter((x) => x.tier !== 'recall')
+						.map(({ tier, ...x }) => ({ ...x, id: id('q'), difficulty: tier === 'stretch' ? 2 : 1 }))
+				);
+				if (!q.questions.length) q.questions = questionsFor(cid, { ...q.config, kinds: ['mcq'] });
+				q.status = 'ready';
+				emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
+			});
+		}
+		const counts = { known: 0, partial: 0, new: 0 };
+		for (const u of scope) counts[proven(u) ? 'known' : (u.prior?.level ?? 'new')]++;
+		changed(r);
+		emit({ type: 'graphChanged', courseId: cid });
+		emit({ type: 'cardsChanged', courseId: cid, unitId: null });
+		emit({ type: 'planChanged', courseId: cid });
+		return clone({ session: r.s, ...counts, confidentMisses: r.misses, proveItQuizId, readyBefore: before, readyAfter: readyDay(plan(cid)) });
+	}
+
+	/** Prove it's settings: a placement check, no feedback until the end, the course's mastery bar. */
+	const defaultPlacement = (c: Course, unitIds: string[]): QuizConfig => ({
+		kind: 'placement',
+		unitIds,
+		includePrereqs: false,
+		count: unitIds.length * 2,
+		kinds: ['mcq', 'numeric', 'short'],
+		difficulty: 'mixed',
+		timeLimitMin: null,
+		passMark: c.settings.masteryThreshold,
+		feedback: 'end',
+		askConfidence: false,
+		shuffle: true,
+		instructions: ''
+	});
+
+	/** Prove it is graded per unit: passed units are tested out; the rest become refreshers on what was missed. */
+	function gradeProveIt(q: Quiz) {
+		let all = true;
+		for (const uid of q.config.unitIds) {
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) continue;
+			const qs = q.questions.filter((x) => x.unitId === uid);
+			const scores = qs.map((x) => q.answers.find((a) => a.questionId === x.id)?.score ?? 0);
+			const score = scores.length ? scores.reduce((s, x) => s + x, 0) / scores.length : 0;
+			if (score >= q.config.passMark) {
+				u.testedOut = true;
+				u.prior = { level: 'known', source: 'proven', missedObjectives: [], at: now() };
+				db.checkpoints.push({ unitId: uid, score, passed: true, at: now() });
+			} else {
+				all = false;
+				const missed = [...new Set(qs.filter((_, i) => (scores[i] ?? 0) < 1).map((x) => x.objective))];
+				u.prior = { level: 'partial', source: 'asked', missedObjectives: missed, at: now() };
+				for (const card of db.cards)
+					if (card.unitId === uid && db.seeded.has(card.id) && card.memory.reps === 1) {
+						card.memory = { phase: 'new', stability: 0, difficulty: 0, due: now(), lastReview: null, reps: 0, lapses: 0 };
+						db.seeded.delete(card.id);
+					}
+			}
+		}
+		q.passed = all;
+		emit({ type: 'graphChanged', courseId: q.courseId });
+		emit({ type: 'cardsChanged', courseId: q.courseId, unitId: null });
+		emit({ type: 'planChanged', courseId: q.courseId });
+	}
 
 	function insights(cid: string): Insights {
 		const c = course(cid);
@@ -1412,6 +1986,7 @@ export function createFixture(): Api {
 				testedOut: false,
 				masteredAt: null,
 				startedAt: null,
+				prior: null,
 				createdAt: now()
 			});
 			const k = made.length - 1;
@@ -1419,7 +1994,12 @@ export function createFixture(): Api {
 			emit({ type: 'graphChanged', courseId: cid });
 		}
 		note(chat, `Created ${seeds.length} units with ${seeds.length - 1} prerequisites`, 'create_units');
-		await reply(chat, 'The map is ready: start at the left. Each unit unlocks once its checkpoint is passed. Press **Begin** for today’s first step.');
+		// a new course's priming questions are written while the builder wraps up, so Start opens straight away
+		db.banked.set(cid, new Set([...(db.banked.get(cid) ?? []), ...made]));
+		await reply(
+			chat,
+			'The map is ready: start at the left. Each unit unlocks once its checkpoint is passed.\n\nBefore I plan, let’s find what you already know. It takes about 10 minutes: press **Start** on the card on the map.'
+		);
 		emit({ type: 'planChanged', courseId: cid });
 	}
 
@@ -1488,7 +2068,8 @@ export function createFixture(): Api {
 		if (!pending && (q.status === 'grading' || q.status === 'done')) {
 			q.status = 'done';
 			q.passed = q.score >= q.config.passMark;
-			if (q.passed && (q.config.kind === 'checkpoint' || q.config.kind === 'placement')) {
+			if (db.proveIts.has(q.id)) gradeProveIt(q);
+			else if (q.passed && (q.config.kind === 'checkpoint' || q.config.kind === 'placement')) {
 				for (const uid of q.config.unitIds) {
 					const u = db.units.find((x) => x.id === uid);
 					if (!u) continue;
@@ -1711,7 +2292,8 @@ export function createFixture(): Api {
 				settings: b.settings ?? clone(SETTINGS),
 				createdAt: now(),
 				origin: null,
-				share: null
+				share: null,
+				priming: 'notStarted'
 			};
 			db.courses.push(c);
 			return clone(c);
@@ -1778,7 +2360,7 @@ export function createFixture(): Api {
 		},
 		async createUnit(cid, b) {
 			await tick();
-			const u: Unit = { id: id('u'), courseId: cid, ...b, pos: null, testedOut: false, masteredAt: null, startedAt: null, createdAt: now() };
+			const u: Unit = { id: id('u'), courseId: cid, ...b, pos: null, testedOut: false, masteredAt: null, startedAt: null, prior: null, createdAt: now() };
 			db.units.push(u);
 			touched(cid);
 			emit({ type: 'graphChanged', courseId: cid });
@@ -2312,7 +2894,9 @@ export function createFixture(): Api {
 				settings: clone(SETTINGS),
 				createdAt: t,
 				origin: { shareId: p.url ? (shareIdIn(p.url) ?? '') : '', url: p.url, author: pv.author, revision: pv.revision, importedAt: t },
-				share: null
+				share: null,
+				// arrives never primed: the map offers "Find what you know"
+				priming: 'notStarted'
 			};
 			const parts =
 				p.kind === 'ecen'
@@ -2326,6 +2910,64 @@ export function createFixture(): Api {
 			db.cards.push(...parts.cards);
 			if (p.kind === 'chem') db.sources.push({ id: id('src'), courseId: c.id, name: 'CHEM107-Fall26-syllabus.pdf', kind: 'syllabus', path: '', bytes: 96_000, addedAt: t });
 			return clone(c);
+		},
+		async startPriming(cid, b) {
+			await tick();
+			return startRun(cid, b);
+		},
+		async openPriming(cid) {
+			await tick();
+			const r = openRun(cid);
+			return r ? clone(r.s) : null;
+		},
+		async primingSession(sid) {
+			await tick();
+			return clone(run(sid).s);
+		},
+		async answerPriming(sid, a) {
+			await wait(180);
+			return answerRun(sid, a);
+		},
+		async ratePriming(sid, b) {
+			await tick();
+			const r = run(sid);
+			if (!r.s.unitIds.includes(b.unitId)) throw new Error('That unit isn’t part of this session.');
+			settle(r, b.unitId, b.level, 'selfRated');
+			refresh(r);
+			changed(r);
+			return clone(r.s);
+		},
+		async finishPriming(sid) {
+			await wait(500);
+			return finishRun(sid);
+		},
+		async abandonPriming(sid) {
+			await tick();
+			const r = run(sid);
+			for (const x of r.timers) clearTimeout(x);
+			r.s.status = 'abandoned';
+			r.s.current = null;
+			course(r.s.courseId).priming = r.prev;
+			changed(r);
+			emit({ type: 'courseChanged', courseId: r.s.courseId });
+		},
+		async skipPriming(cid) {
+			await tick();
+			const c = course(cid);
+			c.priming = 'skipped';
+			emit({ type: 'courseChanged', courseId: cid });
+			emit({ type: 'planChanged', courseId: cid });
+			return clone(c);
+		},
+		async patchPrior(uid, b) {
+			await tick();
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) throw new Error('That unit no longer exists.');
+			// by hand: Known still needs Prove it; a refresher keeps the objectives it already had
+			u.prior = b.level === null ? null : { level: b.level, source: 'selfRated', missedObjectives: b.level === 'partial' && u.prior?.level === 'partial' ? u.prior.missedObjectives : [], at: now() };
+			emit({ type: 'graphChanged', courseId: u.courseId });
+			emit({ type: 'planChanged', courseId: u.courseId });
+			return clone(u);
 		},
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {
 			listeners.add(onEvent);

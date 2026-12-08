@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::priming;
 use crate::share;
 
 pub const LOOP_MESSAGE: &str = "That would make a loop";
@@ -79,6 +80,7 @@ impl App {
             created_at: now_ms(),
             origin: None,
             share: None,
+            priming: PrimingStatus::NotStarted,
         };
         for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
             tokio::fs::create_dir_all(dir).await?;
@@ -159,6 +161,7 @@ impl App {
             tested_out: false,
             mastered_at: None,
             started_at: None,
+            prior: None,
             created_at: now_ms(),
         };
         let u = unit.clone();
@@ -459,6 +462,10 @@ impl App {
         if quiz.status == QuizStatus::Done {
             // Checkpoint scores feed mastery, passed or not.
             self.graph_changed(&quiz.course_id);
+            if quiz.config.kind == QuizKind::Placement {
+                // A Prove it quiz can put seeded cards back to New.
+                self.cards_changed(&quiz.course_id, None);
+            }
         }
         Ok(quiz)
     }
@@ -553,7 +560,10 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
     let now = now_ms();
     q.finished_at = Some(q.finished_at.unwrap_or(now));
     let tx = c.transaction()?;
-    if passed == Some(true) {
+    if db::is_prove_it(&tx, &q.id)? {
+        // Graded per unit: each unit passes or fails on its own questions.
+        priming::grade_prove_it(&tx, &q, now)?;
+    } else if passed == Some(true) {
         for unit_id in &q.config.unit_ids {
             let mut u = match db::unit(&tx, unit_id) {
                 Ok(u) => u,

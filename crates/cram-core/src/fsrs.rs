@@ -226,6 +226,27 @@ pub fn review(mem: &Memory, rating: Rating, now: Ms, p: &Params, exam: Option<Ms
     next
 }
 
+/// A never-reviewed card in a unit the learner already knows (priming): the memory after one Good review at `now`,
+/// graduated straight to Review so it comes back spaced, not in learning steps. Cards with `reps > 0` keep their
+/// memory.
+pub fn seed_known(mem: &Memory, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> Memory {
+    if mem.reps > 0 {
+        return *mem;
+    }
+    let stability = p.initial_stability(Rating::Good);
+    let next = Memory {
+        phase: Phase::Review,
+        stability,
+        difficulty: p.initial_difficulty(Rating::Good),
+        due: now,
+        last_review: Some(now),
+        reps: 1,
+        lapses: mem.lapses,
+    };
+    let days = fuzz(p.next_interval_days(stability), p.max_interval_days, mix(fuzz_seed, next.reps, now));
+    Memory { due: exam_cap(&next, now + (days * DAY as f64) as Ms, now, p, exam), ..next }
+}
+
 /// Learning step index of a card in the Learning phase, from its scheduled gap.
 fn learning_step(mem: &Memory) -> usize {
     match mem.last_review {
@@ -515,5 +536,24 @@ mod tests {
         let free = review(&m, Rating::Easy, T0, &p, Some(T0 - DAY), 1);
         let none = review(&m, Rating::Easy, T0, &p, None, 1);
         assert_eq!(free.due, none.due);
+    }
+
+    #[test]
+    fn seed_known_graduates_unseen_cards_and_leaves_reviewed_ones() {
+        let p = p();
+        let seeded = seed_known(&new_memory(T0 - DAY), T0, &p, None, 7);
+        assert_eq!(seeded.phase, Phase::Review);
+        assert_eq!((seeded.reps, seeded.lapses, seeded.last_review), (1, 0, Some(T0)));
+        assert!(seeded.due > T0 + DAY, "comes back spaced, not in learning steps: {}", seeded.due - T0);
+        // Same memory a Good first review leads to, without the learning step.
+        let good = review(&new_memory(T0), Rating::Good, T0, &p, None, 7);
+        assert_eq!((seeded.stability, seeded.difficulty), (good.stability, good.difficulty));
+        // An exam soon still caps the interval, and the card stays due after now.
+        let exam = T0 + DAY;
+        let capped = seed_known(&new_memory(T0), T0, &p, Some(exam), 7);
+        assert!(capped.due > T0 && capped.due <= seeded.due);
+        // Cards with any review keep their memory.
+        let reviewed = graduated(T0 - 5 * DAY);
+        assert_eq!(seed_known(&reviewed, T0, &p, None, 7), reviewed);
     }
 }

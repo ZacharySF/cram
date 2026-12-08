@@ -17,7 +17,8 @@
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { learnWithTutor, newQuiz, reviewUnits } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { isOpen } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -49,6 +50,14 @@
 				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
+			if (g.units.length)
+				out.splice(1, 0, {
+					id: 'cmd-prime',
+					kind: 'command',
+					label: isOpen(s.priming.value) ? 'Find what you know' : g.course.priming === 'done' ? 'Check what I still know' : 'Find what you know',
+					hint: isOpen(s.priming.value) ? 'pick up where you left off' : g.course.priming === 'done' ? 'the whole course again' : 'so the plan skips what you know',
+					run: () => void startPriming(s)
+				});
 			for (const u of g.units) {
 				const st = g.states.find((x) => x.unitId === u.id);
 				out.push({ id: `u-${u.id}`, kind: 'unit', label: u.title, hint: st ? STATUS_WORD[st.status] : u.module, run: () => void goto(`/c/${s.id}?unit=${u.id}`) });

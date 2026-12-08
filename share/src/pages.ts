@@ -4,6 +4,8 @@
 import type { LiveMeta } from './store';
 
 const GITHUB = 'https://github.com/nunera/cram';
+/** The desktop app's `cram://` handler, and the server a `cram` started from a terminal runs. */
+const APP_IMPORT = 'cram://import';
 const LOCAL_IMPORT = 'http://127.0.0.1:7357/import';
 
 const esc = (s: string) =>
@@ -325,7 +327,8 @@ const TOP = `<header class="wrap top"><a class="mark" href="/" aria-label="CRAM 
 export function sharePage(origin: string, id: string, meta: LiveMeta): Response {
 	const m = meta.manifest;
 	const pageUrl = `${origin}/s/${id}`;
-	const open = `${LOCAL_IMPORT}?share=${encodeURIComponent(pageUrl)}`;
+	const open = `${APP_IMPORT}?share=${encodeURIComponent(pageUrl)}`;
+	const openInBrowser = `${LOCAL_IMPORT}?share=${encodeURIComponent(pageUrl)}`;
 	const author = m.author.trim();
 	const subject = m.subject.trim();
 	const note = m.note.trim();
@@ -365,7 +368,8 @@ export function sharePage(origin: string, id: string, meta: LiveMeta): Response 
 				<a class="btn primary" href="${esc(open)}">${ICON_OPEN}Open in CRAM</a>
 				<a class="btn" href="/v1/shares/${id}/bundle" download>${ICON_DOWN}Download .cram</a>
 			</div>
-			<p class="hint">Open in CRAM works when CRAM is running on this computer. You get the map and cards with fresh progress; when ${who} publishes an update, it merges in without touching your progress or your own edits.</p>
+			<p class="hint">Open in CRAM opens the CRAM app on this computer. You get the map and cards with fresh progress; when ${who} publishes an update, it merges in without touching your progress or your own edits.</p>
+			<p class="hint">Running CRAM in a browser instead? <a href="${esc(openInBrowser)}">Open it there</a></p>
 			<dl class="counts">${count(c.units, 'unit')}${count(c.cards, 'card')}${count(c.quizzes, 'quiz', 'quizzes')}${count(c.sources, 'source')}${count(c.chats, 'chat')}</dl>
 			${sourcesNote}
 		</section>

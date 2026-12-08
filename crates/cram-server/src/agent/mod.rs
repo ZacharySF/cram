@@ -36,7 +36,7 @@ pub struct Agents {
 }
 
 /// `OMP_BIN`, else `omp` on PATH.
-fn find_omp() -> Option<PathBuf> {
+pub fn find_omp() -> Option<PathBuf> {
     if let Some(bin) = std::env::var_os("OMP_BIN").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(bin));
     }
@@ -49,10 +49,11 @@ fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-impl Default for Agents {
-    fn default() -> Agents {
+impl Agents {
+    /// `program`: the omp executable, `None` when there is none (agents report unavailable).
+    pub fn new(program: Option<PathBuf>) -> Agents {
         Agents {
-            program: find_omp(),
+            program,
             info: tokio::sync::OnceCell::new(),
             running: Arc::default(),
             pool: Mutex::default(),
@@ -62,9 +63,7 @@ impl Default for Agents {
             procs: Mutex::default(),
         }
     }
-}
 
-impl Agents {
     pub fn running(&self) -> Arc<AtomicU32> {
         Arc::clone(&self.running)
     }

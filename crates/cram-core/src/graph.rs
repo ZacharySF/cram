@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::{Clock, CourseView, Gating, Id, Phase, Prereq, Unit, UnitState, UnitStatus, fsrs, mean};
+use contract::Familiarity;
 
 /// Whether adding the edge `from → to` would create a cycle (including a self-loop).
 pub fn would_cycle(prereqs: &[Prereq], from: &str, to: &str) -> bool {
@@ -99,6 +100,9 @@ fn reachable(prereqs: &[Prereq], start: &str, dir: Direction) -> Vec<Id> {
 }
 
 /// Status, mastery and card counts of every unit (in `view.units` order). See "Unit status rules".
+///
+/// A unit whose prior is Known (and not yet proven) satisfies its dependents' gating and stays Ready until the
+/// Prove it check passes; Partial, New and never-primed units follow the usual rules.
 pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
     let target = view.course.settings.target_retention;
     let exam = view.course.exam_at;
@@ -123,12 +127,14 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
                 .iter()
                 .filter(|p| p.to == unit.id)
                 .filter_map(|p| units_by_id.get(p.from.as_str()))
-                .filter(|from| !mastered(from))
+                .filter(|from| !mastered(from) && !known_unproven(from))
                 .map(|from| from.id.clone())
                 .collect();
 
             let status = if mastered(unit) {
                 if recall.is_some_and(|r| r < target - 0.1) { UnitStatus::Fading } else { UnitStatus::Mastered }
+            } else if known_unproven(unit) {
+                UnitStatus::Ready
             } else if !blocked_by.is_empty() && view.course.settings.gating == Gating::Strict {
                 UnitStatus::Locked
             } else if unit.started_at.is_some() || !reviewed.is_empty() {
@@ -160,6 +166,11 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
             }
         })
         .collect()
+}
+
+/// Marked Known by priming (or by hand) and not yet confirmed by Prove it.
+pub(crate) fn known_unproven(unit: &Unit) -> bool {
+    unit.prior.as_ref().is_some_and(|p| p.level == Familiarity::Known) && !unit.tested_out && unit.mastered_at.is_none()
 }
 
 pub(crate) fn count(n: usize) -> u32 {
@@ -319,5 +330,38 @@ mod tests {
         let open = crate::testutil::course(None);
         let view = CourseView { course: &open, ..view };
         assert_eq!(unit_states(&view, clock())[0].recall_at_exam, None);
+    }
+
+    #[test]
+    fn known_prior_unlocks_dependents_and_stays_ready_until_proven() {
+        let course = course(None);
+        let prior = |level| {
+            Some(contract::Prior { level, source: contract::PriorSource::Asked, missed_objectives: vec![], at: NOW })
+        };
+        let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
+        // Its never-reviewed cards were seeded into review: still Ready, not Learning.
+        let cards = vec![reviewed_card("a1", "a", 2.3, 0.0)];
+        let prereqs = [edge("a", "b")];
+        let with = |units: &[Unit]| {
+            states(&CourseView { course: &course, units, prereqs: &prereqs, cards: &cards, checkpoints: &[] })
+        };
+        units[0].prior = prior(Familiarity::Known);
+        let s = with(&units);
+        assert_eq!(s["a"].status, UnitStatus::Ready);
+        assert_eq!(s["b"].status, UnitStatus::Ready);
+        assert!(s["b"].blocked_by.is_empty());
+
+        // Partial and New gate as before.
+        for level in [Familiarity::Partial, Familiarity::New] {
+            units[0].prior = prior(level);
+            let s = with(&units);
+            assert_eq!(s["a"].status, UnitStatus::Learning, "{level:?}");
+            assert_eq!(s["b"].status, UnitStatus::Locked, "{level:?}");
+        }
+
+        // Prove it passed: tested out, Mastered.
+        units[0].prior = prior(Familiarity::Known);
+        units[0].tested_out = true;
+        assert_eq!(with(&units)["a"].status, UnitStatus::Mastered);
     }
 }

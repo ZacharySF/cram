@@ -32,15 +32,21 @@ import type {
 	NewCourse,
 	Plan,
 	Prereq,
+	PrimingAnswer,
+	PrimingResult,
+	PrimingSession,
+	PriorPatch,
 	PublishResult,
 	Quiz,
 	QuizConfig,
 	ReviewQuery,
 	ReviewQueue,
 	SendMessage,
+	SelfRating,
 	ShareOptions,
 	Source,
 	SourceKind,
+	StartPriming,
 	Unit,
 	UnitInput,
 	UnitPatch,
@@ -109,6 +115,21 @@ export interface Api {
 	importPreview(from: File | string): Promise<ImportPreview>;
 	/** Imports a previewed bundle: a new course, or the existing copy updated. */
 	importCourse(token: string): Promise<Course>;
+	/** "Find what you know" (docs/priming.md): starts a session, Preparing while its questions are written. */
+	startPriming(courseId: string, body: StartPriming): Promise<PrimingSession>;
+	/** The course's open session, for resuming after a reload; `null` when there is none. */
+	openPriming(courseId: string): Promise<PrimingSession | null>;
+	primingSession(id: string): Promise<PrimingSession>;
+	answerPriming(id: string, body: PrimingAnswer): Promise<PrimingSession>;
+	/** Self-sort, or correcting a unit's level before finishing. */
+	ratePriming(id: string, body: SelfRating): Promise<PrimingSession>;
+	/** Applies the priors, seeds Known cards and writes the Prove it quiz. */
+	finishPriming(id: string): Promise<PrimingResult>;
+	abandonPriming(id: string): Promise<void>;
+	/** "Skip, teach me everything". */
+	skipPriming(courseId: string): Promise<Course>;
+	/** Changes (or clears, with `level: null`) what the learner already knew of one unit. */
+	patchPrior(unitId: string, body: PriorPatch): Promise<Unit>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
@@ -273,6 +294,15 @@ export const http: Api = {
 		return call('POST', '/import/preview', form);
 	},
 	importCourse: (token) => call('POST', `/import/${enc(token)}`),
+	startPriming: (courseId, b) => call('POST', `/courses/${enc(courseId)}/priming`, b),
+	openPriming: async (courseId) => (await call<PrimingSession | null>('GET', `/courses/${enc(courseId)}/priming`)) ?? null,
+	primingSession: (id) => call('GET', `/priming/${enc(id)}`),
+	answerPriming: (id, b) => call('POST', `/priming/${enc(id)}/answer`, b),
+	ratePriming: (id, b) => call('POST', `/priming/${enc(id)}/rate`, b),
+	finishPriming: (id) => call('POST', `/priming/${enc(id)}/finish`),
+	abandonPriming: (id) => call('POST', `/priming/${enc(id)}/abandon`),
+	skipPriming: (courseId) => call('POST', `/courses/${enc(courseId)}/priming/skip`),
+	patchPrior: (unitId, b) => call('PATCH', `/units/${enc(unitId)}/prior`, b),
 	subscribe: sse
 };
 

@@ -939,11 +939,12 @@ pub fn plan_merge(local: &LocalCourse, incoming: &Bundle) -> (MergePlan, MergeRe
     (plan, report)
 }
 
-/// Started, mastered, tested out, a reviewed card, or a checkpoint taken.
+/// Started, mastered, tested out, primed (a prior is progress), a reviewed card, or a checkpoint taken.
 fn unit_has_progress(local: &LocalCourse, u: &Unit) -> bool {
     u.started_at.is_some()
         || u.mastered_at.is_some()
         || u.tested_out
+        || u.prior.is_some()
         || local.cards.iter().any(|c| c.unit_id == u.id && reviewed(c))
         || local.checkpoints.iter().any(|c| c.unit_id == u.id)
 }

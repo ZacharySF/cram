@@ -271,6 +271,17 @@
 			display: none;
 		}
 	}
+	@media (max-width: 430px) {
+		/* a long step ("Find what you know") must not push the course name into the countdown */
+		.step {
+			display: inline-block;
+			max-inline-size: 11ch;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			vertical-align: bottom;
+		}
+	}
 	@media (max-width: 1000px) {
 		.today {
 			display: none;

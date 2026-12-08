@@ -2,7 +2,7 @@
  * "Find what you know" (docs/priming.md) in the learner's words: the three levels, what a unit's prior means, the
  * live plan line, and the map's colouring during a session (from its beliefs) and after it (from the units' priors).
  */
-import type { Familiarity, PrimingSession, Unit } from './api/bindings.ts';
+import type { Familiarity, PrimingSession, PrimingStatus, Unit } from './api/bindings.ts';
 import { dayStart, minutes, shortDate } from './format.ts';
 
 export const LEVELS: readonly { value: Familiarity; label: string }[] = [
@@ -27,6 +27,39 @@ export type PrimeView = {
 /** A session the learner is still in: being prepared, answering, or stuck on an error they can retry. */
 export function isOpen(s: PrimingSession | null | undefined): s is PrimingSession {
 	return !!s && (s.status === 'preparing' || s.status === 'ready' || s.status === 'failed');
+}
+
+/** The key that starts (or resumes) finding what you know, anywhere in a course. */
+export const PRIME_KEY = 'F';
+
+/**
+ * The course-wide entry (map toolbar, palette): resume an open session, find what you know on a course never
+ * primed (or skipped), check again once it's done.
+ */
+export function primeEntry(status: PrimingStatus, session: PrimingSession | null | undefined): { label: string; hint: string } {
+	if (isOpen(session)) return { label: 'Find what you know', hint: 'pick up where you left off' };
+	if (status === 'done') return { label: 'Check what I still know', hint: 'the whole course again' };
+	return { label: 'Find what you know', hint: 'so the plan skips what you know' };
+}
+
+/** Units a session still has to place: everything not mastered or tested out (those start settled as known). */
+export function unproven(units: readonly Unit[]): Unit[] {
+	return units.filter((u) => u.masteredAt === null && !u.testedOut);
+}
+
+/** Learning has begun: a unit started, mastered or tested out. */
+export function hasProgress(units: readonly Unit[]): boolean {
+	return units.some((u) => u.startedAt !== null || u.masteredAt !== null || u.testedOut);
+}
+
+/**
+ * About how long finding what you know takes over `units` units: most of the question cap (docs/priming.md) at about
+ * half a minute each, at most the plan's 10 minutes; sorting by hand is quicker.
+ */
+export function primeMinutes(units: number, selfSort: boolean): number {
+	if (selfSort) return Math.min(5, Math.max(2, Math.ceil(units / 5)));
+	const cap = Math.min(2 * units, Math.max(8, Math.ceil(1.6 * Math.sqrt(units)) * 3));
+	return Math.min(10, Math.max(3, Math.ceil(cap * 0.35)));
 }
 
 /** The session's beliefs as map cells; the unit being asked about is marked. */

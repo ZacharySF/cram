@@ -14,8 +14,10 @@ Existing data must keep working and gain priming:
   drops; old rows read as `prior = None`, `priming = NotStarted`.
 - `prior = None` behaves exactly as before (a New unit, full plan time, normal checkpoint). A course that is never
   primed or is Skipped plans identically to today, plus at most one `Prime` suggestion.
-- An existing course with units and `priming = NotStarted` is offered priming (map card, Begin, palette); for
-  existing courses the question bank is written when the learner presses Start (no silent agent spend).
+- An existing course with units and `priming = NotStarted` is offered priming (map card, the map's own button,
+  Begin, palette), even with progress: the session then only has the unproven rest to ask (mastered and tested-out
+  units start settled). For existing courses the question bank is written when the learner presses Start (no silent
+  agent spend).
 - Units with real progress are never downgraded by priming: a unit that is mastered or tested out keeps that; cards
   with `reps > 0` keep their memory. Priming only sets `prior` and seeds cards that were never reviewed.
 - Sharing: `prior` and priming sessions are progress, so they're never exported; bundles are unchanged. An imported
@@ -65,7 +67,8 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 - `graph::unit_states`: a unit whose prior is `Known` counts as satisfied for gating (its dependents unlock), status
   `Ready` until the Prove it quiz passes (→ `tested_out = true`, Mastered). `Partial`/`New`: unchanged rules.
 - `plan::build`:
-  - Course `priming = NotStarted` with ≥ 1 unit and no unit started: a `Prime` item (10 min) first on today.
+  - Course `priming = NotStarted` with ≥ 1 unit that is neither mastered nor tested out: a `Prime` item (10 min,
+    not counted toward the fit) first on today, whether or not some units are started or cards reviewed.
   - Known units (prior Known, not yet tested out): no Learn; one `ProveIt` item (5 min × units, min 10) on today or
     tomorrow, whichever has room; if the quiz already exists and is unfinished it is that quiz.
   - Partial: Learn time `max(10, round(0.4 × est))`, title "Refresh: <unit>"; checkpoint as normal.
@@ -114,8 +117,14 @@ Migration 003 as above. Endpoints (`/api`):
 ## UI
 
 - **Offer**: on the map of a NotStarted course with units: a card "The map's ready. Before I plan, let's find what
-  you already know. About 10 minutes." with **Start** and **Skip, teach me everything**. Also shown after a share
-  import and after a Builder run. Begin's first step is the `Prime` plan item. Palette: "Find what you know".
+  you already know. About 10 minutes." with **Start** and **Skip, teach me everything**. On a course with progress
+  it reads "You've started some of this. Find what you know for the rest, about N minutes." (N from the units left).
+  Its cross hides it for the tab; an import ("Add to my CRAM" lands on the map with the card; the notice carries a
+  **Find what you know** action) or an applied share update brings it back. Begin's first step is the `Prime` plan
+  item.
+- **Always there**: the map's top-right actions hold **Find what you know** (resumes an open session) or, once
+  priming is Done, **Check what I still know**, next to Add unit. Key `F` on any course screen; the palette lists it
+  with the key.
 - **Session**: the map stays visible and colors as beliefs change (Known / Some of it / New / asking now / not yet;
   inferred states shown dashed); a right panel with one question, Guess / Unsure / Sure, and a large
   **I haven't learned this yet** (key 0). Keys 1–4 choose, Enter answers. "About N more", and **Good enough, plan with

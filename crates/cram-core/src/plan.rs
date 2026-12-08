@@ -225,10 +225,10 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         }
         days[i].items.push(slot);
     }
-    // Never primed and nothing started yet: suggest "Find what you know" first.
-    let nothing_started = view.units.iter().all(|u| u.started_at.is_none() && u.mastered_at.is_none() && !u.tested_out)
-        && !view.cards.iter().any(|c| c.memory.phase != Phase::New);
-    let prime = course.priming == PrimingStatus::NotStarted && !view.units.is_empty() && nothing_started;
+    // Never primed and something left to learn: suggest "Find what you know" first, even mid-course (a course from
+    // before priming existed, or imported and then partly studied). Proven units stay out of its scope.
+    let unproven = view.units.iter().any(|u| u.mastered_at.is_none() && !u.tested_out);
+    let prime = course.priming == PrimingStatus::NotStarted && unproven;
     for (i, (day, fixed)) in days.iter_mut().zip(fixed).enumerate() {
         day.items.extend(fixed);
         if i == 0 && prime {
@@ -841,7 +841,16 @@ mod tests {
             ]
         );
 
-        // Never primed and nothing started: the same plan plus one Prime suggestion first on today.
+        // Never primed: the same plan plus one Prime suggestion first on today, with or without progress.
+        let mut not_started_course = course.clone();
+        not_started_course.priming = contract::PrimingStatus::NotStarted;
+        let not_started = CourseView { course: &not_started_course, ..view };
+        let primed = build(&not_started, &overrides, &[], clock());
+        let mut expected = item_lines(&p);
+        expected.insert(0, "2026-12-07 Prime - Find what you know 10".into());
+        assert_eq!(item_lines(&primed), expected);
+        assert_eq!((&primed.fit, &primed.notes), (&p.fit, &p.notes));
+
         let mut fresh = units.clone();
         for u in &mut fresh {
             (u.started_at, u.mastered_at) = (None, None);
@@ -849,8 +858,6 @@ mod tests {
         let fresh_cards: Vec<_> =
             cards.iter().map(|c| crate::Card { memory: fsrs::new_memory(NOW - DAY), ..c.clone() }).collect();
         let skipped = CourseView { units: &fresh, cards: &fresh_cards, checkpoints: &[], ..view };
-        let mut not_started_course = course.clone();
-        not_started_course.priming = contract::PrimingStatus::NotStarted;
         let not_started = CourseView { course: &not_started_course, ..skipped };
         let base = build(&skipped, &overrides, &[], clock());
         let primed = build(&not_started, &overrides, &[], clock());
@@ -859,6 +866,12 @@ mod tests {
         expected.insert(0, "2026-12-07 Prime - Find what you know 10".into());
         assert_eq!(item_lines(&primed), expected);
         assert_eq!((primed.fit, primed.notes), (base.fit, base.notes));
+
+        // Done: unchanged.
+        let mut done_course = course.clone();
+        done_course.priming = contract::PrimingStatus::Done;
+        let done = build(&CourseView { course: &done_course, ..view }, &overrides, &[], clock());
+        assert_eq!(item_lines(&done), item_lines(&p));
     }
 
     fn prior(level: Familiarity) -> Option<contract::Prior> {
@@ -978,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn prime_is_offered_only_before_anything_starts() {
+    fn prime_is_offered_while_unproven_units_remain() {
         let course = course(Some(NOW + 20 * DAY - HOUR));
         assert_eq!(course.priming, contract::PrimingStatus::NotStarted);
         let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
@@ -991,14 +1004,22 @@ mod tests {
         assert_eq!(items(&p, PlanItemKind::Prime).len(), 1);
         // No units: nothing to prime.
         assert!(items(&plan(&course, &[], &[], &[]), PlanItemKind::Prime).is_empty());
-        // A reviewed card or a started unit means learning has begun.
-        assert!(
-            items(&plan(&course, &units, &[], &[reviewed_card("k", "a", 3.0, 1.0)]), PlanItemKind::Prime).is_empty()
-        );
+        // A reviewed card or a started unit doesn't hide it: the rest of the course can still be primed.
+        let p = plan(&course, &units, &[], &[reviewed_card("k", "a", 3.0, 1.0)]);
+        assert_eq!(p.days[0].items[0].kind, PlanItemKind::Prime);
+        assert_eq!(items(&p, PlanItemKind::Prime).len(), 1);
         units[1].started_at = Some(NOW - DAY);
+        let p = plan(&course, &units, &[], &[]);
+        assert_eq!(p.days[0].items[0].kind, PlanItemKind::Prime);
+        // One unit proven, the other not: still offered.
+        units[0].mastered_at = Some(NOW - DAY);
+        assert_eq!(items(&plan(&course, &units, &[], &[]), PlanItemKind::Prime).len(), 1);
+        // Every unit mastered or tested out: nothing left to find.
+        units[1].tested_out = true;
         assert!(items(&plan(&course, &units, &[], &[]), PlanItemKind::Prime).is_empty());
         // Skipped, in progress or done: no suggestion.
-        units[1].started_at = None;
+        units[0].mastered_at = None;
+        units[1].tested_out = false;
         for status in
             [contract::PrimingStatus::Skipped, contract::PrimingStatus::InProgress, contract::PrimingStatus::Done]
         {

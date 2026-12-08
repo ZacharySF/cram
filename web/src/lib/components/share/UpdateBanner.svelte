@@ -13,9 +13,10 @@
 	/**
 	 * Top of the map, for a course imported from a share link: a quiet line when the sharer published a newer
 	 * revision (checked on open and at most every ten minutes), with Apply and Later; after applying, what changed
-	 * and what of yours was kept.
+	 * and what of yours was kept. `onapplied` lets the map bring back its "Find what you know" offer. The map's top
+	 * layer places it.
 	 */
-	let { store }: { store: CourseStore } = $props();
+	let { store, onapplied }: { store: CourseStore; onapplied?: () => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	const shareId = $derived(g.course.origin?.shareId ?? '');
@@ -48,6 +49,7 @@
 			void store.graph.load();
 			void store.plan.load();
 			void live.courses.load();
+			onapplied?.();
 		} catch (e) {
 			error = message(e);
 		} finally {
@@ -86,11 +88,7 @@
 
 <style>
 	.update {
-		position: absolute;
-		z-index: 3;
-		inset-block-start: 8px;
-		inset-inline-start: 8px;
-		inset-inline-end: 118px;
+		inline-size: 100%;
 		max-inline-size: 760px;
 		display: flex;
 		align-items: center;
@@ -123,8 +121,6 @@
 	}
 	@media (max-width: 600px) {
 		.update {
-			inset-block-start: 54px;
-			inset-inline-end: 8px;
 			flex-wrap: wrap;
 		}
 		.offer .text {

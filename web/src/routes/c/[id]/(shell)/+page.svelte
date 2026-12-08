@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import X from '@lucide/svelte/icons/x';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -17,8 +18,8 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Familiarity } from '#lib/api/bindings.ts';
-	import { newQuiz, reviewUnits } from '#lib/actions.ts';
-	import { isOpen, priorCells, sessionCells, type PrimeView } from '#lib/priming.ts';
+	import { newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { PRIME_KEY, isOpen, primeEntry, priorCells, sessionCells, type PrimeView } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -55,16 +56,27 @@
 		if (dockBefore !== null) ui.dockOpen = dockBefore;
 		dockBefore = null;
 	});
-	// offered on a course that was never primed, once the builder is done and no session is open
-	let offerHidden = $state(false);
+	// offered on a course that was never primed, once the builder is done and no session is open; Not now hides it
+	// until an import or update brings it back
 	const offer = $derived(
 		!priming &&
-			!offerHidden &&
+			!ui.offerClosed[store.id] &&
 			!building &&
 			g.units.length > 0 &&
 			store.priming.value !== undefined &&
 			(g.course.priming === 'notStarted' || g.course.priming === 'inProgress')
 	);
+	// the persistent way in, next to Add unit (the offer can be closed; this can't)
+	const entry = $derived(primeEntry(g.course.priming, store.priming.value));
+	let primeBusy = $state(false);
+	async function primeNow() {
+		primeBusy = true;
+		try {
+			await startPriming(store);
+		} finally {
+			primeBusy = false;
+		}
+	}
 
 	async function rateInSession(unitId: string, level: Familiarity) {
 		if (!session) return;
@@ -146,7 +158,6 @@
 	{#if g.units.length}
 		<div class="field">
 			<MapView {store} {open} {prime} onopen={(id) => show(id)} />
-			{#if offer}<PrimingOffer {store} onclose={() => (offerHidden = true)} />{/if}
 		</div>
 	{:else}
 		<div class="empty">
@@ -168,13 +179,21 @@
 	{/if}
 
 	{#if !priming}
-		<UpdateBanner {store} />
-
-		{#if g.units.length}
-			<div class="corner">
-				<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
+		<!-- the map's top layer: the share update and the offer on the left, the map's own actions on the right -->
+		<div class="overlay">
+			<div class="left">
+				<UpdateBanner {store} onapplied={() => delete ui.offerClosed[store.id]} />
+				{#if offer}<PrimingOffer {store} onclose={() => (ui.offerClosed[store.id] = true)} />{/if}
 			</div>
-		{/if}
+			{#if g.units.length}
+				<div class="corner">
+					<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
+						{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
+					</Button>
+					<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
+				</div>
+			{/if}
+		</div>
 
 		{#if ui.selected.length}
 			<div class="selection dx-pane dx-raised" role="toolbar" aria-label="Selected units" transition:dissolve={{ duration: 160 }}>
@@ -288,11 +307,54 @@
 		gap: 8px;
 		justify-content: center;
 	}
-	.corner {
+	/* passes the map's drags through everywhere but its own cards and buttons */
+	.overlay {
 		position: absolute;
-		inset-block-start: 8px;
-		inset-inline-end: 8px;
-		z-index: 3;
+		z-index: 4;
+		inset: 8px 8px auto;
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		pointer-events: none;
+	}
+	.left {
+		flex: 1;
+		min-inline-size: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+	}
+	.left > :global(*),
+	.corner {
+		pointer-events: auto;
+	}
+	.corner {
+		flex: none;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 4px;
+	}
+	/* phones: the actions on top, the update under them, the offer near the thumb (above the legend) */
+	@media (max-width: 760px) {
+		.overlay {
+			inset: 8px 8px 60px;
+			flex-direction: column-reverse;
+			justify-content: flex-end;
+			align-items: stretch;
+		}
+		.left {
+			flex: 1;
+			align-items: stretch;
+		}
+		.overlay .left > :global(.prime-offer) {
+			margin-block-start: auto;
+			inline-size: auto;
+		}
+		.corner {
+			align-self: flex-end;
+		}
 	}
 	.selection {
 		position: absolute;

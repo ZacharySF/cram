@@ -42,6 +42,8 @@ class Ui {
 	notice = $state<Notice | null>(null);
 	/** Set by the dock to focus its composer (`/`). */
 	focusComposer = $state(0);
+	/** Courses whose "Find what you know" card was closed with Not now; an import or an update brings it back. */
+	offerClosed = $state<Record<string, boolean>>({});
 
 	constructor() {
 		const d = savedDock();

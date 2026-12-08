@@ -8,12 +8,14 @@
 	import type { ImportPreview, UpdateCheck } from '#lib/api/bindings.ts';
 	import { bytes, date } from '#lib/format.ts';
 	import { changeWords } from '#lib/share.ts';
+	import { startPriming } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
 	 * What a `.cram` file or share link holds, before anything is added: title, author, note, exam, modules, counts and
 	 * size, and one action. When the same share was imported before, the action updates that copy and says what
-	 * changes; the import then opens the course on its map.
+	 * changes; the import then opens the course on its map, where a course never primed offers "Find what you know"
+	 * (the notice carries the same action).
 	 */
 	let { preview, oncancel, ondone }: { preview: ImportPreview; oncancel?: () => void; ondone?: () => void } = $props();
 
@@ -71,10 +73,12 @@
 				store.checkForUpdate(true);
 			}
 			ui.selected = [];
+			// the map shows the "Find what you know" card again, even if it was closed before this import or update
+			delete ui.offerClosed[c.id];
 			ondone?.();
 			await goto(`/c/${c.id}`);
-			// a new course arrives never primed: the map offers "Find what you know" before anything is planned
-			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : `Added ${c.title}${p.author ? ` from ${p.author}` : ''}. Find what you already know first, or start anywhere on the map.`);
+			const prime = c.priming === 'notStarted' && p.units > 0 ? { label: 'Find what you know', run: () => void startPriming(store) } : undefined;
+			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : `Added ${c.title}${p.author ? ` from ${p.author}` : ''}.`, prime);
 		} catch (e) {
 			error = message(e);
 		} finally {

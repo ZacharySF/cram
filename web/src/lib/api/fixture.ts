@@ -867,8 +867,9 @@ function seed(): Db {
 		createdAt: t - 5 * DAY,
 		origin: { shareId: ECEN_SHARE, url: `${SHARE_BASE}/s/${ECEN_SHARE}`, author: 'Priya', revision: 3, importedAt: t - 5 * DAY },
 		share: null,
-		// "Skip, teach me everything" at import: no offer, every unit planned as new
-		priming: 'skipped'
+		// imported before priming existed and studied a little since: never primed, so the map's button, its offer
+		// ("You've started some of this") and Begin all lead to finding what you know for the rest
+		priming: 'notStarted'
 	};
 	const ecenParts = plant(ecen.id, ECEN_UNITS, ECEN_EDGES, t - 5 * DAY);
 	// started "Dependent sources" (so it is kept when the update drops it) and rewrote one KCL card (a kept edit)
@@ -1424,7 +1425,8 @@ export function createFixture(): Api {
 			const refresh = levelOf(u) === 'partial';
 			return { id, left: refresh ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes, refresh, part: 0, parts: 1 };
 		});
-		const prime = c.priming === 'notStarted' && us.length > 0 && us.every((u) => u.startedAt === null);
+		// as cram-core: offered until priming starts, while any unit is still unproven (progress or not)
+		const prime = c.priming === 'notStarted' && us.some((u) => !proven(u));
 		let prove = toProve.length > 0;
 		const proveMinutes = Math.max(10, 5 * toProve.length);
 		let short = 0;

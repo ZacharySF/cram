@@ -20,7 +20,8 @@
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { nextStep } from '#lib/actions.ts';
+	import { nextStep, startPriming } from '#lib/actions.ts';
+	import { PRIME_KEY } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -49,11 +50,16 @@
 	function key(e: KeyboardEvent) {
 		const t = e.target as HTMLElement | null;
 		const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-		if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey) {
+		if (typing || e.ctrlKey || e.metaKey) return;
+		if (e.key === '/') {
 			e.preventDefault();
 			ui.dockOpen = true;
 			ui.dockLayer = true;
 			ui.focusComposer++;
+		} else if (e.key.toUpperCase() === PRIME_KEY && !e.shiftKey && !e.altKey && !e.defaultPrevented && g.units.length && !document.querySelector('[aria-modal="true"]')) {
+			// find what you know (or resume it, or check again) from any screen of the course, unless a sheet is open
+			e.preventDefault();
+			void startPriming(store);
 		}
 	}
 </script>

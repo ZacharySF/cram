@@ -7,11 +7,11 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
-import { message } from './api/events.svelte.ts';
+import { live, message } from './api/events.svelte.ts';
 import type { ChatRole, PrimingMode, QuizKind } from './api/bindings.ts';
 import { defaultQuizConfig, topoOrder } from './model.ts';
 import { minutes } from './format.ts';
-import { isOpen } from './priming.ts';
+import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 
 /** Opens the latest tutor chat for a unit, or starts one (and marks the unit started). */
@@ -131,7 +131,12 @@ export function nextStep(store: CourseStore): Step | null {
 	const open = today?.items.filter((i) => !i.done) ?? [];
 	if (isOpen(store.priming.value)) return { label: 'Find what you know', detail: 'pick up where you left off', run: () => void startPriming(store) };
 	const prime = open.find((i) => i.kind === 'prime');
-	if (prime) return { label: 'Find what you know', detail: 'about 10 min', run: () => void startPriming(store) };
+	if (prime) {
+		// a course under way only has the rest to find; the offer card says the same
+		const units = hasProgress(g.units) ? unproven(g.units).length : g.units.length;
+		const about = primeMinutes(units, live.agent.value?.available === false);
+		return { label: 'Find what you know', detail: `about ${about} min`, run: () => void startPriming(store) };
+	}
 	const due = g.states.reduce((s, x) => s + x.cardsDue, 0);
 	if (due > 0) {
 		const m = today?.items.find((i) => i.kind === 'review')?.minutes;

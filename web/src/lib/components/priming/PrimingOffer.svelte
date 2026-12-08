@@ -7,16 +7,22 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { live, type CourseStore } from '#lib/api/events.svelte.ts';
 	import { skipPriming, startPriming } from '#lib/actions.ts';
+	import { hasProgress, primeMinutes, unproven } from '#lib/priming.ts';
 
 	/**
 	 * "The map's ready": offered on the map of a course that was never primed (new, imported, or made before priming
-	 * existed). Start finds what the learner knows; Skip keeps every unit new and the offer away for good; the cross
-	 * only hides it for this visit, and Begin still leads with it.
+	 * existed), and again after an import or a share update. On a course already under way it offers the rest: the
+	 * session covers the whole course, but mastered and tested-out units start settled, so only the rest is asked.
+	 * Start finds what the learner knows; Skip keeps every unit new and the offer away for good; the cross only hides
+	 * it until the next import or update, and Begin and the map's own button still lead to it.
 	 */
 	let { store, onclose }: { store: CourseStore; onclose: () => void } = $props();
 
-	const units = $derived(store.graph.value?.units.length ?? 0);
+	const all = $derived(store.graph.value?.units ?? []);
+	const started = $derived(hasProgress(all));
+	const units = $derived(started ? unproven(all).length : all.length);
 	const agentOff = $derived(live.agent.value?.available === false);
+	const about = $derived(primeMinutes(units, agentOff));
 	let busy = $state<'start' | 'sort' | 'skip' | null>(null);
 
 	async function run(what: 'start' | 'sort' | 'skip') {
@@ -30,12 +36,14 @@
 	}
 </script>
 
-<section class="offer dx-pane dx-raised" aria-labelledby="offer-title" transition:dissolve={{ duration: 220 }}>
+<section class="prime-offer dx-pane dx-raised" aria-labelledby="offer-title" transition:dissolve={{ duration: 220 }}>
 	<div class="band" aria-hidden="true"><DitherFill ramp="right" from={-0.25} to={0.55} cell={3} colors={ink.sweep} opacity={0.55} /></div>
 	<button type="button" class="dx-icon close" aria-label="Not now" title="Not now" onclick={onclose}><X /></button>
-	<h2 id="offer-title" class="dx-title">The map’s ready.</h2>
+	<h2 id="offer-title" class="dx-title">{started ? 'Plan around what you know.' : 'The map’s ready.'}</h2>
 	<p class="lead">
-		{#if agentOff}
+		{#if started}
+			{agentOff ? `You’ve started some of this. Sort what you know of the rest, about ${about} minutes.` : `You’ve started some of this. Find what you know for the rest, about ${about} minutes.`}
+		{:else if agentOff}
 			Before I plan, sort what you already know. About 5 minutes.
 		{:else}
 			Before I plan, let’s find what you already know. About 10 minutes.
@@ -43,7 +51,7 @@
 	</p>
 	<p class="dx-hint">
 		{units}
-		{units === 1 ? 'unit' : 'units'}. {agentOff ? 'Mark each one Know it, Some of it, or New.' : 'The questions adapt to your answers, and anything you haven’t learned yet is one key away.'} What you already know comes off the plan.
+		{units === 1 ? 'unit' : 'units'}{started ? ' left' : ''}. {agentOff ? 'Mark each one Know it, Some of it, or New.' : 'The questions adapt to your answers, and anything you haven’t learned yet is one key away.'} What you already know comes off the plan{started ? '; your progress stays as it is.' : '.'}
 	</p>
 	<div class="row">
 		<Button variant="secondary" busy={busy === 'start'} disabled={!!busy} onclick={() => run('start')}>
@@ -58,12 +66,10 @@
 </section>
 
 <style>
-	.offer {
-		position: absolute;
-		z-index: 4;
-		inset-block-start: 12px;
-		inset-inline-start: 12px;
-		inline-size: min(440px, calc(100% - 24px));
+	/* placed by the map's top layer: under the update banner, or near the bottom on phones */
+	.prime-offer {
+		position: relative;
+		inline-size: min(440px, 100%);
 		display: grid;
 		gap: 10px;
 		padding: 26px 20px 18px;
@@ -104,13 +110,5 @@
 	.sort:disabled {
 		opacity: 0.5;
 		cursor: default;
-	}
-	@media (max-width: 760px) {
-		.offer {
-			inset-block-start: auto;
-			inset-block-end: 60px;
-			inset-inline: 8px;
-			inline-size: auto;
-		}
 	}
 </style>

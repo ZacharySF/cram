@@ -39,6 +39,8 @@ pub struct Course {
     pub origin: Option<CourseOrigin>,
     /// Published as a share link from here.
     pub share: Option<ShareInfo>,
+    /// "Find what you know" state. Courses made before priming existed read as NotStarted.
+    pub priming: PrimingStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -131,6 +133,9 @@ pub struct Unit {
     /// When learning started (first tutor session or first card review).
     #[specta(type = Option<Num>)]
     pub started_at: Option<Ms>,
+    /// What the learner already knew, from a priming session or set by hand. `None`: never primed (treated as New,
+    /// which is how every course behaved before priming existed).
+    pub prior: Option<Prior>,
     #[specta(type = Num)]
     pub created_at: Ms,
 }
@@ -641,6 +646,10 @@ pub enum PlanItemKind {
     /// Light review of fading/weak units before the exam.
     Consolidate,
     Rest,
+    /// "Find what you know": suggested first step for a course that was never primed.
+    Prime,
+    /// One short quiz proving the units marked "you know this" (day 1 or 2).
+    ProveIt,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -898,6 +907,8 @@ pub enum Event {
     QuizChanged { course_id: Id, quiz_id: Id },
     PlanChanged { course_id: Id },
     CourseChanged { course_id: Id },
+    /// A priming session changed (questions ready, answer recorded, finished).
+    PrimingChanged { course_id: Id, session_id: Id },
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -1183,7 +1194,205 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
         UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo, ShareOptions,
-        CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult,
+        CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
+        PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,
+        UnitBelief, PrimingSession, StartPriming, PrimingAnswer, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
+}
+
+// ───────────────────────────── priming ("Find what you know") ─────────────────────────────
+
+/// How much of a unit the learner already knows.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum Familiarity {
+    /// Full lesson, full plan time.
+    New,
+    /// Refresher on the missed objectives only, ~40% of the plan time.
+    Partial,
+    /// No lesson; a short "Prove it" check; unlocks dependents right away.
+    Known,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PriorSource {
+    /// Asked directly in a priming session.
+    Asked,
+    /// Settled without asking, from an answer on a prerequisite or dependent.
+    Inferred,
+    /// The learner sorted it themselves (no agents, or changed it by hand).
+    SelfRated,
+    /// Confirmed by the Prove it quiz.
+    Proven,
+    /// Never reached before the learner stopped the session.
+    Unreached,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Prior {
+    pub level: Familiarity,
+    pub source: PriorSource,
+    /// Objectives (verbatim) the learner missed: what a Partial refresher teaches.
+    pub missed_objectives: Vec<String>,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+/// Whether the course has been primed. Existing courses start NotStarted.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimingStatus {
+    NotStarted,
+    /// "Skip, teach me everything": every unit stays New; no more prompts.
+    Skipped,
+    InProgress,
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimingMode {
+    /// Adaptive questions written by an agent.
+    Questions,
+    /// The learner sorts units themselves (the fallback without agents).
+    SelfSort,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimingSessionStatus {
+    /// An agent is writing the question bank.
+    Preparing,
+    Ready,
+    Done,
+    Abandoned,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum PrimingTier {
+    /// Basic recall of the unit's core fact or definition.
+    Recall,
+    /// Apply the unit's central idea.
+    Core,
+    /// A harder application.
+    Stretch,
+}
+
+/// A question as the learner sees it (the answer stays on the server).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingQuestion {
+    pub id: Id,
+    pub unit_id: Id,
+    pub unit_title: String,
+    pub tier: PrimingTier,
+    /// Mcq, TrueFalse or Numeric only: graded instantly, no agent mid-session.
+    pub kind: QuestionKind,
+    pub prompt: String,
+    pub choices: Vec<String>,
+}
+
+/// The session's current picture of one unit.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitBelief {
+    pub unit_id: Id,
+    /// `None` while nothing is known about it yet.
+    pub level: Option<Familiarity>,
+    /// No more questions needed for it.
+    pub settled: bool,
+    pub source: PriorSource,
+    pub asked: u32,
+    pub missed_objectives: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingSession {
+    pub id: Id,
+    pub course_id: Id,
+    pub mode: PrimingMode,
+    pub status: PrimingSessionStatus,
+    /// Units in scope (whole course, or a unit/branch for "Check what I still know").
+    pub unit_ids: Vec<Id>,
+    pub beliefs: Vec<UnitBelief>,
+    /// The question to answer now; `None` when Preparing, Done, or every unit is settled.
+    pub current: Option<PrimingQuestion>,
+    pub answered: u32,
+    /// Rough number of questions left, for "about 6 more".
+    pub remaining_estimate: u32,
+    /// Planned learning minutes before the session and with the current beliefs applied.
+    pub plan_minutes_before: u32,
+    pub plan_minutes_now: u32,
+    pub error: String,
+    #[specta(type = Num)]
+    pub created_at: Ms,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartPriming {
+    /// Empty = the whole course.
+    pub unit_ids: Vec<Id>,
+    /// `None`: Questions when agents are available, else SelfSort.
+    #[specta(optional)]
+    pub mode: Option<PrimingMode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingAnswer {
+    pub question_id: Id,
+    pub response: String,
+    pub confidence: Option<Confidence>,
+    /// "I haven't learned this yet".
+    pub dont_know: bool,
+    pub elapsed_ms: u32,
+}
+
+/// Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfRating {
+    pub unit_id: Id,
+    pub level: Familiarity,
+}
+
+/// Answered "Sure" and got it wrong: shown at the end and where the tutor starts.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfidentMiss {
+    pub unit_id: Id,
+    pub prompt: String,
+    pub response: String,
+    pub answer: String,
+    pub explanation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingResult {
+    pub session: PrimingSession,
+    pub known: u32,
+    pub partial: u32,
+    pub new: u32,
+    pub confident_misses: Vec<ConfidentMiss>,
+    /// The Prove it quiz covering the Known units (taken from the plan on day 1–2); `None` when nothing is Known.
+    pub prove_it_quiz_id: Option<Id>,
+    /// Plan finish dates before and after, when there's an exam ("You'll be ready by Dec 15").
+    pub ready_before: Option<Day>,
+    pub ready_after: Option<Day>,
+}
+
+/// Change a unit's prior from the map ("I know this" / "I've forgotten this").
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PriorPatch {
+    /// `None` clears it back to never-primed.
+    pub level: Option<Familiarity>,
 }

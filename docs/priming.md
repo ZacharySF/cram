@@ -1,0 +1,130 @@
+# Priming: "Find what you know"
+
+A short adaptive session, run on the map, that finds what the learner already knows so teaching and the plan are
+sized to them. Contract types: `Familiarity`, `Prior`, `PriorSource`, `PrimingStatus`, `PrimingSession`, … in
+`crates/contract/src/lib.rs` (§ priming); `Unit.prior`, `Course.priming`, `PlanItemKind::{Prime, ProveIt}`,
+`Event::PrimingChanged`.
+
+## Backwards compatibility (hard requirement)
+
+Existing data must keep working and gain priming:
+
+- Migration `003_priming.sql` only **adds**: `units.prior_json TEXT NULL`, `courses.priming TEXT NOT NULL DEFAULT
+  'notStarted'`, and new tables (`priming_sessions`, `priming_questions`, `priming_answers`). No column changes or
+  drops; old rows read as `prior = None`, `priming = NotStarted`.
+- `prior = None` behaves exactly as before (a New unit, full plan time, normal checkpoint). A course that is never
+  primed or is Skipped plans identically to today, plus at most one `Prime` suggestion.
+- An existing course with units and `priming = NotStarted` is offered priming (map card, Begin, palette); for
+  existing courses the question bank is written when the learner presses Start (no silent agent spend).
+- Units with real progress are never downgraded by priming: a unit that is mastered or tested out keeps that; cards
+  with `reps > 0` keep their memory. Priming only sets `prior` and seeds cards that were never reviewed.
+- Sharing: `prior` and priming sessions are progress, so they're never exported; bundles are unchanged. An imported
+  course arrives `NotStarted`, and the import result screen offers priming.
+- Verified on a copy of the real library (`~/.local/share/cram/cram.db`, course MATH 151, 26 units, 148 cards): the
+  migration applies, the course loads, its plan is unchanged before priming, and a full priming run works on it.
+  Never run tests against the real data dir; copy it to a temp `--data`.
+
+## Core (`cram-core::priming`, pure, deterministic)
+
+```rust
+pub struct BankQuestion { pub id: Id, pub unit_id: Id, pub tier: PrimingTier, pub kind: QuestionKind,
+    pub prompt: String, pub choices: Vec<String>, pub answer: String, pub tolerance: f64,
+    pub explanation: String, pub objective: String }
+pub struct Outcome { pub question_id: Id, pub correct: bool, pub confidence: Option<Confidence>, pub dont_know: bool }
+
+/// Initial beliefs: mastered/tested-out units start settled Known (source Proven); everything else unknown.
+pub fn start(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief>;
+/// Grades a bank question instantly (reuse quiz::auto_grade; Mcq/TrueFalse/Numeric only).
+pub fn grade(q: &BankQuestion, response: &str) -> bool;
+/// Applies one answer and propagates through the prerequisite graph (rules below).
+pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o: &Outcome);
+/// The next question, or None when every unit in scope is settled or the cap is hit.
+pub fn next(beliefs: &[UnitBelief], view: &CourseView, bank: &[BankQuestion], asked: &[Id]) -> Option<Id>;
+pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32;
+/// Final priors: unsettled/unreached units become New with source Unreached.
+pub fn finish(beliefs: &[UnitBelief], now: Ms) -> Vec<(Id, Prior)>;
+/// Plan learning minutes for a set of priors (used for plan_minutes_before/now).
+pub fn learning_minutes(view: &CourseView, priors: &[(Id, Option<Familiarity>)]) -> u32;
+```
+
+Rules (per unit, tiers asked in the order Core → Recall or Stretch):
+- **Core correct + Sure** → Known, settled (source Asked). Every unsettled ancestor → Known, settled, source Inferred.
+- **Core correct + Guess/Unsure** → ask Stretch next; Stretch correct → Known; Stretch wrong → Partial (missed = the
+  stretch question's objective). If no Stretch exists → Partial.
+- **Core wrong** → ask Recall; Recall correct → Partial (missed = core objective); Recall wrong → New.
+- **"I haven't learned this" or Recall wrong** → New, settled; every unsettled descendant → New, settled, Inferred.
+- **Sure + wrong** anywhere → recorded as a confident miss; the unit can't be Known from inference.
+- Inferred units can still be asked if the session has budget, but `next` prefers unasked, unsettled units.
+- `next` picks the unsettled unit maximizing `weight × (1 + unsettled ancestors + unsettled descendants)` (it settles the
+  most), ties broken by topo position nearest the middle of its chain, then id; asks that unit's next tier.
+- Cap: `max(8, ceil(1.6 × sqrt(units in scope)) × 3)`, never more than 2 × units. 26 units → ≤ 27 questions; typical 12–20.
+- Missing bank questions for a unit: skip that tier; a unit with no questions at all stays unsettled (→ Unreached/New).
+
+## Effects of priors (core, used by server)
+
+- `graph::unit_states`: a unit whose prior is `Known` counts as satisfied for gating (its dependents unlock), status
+  `Ready` until the Prove it quiz passes (→ `tested_out = true`, Mastered). `Partial`/`New`: unchanged rules.
+- `plan::build`:
+  - Course `priming = NotStarted` with ≥ 1 unit and no unit started: a `Prime` item (10 min) first on today.
+  - Known units (prior Known, not yet tested out): no Learn; one `ProveIt` item (5 min × units, min 10) on today or
+    tomorrow, whichever has room; if the quiz already exists and is unfinished it is that quiz.
+  - Partial: Learn time `max(10, round(0.4 × est))`, title "Refresh: <unit>"; checkpoint as normal.
+  - New / None: unchanged.
+- `fsrs::seed_known(mem: &Memory, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> Memory`: for a card with
+  `reps == 0` in a Known unit, the memory after one Good review at `now` (phase Review), so it comes back spaced, not
+  daily. Partial/New cards are untouched.
+
+## Server
+
+Migration 003 as above. Endpoints (`/api`):
+
+| Method & path | Body → Response |
+|---|---|
+| POST `/courses/:id/priming` | `StartPriming` → `PrimingSession` (Preparing while the bank is written, then Ready with `current`) |
+| GET `/courses/:id/priming` | → `PrimingSession \| null` (the open session, for resuming after reload) |
+| GET `/priming/:id` | → `PrimingSession` |
+| POST `/priming/:id/answer` | `PrimingAnswer` → `PrimingSession` (next `current`; answers aren't revealed) |
+| POST `/priming/:id/rate` | `SelfRating` → `PrimingSession` (self-sort, or correcting a unit before finishing) |
+| POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done) |
+| POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
+| POST `/courses/:id/priming/skip` | → `Course` (priming Skipped) |
+| PATCH `/units/:id/prior` | `PriorPatch` → `Unit` (map override; Known by hand → source SelfRated, still needs Prove it) |
+
+- **Question bank**: a `priming_writer` worker (new prompt `prompts/priming_writer.md`, host tool
+  `submit_priming_questions`) writes, per unit, one Recall, one Core and one Stretch question (Mcq, TrueFalse or
+  Numeric; Mcq preferred; distractors are real misconceptions; objective verbatim; explanation). Units are batched
+  ~8 per worker, at most 2 workers at once (respect the 3-process pool), using the unit's objectives and source refs.
+  The session becomes Ready as soon as the first batch lands; `next` only considers units whose bank exists; later
+  batches arrive while the learner answers (`PrimingChanged`). Validation + one retry, like the quiz writer.
+- **New courses**: when a Builder chat finishes its turn and the course is NotStarted, prefetch the bank in the
+  background (the "your map's ready" card then starts instantly). Existing courses: written on Start.
+- **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
+- **Finish**: write priors for units in scope (skipping mastered/tested-out ones), seed Known units' never-reviewed
+  cards, create a `Placement`-kind quiz titled "Prove it" over the Known units (2 questions per unit, Mcq/Numeric/Short,
+  Immediate feedback off, pass mark = course mastery threshold) via the existing quiz writer, and return the result.
+- **Prove it grading is per unit**: on finish of a quiz titled/flagged Prove it, each unit with score ≥ threshold →
+  `tested_out = true`, prior source Proven; below → prior Partial with the missed objectives, its seeded cards that
+  are still unreviewed since seeding reset to New. (Add a `prove_it` boolean column on quizzes rather than matching the title.)
+- **Tutor**: `unit_detail` includes `prior` (level, missed objectives) and the unit's confident misses; tutor prompt:
+  Partial → teach only the missed objectives, then the checkpoint; New with a priming answer → skip the opening probe
+  (it's done); confident misses → start there.
+- **Builder**: after `create_units` on a NotStarted course, its final message ends with the offer (the UI shows the card).
+- Events: `PrimingChanged` on every session change; `GraphChanged`/`PlanChanged`/`CardsChanged` on finish and prior patches.
+
+## UI
+
+- **Offer**: on the map of a NotStarted course with units: a card "The map's ready. Before I plan, let's find what
+  you already know. About 10 minutes." with **Start** and **Skip, teach me everything**. Also shown after a share
+  import and after a Builder run. Begin's first step is the `Prime` plan item. Palette: "Find what you know".
+- **Session**: the map stays visible and colors as beliefs change (Known / Some of it / New / asking now / not yet;
+  inferred states shown dashed); a right panel with one question, Guess / Unsure / Sure, and a large
+  **I haven't learned this yet** (key 0). Keys 1–4 choose, Enter answers. "About N more", and **Good enough, plan with
+  this** at any time. A live line: "Plan: 14 h → 8 h 40 min so far". Preparing: the map with a Loader and "Writing
+  questions for 26 units…", first question as soon as ready. Reload resumes the open session.
+- **Self-sort**: each unit with its objectives and Know it / Some / New buttons, in topo order, with the same live line.
+- **Result**: the colored map (click a unit to change its level), the plan change in one line (+ ready-by dates when
+  there's an exam), "You were sure about these and they were off" with answer + explanation, **Go to my plan** and,
+  if any Known, "Prove it is on your plan for today/tomorrow".
+- **Unit drawer**: shows the prior in words ("You knew most of this; the refresher covers: …") and a control to change
+  it; "Check what I still know" on a unit or branch starts a scoped session.
+- Fixture: every route works on `?fixture=1`.

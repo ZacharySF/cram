@@ -188,6 +188,15 @@ export type CheckResult = {
 /**  How sure the learner was before seeing the answer. */
 export type Confidence = "guess" | "unsure" | "sure";
 
+/**  Answered "Sure" and got it wrong: shown at the end and where the tutor starts. */
+export type ConfidentMiss = {
+	unitId: string,
+	prompt: string,
+	response: string,
+	answer: string,
+	explanation: string,
+};
+
 export type Course = {
 	id: string,
 	title: string,
@@ -203,6 +212,8 @@ export type Course = {
 	origin: CourseOrigin | null,
 	/**  Published as a share link from here. */
 	share: ShareInfo | null,
+	/**  "Find what you know" state. Courses made before priming existed read as NotStarted. */
+	priming: PrimingStatus,
 };
 
 export type CourseGraph = {
@@ -277,7 +288,18 @@ export type Event =
 /**  A message was added or finished (replaces any streamed text for that id). */
 { type: "chatMessage"; message: ChatMessage } | { type: "chatStatus"; chatId: string; status: ChatStatus; error: string } | { type: "chatCreated"; chat: Chat } | 
 /**  Units, prereqs, sources or chat attachments changed: refetch the graph. */
-{ type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string };
+{ type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
+/**  A priming session changed (questions ready, answer recorded, finished). */
+{ type: "primingChanged"; courseId: string; sessionId: string };
+
+/**  How much of a unit the learner already knows. */
+export type Familiarity = 
+/**  Full lesson, full plan time. */
+"new" | 
+/**  Refresher on the missed objectives only, ~40% of the plan time. */
+"partial" | 
+/**  No lesson; a short "Prove it" check; unlocks dependents right away. */
+"known";
 
 export type FeedbackTiming = 
 /**  After each question (learning). */
@@ -467,7 +489,11 @@ export type PlanItemKind =
 /**  Spaced review (forecast from FSRS due dates). */
 "review" | "checkpoint" | "mock" | 
 /**  Light review of fading/weak units before the exam. */
-"consolidate" | "rest";
+"consolidate" | "rest" | 
+/**  "Find what you know": suggested first step for a course that was never primed. */
+"prime" | 
+/**  One short quiz proving the units marked "you know this" (day 1 or 2). */
+"proveIt";
 
 export type Pos = {
 	x: number,
@@ -479,6 +505,109 @@ export type Prereq = {
 	from: string,
 	to: string,
 };
+
+export type PrimingAnswer = {
+	questionId: string,
+	response: string,
+	confidence: Confidence | null,
+	/**  "I haven't learned this yet". */
+	dontKnow: boolean,
+	elapsedMs: number,
+};
+
+export type PrimingMode = 
+/**  Adaptive questions written by an agent. */
+"questions" | 
+/**  The learner sorts units themselves (the fallback without agents). */
+"selfSort";
+
+/**  A question as the learner sees it (the answer stays on the server). */
+export type PrimingQuestion = {
+	id: string,
+	unitId: string,
+	unitTitle: string,
+	tier: PrimingTier,
+	/**  Mcq, TrueFalse or Numeric only: graded instantly, no agent mid-session. */
+	kind: QuestionKind,
+	prompt: string,
+	choices: string[],
+};
+
+export type PrimingResult = {
+	session: PrimingSession,
+	known: number,
+	partial: number,
+	new: number,
+	confidentMisses: ConfidentMiss[],
+	/**  The Prove it quiz covering the Known units (taken from the plan on day 1–2); `None` when nothing is Known. */
+	proveItQuizId: string | null,
+	/**  Plan finish dates before and after, when there's an exam ("You'll be ready by Dec 15"). */
+	readyBefore: string | null,
+	readyAfter: string | null,
+};
+
+export type PrimingSession = {
+	id: string,
+	courseId: string,
+	mode: PrimingMode,
+	status: PrimingSessionStatus,
+	/**  Units in scope (whole course, or a unit/branch for "Check what I still know"). */
+	unitIds: string[],
+	beliefs: UnitBelief[],
+	/**  The question to answer now; `None` when Preparing, Done, or every unit is settled. */
+	current: PrimingQuestion | null,
+	answered: number,
+	/**  Rough number of questions left, for "about 6 more". */
+	remainingEstimate: number,
+	/**  Planned learning minutes before the session and with the current beliefs applied. */
+	planMinutesBefore: number,
+	planMinutesNow: number,
+	error: string,
+	createdAt: number,
+};
+
+export type PrimingSessionStatus = 
+/**  An agent is writing the question bank. */
+"preparing" | "ready" | "done" | "abandoned" | "failed";
+
+/**  Whether the course has been primed. Existing courses start NotStarted. */
+export type PrimingStatus = "notStarted" | 
+/**  "Skip, teach me everything": every unit stays New; no more prompts. */
+"skipped" | "inProgress" | "done";
+
+export type PrimingTier = 
+/**  Basic recall of the unit's core fact or definition. */
+"recall" | 
+/**  Apply the unit's central idea. */
+"core" | 
+/**  A harder application. */
+"stretch";
+
+export type Prior = {
+	level: Familiarity,
+	source: PriorSource,
+	/**  Objectives (verbatim) the learner missed: what a Partial refresher teaches. */
+	missedObjectives: string[],
+	at: number,
+};
+
+/**  Change a unit's prior from the map ("I know this" / "I've forgotten this"). */
+export type PriorPatch = {
+	/**  `None` clears it back to never-primed. */
+	level: Familiarity | null,
+};
+
+export type PriorSource = 
+/**  Asked directly in a priming session. */
+"asked" | 
+/**  Settled without asking, from an answer on a prerequisite or dependent. */
+"inferred" | 
+/**  The learner sorted it themselves (no agents, or changed it by hand). */
+"selfRated" | 
+/**  Confirmed by the Prove it quiz. */
+"proven" | 
+/**  Never reached before the learner stopped the session. */
+"unreached";
 
 /**  Success of a publish: the link to send. */
 export type PublishResult = {
@@ -623,6 +752,12 @@ export type ReviewReason =
 /**  Optional extra practice the learner asked for (not due). */
 "extra";
 
+/**  Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result). */
+export type SelfRating = {
+	unitId: string,
+	level: Familiarity,
+};
+
 export type SendMessage = {
 	text: string,
 };
@@ -676,6 +811,13 @@ export type SourceRef = {
 	locator: string,
 };
 
+export type StartPriming = {
+	/**  Empty = the whole course. */
+	unitIds?: string[],
+	/**  `None`: Questions when agents are available, else SelfSort. */
+	mode?: PrimingMode | null,
+};
+
 export type ToolNote = {
 	name: string,
 	/**  One human line. */
@@ -707,7 +849,24 @@ export type Unit = {
 	masteredAt: number | null,
 	/**  When learning started (first tutor session or first card review). */
 	startedAt: number | null,
+	/**
+	 *  What the learner already knew, from a priming session or set by hand. `None`: never primed (treated as New,
+	 *  which is how every course behaved before priming existed).
+	 */
+	prior: Prior | null,
 	createdAt: number,
+};
+
+/**  The session's current picture of one unit. */
+export type UnitBelief = {
+	unitId: string,
+	/**  `None` while nothing is known about it yet. */
+	level: Familiarity | null,
+	/**  No more questions needed for it. */
+	settled: boolean,
+	source: PriorSource,
+	asked: number,
+	missedObjectives: string[],
 };
 
 export type UnitInput = {

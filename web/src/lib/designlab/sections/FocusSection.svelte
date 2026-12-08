@@ -8,6 +8,8 @@
 	import RkSpotlight from '../mock/focus/RkSpotlight.svelte';
 	import TodayPalette from '../mock/focus/TodayPalette.svelte';
 	import TodayReview from '../mock/focus/TodayReview.svelte';
+	import GrowReview from '../mock/focus/GrowReview.svelte';
+	import GrowPalette from '../mock/focus/GrowPalette.svelte';
 
 	/** Focus screens: q7 the review card after the answer is shown, q8 the Ctrl K palette over the course map. */
 	let { section }: { section: Section } = $props();
@@ -20,12 +22,16 @@
 				{#if k === 'today'}<TodayReview />
 				{:else if k === 'A'}<RkReview look={lab.look} kind="panel" />
 				{:else if k === 'B'}<RkReview look={lab.look} kind="bare" />
-				{:else if k === 'C'}<RkReview look={lab.look} kind="tiles" />{/if}
+				{:else if k === 'C'}<RkReview look={lab.look} kind="tiles" />
+				{:else if k === 'D'}<GrowReview />{/if}
 			{:else if q.id === 'q8'}
 				<div class="over">
 					{#if k === 'today'}
 						<TodayShell dock={false} />
 						<TodayPalette />
+					{:else if k === 'C'}
+						<TodayShell dock={false} />
+						<GrowPalette />
 					{:else}
 						<RkShell look={lab.look} nav="bar" />
 						<RkSpotlight look={lab.look} grouped={k === 'B'} />

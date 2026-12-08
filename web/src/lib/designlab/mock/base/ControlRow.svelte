@@ -10,17 +10,21 @@
 	import { COURSE } from '../data.ts';
 	import DxButtonState from './DxButtonState.svelte';
 	import Zoom from './Zoom.svelte';
+	import PkButton from '../picked/PkButton.svelte';
+	import '../picked/pk.css';
 
 	/**
 	 * q3: the course top bar's control row (Begin, Share, a quiet action, the search field, status chips) three ways:
 	 * in its bar at 1×, the row alone at 2×, and a states strip at 2× (default, hover, pressed; the field's third
 	 * state is focus). `today` uses CRAM's real Button, `.dx-input` and `.dx-chip`; A–C are Rika's controls on the
-	 * lab's theme: A pills, B pills whose primary keeps CRAM's accent dither, C 8px corners and no pills.
+	 * lab's theme: A pills, B pills whose primary keeps CRAM's accent dither, C 8px corners and no pills. D is the
+	 * picked kit (PkButton, pk.css) on today's colours and field: A's pills, 8px fields, dotted pill chips, B's dither.
 	 */
-	type Kind = 'today' | 'A' | 'B' | 'C';
+	type Kind = 'today' | 'A' | 'B' | 'C' | 'D';
 	type State = 'default' | 'hover' | 'pressed';
 	type Variant = 'primary' | 'secondary' | 'quiet';
 	let { kind }: { kind: Kind } = $props();
+	const PK_STATE: Record<State, 'rest' | 'hover' | 'pressed'> = { default: 'rest', hover: 'hover', pressed: 'pressed' };
 
 	const STATES: { s: State; label: string }[] = [
 		{ s: 'default', label: 'Default' },
@@ -33,14 +37,16 @@
 		{ v: 'quiet', label: 'Quiet' }
 	];
 	const LIFT: Record<State, number> = { default: 0, hover: 0.45, pressed: 1 };
-	const CHIPS = [
-		{ text: 'Learning', tone: 'var(--rk-tile-2)' },
-		{ text: `Due ${COURSE.due}`, tone: 'var(--rk-tile-5)' },
+	const CHIPS: { text: string; tone: string; pk?: string }[] = [
+		{ text: 'Learning', tone: 'var(--rk-tile-2)', pk: 'var(--dx-ink-2)' },
+		{ text: `Due ${COURSE.due}`, tone: 'var(--rk-tile-5)', pk: 'var(--dx-accent)' },
 		{ text: `Exam in ${COURSE.daysLeft}d`, tone: 'var(--rk-mute)' }
 	];
 
 	const today = $derived(kind === 'today');
-	const style = $derived(kind === 'today' ? cssVars() : rkVars(lab.look, kind === 'C' ? { '--rk-r-control': '8px' } : {}));
+	const pk = $derived(kind === 'D');
+	const dx = $derived(today || pk);
+	const style = $derived(dx ? cssVars() : rkVars(lab.look, kind === 'C' ? { '--rk-r-control': '8px' } : {}));
 	let rowK = $state(2);
 	let stateK = $state(2);
 	const times = (k: number) => `${Math.round(k * 10) / 10}×`;
@@ -61,6 +67,8 @@
 		{:else}
 			<DxButtonState variant={v} state={s} icon={v === 'secondary' ? shareIcon : undefined}>{@render label(v)}</DxButtonState>
 		{/if}
+	{:else if pk}
+		<PkButton variant={v} state={PK_STATE[s]} icon={v === 'secondary' ? Share2 : undefined}>{@render label(v)}</PkButton>
 	{:else}
 		{@const dither = kind === 'B' && v === 'primary'}
 		<span class="rk-btn {v === 'secondary' ? '' : v} st-{s}" class:dither>
@@ -73,6 +81,8 @@
 {#snippet field(s: State)}
 	{#if today}
 		<input class="dx-input search" class:focus={s === 'pressed'} placeholder="Search units and cards" tabindex="-1" />
+	{:else if pk}
+		<span class="pk-input search" class:focus={s === 'pressed'}><Search /><span class="ph">Search units and cards</span><span class="pk-kbd">⌘K</span></span>
 	{:else}
 		<span class="rk-input search" class:focus={s === 'pressed'}><Search /><span class="ph">Search units and cards</span><span class="rk-kbd">⌘K</span></span>
 	{/if}
@@ -82,6 +92,8 @@
 	{#each CHIPS as c (c.text)}
 		{#if today}
 			<span class="dx-chip">{c.text}</span>
+		{:else if pk}
+			<span class="pk-chip" style:--tone={c.pk}><span class="pk-dot"></span>{c.text}</span>
 		{:else}
 			<span class="rk-chip chip" style:--tone={c.tone}><span class="rk-dot"></span>{c.text}</span>
 		{/if}
@@ -98,14 +110,21 @@
 	</div>
 {/snippet}
 
-<div class="controls k-{kind}" class:dx={today} class:rk={!today} {style}>
-	{#if today}<FieldFill />{/if}
+<div class="controls k-{kind}" class:dx class:pk class:rk={!dx} {style}>
+	{#if dx}<FieldFill />{/if}
 	<div class="page">
 		<section class="band">
 			<span class="cap">Course top bar · 1×</span>
 			{#if today}
 				<header class="bar dx-pane">
 					<span class="dx-pixel code">{COURSE.code}</span>
+					<span class="grow"></span>
+					{@render row()}
+				</header>
+			{:else if pk}
+				<header class="bar pk-pane">
+					<span class="pk-word">cram<span class="bang">!</span></span>
+					<span class="course">{COURSE.code}</span>
 					<span class="grow"></span>
 					{@render row()}
 				</header>
@@ -291,5 +310,29 @@
 		border-radius: 8px;
 		min-block-size: 24px;
 		padding: 0 9px;
+	}
+
+	/* ---- D: the picked kit on today's colours ---- */
+	.k-D .cap {
+		color: var(--dx-ink-3);
+		font: 600 12.5px / 1.3 var(--pk-ui);
+	}
+	.k-D .bar {
+		padding: 0 8px 0 16px;
+		gap: 14px;
+	}
+	.k-D .course {
+		color: var(--dx-ink-2);
+		font-size: 14px;
+	}
+	.k-D .search {
+		min-block-size: 32px;
+	}
+	.k-D .ph {
+		flex: 1;
+		min-inline-size: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 </style>

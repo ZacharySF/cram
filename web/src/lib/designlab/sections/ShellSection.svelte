@@ -5,6 +5,7 @@
 	import TodayShell from '../mock/TodayShell.svelte';
 	import RkShell from '../mock/RkShell.svelte';
 	import FootSheet from '../mock/shell/FootSheet.svelte';
+	import TutorFull from '../mock/shell/TutorFull.svelte';
 
 	let { section }: { section: Section } = $props();
 </script>
@@ -23,6 +24,8 @@
 				{#if k === 'A'}<RkShell look={lab.look} nav="bar" tutor="left" />
 				{:else if k === 'B'}<RkShell look={lab.look} nav="bar" tutor="dock" />
 				{:else if k === 'C'}<RkShell look={lab.look} nav="bar" tutor="foot"><FootSheet /></RkShell>
+				{:else if k === 'D'}<TutorFull />
+				{:else if k === 'E'}<TutorFull split />
 				{/if}
 			{/if}
 		{/snippet}

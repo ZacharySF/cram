@@ -1,26 +1,40 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import Pills from './Pills.svelte';
 	import Screen from './Screen.svelte';
 	import type { Question } from './spec.ts';
 
 	/**
-	 * One question: Today, then one mock per option under the spec's letters. Side by side shows them
-	 * all; actual size shows one at a time at 1440px, scaled only when the window is narrower.
+	 * One question: Today, then one mock per option under the spec's letters. "Picked and new" shows Today,
+	 * the pick so far and round 2's options; side by side shows them all; actual size shows one at a time at
+	 * 1440px, scaled only when the window is narrower.
 	 */
 	let { section, q, mock }: { section: string; q: Question; mock: Snippet<[string]> } = $props();
 
-	let mode = $state('side');
-	let shown = $state('today');
-	const views = $derived([{ k: 'today', text: q.today }, ...q.options]);
+	type View = { k: string; text: string; fresh?: boolean };
+	const views = $derived<View[]>([{ k: 'today', text: q.today }, ...q.options]);
+	const focus = $derived(views.filter((v) => v.k === 'today' || v.k === q.picked || v.fresh));
+	const hasFocus = $derived(focus.length > 1);
+	let mode = $state(untrack(() => (hasFocus ? 'focus' : 'side')));
+	let shown = $state(untrack(() => q.picked ?? 'today'));
+	const listed = $derived(mode === 'focus' ? focus : views);
 	const current = $derived(views.find((v) => v.k === shown) ?? views[0]);
 	const name = (k: string) => (k === 'today' ? 'Today' : k);
+	const modes = $derived([
+		...(hasFocus ? [{ id: 'focus', label: 'Picked and new' }] : []),
+		{ id: 'side', label: 'Side by side' },
+		{ id: 'actual', label: 'Actual size' }
+	]);
 </script>
 
-{#snippet caption(view: { k: string; text: string })}
+{#snippet caption(view: View)}
 	<p class="caption">
 		<span class="letter" class:today={view.k === 'today'}>{name(view.k)}</span>
-		<span class="text">{view.text}</span>
+		<span class="text">
+			{#if view.k === q.picked}<b class="tag picked">Picked</b>{/if}
+			{#if view.fresh}<b class="tag fresh">New</b>{/if}
+			{view.text}
+		</span>
 	</p>
 {/snippet}
 
@@ -29,12 +43,13 @@
 		<div class="heading">
 			<h3 id={`${section}-${q.id}-title`}><span class="qid">{q.id}</span>{q.title}</h3>
 			<p class="about">{q.about}</p>
+			{#if q.answer}<p class="answer" class:open={!q.picked}><span>You said</span> {q.answer}</p>{/if}
 		</div>
-		<Pills label={`How ${q.id} is shown`} bind:value={mode} items={[{ id: 'side', label: 'Side by side' }, { id: 'actual', label: 'Actual size' }]} />
+		<Pills label={`How ${q.id} is shown`} bind:value={mode} items={modes} />
 	</header>
-	{#if mode === 'side'}
+	{#if mode !== 'actual'}
 		<div class="grid">
-			{#each views as view (view.k)}
+			{#each listed as view (view.k)}
 				<figure data-option={view.k}>
 					{@render caption(view)}
 					<Screen label={`${q.id} ${name(view.k)}`}>{@render mock(view.k)}</Screen>
@@ -89,6 +104,19 @@
 		margin: 0;
 		color: #a1a1a6;
 	}
+	.answer {
+		margin: 4px 0 0;
+		max-width: 88ch;
+		color: #f5f5f7;
+	}
+	.answer span {
+		margin-inline-end: 4px;
+		color: #5ee6a8;
+		font-weight: 600;
+	}
+	.answer.open span {
+		color: #ffc15e;
+	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 600px), 1fr));
@@ -130,6 +158,24 @@
 	.text {
 		min-width: 0;
 		color: #f5f5f7;
+	}
+	.tag {
+		display: inline-block;
+		margin-inline-end: 6px;
+		padding: 0 8px;
+		border-radius: 999px;
+		font-size: 12px;
+		font-weight: 600;
+		line-height: 20px;
+		vertical-align: 1px;
+	}
+	.tag.picked {
+		background: color-mix(in srgb, #5ee6a8 22%, transparent);
+		color: #5ee6a8;
+	}
+	.tag.fresh {
+		background: color-mix(in srgb, #6cc8ff 22%, transparent);
+		color: #6cc8ff;
 	}
 	.actual {
 		display: grid;

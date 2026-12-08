@@ -13,6 +13,21 @@
 	import ShellSection from './sections/ShellSection.svelte';
 	import HomeSection from './sections/HomeSection.svelte';
 	import FocusSection from './sections/FocusSection.svelte';
+	import CreateSection from './sections/CreateSection.svelte';
+	import PeopleSection from './sections/PeopleSection.svelte';
+	import MapSection from './sections/MapSection.svelte';
+	import MockSection from './sections/MockSection.svelte';
+	import StudyMock from './mock/study/Mock.svelte';
+	import InsightMock from './mock/insight/Mock.svelte';
+	import CourseMock from './mock/course/Mock.svelte';
+	import MomentsMock from './mock/moments/Mock.svelte';
+	import TogetherMock from './mock/together/Mock.svelte';
+	import MobileMock from './mock/mobile/Mock.svelte';
+	import LookMock from './mock/look/Mock.svelte';
+
+	/** Round-3 sections: one `{ q, k }` mock component each, drawn through MockSection. */
+	const ROUTED = { study: StudyMock, insight: InsightMock, course: CourseMock, moments: MomentsMock, together: TogetherMock, mobile: MobileMock, look: LookMock } as const;
+	const routed = (id: string) => ROUTED[id as keyof typeof ROUTED];
 
 	let look = $state(lab.lookId);
 	$effect(() => lab.setLook(look));
@@ -38,7 +53,7 @@
 	<header class="head">
 		<div class="title">
 			<h1>Rika look lab</h1>
-			<p class="sub">CRAM today against looks taken from rika!. Pick a letter per question.</p>
+			<p class="sub">Round 2. Your picks are marked Picked, new options New. Pick a letter per question.</p>
 			<div class="theme">
 				<span class="eyebrow">Rika theme in the mocks</span>
 				<Pills label="Rika theme" bind:value={look} items={LOOKS.map((l) => ({ id: l.id, label: l.label }))} />
@@ -52,13 +67,31 @@
 	</header>
 
 	<main>
+		<section class="part" id="decisions" aria-labelledby="decisions-heading">
+			<h2 id="decisions-heading">Where every question stands</h2>
+			<ol class="decisions">
+				{#each SECTIONS as section (section.id)}
+					{#each section.questions as q (q.id)}
+						<li>
+							<a href={`#${section.id}:${q.id}`}><span class="n">{q.id}</span> {q.title}</a>
+							{#if q.picked}<b class="pick">{q.picked === 'today' ? 'Today' : q.picked}</b>
+							{:else}<b class="wait">Waiting for you</b>{/if}
+						</li>
+					{/each}
+				{/each}
+			</ol>
+		</section>
 		{#each SECTIONS as section, index (section.id)}
 			<section class="part" id={section.id} aria-labelledby={`${section.id}-heading`}>
 				<h2 id={`${section.id}-heading`}><span class="n">{index + 1}.</span> {section.title}</h2>
 				{#if section.id === 'base'}<BaseSection {section} />
 				{:else if section.id === 'shell'}<ShellSection {section} />
 				{:else if section.id === 'home'}<HomeSection {section} />
-				{:else}<FocusSection {section} />{/if}
+				{:else if section.id === 'focus'}<FocusSection {section} />
+				{:else if section.id === 'create'}<CreateSection {section} />
+				{:else if section.id === 'people'}<PeopleSection {section} />
+				{:else if section.id === 'map'}<MapSection {section} />
+				{:else if routed(section.id)}<MockSection {section} mock={routed(section.id)} />{/if}
 			</section>
 		{/each}
 	</main>
@@ -144,6 +177,45 @@
 	.part {
 		scroll-margin-top: 110px;
 		padding-top: 36px;
+	}
+	.decisions {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+		gap: 4px 24px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.decisions li {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 6px 0;
+		border-bottom: 1px solid color-mix(in srgb, #2c2c2e 62%, transparent);
+	}
+	.decisions a {
+		color: #f5f5f7;
+		text-decoration: none;
+	}
+	.decisions a:hover {
+		text-decoration: underline;
+	}
+	.pick,
+	.wait {
+		flex: none;
+		padding: 0 8px;
+		border-radius: 999px;
+		font-size: 12px;
+		line-height: 20px;
+	}
+	.pick {
+		background: color-mix(in srgb, #5ee6a8 22%, transparent);
+		color: #5ee6a8;
+	}
+	.wait {
+		background: color-mix(in srgb, #ffc15e 18%, transparent);
+		color: #ffc15e;
 	}
 	.part > h2 {
 		margin: 0 0 14px;

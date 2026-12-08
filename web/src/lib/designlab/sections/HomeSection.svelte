@@ -8,6 +8,7 @@
 	import RkTiles from '../mock/home/RkTiles.svelte';
 	import RkWidgets from '../mock/home/RkWidgets.svelte';
 	import RkChatFirst from '../mock/home/RkChatFirst.svelte';
+	import GrowHome from '../mock/home/GrowHome.svelte';
 
 	let { section }: { section: Section } = $props();
 </script>
@@ -33,6 +34,8 @@
 							<RkTiles today size="md" />
 						</div>
 					</RkHome>
+				{:else if k === 'E'}
+					<GrowHome />
 				{/if}
 			{/if}
 		{/snippet}

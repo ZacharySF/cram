@@ -27,9 +27,25 @@
 	/**
 	 * CRAM's course shell today, static (routes/c/[id]/(shell)/+layout.svelte at 1440 wide): the top pane, the 168px
 	 * nav pane with the dithered current row, the screen, and the agent dock (dock/Dock.svelte: chat tree over the
-	 * open ChatView) at its default 420px, on the dithered field. `children` is the screen; the Map by default.
+	 * open ChatView) at its default 420px, on the dithered field. `children` is the screen; the Map by default. `log`
+	 * replaces the open chat's messages (default: CHAT); `thread` replaces the chat tree and the open chat's head
+	 * (e.g. a working Builder chat). `code` replaces the course code in the switcher (default: COURSE.code).
 	 */
-	let { dock = true, active = 'map', children }: { dock?: boolean; active?: string; children?: Snippet } = $props();
+	let {
+		dock = true,
+		active = 'map',
+		children,
+		log,
+		thread,
+		code = COURSE.code
+	}: {
+		dock?: boolean;
+		active?: string;
+		children?: Snippet;
+		log?: Snippet;
+		thread?: { chats: Chat[]; open: string; role: string; title: string; unit?: string | null; placeholder?: string };
+		code?: string;
+	} = $props();
 
 	const NAV = [
 		{ id: 'map', label: 'Map', icon: MapIcon },
@@ -56,6 +72,8 @@
 		updatedAt: CHATS.length - i
 	}));
 	const open = CHATS.find((c) => c.active)!;
+	const tree = $derived(thread?.chats ?? chats);
+	const head = $derived(thread ?? { open: open.id, role: 'Tutor', title: open.title, unit: open.unit, placeholder: 'Message the tutor' });
 </script>
 
 <div class="dx today" style={cssVars()}>
@@ -63,7 +81,7 @@
 	<div class="shell" class:docked={dock}>
 		<header class="top dx-pane">
 			<div class="switch">
-				<span class="trigger"><span class="dx-pixel title">{COURSE.code}</span><ChevronsUpDown size={14} aria-hidden="true" /></span>
+				<span class="trigger"><span class="dx-pixel title">{code}</span><ChevronsUpDown size={14} aria-hidden="true" /></span>
 			</div>
 			<div class="exam">
 				<span class="dx-label">{examLabel}</span>
@@ -99,30 +117,34 @@
 		{#if dock}
 			<aside class="dock dx-pane" aria-label="Agents">
 				<header class="bar">
-					<span class="list-toggle"><span class="dx-label">Chats</span><span class="count dx-label num">{chats.length}</span><ChevronDown size={14} aria-hidden="true" /></span>
+					<span class="list-toggle"><span class="dx-label">Chats</span><span class="count dx-label num">{tree.length}</span><ChevronDown size={14} aria-hidden="true" /></span>
 					<span class="grow"></span>
 					<Button variant="quiet">{#snippet icon()}<Plus />{/snippet}New chat</Button>
 					<span class="dx-icon"><PanelRightClose /></span>
 				</header>
-				<div class="tree"><ChatList {chats} active={open.id} onpick={() => {}} /></div>
+				<div class="tree"><ChatList chats={tree} active={head.open} onpick={() => {}} /></div>
 				<section class="chat">
 					<header class="head">
 						<div class="meta">
-							<span class="dx-chip">Tutor</span>
-							<h3 class="chat-title">{open.title}</h3>
+							<span class="dx-chip">{head.role}</span>
+							<h3 class="chat-title">{head.title}</h3>
 						</div>
-						{#if open.unit}<p class="units dx-label"><a href="#map">{open.unit}</a></p>{/if}
+						{#if head.unit}<p class="units dx-label"><a href="#map">{head.unit}</a></p>{/if}
 					</header>
 					<div class="log">
-						{#each CHAT as m, i (i)}
-							<article class="msg">
-								{#if m.who === 'you'}<div class="you dx-pane"><p>{m.text}</p></div>{:else}<div class="agent"><p>{m.text}</p></div>{/if}
-							</article>
-						{/each}
+						{#if log}
+							{@render log()}
+						{:else}
+							{#each CHAT as m, i (i)}
+								<article class="msg">
+									{#if m.who === 'you'}<div class="you dx-pane"><p>{m.text}</p></div>{:else}<div class="agent"><p>{m.text}</p></div>{/if}
+								</article>
+							{/each}
+						{/if}
 					</div>
 					<div class="compose">
 						<div class="field">
-							<span class="placeholder">Message the tutor</span>
+							<span class="placeholder">{head.placeholder ?? `Message the ${head.role.toLowerCase()}`}</span>
 							<span class="dx-icon"><Send /></span>
 						</div>
 						<p class="dx-label keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text to branch</p>

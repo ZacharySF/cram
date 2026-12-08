@@ -23,9 +23,9 @@
 				{:else if k === 'D'}<RkShell look={lookById('blossom')} />
 				{/if}
 			{:else if q.id === 'q2'}
-				{#if k === 'today' || k === 'A' || k === 'B' || k === 'C' || k === 'D'}<TypeSpecimen kind={k} />{/if}
+				{#if k === 'today' || k === 'A' || k === 'B' || k === 'C' || k === 'D' || k === 'E' || k === 'F' || k === 'G' || k === 'H'}<TypeSpecimen kind={k} />{/if}
 			{:else if q.id === 'q3'}
-				{#if k === 'today' || k === 'A' || k === 'B' || k === 'C'}<ControlRow kind={k} />{/if}
+				{#if k === 'today' || k === 'A' || k === 'B' || k === 'C' || k === 'D'}<ControlRow kind={k} />{/if}
 			{/if}
 		{/snippet}
 	</QuestionCard>

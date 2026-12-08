@@ -8,19 +8,48 @@
 	import { lab } from '../../lab.svelte.ts';
 	import { rkVars } from '../../looks.ts';
 	import FieldFill from '../FieldFill.svelte';
+	import PkButton from '../picked/PkButton.svelte';
+	import '../picked/pk.css';
+	import '@fontsource-variable/ibm-plex-sans';
+	import '@fontsource/ibm-plex-mono/400.css';
+	import '@fontsource/ibm-plex-mono/500.css';
+	import '@fontsource-variable/space-grotesk';
+	import '@fontsource/atkinson-hyperlegible/400.css';
+	import '@fontsource/atkinson-hyperlegible/700.css';
+	import '@fontsource/instrument-serif/400.css';
+	import '@fontsource-variable/geist';
+	import '@fontsource-variable/bricolage-grotesque';
+	import '@fontsource-variable/dm-sans';
 	import { COURSE, UNITS, type UnitStatus } from '../data.ts';
 
 	/**
 	 * q2: one type specimen (the course home's header, a course card, unit rows, a button row and the two big numbers)
 	 * drawn the same way for every option, so only the fonts change. `today` is CRAM's dx world; A–D sit on the lab's
-	 * Rika theme. The foot names each role's font, set in that font.
+	 * Rika theme; E–H sit on today's colours, field and square panes with q3 D's pills (pk.css), only the fonts differ.
+	 * The foot names each role's font, set in that font.
 	 */
-	type Kind = 'today' | 'A' | 'B' | 'C' | 'D';
+	type Kind = 'today' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+	type PkKind = 'E' | 'F' | 'G' | 'H';
 	let { kind }: { kind: Kind } = $props();
 
 	const HEROS = '"TeX Gyre Heros", "Helvetica Neue", Helvetica, Arial, sans-serif';
 	const INTER = '"Inter Variable", -apple-system, "Segoe UI", sans-serif';
-	const UI: Record<Exclude<Kind, 'today'>, string> = { A: HEROS, B: INTER, C: HEROS, D: INTER };
+	const UI: Record<'A' | 'B' | 'C' | 'D', string> = { A: HEROS, B: INTER, C: HEROS, D: INTER };
+	const PLEX = '"IBM Plex Sans Variable", sans-serif';
+	const PLEX_MONO = '"IBM Plex Mono", monospace';
+	const SPACE = '"Space Grotesk Variable", sans-serif';
+	const ATKINSON = '"Atkinson Hyperlegible", sans-serif';
+	const INSTRUMENT = '"Instrument Serif", serif';
+	const GEIST = '"Geist Variable", sans-serif';
+	const BRICOLAGE = '"Bricolage Grotesque Variable", sans-serif';
+	const DM = '"DM Sans Variable", sans-serif';
+	/** E–H font roles: interface, page/card titles (+ weight), big numbers and inline figures (+ weight), tags, wordmark. */
+	const FONTS: Record<PkKind, Record<string, string>> = {
+		E: { ui: PLEX, title: PLEX, tw: '600', num: PLEX_MONO, nw: '400', tag: PLEX_MONO, word: PLEX },
+		F: { ui: ATKINSON, title: SPACE, tw: '600', num: SPACE, nw: '500', tag: ATKINSON, word: SPACE },
+		G: { ui: GEIST, title: INSTRUMENT, tw: '400', num: INSTRUMENT, nw: '400', tag: GEIST, word: GEIST },
+		H: { ui: DM, title: BRICOLAGE, tw: '700', num: BRICOLAGE, nw: '600', tag: DM, word: BRICOLAGE }
+	};
 
 	const KEY: Record<Kind, { role: string; font: string; f: string }[]> = {
 		today: [
@@ -42,7 +71,31 @@
 			{ role: 'Interface', font: 'Inter', f: 'ui' },
 			{ role: 'Wordmark', font: 'Fredoka', f: 'word' },
 			{ role: 'Big figures', font: 'Inter 300', f: 'light' }
+		],
+		E: [
+			{ role: 'Interface', font: 'IBM Plex Sans', f: 'ui' },
+			{ role: 'Page titles', font: 'IBM Plex Sans 600', f: 'title' },
+			{ role: 'Figures and tags', font: 'IBM Plex Mono', f: 'num' }
+		],
+		F: [
+			{ role: 'Body and labels', font: 'Atkinson Hyperlegible', f: 'ui' },
+			{ role: 'Titles and big numbers', font: 'Space Grotesk', f: 'title' }
+		],
+		G: [
+			{ role: 'Interface', font: 'Geist Sans', f: 'ui' },
+			{ role: 'Page titles, big numbers', font: 'Instrument Serif', f: 'title' }
+		],
+		H: [
+			{ role: 'Interface', font: 'DM Sans', f: 'ui' },
+			{ role: 'Titles, numbers, wordmark', font: 'Bricolage Grotesque', f: 'title' }
 		]
+	};
+	const PK_TONE: Record<UnitStatus, string | undefined> = {
+		mastered: undefined,
+		learning: 'var(--dx-ink-2)',
+		due: 'var(--dx-accent)',
+		new: undefined,
+		locked: 'var(--dx-ink-3)'
 	};
 
 	const STATUS: Record<UnitStatus, { word: string; tone: string }> = {
@@ -61,14 +114,23 @@
 	const [examLabel, examDate] = COURSE.exam.split(' · ');
 
 	const today = $derived(kind === 'today');
-	const style = $derived(kind === 'today' ? cssVars() : rkVars(lab.look, { '--rk-font-ui': UI[kind] }));
+	const pk = $derived(kind === 'E' || kind === 'F' || kind === 'G' || kind === 'H');
+	const dx = $derived(today || pk);
+	const style = $derived.by(() => {
+		if (kind === 'today') return cssVars();
+		if (kind === 'E' || kind === 'F' || kind === 'G' || kind === 'H') {
+			const f = FONTS[kind];
+			return `${cssVars()}; --t-ui: ${f.ui}; --t-title: ${f.title}; --t-tw: ${f.tw}; --t-num: ${f.num}; --t-nw: ${f.nw}; --t-tag: ${f.tag}; --t-word: ${f.word}`;
+		}
+		return rkVars(lab.look, { '--rk-font-ui': UI[kind] });
+	});
 </script>
 
-<div class="spec k-{kind}" class:dx={today} class:rk={!today} {style}>
-	{#if today}<FieldFill />{/if}
+<div class="spec k-{kind}" class:dx class:pkm={pk} class:rk={!dx} {style}>
+	{#if dx}<FieldFill />{/if}
 	<div class="page">
-		<header class="top" class:dx-pane={today} class:rk-bar={!today}>
-			<span class="word">{#if kind === 'D'}cram<span class="bang">!</span>{:else}CRAM{/if}</span>
+		<header class="top" class:dx-pane={today} class:pk-pane={pk} class:rk-bar={!dx}>
+			<span class="word">{#if kind === 'D'}cram<span class="bang">!</span>{:else if kind === 'H'}cram{:else}CRAM{/if}</span>
 			<span class="crumb label">{COURSE.code}</span>
 			<span class="grow"></span>
 			<span class="label">{examLabel} · {examDate}</span>
@@ -83,6 +145,10 @@
 					<Button variant="primary"><span class="begin">Begin</span><span class="step">Review · {COURSE.due} due</span></Button>
 					<Button variant="secondary">{#snippet icon()}<Share2 />{/snippet}Share</Button>
 					<Button variant="quiet">New quiz</Button>
+				{:else if pk}
+					<PkButton variant="primary" size="lg">Begin review · {COURSE.due}</PkButton>
+					<PkButton variant="secondary" size="lg" icon={Share2}>Share</PkButton>
+					<PkButton variant="quiet" size="lg">New quiz</PkButton>
 				{:else}
 					<span class="rk-btn lg primary btn">Begin review · {COURSE.due}</span>
 					<span class="rk-btn lg btn"><Share2 />Share</span>
@@ -92,7 +158,7 @@
 		</section>
 
 		<div class="grid">
-			<article class="card" class:dx-pane={today} class:rk-panel={!today}>
+			<article class="card" class:dx-pane={today} class:pk-pane={pk} class:rk-panel={!dx}>
 				<header class="card-head">
 					<h2 class="card-title">{COURSE.code}</h2>
 					<ArrowRight />
@@ -103,6 +169,10 @@
 						<span class="dx-chip chip">Learning</span>
 						<span class="dx-chip chip">Due {COURSE.due}</span>
 						<span class="dx-chip chip">Exam in {COURSE.daysLeft}d</span>
+					{:else if pk}
+						<span class="pk-chip chip"><span class="pk-dot"></span>Learning</span>
+						<span class="pk-chip chip" style:--tone="var(--dx-accent)"><span class="pk-dot"></span>Due {COURSE.due}</span>
+						<span class="pk-chip chip"><span class="pk-dot"></span>Exam in {COURSE.daysLeft}d</span>
 					{:else}
 						<span class="rk-chip chip" style:--tone={STATUS.learning.tone}><span class="rk-dot"></span>Learning</span>
 						<span class="rk-chip chip" style:--tone={STATUS.due.tone}><span class="rk-dot"></span>Due {COURSE.due}</span>
@@ -114,7 +184,7 @@
 						<span class="label">Recall</span>
 						<span class="label">{recallWords(COURSE.recall)} · <span class="fig">{pct(COURSE.recall)}</span></span>
 					</div>
-					{#if today}
+					{#if dx}
 						<Meter value={COURSE.recall} mark={0.9} label="Recall" />
 					{:else}
 						<div class="rk-bar-meter"><i style:inline-size={pct(COURSE.recall)}></i></div>
@@ -122,7 +192,7 @@
 				</div>
 			</article>
 
-			<section class="units" class:dx-pane={today} class:rk-panel={!today}>
+			<section class="units" class:dx-pane={today} class:pk-pane={pk} class:rk-panel={!dx}>
 				<span class="label pad">Units</span>
 				{#each ROWS as u (u.id)}
 					<div class="unit">
@@ -133,6 +203,8 @@
 						</div>
 						{#if today}
 							<span class="dx-chip chip">{STATUS[u.status].word}</span>
+						{:else if pk}
+							<span class="pk-chip chip" style:--tone={PK_TONE[u.status]}><span class="pk-dot"></span>{STATUS[u.status].word}</span>
 						{:else}
 							<span class="rk-chip chip" style:--tone={STATUS[u.status].tone}><span class="rk-dot"></span>{STATUS[u.status].word}</span>
 						{/if}
@@ -502,5 +574,94 @@
 	}
 	.k-D .f-light {
 		letter-spacing: 0;
+	}
+
+	/* ---- E–H: today's colours, field and square panes, q3 D's pills; only the --t-* fonts differ ---- */
+	.pkm {
+		--pk-ui: var(--t-ui);
+		background: var(--dx-ground);
+		font-family: var(--t-ui);
+	}
+	.pkm .top {
+		margin: var(--dx-gap) calc(var(--dx-gap) - 56px) 0;
+		padding: 0 16px;
+	}
+	.pkm .word {
+		font: 700 22px / 1 var(--t-word);
+		letter-spacing: -0.01em;
+	}
+	.pkm .label {
+		color: var(--dx-ink-3);
+		font: 600 13px / 1.3 var(--t-ui);
+	}
+	.pkm .crumb {
+		color: var(--dx-ink-2);
+		font-weight: 400;
+		font-size: 14px;
+	}
+	.pkm .title {
+		font: var(--t-tw) 36px / 1.1 var(--t-title);
+		letter-spacing: -0.015em;
+	}
+	.pkm .body {
+		color: var(--dx-ink-2);
+		font: 400 15px / 1.5 var(--t-ui);
+	}
+	.pkm .chip {
+		font-family: var(--t-tag);
+	}
+	.pkm .card-title {
+		font: var(--t-tw) 24px / 1.15 var(--t-title);
+		letter-spacing: -0.01em;
+	}
+	.pkm .card-head :global(svg) {
+		color: var(--dx-ink-3);
+	}
+	.pkm .sub {
+		font-size: 14px;
+		margin-block-start: -6px;
+	}
+	.pkm .units .unit + .unit {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.pkm .unit-title {
+		font: 600 15.5px / 1.25 var(--t-ui);
+	}
+	.pkm .unit-line {
+		font-size: 14px;
+	}
+	.pkm .num {
+		font-family: var(--t-num);
+		font-weight: var(--t-nw);
+		letter-spacing: -0.02em;
+	}
+	.pkm .fig {
+		font-family: var(--t-num);
+	}
+	.pkm .quiet {
+		color: var(--dx-ink-3);
+		font-size: 14px;
+	}
+	.pkm .key {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.pkm .f-ui {
+		font-family: var(--t-ui);
+	}
+	.pkm .f-title {
+		font-family: var(--t-title);
+		font-weight: var(--t-tw);
+	}
+	.pkm .f-num {
+		font-family: var(--t-num);
+	}
+	/* Instrument Serif ships one weight; its big numbers read best a touch larger */
+	.k-G .num {
+		font-size: 88px;
+		letter-spacing: -0.01em;
+	}
+	.k-G .title {
+		font-size: 44px;
+		letter-spacing: -0.005em;
 	}
 </style>

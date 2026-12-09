@@ -8,11 +8,12 @@ import { page } from '$app/state';
 import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
 import { live, message } from './api/events.svelte.ts';
-import type { ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
+import type { Chat, ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
 import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { HOUR, minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
+import { nextChatThinking } from './thinking.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 
@@ -46,7 +47,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 	}
 	try {
 		// an empty first message: the server starts teaching on its own
-		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '' });
+		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', thinking: nextChatThinking(store.id) });
 		store.upsertChat(chat);
 		ui.openChat(store.id, chat.id);
 		if (unit.startedAt === null) void api.startUnit(unitId).catch(() => undefined);
@@ -58,7 +59,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 /** A chat of any role attached to units, with an optional first message. */
 export async function startChat(store: CourseStore, role: ChatRole, unitIds: string[], text: string): Promise<void> {
 	try {
-		const chat = await api.createChat({ courseId: store.id, role, unitIds, message: text });
+		const chat = await api.createChat({ courseId: store.id, role, unitIds, message: text, thinking: nextChatThinking(store.id) });
 		store.upsertChat(chat);
 		ui.openChat(store.id, chat.id);
 	} catch (e) {
@@ -318,15 +319,10 @@ export function resumeStep(store: CourseStore): Step | null {
 		case 'chat': {
 			const c = g.chats.find((x) => x.id === last.chatId);
 			if (!c) return null;
-			// its lesson plan says whether the teaching is over (loaded once, then kept live by the events)
 			const log = store.messagesOf(c.id).value;
 			const outline = log?.findLast((m) => m.outline)?.outline ?? null;
 			const waiting = c.status === 'asking' || !!log?.findLast((m) => m.lesson)?.lesson?.awaits;
-			const learned = (id: string) => {
-				const u = g.units.find((x) => x.id === id);
-				return !u || u.masteredAt !== null || u.testedOut;
-			};
-			const taught = (outline !== null && outline.current >= outline.steps.length) || (c.role === 'tutor' && c.unitIds.length > 0 && c.unitIds.every(learned));
+			const taught = lessonDone(store, c);
 			const stale = c.role !== 'tutor' && Date.now() - last.at > STALE;
 			if (!waiting && c.status !== 'working' && (taught || stale)) return null;
 			const detail = waiting
@@ -381,7 +377,24 @@ export function resumeStep(store: CourseStore): Step | null {
 export type Play = { verb: 'Continue' | 'Begin'; step: Step; title: string };
 
 /**
- * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step.
+ * A chat's teaching is over: its lesson plan's steps are all done, or (a Tutor chat) every unit it teaches is
+ * mastered or tested out, as a passed checkpoint does. The Tutor then offers What's next. Messages load once, then
+ * the events keep them live.
+ */
+export function lessonDone(store: CourseStore, c: Chat): boolean {
+	const g = store.graph.value;
+	const outline = store.messagesOf(c.id).value?.findLast((m) => m.outline)?.outline ?? null;
+	if (outline !== null && outline.steps.length > 0 && outline.current >= outline.steps.length) return true;
+	if (c.role !== 'tutor' || !c.unitIds.length || !g) return false;
+	return c.unitIds.every((id) => {
+		const u = g.units.find((x) => x.id === id);
+		return !u || u.masteredAt !== null || u.testedOut;
+	});
+}
+
+/**
+ * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step;
+ * right after a Tutor lesson finished, Begin opens What's next so they pick the next unit.
  * `here` is what the screen shows now (a chat id, or `cram`): Continue never points at the place you are already on.
  */
 export function playStep(store: CourseStore, here: string | null = null): Play | null {
@@ -389,6 +402,11 @@ export function playStep(store: CourseStore, here: string | null = null): Play |
 	const on = last?.kind === 'chat' ? last.chatId : (last?.kind ?? null);
 	const resume = on !== here ? resumeStep(store) : null;
 	if (resume) return { verb: 'Continue', step: resume, title: `Continue where you left off: ${resume.label} · ${resume.detail}. Once it’s finished, this goes back to the next planned step.` };
+	const tutored = last?.kind === 'chat' ? store.graph.value?.chats.find((c) => c.id === last.chatId) : undefined;
+	if (tutored?.role === 'tutor' && tutored.status !== 'working' && tutored.status !== 'asking' && lessonDone(store, tutored)) {
+		const step = { label: 'What’s next', detail: 'pick the next unit', run: () => (ui.whatsNext = store.id) };
+		return { verb: 'Begin', step, title: `The lesson on ${tutored.title} is finished: pick what to learn next.` };
+	}
 	const next = nextStep(store);
 	if (!next) return null;
 	const why = !last ? '' : on === here ? ' (you’re on what you were doing last)' : ' (what you were on last is finished)';

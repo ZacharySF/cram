@@ -28,6 +28,7 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             ask_confidence: true,
             typed_answers: false,
             model: String::new(),
+            thinking: contract::Thinking::Normal,
             bedtime: "23:30".into(),
             wake: "07:30".into(),
         },

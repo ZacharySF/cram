@@ -25,6 +25,7 @@
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
+	import WhatsNextSheet from '#lib/components/WhatsNextSheet.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { playStep, startPriming } from '#lib/actions.ts';
 	import { PRIME_KEY } from '#lib/priming.ts';
@@ -274,6 +275,7 @@
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
 {#if ui.newChat && ui.newChat.courseId === id}<NewChatSheet {store} />{/if}
 {#if ui.howLong === id}<HowLong {store} />{/if}
+{#if ui.whatsNext === id}<WhatsNextSheet {store} />{/if}
 
 <style>
 	.shell {

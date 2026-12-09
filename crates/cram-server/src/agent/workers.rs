@@ -33,7 +33,14 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub async fn spawn(app: &AppRef, course_id: &str, prompt: Prompt, tool: &str) -> Result<Worker, String> {
+    /// `thinking`: the run's override of the course's thinking level.
+    pub async fn spawn(
+        app: &AppRef,
+        course_id: &str,
+        prompt: Prompt,
+        tool: &str,
+        thinking: Option<Thinking>,
+    ) -> Result<Worker, String> {
         let id = course_id.to_owned();
         let (snap, sources) =
             app.db.call(move |c| Ok((Snapshot::load(c, &id)?, db::sources(c, &id)?))).await.map_err(|e| e.message)?;
@@ -41,7 +48,8 @@ impl Worker {
         let file = app.prompts_dir(course_id).join(format!("{}-{}.md", tool, new_id()));
         tokio::fs::create_dir_all(app.prompts_dir(course_id)).await.map_err(|e| e.to_string())?;
         tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
-        let spec = app.agents.spawn_spec(app, &snap.course, &file, None, true)?;
+        let thinking = thinking.unwrap_or(snap.course.settings.thinking);
+        let spec = app.agents.spawn_spec(app, &snap.course, &file, None, true, thinking)?;
         let spawned = Omp::spawn(spec, app.agents.running()).await;
         let _ = tokio::fs::remove_file(&file).await;
         let (omp, rx) = spawned?;
@@ -328,7 +336,7 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
 
     let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
     let units: HashSet<String> = allocation.iter().map(|(u, _)| u.clone()).collect();
-    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions").await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.thinking).await?;
     let questions = worker
         .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| validate_questions(v, total, &allowed, &units))
         .await;
@@ -594,7 +602,7 @@ async fn rewrite_as_mcq(app: &AppRef, course_id: &str, targets: &[Question]) -> 
     let message = quiz::rewrite_request(&targets.iter().collect::<Vec<_>>());
     let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
     let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
-    let written = match Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions").await {
+    let written = match Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", None).await {
         Ok(mut worker) => {
             let written = worker
                 .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| {
@@ -788,7 +796,7 @@ async fn grade_pending(app: &AppRef, quiz_id: &str) -> Vec<String> {
         };
         tried.insert(answer.question_id.clone());
         if worker.is_none() {
-            match Worker::spawn(app, &quiz.course_id, Prompt::Grader, "submit_grade").await {
+            match Worker::spawn(app, &quiz.course_id, Prompt::Grader, "submit_grade", None).await {
                 Ok(w) => worker = Some(w),
                 Err(e) => {
                     failures.push(e);
@@ -895,7 +903,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
     }
     if slot.is_none() {
         *slot = Some(
-            Worker::spawn(app, &course_id, Prompt::Grader, "submit_grade")
+            Worker::spawn(app, &course_id, Prompt::Grader, "submit_grade", None)
                 .await
                 .map_err(|e| ApiErr::unavailable(format!("Couldn't start the grader: {e}")))?,
         );

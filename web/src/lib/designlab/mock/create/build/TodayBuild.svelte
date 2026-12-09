@@ -13,7 +13,7 @@
 	 * sources") while the Builder chat works in the dock, its tool steps in mono (dock/ChatView.svelte).
 	 */
 	const chats: Chat[] = [
-		{ id: 'b1', courseId: COURSE.id, title: 'Building the map', role: 'builder', unitIds: [], parentId: null, excerpt: '', branchMessageId: null, status: 'working', error: '', createdAt: 1, updatedAt: 1 }
+		{ id: 'b1', courseId: COURSE.id, title: 'Building the map', role: 'builder', unitIds: [], parentId: null, excerpt: '', branchMessageId: null, thinking: 'normal', status: 'working', error: '', createdAt: 1, updatedAt: 1 }
 	];
 	const STEPS = [
 		{ kind: 'you', text: 'Only chapters 12–16 are on the final.' },

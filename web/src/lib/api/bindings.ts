@@ -28,6 +28,8 @@ export type AgentInfo = {
 	version: string,
 	/**  Models omp can use (`provider/id`). */
 	models: string[],
+	/**  Listed models that cannot think harder (omp ignores `--thinking` for them). */
+	noThinking: string[],
 	running: number,
 	error: string,
 };
@@ -100,6 +102,8 @@ export type BuildRequest = {
 	videos?: Videos,
 	/**  The card kinds the builder seeds; empty = its own mix of all four. */
 	cardKinds?: CardKind[],
+	/**  How hard the builder thinks; `None` = the course's setting. */
+	thinking?: Thinking | null,
 };
 
 export type CalibrationBin = {
@@ -171,6 +175,8 @@ export type Chat = {
 	excerpt: string,
 	/**  Message in the parent the branch starts after. */
 	branchMessageId: string | null,
+	/**  How hard this chat's agent thinks; follow-ups keep it. */
+	thinking: Thinking,
 	status: ChatStatus,
 	error: string,
 	createdAt: number,
@@ -200,6 +206,8 @@ export type ChatMessage = {
 export type ChatPatch = {
 	title?: string | null,
 	unitIds?: string[] | null,
+	/**  Applies from the next omp start (the live one is restarted). */
+	thinking?: Thinking | null,
 };
 
 export type ChatRole = 
@@ -329,6 +337,8 @@ export type CourseSettings = {
 	typedAnswers: boolean,
 	/**  Model pattern passed to omp (`--model`); empty = omp's default. */
 	model: string,
+	/**  How hard agents think by default; a run can override it. */
+	thinking?: Thinking,
 	/**  When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep. */
 	bedtime?: string,
 	/**  When the learner wakes, `HH:MM` local. */
@@ -684,6 +694,8 @@ export type NewChat = {
 	unitIds: string[],
 	/**  Optional first message from the learner. */
 	message: string,
+	/**  How hard the agent thinks; `None` = the course's setting. */
+	thinking?: Thinking | null,
 };
 
 export type NewCourse = {
@@ -1082,6 +1094,8 @@ export type QuizConfig = {
 	shuffle: boolean,
 	/**  Free-text steer for the question writer ("focus on proofs", "like the past exam"). */
 	instructions: string,
+	/**  How hard the question writer thinks; `None` = the course's setting. */
+	thinking?: Thinking | null,
 };
 
 export type QuizKind = 
@@ -1289,6 +1303,11 @@ export type StuckRung =
 "step" | 
 /**  The full worked solution, then a similar problem. */
 "solution";
+
+/**  How hard an agent thinks (omp's `--thinking`). More thinking is slower and uses more of the learner's plan. */
+export type Thinking = 
+/**  omp's default for the model. */
+"normal" | "more" | "high" | "max";
 
 export type ToolNote = {
 	name: string,

@@ -75,6 +75,9 @@ pub struct CourseSettings {
     pub typed_answers: bool,
     /// Model pattern passed to omp (`--model`); empty = omp's default.
     pub model: String,
+    /// How hard agents think by default; a run can override it.
+    #[serde(default)]
+    pub thinking: Thinking,
     /// When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep.
     #[serde(default = "default_bedtime")]
     pub bedtime: String,
@@ -547,6 +550,10 @@ pub struct QuizConfig {
     pub shuffle: bool,
     /// Free-text steer for the question writer ("focus on proofs", "like the past exam").
     pub instructions: String,
+    /// How hard the question writer thinks; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -895,6 +902,8 @@ pub struct Chat {
     pub excerpt: String,
     /// Message in the parent the branch starts after.
     pub branch_message_id: Option<Id>,
+    /// How hard this chat's agent thinks; follow-ups keep it.
+    pub thinking: Thinking,
     pub status: ChatStatus,
     pub error: String,
     #[specta(type = Num)]
@@ -1116,6 +1125,10 @@ pub struct NewChat {
     pub unit_ids: Vec<Id>,
     /// Optional first message from the learner.
     pub message: String,
+    /// How hard the agent thinks; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1288,6 +1301,9 @@ pub struct ChatPatch {
     pub title: Option<String>,
     #[specta(optional)]
     pub unit_ids: Option<Vec<Id>>,
+    /// Applies from the next omp start (the live one is restarted).
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1299,6 +1315,33 @@ pub struct BuildRequest {
     pub videos: Videos,
     /// The card kinds the builder seeds; empty = its own mix of all four.
     pub card_kinds: Vec<CardKind>,
+    /// How hard the builder thinks; `None` = the course's setting.
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
+}
+
+/// How hard an agent thinks (omp's `--thinking`). More thinking is slower and uses more of the learner's plan.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Thinking {
+    /// omp's default for the model.
+    #[default]
+    Normal,
+    More,
+    High,
+    Max,
+}
+
+impl Thinking {
+    /// The `--thinking` level omp gets; `None` leaves omp's default.
+    pub fn omp_level(self) -> Option<&'static str> {
+        match self {
+            Thinking::Normal => None,
+            Thinking::More => Some("medium"),
+            Thinking::High => Some("high"),
+            Thinking::Max => Some("max"),
+        }
+    }
 }
 
 /// Videos the map builder adds to each unit.
@@ -1368,6 +1411,8 @@ pub struct AgentInfo {
     pub version: String,
     /// Models omp can use (`provider/id`).
     pub models: Vec<String>,
+    /// Listed models that cannot think harder (omp ignores `--thinking` for them).
+    pub no_thinking: Vec<String>,
     pub running: u32,
     pub error: String,
 }
@@ -1718,7 +1763,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,
         CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
+        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, Thinking, NewLink, HearRequest, Heard,
         ApiError, AgentInfo, ShareOptions,
         CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
         PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,

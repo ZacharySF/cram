@@ -1307,7 +1307,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     }
     let flagged: Vec<BankQuestion> = bank.into_iter().filter(|r| r.flagged).map(|r| r.question).collect();
     let message = writer_message(&units, &sources, &flagged);
-    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL, None).await?;
     let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units)).await;
     worker.close();
     result

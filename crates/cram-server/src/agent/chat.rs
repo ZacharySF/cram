@@ -190,7 +190,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     let resume = (!row.session_file.is_empty() && std::path::Path::new(&row.session_file).exists())
         .then_some(row.session_file.as_str());
     let started = async {
-        let spec = app.agents.spawn_spec(app, &course, &file, resume, false)?;
+        let spec = app.agents.spawn_spec(app, &course, &file, resume, false, row.chat.thinking)?;
         let (omp, rx) = Omp::spawn(spec, app.agents.running()).await?;
         app.agents.track(&omp);
         omp.request("set_host_tools", definitions(role_tools(row.chat.role)), COMMAND_TIMEOUT).await?;
@@ -740,7 +740,7 @@ async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
     Ok(row.chat)
 }
 
-fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) -> ChatRow {
+fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, thinking: Thinking) -> ChatRow {
     let now = now_ms();
     ChatRow {
         chat: Chat {
@@ -752,6 +752,7 @@ fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) ->
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
+            thinking,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now,
@@ -769,12 +770,9 @@ async fn require_agent(app: &AppRef) -> ApiResult<()> {
 
 pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     let cid = input.course_id.clone();
-    let (units, quizzes) = app
+    let (course, units, quizzes) = app
         .db
-        .call(move |c| {
-            db::course(c, &cid)?;
-            Ok((db::units(c, &cid)?, db::quizzes(c, &cid)?))
-        })
+        .call(move |c| Ok((db::course(c, &cid)?, db::units(c, &cid)?, db::quizzes(c, &cid)?)))
         .await?;
     for u in &input.unit_ids {
         if !units.iter().any(|x| &x.id == u) {
@@ -792,7 +790,8 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         ChatRole::Guide if !titles.is_empty() => format!("About {}", titles.join(", ")),
         ChatRole::Guide => "Questions".to_owned(),
     };
-    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone())).await?;
+    let thinking = input.thinking.unwrap_or(course.settings.thinking);
+    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), thinking)).await?;
     if input.role == ChatRole::Tutor {
         for u in &input.unit_ids {
             app.start_unit(u.clone()).await?;
@@ -840,9 +839,10 @@ pub async fn for_block(app: &AppRef, course_id: &str, unit_id: &str, brief: Stri
         }
         return Ok(chat);
     }
-    let uid = unit_id.to_owned();
-    let unit = app.db.call(move |c| db::unit(c, &uid)).await?;
-    let row = new_row(course_id, format!("Learning {}", unit.title), ChatRole::Tutor, vec![unit.id.clone()]);
+    let (uid, cid) = (unit_id.to_owned(), course_id.to_owned());
+    let (unit, course) = app.db.call(move |c| Ok((db::unit(c, &uid)?, db::course(c, &cid)?))).await?;
+    let title = format!("Learning {}", unit.title);
+    let row = new_row(course_id, title, ChatRole::Tutor, vec![unit.id.clone()], course.settings.thinking);
     let chat = insert_chat(app, row).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, brief, None, false);
@@ -862,8 +862,9 @@ pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiRes
     require_agent(app).await?;
     let cid = course_id.clone();
     let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::sources(c, &cid)?))).await?;
-    let chat =
-        insert_chat(app, new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new())).await?;
+    let thinking = req.thinking.unwrap_or(course.settings.thinking);
+    let row = new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new(), thinking);
+    let chat = insert_chat(app, row).await?;
     let (shown, prompt) = build_prompt(&course.title, &sources, &req);
     let m = store(app, message(&chat.id, Author::Learner, shown)).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
@@ -979,11 +980,24 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 }
                 row.chat.unit_ids = ids;
             }
+            let rethink = p.thinking.is_some_and(|t| t != row.chat.thinking);
+            if let Some(t) = p.thinking {
+                row.chat.thinking = t;
+            }
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
-            Ok(row.chat)
+            Ok((row.chat, rethink))
         })
         .await?;
+    let (chat, rethink) = chat;
+    // omp takes its thinking level at start: an idle live process is closed so the next turn resumes with the new one.
+    if rethink {
+        let mut pool = lock(&app.agents.pool);
+        let idle = pool.get(&chat.id).is_some_and(|l| !matches!(l.status(), ChatStatus::Working | ChatStatus::Asking));
+        if idle && let Some(live) = pool.remove(&chat.id) {
+            live.close();
+        }
+    }
     app.emit(Event::GraphChanged { course_id: chat.course_id.clone() });
     Ok(chat)
 }
@@ -1263,6 +1277,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
         format!("“{}”", clip(&req.excerpt, 40)),
         ChatRole::Guide,
         parent.chat.unit_ids.clone(),
+        parent.chat.thinking,
     );
     if req.excerpt.trim().is_empty() {
         row.chat.title = format!("Branch of {}", parent.chat.title);

@@ -728,6 +728,7 @@ fn apply(
                 ask_confidence: c.ask_confidence,
                 shuffle: c.shuffle,
                 instructions: c.instructions.clone(),
+                thinking: None,
             },
             status: QuizStatus::Ready,
             questions: q
@@ -778,6 +779,7 @@ fn apply(
                 parent_id: c.parent_key.as_ref().and_then(|k| chat_ids.get(k).cloned()),
                 excerpt: c.excerpt.clone(),
                 branch_message_id: None,
+                thinking: contract::Thinking::Normal,
                 status: ChatStatus::Idle,
                 error: String::new(),
                 created_at: first,

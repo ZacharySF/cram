@@ -27,6 +27,7 @@ pub fn default_settings() -> CourseSettings {
         ask_confidence: true,
         typed_answers: false,
         model: String::new(),
+        thinking: contract::Thinking::Normal,
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
     }

@@ -12,6 +12,7 @@
 	import { DIFFICULTIES, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
 
 	/** New quiz with every setting in view. An agent writes the questions; the quiz opens and waits for them. */
 	let { store }: { store: CourseStore } = $props();
@@ -22,6 +23,7 @@
 	let limited = $state(start.timeLimitMin !== null);
 	let limit = $state(start.timeLimitMin ?? 20);
 	let adding = $state('');
+	let thinking = $state(start.thinking ?? 'normal');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
@@ -46,7 +48,7 @@
 		busy = true;
 		error = null;
 		try {
-			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
+			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), thinking, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
 			store.upsertQuiz(q);
 			ui.quizSheet = null;
 			await goto(`/c/${store.id}/quiz/${q.id}`);
@@ -144,6 +146,8 @@
 			<span class="dx-label">For the question writer <span class="dx-faint">(optional)</span></span>
 			<textarea class="dx-textarea" bind:value={cfg.instructions} rows="2" placeholder="Like the 2024 final. More proofs, fewer computations."></textarea>
 		</label>
+
+		<ThinkingSlider bind:value={thinking} model={g.course.settings.model} agent={live.agent.value} />
 
 		{#if error}<div class="dx-error" role="alert"><span>Couldn’t start the quiz: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	</form>

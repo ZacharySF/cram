@@ -180,7 +180,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");
@@ -834,6 +834,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     parent_id: None,
                     excerpt: String::new(),
                     branch_message_id: None,
+                    thinking: contract::Thinking::Normal,
                     status: ChatStatus::Idle,
                     error: String::new(),
                     created_at: before,

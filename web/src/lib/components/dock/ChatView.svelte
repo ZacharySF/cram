@@ -15,8 +15,11 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
+	import ThinkingChip from './ThinkingChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
+	import WhatsNext from '#lib/components/WhatsNext.svelte';
+	import { lessonDone } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
@@ -59,6 +62,8 @@
 		const last = messages.findLast((m) => m.lesson)?.lesson;
 		return last && !last.response ? last.id : null;
 	});
+	// the lesson is over (plan done, or the unit mastered): the Tutor offers what to learn next
+	const finished = $derived(chat.role === 'tutor' && !working && chat.status !== 'asking' && lessonDone(store, chat));
 	// the stuck ladder climbs across the tutor's retries of a problem: hint, next step, solution, then afresh
 	const rungs = $derived.by(() => {
 		const out = new Map<string, StuckRung>();
@@ -250,6 +255,12 @@
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
 		{/if}
+		{#if finished}
+			<section class="whats-next dx-pane" aria-label="What’s next" in:dissolve={{ duration: 200 }}>
+				<p class="dx-label">Lesson finished · What’s next</p>
+				<WhatsNext {store} />
+			</section>
+		{/if}
 	</div>
 
 	<form class="compose" onsubmit={send}>
@@ -285,6 +296,7 @@
 			{/if}
 			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
 		</div>
+		{#if !agentOff}<ThinkingChip {chat} {store} />{/if}
 		<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text for a new chat from it</p>
 	</form>
 </section>
@@ -430,6 +442,14 @@
 	.branch-chip {
 		justify-self: start;
 		color: var(--dx-accent-ink);
+	}
+	.whats-next {
+		display: grid;
+		gap: 10px;
+		padding: 14px;
+	}
+	.whats-next > .dx-label {
+		margin: 0;
 	}
 	.working {
 		display: flex;

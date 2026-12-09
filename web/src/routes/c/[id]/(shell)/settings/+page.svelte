@@ -16,6 +16,7 @@
 	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
 
 	/** The few things people change up top; every other setting under one "More settings"; deleting the course last. */
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -29,7 +30,7 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, thinking: 'normal', ...structuredClone($state.snapshot(init.settings)) });
 	const GATING_HINT: Record<Gating, string> = {
 		auto: 'Locked until mastered; when time is short a planned unit opens with a refresher.',
 		strict: 'Locked until everything it needs is mastered.',
@@ -252,6 +253,12 @@
 						</select>
 						<span class="dx-hint">Used by every agent in this course.</span>
 					</label>
+					<ThinkingSlider
+						bind:value={s.thinking}
+						model={s.model}
+						agent={live.agent.value}
+						hint="How hard agents think unless you pick otherwise for a run. Max is slower and uses more of your plan."
+					/>
 				</fieldset>
 
 				<fieldset>

@@ -214,7 +214,8 @@ export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Cou
 		feedback: learning ? 'immediate' : 'end',
 		askConfidence: course.settings.askConfidence,
 		shuffle: true,
-		instructions: ''
+		instructions: '',
+		thinking: course.settings.thinking ?? 'normal'
 	};
 }
 

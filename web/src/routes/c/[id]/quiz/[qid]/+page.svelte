@@ -20,6 +20,10 @@
 	import { quizKindLabel } from '#lib/model.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { learnWithTutor } from '#lib/actions.ts';
+	import WhatsNextSheet from '#lib/components/WhatsNextSheet.svelte';
+	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
+	import Compass from '@lucide/svelte/icons/compass';
 
 	/**
 	 * Take a quiz, one multiple-choice question per page, then read the results. With feedback after each question,
@@ -354,6 +358,22 @@
 			retaking = false;
 		}
 	}
+	/** The unit this quiz missed most in: the one the tutor teaches. */
+	const missUnit = $derived.by(() => {
+		const n = new Map<string, number>();
+		for (const qq of misses) n.set(qq.unitId, (n.get(qq.unitId) ?? 0) + 1);
+		return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? cfg?.unitIds[0] ?? null;
+	});
+	let tutoring = $state(false);
+	async function tutor() {
+		if (!missUnit) return;
+		tutoring = true;
+		try {
+			await learnWithTutor(store, missUnit);
+		} finally {
+			tutoring = false;
+		}
+	}
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'a unit';
 	const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 </script>
@@ -505,15 +525,25 @@
 							<p class="passed"><strong>Passed.</strong> {cfg.unitIds.map(title).join(', ')} {cfg.kind === 'placement' ? 'is tested out' : 'is mastered'}.</p>
 							{#each unlocked as id (id)}<p class="unlock">{title(id)} is unlocked.</p>{/each}
 						{:else if quiz.passed === false && (cfg.kind === 'checkpoint' || cfg.kind === 'placement')}
-							<p><strong>Not yet.</strong> The misses below are what to look at; retake it when they make sense.</p>
+							<p><strong>Not yet.</strong> Learn what you missed with the tutor, then retake it.</p>
 						{:else}
 							<p>{quiz.score !== null && quiz.score >= cfg.passMark ? 'Above the pass mark.' : 'Below the pass mark this time. The misses below show where.'}</p>
 						{/if}
 					</div>
-					<div class="row">
-						{#if toCard.length}<Button variant="secondary" busy={carding} disabled={carded} onclick={makeCards}>{carded ? 'Cards made' : sureMisses.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</Button>{/if}
+					{#if !pending}
+						<div class="row">
+							{#if quiz.passed === false && missUnit}
+								<Button variant="primary" size="lg" busy={tutoring} disabled={live.agent.value?.available === false} onclick={tutor}>{#snippet icon()}<GraduationCap />{/snippet}Learn what you missed with the tutor</Button>
+							{:else}
+								<Button variant="primary" size="lg" onclick={() => (ui.whatsNext = courseId)}>{#snippet icon()}<Compass />{/snippet}Choose what’s next</Button>
+							{/if}
+						</div>
+					{/if}
+					{#if quiz.passed === false && missUnit}<p class="dx-hint">The tutor starts from this quiz and teaches {title(missUnit)} where you missed it, then you pick what’s next.</p>{/if}
+					<div class="row quiet">
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
+						{#if toCard.length}<button type="button" class="dx-link back" disabled={carding || carded} onclick={makeCards}>{carded ? 'Cards made' : sureMisses.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
 					</div>
 					{#if sureMisses.length}<p class="dx-hint">{sureMisses.length === 1 ? 'The one you were sure about is already a card' : `The ${sureMisses.length} you were sure about are already cards`}; {sureMisses.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 				</header>
@@ -554,6 +584,8 @@
 		{/if}
 	</main>
 </div>
+
+{#if ui.whatsNext === courseId}<WhatsNextSheet {store} />{/if}
 
 <style>
 	.focus {

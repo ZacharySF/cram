@@ -156,7 +156,8 @@ const SETTINGS: CourseSettings = {
 	mockExamDaysBefore: 3,
 	askConfidence: true,
 	typedAnswers: false,
-	model: ''
+	model: '',
+	thinking: 'normal'
 };
 
 type UnitSeed = {
@@ -1190,6 +1191,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 22 * DAY,
@@ -1204,6 +1206,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 2 * DAY,
@@ -1218,6 +1221,7 @@ function seed(): Db {
 		parentId: 'chat_tutor',
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
+		thinking: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,
@@ -1232,6 +1236,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 12 * MIN,
@@ -1482,6 +1487,63 @@ function seed(): Db {
 		startedAt: t - 6 * DAY + MIN,
 		finishedAt: t - 6 * DAY + 5 * MIN
 	};
+	/** Just failed, on a unit nobody has tutored yet: its results lead into a Tutor lesson on the misses, then What's next. */
+	const missed: Quiz = {
+		id: 'quiz_missed',
+		courseId: course.id,
+		title: 'Checkpoint: Double integrals',
+		config: { ...qCfg, unitIds: ['u_double'], count: 3 },
+		status: 'done',
+		questions: [
+			{
+				id: 'd1',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: '$\\displaystyle\\int_0^1\\!\\int_0^2 xy\\,dx\\,dy$ is',
+				choices: ['$1$', '$2$', '$\\tfrac12$', '$4$'],
+				answer: '0',
+				tolerance: 0,
+				explanation: 'Inside first: $\\int_0^2 xy\\,dx = 2y$. Then $\\int_0^1 2y\\,dy = 1$.',
+				objective: 'Evaluate an iterated integral',
+				difficulty: 1
+			},
+			{
+				id: 'd2',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: 'Swap the order of $\\displaystyle\\int_0^1\\!\\int_x^1 f\\,dy\\,dx$.',
+				choices: ['$\\int_0^1\\!\\int_0^y f\\,dx\\,dy$', '$\\int_0^1\\!\\int_y^1 f\\,dx\\,dy$', '$\\int_x^1\\!\\int_0^1 f\\,dx\\,dy$', '$\\int_0^1\\!\\int_0^1 f\\,dx\\,dy$'],
+				answer: '0',
+				tolerance: 0,
+				explanation: 'The region is $0\\le x\\le y\\le 1$: for each $y$, $x$ runs from $0$ to $y$.',
+				objective: 'Reverse the order of integration',
+				difficulty: 2
+			},
+			{
+				id: 'd3',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: 'In polar coordinates, $dA$ is',
+				choices: ['$dr\\,d\\theta$', '$r\\,dr\\,d\\theta$', '$r^2\\,dr\\,d\\theta$', '$\\sin\\theta\\,dr\\,d\\theta$'],
+				answer: '1',
+				tolerance: 0,
+				explanation: 'A polar box is about $r\\,\\Delta\\theta$ wide and $\\Delta r$ deep, so $dA = r\\,dr\\,d\\theta$.',
+				objective: 'Change to polar coordinates',
+				difficulty: 2
+			}
+		],
+		answers: [
+			{ questionId: 'd1', response: '0', confidence: 'sure', sure: 8, score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 35_000 },
+			{ questionId: 'd2', response: '1', confidence: 'sure', sure: 9, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 52_000, note: 'I always mix up which bound depends on which.' },
+			{ questionId: 'd3', response: '0', confidence: 'guess', sure: 2, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 20_000 }
+		],
+		score: 1 / 3,
+		passed: false,
+		createdAt: t - 15 * MIN,
+		startedAt: t - 14 * MIN,
+		finishedAt: t - 10 * MIN,
+		error: ''
+	};
 	const ready: Quiz = {
 		id: 'quiz_ready',
 		courseId: course.id,
@@ -1646,7 +1708,7 @@ function seed(): Db {
 	};
 
 	return {
-		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6'], running: 1, error: '' },
+		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
 		courses: [course, other, ecen, fresh, calc],
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
@@ -1654,7 +1716,7 @@ function seed(): Db {
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
 		chats: [builder, tutor, branch, lessonChat],
 		messages,
-		quizzes: [proveIt, ready, legacy, passed, done],
+		quizzes: [proveIt, ready, legacy, passed, done, missed],
 		legacyRewrites,
 		logs,
 		overrides: new Map(),
@@ -2720,6 +2782,61 @@ export function createFixture(): Api {
 		});
 	}
 
+	/** Lessons planned from a quiz: per chat, its outline message and the missed question each step teaches. */
+	const quizLessons = new Map<string, { outline: ChatMessage; steps: Question[] }>();
+
+	/** The newest finished quiz with a miss on one of the chat's units: what a Tutor chat plans from (`latestQuiz`). */
+	function missedQuiz(chat: Chat): Quiz | undefined {
+		return db.quizzes
+			.filter((q) => q.status === 'done' && q.questions.some((x) => chat.unitIds.includes(x.unitId) && !(q.answers.find((a) => a.questionId === x.id)?.score === 1)))
+			.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
+	}
+
+	function quizStep(q: Question, i: number): LessonStep {
+		return {
+			id: id('l'),
+			title: q.objective,
+			explanation: `Demo data: the tutor teaches this from scratch, then the question you missed. ${q.explanation}`,
+			picture: '',
+			workedExample: [
+				{ step: q.prompt, why: 'The question from your quiz.' },
+				{ step: `Answer: ${q.choices[Number(q.answer)] ?? q.answer}`, why: q.explanation }
+			],
+			objective: q.objective,
+			outlineStep: i,
+			awaits: true,
+			response: null
+		};
+	}
+
+	/** A Tutor lesson planned from the quiz: one step per missed objective, sure misses and their comments first. */
+	async function quizTutor(chat: Chat, quiz: Quiz) {
+		const answer = (x: Question) => quiz.answers.find((a) => a.questionId === x.id);
+		const misses = quiz.questions
+			.filter((x) => chat.unitIds.includes(x.unitId) && answer(x)?.score !== 1)
+			.sort((a, b) => Number(answer(b)?.confidence === 'sure') - Number(answer(a)?.confidence === 'sure'));
+		const steps = misses.filter((x, i) => misses.findIndex((y) => y.objective === x.objective) === i).slice(0, 3);
+		await reply(chat, '', { outline: { current: 0, steps: steps.map((x) => ({ title: x.objective, objective: x.objective, minutes: 6 })) } });
+		const outline = db.messages.findLast((m) => m.chatId === chat.id && m.outline)!;
+		quizLessons.set(chat.id, { outline, steps });
+		const sure = steps.filter((x) => answer(x)?.confidence === 'sure');
+		const said = steps.map((x) => answer(x)?.note).filter(Boolean);
+		await reply(
+			chat,
+			`From **${quiz.title}**: you missed ${steps.length === 1 ? 'one objective' : `${steps.length} objectives`}.${sure.length ? ` You were sure about *${sure[0].objective}*, so we start there.` : ''}${said.length ? ` You said: “${said[0]}”. Let’s fix exactly that.` : ''}`
+		);
+		await reply(chat, '', { lesson: quizStep(steps[0], 0) });
+	}
+
+	/** The next step of a quiz lesson, or its end: every step done, and the Tutor offers What's next. */
+	async function quizLessonNext(chat: Chat, done: number) {
+		const l = quizLessons.get(chat.id)!;
+		l.outline.outline = { ...l.outline.outline!, current: done + 1 };
+		emit({ type: 'chatMessage', message: clone(l.outline) });
+		if (done + 1 < l.steps.length) await reply(chat, 'Good. Next one.', { lesson: quizStep(l.steps[done + 1], done + 1) });
+		else await reply(chat, 'That’s everything you missed on the quiz. Retake the checkpoint when you like; for now, pick what to learn next below.');
+	}
+
 	/** A new course's map grows unit by unit while the builder "reads"; with videos it then finds a few per unit. */
 	async function buildMap(cid: string, chat: Chat, videos: Videos = 'off') {
 		await wait(500);
@@ -3311,6 +3428,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
+				thinking: choices?.thinking ?? course(cid).settings.thinking ?? 'normal',
 				status: 'working',
 				error: '',
 				createdAt: now(),
@@ -3644,6 +3762,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
+				thinking: b.thinking ?? db.courses.find((x) => x.id === b.courseId)?.settings.thinking ?? 'normal',
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -3654,6 +3773,7 @@ export function createFixture(): Api {
 			if (b.message) learner(c, b.message);
 			if (b.role === 'tutor' && course(b.courseId).quick) void quickTutor(c);
 			else if (b.message) void reply(c, cannedReply(c, b.message));
+			else if (b.role === 'tutor' && missedQuiz(c)) void quizTutor(c, missedQuiz(c)!);
 			else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
 			return clone(c);
 		},
@@ -3662,6 +3782,7 @@ export function createFixture(): Api {
 			const c = chat(cid);
 			if (b.title != null) c.title = b.title;
 			if (b.unitIds != null) c.unitIds = b.unitIds;
+			if (b.thinking != null) c.thinking = b.thinking;
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
 		},
@@ -3679,7 +3800,8 @@ export function createFixture(): Api {
 			await tick();
 			const c = chat(cid);
 			learner(c, b.text);
-			void reply(c, cannedReply(c, b.text));
+			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
+			void (quiz ? quizTutor(c, quiz) : reply(c, cannedReply(c, b.text)));
 		},
 		async stop(cid) {
 			await tick();
@@ -3699,6 +3821,7 @@ export function createFixture(): Api {
 				parentId: parent.id,
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
+				thinking: parent.thinking,
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -3761,7 +3884,9 @@ export function createFixture(): Api {
 			m.lesson.response = clone(b);
 			emit({ type: 'chatMessage', message: clone(m) });
 			const c = chat(m.chatId);
-			if (b.choice === 'anotherExample' || b.choice === 'differently') {
+			if (quizLessons.has(c.id) && m.lesson.outlineStep !== null && b.choice !== 'anotherExample' && b.choice !== 'differently') {
+				void quizLessonNext(c, m.lesson.outlineStep);
+			} else if (b.choice === 'anotherExample' || b.choice === 'differently') {
 				void reply(c, '', { lesson: b.choice === 'differently' ? differently(m.lesson) : anotherExample(m.lesson) });
 			} else {
 				void reply(c, b.choice === 'gotIt' ? 'Good. Now one with the first step done for you.' : 'Your turn.', { widget: projectionProblem() });

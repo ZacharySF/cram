@@ -7,9 +7,9 @@ use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post};
 use contract::*;
 use cram_core::share::MAX_BUNDLE_BYTES;
@@ -20,6 +20,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio_stream::wrappers::BroadcastStream;
 
+use crate::account;
 use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
@@ -96,6 +97,22 @@ pub fn router(app: AppRef) -> Router {
             post(import_preview).layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES as usize + 1024 * 1024)),
         )
         .route("/import/{token}", post(import))
+        .route("/account", get(account))
+        .route("/account/me", patch(patch_me))
+        .route("/account/skip", post(skip_account))
+        .route("/auth/start", post(auth_start))
+        .route("/auth/callback", get(auth_callback))
+        .route("/auth/signout", post(sign_out))
+        .route("/users/{id}", get(user))
+        .route("/friends", get(friends))
+        .route("/friends/requests", post(add_friend))
+        .route("/friends/requests/{id}/accept", post(accept_friend))
+        .route("/friends/requests/{id}/decline", post(decline_friend))
+        .route("/friends/{id}", axum::routing::delete(unfriend))
+        .route("/inbox", get(inbox))
+        .route("/inbox/{id}", axum::routing::delete(dismiss_inbox))
+        .route("/inbox/{id}/open", post(open_inbox))
+        .route("/courses/{id}/send", post(send_course))
         .route("/events", get(events))
         .fallback(|| async { ApiErr::not_found("API route") });
     Router::new().nest("/api", api).fallback(spa).with_state(app)
@@ -125,6 +142,10 @@ async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<Cours
 
 async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
     chat::close_course(&app, &id);
+    let cid = id.clone();
+    if let Ok(course) = app.db.call(move |c| db::course(c, &cid)).await {
+        app.unlist_quietly(&course).await;
+    }
     let cid = id.clone();
     app.db.call(move |c| db::delete_course(c, &cid)).await?;
     let dir = app.course_dir(&id);
@@ -689,6 +710,82 @@ async fn import(State(app): S, Path(token): Path<String>) -> J<Course> {
     // Importing a share already here merges into that course, which can rewrite units' content.
     priming::content_changed(&app, &course.id);
     Ok(Json(course))
+}
+
+// ───────────────────────────── accounts ─────────────────────────────
+
+async fn account(State(app): S) -> J<Account> {
+    Ok(Json(app.account().await?))
+}
+
+async fn auth_start(State(app): S, headers: HeaderMap) -> J<AuthStart> {
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    Ok(Json(app.auth_start(host)?))
+}
+
+/// Where Google's answer comes back (through the share service); the browser lands on the app either way.
+async fn auth_callback(State(app): S, Query(back): Query<account::Callback>) -> Redirect {
+    let to = app.auth_callback(back).await;
+    if to == "/" {
+        let app = AppRef::clone(&app);
+        tokio::spawn(async move { app.sync_all_listings().await });
+    }
+    Redirect::to(&to)
+}
+
+async fn sign_out(State(app): S) -> ApiResult<StatusCode> {
+    app.sign_out().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn skip_account(State(app): S) -> ApiResult<StatusCode> {
+    app.skip_account().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn patch_me(State(app): S, Json(b): Json<MePatch>) -> J<Me> {
+    Ok(Json(app.patch_me(b).await?))
+}
+
+async fn user(State(app): S, Path(id): Path<String>) -> J<Profile> {
+    Ok(Json(app.profile(id).await?))
+}
+
+async fn friends(State(app): S) -> J<Friends> {
+    Ok(Json(app.friends().await?))
+}
+
+async fn add_friend(State(app): S, Json(b): Json<AddFriend>) -> J<Friends> {
+    Ok(Json(app.add_friend(b).await?))
+}
+
+async fn accept_friend(State(app): S, Path(id): Path<String>) -> J<Friends> {
+    Ok(Json(app.answer_request(id, true).await?))
+}
+
+async fn decline_friend(State(app): S, Path(id): Path<String>) -> J<Friends> {
+    Ok(Json(app.answer_request(id, false).await?))
+}
+
+async fn unfriend(State(app): S, Path(id): Path<String>) -> J<Friends> {
+    Ok(Json(app.unfriend(id).await?))
+}
+
+async fn inbox(State(app): S) -> J<Vec<InboxItem>> {
+    Ok(Json(app.inbox().await?))
+}
+
+async fn open_inbox(State(app): S, Path(id): Path<String>) -> J<ImportPreview> {
+    Ok(Json(app.open_inbox(id).await?))
+}
+
+async fn dismiss_inbox(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.dismiss_inbox(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn send_course(State(app): S, Path(id): Path<String>, Json(b): Json<SendCourse>) -> J<SentCourse> {
+    Ok(Json(app.send_course(id, b).await?))
 }
 
 // ───────────────────────────── events ─────────────────────────────

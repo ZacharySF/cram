@@ -5,8 +5,11 @@
  * carrying the server's `ApiError.message`.
  */
 import type {
+	Account,
+	AddFriend,
 	AgentInfo,
 	Answer,
+	AuthStart,
 	AnswerInput,
 	ApiError,
 	BranchChat,
@@ -31,8 +34,12 @@ import type {
 	HearRequest,
 	Heard,
 	ImportPreview,
+	InboxItem,
 	Insights,
 	LessonResponse,
+	Friends,
+	Me,
+	MePatch,
 	MergeReport,
 	NewChat,
 	NewCourse,
@@ -45,6 +52,7 @@ import type {
 	PrimingResult,
 	PrimingSession,
 	PriorPatch,
+	Profile,
 	PublishResult,
 	Quiz,
 	QuizConfig,
@@ -52,6 +60,8 @@ import type {
 	ReviewQueue,
 	SchedulerInfo,
 	SendMessage,
+	SendCourse,
+	SentCourse,
 	SelfRating,
 	ShareOptions,
 	Source,
@@ -173,6 +183,29 @@ export interface Api {
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
 	fitScheduler(): Promise<SchedulerInfo>;
+	/** Signed in or not, with the account (`GET /api/account`). */
+	account(): Promise<Account>;
+	/** Where to send the browser to sign in with Google (`location.href = url`). */
+	startSignIn(): Promise<AuthStart>;
+	signOut(): Promise<void>;
+	/** "Use without an account": remembered on this computer. */
+	skipAccount(): Promise<void>;
+	patchMe(body: MePatch): Promise<Me>;
+	/** Someone's profile, courses filtered to what the viewer may see. */
+	user(id: string): Promise<Profile>;
+	friends(): Promise<Friends>;
+	/** Asks by email; an unknown email rejects with "No one with that email uses CRAM yet". */
+	addFriend(body: AddFriend): Promise<Friends>;
+	acceptFriend(requestId: string): Promise<Friends>;
+	declineFriend(requestId: string): Promise<Friends>;
+	removeFriend(userId: string): Promise<Friends>;
+	/** Courses friends sent. */
+	inbox(): Promise<InboxItem[]>;
+	/** Previews a sent course; the preview's token works with `importCourse`. */
+	openInbox(id: string): Promise<ImportPreview>;
+	dismissInbox(id: string): Promise<void>;
+	/** Publishes the course when needed, then sends it to each friend. */
+	sendCourse(courseId: string, body: SendCourse): Promise<SentCourse>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
@@ -362,6 +395,21 @@ export const http: Api = {
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
+	account: () => call('GET', '/account'),
+	startSignIn: () => call('POST', '/auth/start'),
+	signOut: () => call('POST', '/auth/signout'),
+	skipAccount: () => call('POST', '/account/skip'),
+	patchMe: (b) => call('PATCH', '/account/me', b),
+	user: (id) => call('GET', `/users/${enc(id)}`),
+	friends: () => call('GET', '/friends'),
+	addFriend: (b) => call('POST', '/friends/requests', b),
+	acceptFriend: (id) => call('POST', `/friends/requests/${enc(id)}/accept`),
+	declineFriend: (id) => call('POST', `/friends/requests/${enc(id)}/decline`),
+	removeFriend: (userId) => call('DELETE', `/friends/${enc(userId)}`),
+	inbox: () => call('GET', '/inbox'),
+	openInbox: (id) => call('POST', `/inbox/${enc(id)}/open`),
+	dismissInbox: (id) => call('DELETE', `/inbox/${enc(id)}`),
+	sendCourse: (courseId, b) => call('POST', `/courses/${enc(courseId)}/send`, b),
 	subscribe: sse
 };
 

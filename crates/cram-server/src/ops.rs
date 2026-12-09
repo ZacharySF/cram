@@ -91,6 +91,7 @@ impl App {
             origin: None,
             share: None,
             priming: PrimingStatus::NotStarted,
+            visibility: input.visibility.unwrap_or_default(),
         };
         for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
             tokio::fs::create_dir_all(dir).await?;
@@ -102,10 +103,11 @@ impl App {
     }
 
     pub async fn patch_course(&self, id: String, p: CoursePatch) -> ApiResult<Course> {
-        let course = self
+        let (course, relist) = self
             .db
             .call(move |c| {
                 let mut x = db::course(c, &id)?;
+                let listed_before = (x.visibility, x.title.clone(), x.subject.clone());
                 if let Some(t) = p.title {
                     check_title(&t, "A course")?;
                     x.title = t.trim().to_owned();
@@ -126,10 +128,20 @@ impl App {
                     check_settings(&s)?;
                     x.settings = s;
                 }
+                if let Some(v) = p.visibility {
+                    x.visibility = v;
+                }
                 db::update_course(c, &x)?;
-                share::course_out(c, x)
+                // What the profile listing shows changed.
+                let relist = x.share.is_some()
+                    && listed_before != (x.visibility, x.title.clone(), x.subject.clone())
+                    && (x.visibility != Visibility::Private || listed_before.0 != Visibility::Private);
+                Ok((share::course_out(c, x)?, relist))
             })
             .await?;
+        if relist {
+            self.sync_listing_quietly(&course.id).await;
+        }
         self.emit(Event::CourseChanged { course_id: course.id.clone() });
         self.emit(Event::PlanChanged { course_id: course.id.clone() });
         Ok(course)

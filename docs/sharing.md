@@ -81,3 +81,31 @@ one transaction. A first import is a merge into an empty course.
 
 `course.share.stale` is computed: content (units, prereqs, cards, and quizzes/sources/chats when included) hashed
 now vs. at the last publish. `CRAM_SHARE_URL` overrides the service base URL (default `https://cram.songseeker.cc`).
+
+## Accounts on this computer (`cram-server` `account` module)
+
+Identity, profiles, friends and the inbox live on the share service (`share/README.md` § Accounts). The local server
+keeps the session token (table `account`, migration 009: `token`, the last `Me` seen, `skipped`) and attaches it to
+every account call; the UI never sees it. A 401 from the service signs this computer out. Offline, `GET /account`
+answers the last `Me` seen.
+
+| Method & path | Body → Response |
+|---|---|
+| GET `/account` | → `Account { signedIn, me?, skipped }` |
+| POST `/auth/start` | → `AuthStart { url }`: the service's Google start, `return` = `http://<Host the browser used>/api/auth/callback` (127.0.0.1 or localhost only), `state` random and kept here 15 min |
+| GET `/auth/callback?code&state[&error]` | Checks the state once, trades the code (`POST /v1/auth/exchange`), stores the token, then redirects to `/`, or to `/?signinError=<sentence>` |
+| POST `/auth/signout` | → 204 (revokes on the service when reachable, forgets here) |
+| POST `/account/skip` | → 204 ("Use without an account"; signing in later clears it) |
+| PATCH `/account/me` | `MePatch` → `Me` |
+| GET `/users/:id` | → `Profile` |
+| GET `/friends` · POST `/friends/requests` `{ email }` · POST `/friends/requests/:id/accept` · `/decline` · DELETE `/friends/:userId` | → `Friends` |
+| GET `/inbox` | → `InboxItem[]` |
+| POST `/inbox/:id/open` | → `ImportPreview` of the sent share (confirm with `POST /import/:token`) |
+| DELETE `/inbox/:id` | → 204 |
+| POST `/courses/:id/send` | `SendCourse { to: userId[], note }` → `SentCourse { sent, course }`: publishes first when the course has no share (whole course, quizzes, no files or chats, author = your name) or its share is stale (same options), then one inbox item per friend |
+
+`Course.visibility` (`private` default, `friends`, `public`) is set by `NewCourse`/`CoursePatch`. A published,
+non-private course is listed on the profile (`PUT /v1/me/courses/:shareId` with the edit token in `X-Share-Token`;
+code = the subject before " — ", units = the unit count) on publish, on a visibility/title/subject change, and for
+every such course after signing in; setting it private, unpublishing or deleting the course unlists it. Listing
+failures are logged and never fail the change that triggered them.

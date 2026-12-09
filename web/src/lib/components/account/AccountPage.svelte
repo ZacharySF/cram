@@ -1,0 +1,114 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
+	import Loader from '#lib/dx/Loader.svelte';
+	import { account } from '#lib/account.svelte.ts';
+
+	/**
+	 * The frame of the account pages (profile, someone's profile, friends): the cram! wordmark home, Profile and
+	 * Friends, then the page once the account is known. Signed out, a calm line in its place points at sign-in.
+	 */
+	let { children }: { children: Snippet } = $props();
+
+	$effect(() => {
+		if (!account.current) void account.load();
+	});
+	const path = $derived(page.url.pathname);
+</script>
+
+<main class="people">
+	<header class="top">
+		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
+		<span class="grow"></span>
+		{#if account.current?.signedIn}
+			<nav class="nav" aria-label="People">
+				<a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>Profile</a>
+				<a href="/friends" aria-current={path === '/friends' ? 'page' : undefined}>Friends</a>
+			</nav>
+		{/if}
+	</header>
+
+	{#if !account.current && account.error}
+		<div class="calm">
+			<h1 class="dx-title">Couldn’t reach your account</h1>
+			<p class="dx-soft">{account.error}</p>
+			<p><button type="button" class="dx-link" onclick={() => void account.refresh()}>Try again</button> · <a href="/">All courses</a></p>
+		</div>
+	{:else if !account.current}
+		<div class="calm"><Loader kind="breathe" size={20} label="Loading" /></div>
+	{:else if !account.current.signedIn}
+		<div class="calm">
+			<h1 class="dx-title">Sign in to see profiles</h1>
+			<p class="dx-soft">Profiles and friends need a CRAM account. Your courses work without one.</p>
+			<p><a class="dx-link" href="/?signin=1">Sign in</a></p>
+		</div>
+	{:else}
+		{@render children()}
+	{/if}
+</main>
+
+<style>
+	.people {
+		max-inline-size: 1200px;
+		margin-inline: auto;
+		padding: 18px 24px 64px;
+		display: grid;
+		align-content: start;
+		gap: 32px;
+	}
+	.top {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-block-size: 44px;
+	}
+	.mark {
+		font-size: 30px;
+		line-height: 1;
+		letter-spacing: 0.02em;
+		color: var(--dx-ink);
+		text-decoration: none;
+	}
+	.grow {
+		flex: 1;
+	}
+	.nav {
+		display: flex;
+		gap: 4px;
+	}
+	.nav a {
+		display: inline-flex;
+		align-items: center;
+		block-size: 32px;
+		padding: 0 14px;
+		border-radius: 999px;
+		color: var(--dx-ink-2);
+		font: 500 14px / 1 var(--dx-sans);
+		text-decoration: none;
+	}
+	.nav a:hover {
+		color: var(--dx-ink);
+		background: var(--dx-line);
+	}
+	.nav a[aria-current='page'] {
+		color: var(--dx-ink);
+		border: 1px solid var(--dx-line-2);
+	}
+	.calm {
+		display: grid;
+		justify-items: center;
+		gap: 12px;
+		padding-block-start: 10vh;
+		text-align: center;
+	}
+	.calm h1,
+	.calm p {
+		margin: 0;
+		max-inline-size: 48ch;
+	}
+	@media (max-width: 600px) {
+		.people {
+			padding: 10px 12px 48px;
+		}
+	}
+</style>

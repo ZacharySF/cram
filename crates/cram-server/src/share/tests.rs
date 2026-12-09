@@ -21,16 +21,16 @@ use crate::share_client::ShareClient;
 // ───────────────────────────── the mock service ─────────────────────────────
 
 #[derive(Default)]
-struct MockShare {
-    token: String,
+pub(crate) struct MockShare {
+    pub(crate) token: String,
     revisions: Vec<Vec<u8>>,
     removed: bool,
 }
 
 #[derive(Clone, Default)]
-struct Mock {
+pub(crate) struct Mock {
     base: Arc<Mutex<String>>,
-    shares: Arc<Mutex<HashMap<String, MockShare>>>,
+    pub(crate) shares: Arc<Mutex<HashMap<String, MockShare>>>,
 }
 
 fn authorized(headers: &HeaderMap, token: &str) -> bool {
@@ -108,13 +108,15 @@ async fn mock_bundle(
     ([("x-cram-revision", rev.to_string())], bytes.clone()).into_response()
 }
 
-async fn spawn_mock() -> (Mock, String) {
+/// The share routes of the service; `extra` (with its own state) is served beside them.
+pub(crate) async fn spawn_mock_with(extra: Router) -> (Mock, String) {
     let mock = Mock::default();
     let router = Router::new()
         .route("/v1/shares", post(mock_create))
         .route("/v1/shares/{id}", get(mock_meta).put(mock_update).delete(mock_delete))
         .route("/v1/shares/{id}/bundle", get(mock_bundle))
-        .with_state(mock.clone());
+        .with_state(mock.clone())
+        .merge(extra);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     *mock.base.lock().expect("base") = base.clone();
@@ -122,9 +124,13 @@ async fn spawn_mock() -> (Mock, String) {
     (mock, base)
 }
 
+async fn spawn_mock() -> (Mock, String) {
+    spawn_mock_with(Router::new()).await
+}
+
 // ───────────────────────────── fixtures ─────────────────────────────
 
-fn app(base: &str, tag: &str) -> Arc<App> {
+pub(crate) fn app(base: &str, tag: &str) -> Arc<App> {
     let data = std::env::temp_dir().join(format!("cram-share-{tag}-{}", new_id()));
     std::fs::create_dir_all(data.join("courses")).expect("data dir");
     let data = std::fs::canonicalize(&data).expect("canonical");
@@ -138,10 +144,11 @@ fn app(base: &str, tag: &str) -> Arc<App> {
         share: ShareClient::new(base),
         imports: Imports::default(),
         fitting: Default::default(),
+        auth: Default::default(),
     })
 }
 
-fn options() -> ShareOptions {
+pub(crate) fn options() -> ShareOptions {
     ShareOptions {
         unit_ids: vec![],
         include_quizzes: true,
@@ -177,13 +184,13 @@ fn card_input(unit_id: &str, front: &str) -> CardInput {
     }
 }
 
-struct Sharer {
-    course: Course,
+pub(crate) struct Sharer {
+    pub(crate) course: Course,
     units: Vec<Unit>,
 }
 
 /// A course with a source file (cited by the first unit), three chained units with cards, and a chat.
-async fn sharer_course(app: &Arc<App>) -> Sharer {
+pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
     let course = app
         .create_course(NewCourse {
             title: "Calculus III".into(),
@@ -191,6 +198,7 @@ async fn sharer_course(app: &Arc<App>) -> Sharer {
             exam_at: Some(1_900_000_000_000),
             exam_label: "Final exam".into(),
             settings: None,
+            visibility: None,
         })
         .await
         .expect("course");

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { countdown, fromInputs, minutes } from '#lib/format.ts';
+	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import { MIX, type Draft } from './draft.svelte.ts';
 
 	/**
-	 * Step 6: everything at a glance before Build, each line a way back to its question, and the notes omp gets
-	 * (what was said, the kept topics and worries) with room for anything else.
+	 * Step 6: everything at a glance before Build, each line a way back to its question, who can see the course, and
+	 * the notes omp gets (what was said, the kept topics and worries) with room for anything else.
 	 */
 	let { draft, goto }: { draft: Draft; goto: (step: number) => void } = $props();
 
@@ -31,6 +32,7 @@
 		<div><dt class="dx-faint">Each day</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{minutes(draft.minutes)}</button></dd></div>
 		<div><dt class="dx-faint">Quiz mix</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{mix}</button></dd></div>
 	</dl>
+	<div class="who"><PrivacyChoice bind:value={draft.visibility} /></div>
 </section>
 
 {#if draft.heardNotes}
@@ -95,5 +97,9 @@
 		font-size: 13.5px;
 		line-height: 1.5;
 		white-space: pre-line;
+	}
+	.who {
+		padding-block-start: 14px;
+		border-block-start: 1px solid var(--dx-line);
 	}
 </style>

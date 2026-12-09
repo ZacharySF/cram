@@ -2,6 +2,9 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
+	import UsersRound from '@lucide/svelte/icons/users-round';
+	import UserRound from '@lucide/svelte/icons/user-round';
+	import { page } from '$app/state';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { dragsFiles, isCram } from '#lib/share.ts';
 	import Button from '#lib/dx/Button.svelte';
@@ -10,8 +13,22 @@
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
+	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
+	import SignIn from '#lib/components/account/SignIn.svelte';
+	import Face from '#lib/components/account/Face.svelte';
+	import { account } from '#lib/account.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+
+	// the sign-in page (and right after the first sign-in, its school step) comes first until the learner signs in or
+	// chooses to go on without an account (`/?signin` brings it back then); an account that can't be read (an older
+	// server, say) never blocks home
+	void account.load();
+	const gate = $derived.by(() => {
+		const a = account.current;
+		if (!a) return account.error ? 'home' : 'wait';
+		return (!a.signedIn && (!a.skipped || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
+	});
 
 	const courses = $derived(
 		[...(live.courses.value ?? [])].sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
@@ -22,7 +39,7 @@
 	let depth = 0;
 	const sheetOpen = () => ui.importing !== null || ui.newCourse;
 	function enter(e: DragEvent) {
-		if (!dragsFiles(e) || sheetOpen()) return;
+		if (!dragsFiles(e) || sheetOpen() || gate !== 'home') return;
 		depth++;
 		dragging = courses.length > 0;
 	}
@@ -40,7 +57,7 @@
 		if (!dragsFiles(e)) return;
 		depth = 0;
 		dragging = false;
-		if (e.defaultPrevented || sheetOpen()) {
+		if (e.defaultPrevented || sheetOpen() || gate !== 'home') {
 			e.preventDefault();
 			return;
 		}
@@ -56,6 +73,11 @@
 
 <svelte:window ondragenter={enter} ondragover={over} ondragleave={leave} ondrop={drop} />
 
+{#if gate === 'wait'}
+	<div class="gate" aria-busy="true"><Loader kind="breathe" size={20} label="Opening CRAM" /></div>
+{:else if gate === 'signin'}
+	<SignIn />
+{:else}
 <main class="home">
 	<header class="top">
 		<h1 class="mark"><span class="dx-word">cram<span class="bang">!</span></span></h1>
@@ -71,9 +93,16 @@
 				New course
 			</Button>
 		{/if}
+		{#if account.me}
+			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>
+			<a href="/profile" class="me" title={account.me.name} aria-label={`Your profile, ${account.me.name}`}><Face person={account.me} size={32} /></a>
+		{:else}
+			<a href="/?signin=1" class="dx-icon" title="Sign in" aria-label="Sign in"><UserRound /></a>
+		{/if}
 	</header>
 
 	<AgentBanner />
+	<SharedWithYou />
 
 	{#if live.courses.value === undefined && !live.courses.error}
 		<div class="wait"><Loader kind="breathe" size={20} label="Loading your courses" /><span class="dx-label">Loading your courses</span></div>
@@ -101,6 +130,7 @@
 		</section>
 	{/if}
 </main>
+{/if}
 
 {#if dragging}
 	<div class="drop" aria-hidden="true" transition:dissolve={{ duration: 140 }}>
@@ -109,6 +139,19 @@
 {/if}
 
 <style>
+	/* nothing for a moment (the account is usually read in a blink), then a quiet loader */
+	.gate {
+		display: grid;
+		place-items: center;
+		min-block-size: 100dvh;
+		opacity: 0;
+		animation: gate-in 300ms var(--dx-ease) 600ms forwards;
+	}
+	@keyframes gate-in {
+		to {
+			opacity: 1;
+		}
+	}
 	.drop {
 		position: fixed;
 		inset: 0;
@@ -144,6 +187,12 @@
 	}
 	.mark .dx-word {
 		font-size: 34px;
+	}
+	.me {
+		display: inline-grid;
+		place-items: center;
+		border-radius: 999px;
+		text-decoration: none;
 	}
 	.grow {
 		flex: 1;

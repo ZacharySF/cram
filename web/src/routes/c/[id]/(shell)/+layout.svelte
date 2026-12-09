@@ -30,6 +30,7 @@
 	import { PRIME_KEY } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { account, initials } from '#lib/account.svelte.ts';
 
 	/**
 	 * The course shell: one sidebar down the left (the wordmark, the course, Begin, the sections grouped with counts,
@@ -98,10 +99,15 @@
 	});
 
 	/**
-	 * The profile behind the round button at the top of the sidebar. Initials show once the profile carries them;
-	 * until then the button shows a person.
+	 * The profile behind the round button at the top of the sidebar: the signed-in person's photo or initials, opening
+	 * their profile; signed out, a person that leads to the sign-in page.
 	 */
-	const profile: { href: string; name: string; initials: string } = { href: '/profile', name: 'Your profile', initials: '' };
+	void account.load();
+	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {
+		const me = account.me;
+		if (!me) return { href: '/?signin=1', name: 'Sign in', initials: '', picture: '' };
+		return { href: '/profile', name: me.name, initials: initials(me.name), picture: me.picture ?? '' };
+	});
 
 	// the sidebar: full or an icon strip. `auto` folds it under 1140px; the collapse button (or `[`) picks for good.
 	const RAIL_KEY = 'cram.rail';
@@ -172,7 +178,9 @@
 					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
 				>
 				<!-- profile: the signed-in person's round button; opens their profile -->
-				<a href={profile.href} class="me" title={profile.name} aria-label={profile.name}>{#if profile.initials}{profile.initials}{:else}<UserRound aria-hidden="true" />{/if}</a>
+				<a href={profile.href} class="me" title={profile.name} aria-label={profile.name}
+					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}{profile.initials}{:else}<UserRound aria-hidden="true" />{/if}</a
+				>
 			</div>
 		</div>
 		<CourseSwitcher current={g.course} {sub} side compact={strip} />
@@ -332,6 +340,12 @@
 		font-size: 11px;
 		font-weight: 700;
 		color: var(--dx-ink);
+	}
+	.me img {
+		inline-size: 100%;
+		block-size: 100%;
+		border-radius: inherit;
+		object-fit: cover;
 	}
 	.go :global(.btn) {
 		min-block-size: 46px;

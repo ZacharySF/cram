@@ -1,6 +1,7 @@
 //! The CRAM study app server as a library: storage, HTTP API, SSE, omp agents and the embedded UI. The `cram` CLI and
 //! the desktop app both run it through [`start`].
 
+mod account;
 mod agent;
 mod api;
 mod app;
@@ -127,6 +128,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         share: ShareClient::from_env(),
         imports: Imports::default(),
         fitting: Default::default(),
+        auth: Default::default(),
     });
 
     // Detect omp in the background; `/api/agent` waits for the answer.

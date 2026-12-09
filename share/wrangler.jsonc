@@ -10,6 +10,8 @@
 	"r2_buckets": [{ "binding": "SHARES", "bucket_name": "cram-shares" }],
 	// 20 creates/updates per IP per minute.
 	"ratelimits": [{ "name": "WRITE_LIMIT", "namespace_id": "7357", "simple": { "limit": 20, "period": 60 } }],
+	// Google sign-in (`wrangler secret put GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`).
+	"secrets": { "required": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
 	"observability": { "enabled": true },
 	"workers_dev": false,
 	"preview_urls": false,

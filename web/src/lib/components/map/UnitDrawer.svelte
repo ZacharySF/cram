@@ -2,7 +2,6 @@
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import X from '@lucide/svelte/icons/x';
-	import Pencil from '@lucide/svelte/icons/pencil';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Info from '@lucide/svelte/icons/info';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
@@ -294,7 +293,6 @@
 			>
 				{#if filling}<Minimize2 />{:else}<Maximize2 />{/if}
 			</button>
-			{#if !editing}<button type="button" class="dx-icon" aria-label="Edit this unit" title="Edit" onclick={edit}><Pencil /></button>{/if}
 			<button type="button" class="dx-icon" aria-label="Close" title="Close (Esc)" onclick={onclose}><X /></button>
 			{#if info}
 				<div bind:this={infoPop} id={`${uid}-info`} class="pop dx-pane dx-raised" role="dialog" aria-label="Where it’s taught" transition:dissolve={{ duration: 140 }}>
@@ -371,7 +369,10 @@
 									<Button variant="secondary" onclick={removeUnit}>Delete this unit</Button>
 								</div>
 							{:else}
-								<button type="button" class="dx-link" onclick={() => (deletingUnit = true)}>Delete this unit…</button>
+								<div class="row">
+									<button type="button" class="dx-link" onclick={edit}>Edit this unit</button>
+									<button type="button" class="dx-link" onclick={() => (deletingUnit = true)}>Delete this unit…</button>
+								</div>
 							{/if}
 						</section>
 					{/if}
@@ -475,7 +476,11 @@
 					{/each}
 					<span class="dx-label">{PAGES[at].name}</span>
 				</div>
-				<Button variant="quiet" disabled={at === PAGES.length - 1} onclick={() => go(at + 1)}>Next<ChevronRight /></Button>
+				{#if at < PAGES.length - 1}
+					<Button variant="secondary" onclick={() => go(at + 1)}>Next: {PAGES[at + 1].name}<ChevronRight /></Button>
+				{:else}
+					<Button variant="quiet" disabled>Next<ChevronRight /></Button>
+				{/if}
 			</footer>
 		{/if}
 	{/if}

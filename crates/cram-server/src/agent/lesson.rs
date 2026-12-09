@@ -213,10 +213,7 @@ const TEACH_IT: &str = "They don't know it or forgot: teach it with teach_step (
 
 /// A widget reply as stored: `sure` (1–10) checked and read as its level, which the client never sets itself.
 pub fn rated(mut reply: WidgetReply) -> Result<WidgetReply, &'static str> {
-    if reply.sure.is_some_and(|n| !(1..=10).contains(&n)) {
-        return Err("How confident is a number from 1 to 10.");
-    }
-    reply.confidence = reply.sure.map(cram_core::priming::confidence);
+    reply.confidence = cram_core::priming::sure_level(reply.sure)?;
     Ok(reply)
 }
 

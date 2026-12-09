@@ -13,11 +13,11 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureSlider from '#lib/components/study/SureSlider.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Answer, Confidence, Question } from '#lib/api/bindings.ts';
-	import { CONFIDENCES, quizKindLabel } from '#lib/model.ts';
+	import type { Answer, Question } from '#lib/api/bindings.ts';
+	import { quizKindLabel } from '#lib/model.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -37,7 +37,7 @@
 	let idx = $state(0);
 	let response = $state('');
 	let picks = $state<number[]>([]);
-	let confidence = $state<Confidence | null>(null);
+	let sure = $state<number | null>(null);
 	let shownAt = Date.now();
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -51,7 +51,7 @@
 	const isMulti = $derived(q?.kind === 'multiSelect');
 	const isLong = $derived(q?.kind === 'explain' || q?.kind === 'problem');
 	const given = $derived(isChoice ? (picks[0] !== undefined ? String(picks[0]) : '') : isMulti ? [...picks].sort((a, b) => a - b).join(',') : response.trim());
-	const ready = $derived(given !== '' && (!cfg?.askConfidence || confidence !== null));
+	const ready = $derived(given !== '' && (!cfg?.askConfidence || sure !== null));
 	const feedback = $derived(feedbackFor ? answers.get(feedbackFor) : undefined);
 
 	// resume at the first unanswered question
@@ -80,7 +80,7 @@
 	function clear() {
 		response = '';
 		picks = [];
-		confidence = null;
+		sure = null;
 		error = null;
 		shownAt = Date.now();
 		queueMicrotask(() => field?.focus());
@@ -106,7 +106,7 @@
 		busy = true;
 		error = null;
 		try {
-			const a = await api.answer(qid, { questionId: q.id, response: given, confidence, elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
+			const a = await api.answer(qid, { questionId: q.id, response: given, confidence: null, sure, elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
 			const list = res.value?.answers;
 			if (list) {
 				const i = list.findIndex((x) => x.questionId === a.questionId);
@@ -163,9 +163,9 @@
 			pick(n - 1);
 			return;
 		}
-		if (cfg?.askConfidence && !isChoice && !isMulti) {
-			const c = CONFIDENCES.find((x) => x.key === e.key);
-			if (c) confidence = c.value;
+		if (cfg?.askConfidence && !isChoice && !isMulti && /^[0-9]$/.test(e.key)) {
+			e.preventDefault();
+			sure = e.key === '0' ? 10 : Number(e.key);
 		}
 	}
 	function pick(i: number) {
@@ -347,7 +347,7 @@
 						/>
 					{/if}
 
-					{#if cfg.askConfidence && !feedback}<ConfidenceRail bind:value={confidence} keys={!isChoice && !isMulti} />{/if}
+					{#if cfg.askConfidence && !feedback}<SureSlider bind:value={sure} label="How sure are you?" keys={!isChoice && !isMulti} />{/if}
 
 					{#if feedback}
 						{@const a = feedback}
@@ -369,7 +369,7 @@
 						{#if feedback}
 							<Button variant="primary" busy={busy} onclick={next}>{idx >= quiz.questions.length - 1 ? 'See results' : 'Next'} <kbd class="k">enter</kbd></Button>
 						{:else}
-							<span class="dx-hint">{cfg.askConfidence && confidence === null && given ? 'How sure are you?' : ''}</span>
+							<span class="dx-hint">{cfg.askConfidence && sure === null && given ? 'How sure are you?' : ''}</span>
 							<Button variant="primary" disabled={!ready} busy={busy} onclick={submit}>{idx >= quiz.questions.length - 1 && cfg.feedback === 'end' ? 'Finish' : 'Answer'} <kbd class="k">enter</kbd></Button>
 						{/if}
 					</footer>

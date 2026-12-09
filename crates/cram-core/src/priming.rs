@@ -100,6 +100,14 @@ pub fn confidence(sure: u8) -> Confidence {
     }
 }
 
+/// A "how sure" rating the learner gave (1–10, or none), checked and read as its level.
+pub fn sure_level(sure: Option<u8>) -> Result<Option<Confidence>, &'static str> {
+    match sure {
+        Some(n) if !(1..=10).contains(&n) => Err("How confident is a number from 1 to 10."),
+        s => Ok(s.map(confidence)),
+    }
+}
+
 /// Where an answer spreads through the graph.
 enum Spread {
     Nowhere,
@@ -453,6 +461,15 @@ mod tests {
         // Out of range clamps rather than panicking (the server rejects it before this).
         assert_eq!(confidence(0), G);
         assert_eq!(confidence(11), S);
+    }
+
+    #[test]
+    fn a_given_rating_must_be_1_to_10() {
+        assert_eq!(sure_level(Some(8)), Ok(Some(Confidence::Sure)));
+        assert_eq!(sure_level(Some(1)), Ok(Some(Confidence::Guess)));
+        assert_eq!(sure_level(None), Ok(None));
+        assert!(sure_level(Some(0)).is_err());
+        assert!(sure_level(Some(11)).is_err());
     }
 
     fn answer(id: &str, correct: bool, confidence: Option<Confidence>) -> Outcome {

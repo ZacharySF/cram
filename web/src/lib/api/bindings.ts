@@ -566,13 +566,18 @@ export type LessonStep = {
 };
 
 /**
- *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account (the face is
- *  the name's initials). Signing in with Google later fills the online profile's empty fields from it.
+ *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. Signing in
+ *  with Google later fills the online profile's empty fields from it.
  */
 export type LocalProfile = {
 	name: string,
 	school: string,
 	major: string,
+	/**
+	 *  The photo uploaded on this computer (`/api/profile/local/photo?v=<rev>`, a new URL per upload); empty when none
+	 *  (the face is the name's initials). Set by the server; ignored in a `PUT`.
+	 */
+	picture?: string,
 };
 
 /**  The signed-in account (`GET /v1/me` on the share service). */

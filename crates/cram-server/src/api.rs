@@ -101,6 +101,7 @@ pub fn router(app: AppRef) -> Router {
         .route("/account/me", patch(patch_me))
         .route("/account/skip", post(skip_account))
         .route("/profile/local", get(local_profile).put(put_local_profile))
+        .route("/profile/local/photo", get(local_photo).put(put_local_photo).delete(delete_local_photo))
         .route("/auth/start", post(auth_start))
         .route("/auth/callback", get(auth_callback))
         .route("/auth/signout", post(sign_out))
@@ -750,6 +751,26 @@ async fn local_profile(State(app): S) -> J<Option<LocalProfile>> {
 
 async fn put_local_profile(State(app): S, Json(b): Json<LocalProfile>) -> J<LocalProfile> {
     Ok(Json(app.put_local_profile(b).await?))
+}
+
+/// `?v=<rev>` names one photo for good; the bare URL is whatever is there now.
+async fn local_photo(State(app): S, uri: Uri) -> ApiResult<Response> {
+    let (bytes, mime) = app.local_photo().await?;
+    let pinned = uri.query().is_some_and(|q| q.split('&').any(|p| p.starts_with("v=")));
+    let cache = if pinned { "private, max-age=31536000, immutable" } else { "no-cache" };
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)], bytes).into_response())
+}
+
+/// The raw picture as the body; one byte over the limit is enough to say it is too big.
+async fn put_local_photo(State(app): S, body: Body) -> J<LocalProfile> {
+    let bytes = axum::body::to_bytes(body, account::MAX_PHOTO_BYTES + 1)
+        .await
+        .map_err(|_| ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, account::PHOTO_TOO_BIG))?;
+    Ok(Json(app.put_local_photo(&bytes).await?))
+}
+
+async fn delete_local_photo(State(app): S) -> J<Option<LocalProfile>> {
+    Ok(Json(app.delete_local_photo().await?))
 }
 
 async fn patch_me(State(app): S, Json(b): Json<MePatch>) -> J<Me> {

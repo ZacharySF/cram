@@ -26,9 +26,16 @@ class AccountStore {
 	me = $derived<Me | null>(this.current?.me ?? null);
 	/** The profile made on this computer; kept when signing in or out of Google. */
 	local = $derived<LocalProfile | null>(this.current?.local ?? null);
-	/** Who the headers show: the online account, else the profile on this computer (its face is initials). */
+	/**
+	 * Who the headers show: the online account, else the profile on this computer. The face is a photo uploaded here
+	 * when there is one (it isn't sent to the online profile yet), else Google's, else initials.
+	 */
 	who = $derived<{ name: string; picture: string; school: string; major: string } | null>(
-		this.me ? { name: this.me.name, picture: this.me.picture ?? '', school: this.me.school ?? '', major: this.me.major ?? '' } : this.local ? { ...this.local, picture: '' } : null
+		this.me
+			? { name: this.me.name, picture: this.local?.picture || this.me.picture || '', school: this.me.school ?? '', major: this.me.major ?? '' }
+			: this.local
+				? { ...this.local, picture: this.local.picture ?? '' }
+				: null
 	);
 	#schoolAsked = $state(readSchoolAsked());
 	/**
@@ -79,11 +86,35 @@ class AccountStore {
 		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
 	}
 
-	/** Makes or edits the profile on this computer; home and the sidebar show it from then on. */
-	async saveLocal(body: LocalProfile): Promise<LocalProfile> {
-		const local = await api.putLocalProfile(body);
+	/**
+	 * Makes or edits the profile on this computer; home and the sidebar show it from then on. A `photo` chosen before
+	 * the profile existed uploads right after it (`onProgress` hears 0 as it starts); when that fails the views stay as
+	 * they were and the profile is saved (saving again retries).
+	 */
+	async saveLocal(body: LocalProfile, photo?: Blob | null, onProgress?: (sent: number) => void): Promise<LocalProfile> {
+		let local = await api.putLocalProfile(body);
+		if (photo) {
+			onProgress?.(0);
+			local = await api.putLocalPhoto(photo, onProgress);
+		}
 		this.current = { signedIn: false, me: null, skipped: false, ...this.current, local };
 		return local;
+	}
+
+	/**
+	 * Uploads the cropped photo for the profile on this computer; every face of yours shows it from then on. Signed in
+	 * without such a profile, the server makes one from the online account.
+	 */
+	async savePhoto(photo: Blob, onProgress?: (sent: number) => void): Promise<LocalProfile> {
+		const local = await api.putLocalPhoto(photo, onProgress);
+		this.current = { signedIn: false, me: null, skipped: false, ...this.current, local };
+		return local;
+	}
+
+	/** Back to Google's photo (signed in) or initials. */
+	async removePhoto(): Promise<void> {
+		const local = await api.deleteLocalPhoto();
+		this.current = { signedIn: false, me: null, skipped: false, ...this.current, local };
 	}
 
 	async patchMe(body: MePatch): Promise<Me> {

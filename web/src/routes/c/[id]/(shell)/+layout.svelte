@@ -99,8 +99,8 @@
 	});
 
 	/**
-	 * The profile behind the round button at the top of the sidebar: the signed-in person's photo or initials (or the
-	 * profile made on this computer's initials), opening their profile; with neither, a person that leads to sign-in.
+	 * The profile behind the round button at the top of the sidebar: your face (`account.who`: the photo uploaded here,
+	 * else Google's, else initials), opening your profile; with no profile, a person that leads to sign-in.
 	 */
 	void account.load();
 	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {

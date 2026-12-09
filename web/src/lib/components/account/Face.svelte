@@ -2,8 +2,8 @@
 	import { initials } from '#lib/account.svelte.ts';
 
 	/**
-	 * A person's face: their Google photo, or their initials on a tone picked from the name (the same person always
-	 * gets the same tone). `ring` draws the hover ring of a tappable face.
+	 * A person's face: their photo (Google's, or yours uploaded on this computer), or their initials on a tone picked
+	 * from the name (the same person always gets the same tone). `ring` draws the hover ring of a tappable face.
 	 */
 	let { person, size = 32, ring = false }: { person: { name: string; picture?: string | null }; size?: number; ring?: boolean } = $props();
 

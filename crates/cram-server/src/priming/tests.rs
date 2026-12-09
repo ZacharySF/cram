@@ -180,7 +180,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert_eq!(units.len(), 1);

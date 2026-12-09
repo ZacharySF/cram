@@ -257,7 +257,7 @@ async fn offline_keeps_the_last_account_seen() {
 }
 
 fn local(name: &str, school: &str, major: &str) -> LocalProfile {
-    LocalProfile { name: name.into(), school: school.into(), major: major.into() }
+    LocalProfile { name: name.into(), school: school.into(), major: major.into(), picture: String::new() }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -568,5 +568,131 @@ async fn the_browser_signs_in_through_the_local_routes() {
     let blank = json!({ "name": "", "school": "", "major": "" });
     let empty = http.put(format!("{local}/api/profile/local")).json(&blank).send().await.expect("put");
     assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+    cleanup(&app);
+}
+
+// ───────────────────────────── the photo on this computer ─────────────────────────────
+
+/// The first bytes of each kind of picture, padded.
+fn png() -> Vec<u8> {
+    [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 40]].concat()
+}
+fn jpeg() -> Vec<u8> {
+    [b"\xff\xd8\xff\xe0".as_slice(), &[9; 40]].concat()
+}
+fn webp() -> Vec<u8> {
+    [b"RIFF\x24\0\0\0WEBPVP8 ".as_slice(), &[3; 40]].concat()
+}
+
+fn photo_files(app: &App) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(app.data.join("profile"))
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_on_this_computer_replaces_the_initials() {
+    let (w, _, base) = spawn_worker().await;
+    let app = app(&base, "photo");
+    let e = app.put_local_photo(&png()).await.unwrap_err();
+    assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_REQUEST, "Make your profile first, then add a photo."));
+    app.put_local_profile(local("Zach", "TAMUG", "")).await.expect("profile");
+    assert_eq!(app.local_profile().await.expect("get").expect("profile").picture, "", "initials until a photo");
+
+    let p = app.put_local_photo(&png()).await.expect("png");
+    assert_eq!((p.name.as_str(), p.picture.as_str()), ("Zach", "/api/profile/local/photo?v=1"));
+    assert_eq!(photo_files(&app), ["photo.png"]);
+    assert_eq!(app.local_photo().await.expect("get"), (png(), "image/png"));
+    assert_eq!(app.account().await.expect("account").local.expect("local").picture, p.picture);
+
+    // A new photo takes the old one's place, at a new URL.
+    let p = app.put_local_photo(&jpeg()).await.expect("jpeg");
+    assert_eq!(p.picture, "/api/profile/local/photo?v=2");
+    assert_eq!(photo_files(&app), ["photo.jpg"]);
+    assert_eq!(app.local_photo().await.expect("get"), (jpeg(), "image/jpeg"));
+    app.put_local_photo(&webp()).await.expect("webp");
+    assert_eq!(app.local_photo().await.expect("get"), (webp(), "image/webp"));
+
+    // Editing the words keeps it; a picture sent in the body is ignored.
+    let edited =
+        LocalProfile { picture: "https://elsewhere.example/x.png".into(), ..local("Zach Stubbs", "TAMUG", "") };
+    let edited = app.put_local_profile(edited).await.expect("edit");
+    assert_eq!(edited.picture, "/api/profile/local/photo?v=3");
+
+    // Only pictures, and not huge ones; the photo there stays.
+    for bad in [b"hello, not a picture".to_vec(), vec![], b"RIFF\x24\0\0\0WAVEfmt ".to_vec(), b"GIF89a....".to_vec()] {
+        let e = app.put_local_photo(&bad).await.unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_REQUEST, NOT_A_PHOTO), "{bad:?}");
+    }
+    let huge = [png(), vec![0; MAX_PHOTO_BYTES]].concat();
+    let e = app.put_local_photo(&huge).await.unwrap_err();
+    assert_eq!((e.status, e.message.as_str()), (StatusCode::PAYLOAD_TOO_LARGE, PHOTO_TOO_BIG));
+    assert_eq!(app.local_photo().await.expect("still there").1, "image/webp");
+
+    let p = app.delete_local_photo().await.expect("delete").expect("profile");
+    assert_eq!((p.name.as_str(), p.picture.as_str()), ("Zach Stubbs", ""));
+    assert!(photo_files(&app).is_empty());
+    assert_eq!(app.local_photo().await.unwrap_err().status, StatusCode::NOT_FOUND);
+    assert_eq!(app.delete_local_photo().await.expect("again").expect("profile").picture, "", "removing twice is fine");
+    assert!(w.calls.lock().expect("calls").is_empty(), "nothing goes online");
+    cleanup(&app);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signed_in_a_photo_makes_the_profile_on_this_computer_from_the_account() {
+    let (_, _, base) = spawn_worker().await;
+    let app = app(&base, "photo-online");
+    signed_in(&app).await;
+    let p = app.put_local_photo(&png()).await.expect("png");
+    assert_eq!((p.name.as_str(), p.picture.as_str()), ("Zachary Stubbs", "/api/profile/local/photo?v=1"));
+    let account = app.account().await.expect("account");
+    assert_eq!(account.me.expect("me").picture, "", "the online profile is untouched");
+    assert_eq!(account.local, Some(p.clone()));
+    app.sign_out().await.expect("sign out");
+    assert_eq!(app.account().await.expect("account").local, Some(p), "kept after signing out");
+    cleanup(&app);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_browser_uploads_reads_and_removes_the_photo() {
+    let (_, _, base) = spawn_worker().await;
+    let app = app(&base, "photo-routes");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let local_url = format!("http://{}", listener.local_addr().expect("addr"));
+    let router = crate::api::router(Arc::clone(&app));
+    tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
+    let http = reqwest::Client::new();
+    let photo = format!("{local_url}/api/profile/local/photo");
+    app.put_local_profile(local("Zach", "", "")).await.expect("profile");
+
+    let put = http.put(&photo).header(header::CONTENT_TYPE, "image/png").body(png()).send().await.expect("put");
+    assert_eq!(put.status(), StatusCode::OK);
+    let p: LocalProfile = put.json().await.expect("json");
+    assert_eq!(p.picture, "/api/profile/local/photo?v=1");
+
+    let got = http.get(format!("{local_url}{}", p.picture)).send().await.expect("get");
+    assert_eq!(got.status(), StatusCode::OK);
+    assert_eq!(got.headers()[header::CONTENT_TYPE], "image/png");
+    assert!(got.headers()[header::CACHE_CONTROL].to_str().expect("cache").contains("immutable"), "a URL per photo");
+    assert_eq!(got.bytes().await.expect("bytes").as_ref(), png().as_slice());
+    let bare = http.get(&photo).send().await.expect("get");
+    assert_eq!(bare.headers()[header::CACHE_CONTROL], "no-cache");
+
+    let text =
+        http.put(&photo).header(header::CONTENT_TYPE, "image/png").body("not a picture").send().await.expect("text");
+    assert_eq!(text.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(text.json::<ApiError>().await.expect("json").message, NOT_A_PHOTO);
+    // One byte over (a bigger body is cut off at the same point, before it is all sent).
+    let over = [png(), vec![0; MAX_PHOTO_BYTES + 1 - png().len()]].concat();
+    let huge = http.put(&photo).body(over).send().await.expect("huge");
+    assert_eq!(huge.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(huge.json::<ApiError>().await.expect("json").message, PHOTO_TOO_BIG);
+
+    let gone = http.delete(&photo).send().await.expect("delete");
+    assert_eq!(gone.status(), StatusCode::OK);
+    assert_eq!(gone.json::<Option<LocalProfile>>().await.expect("json").expect("profile").picture, "");
+    assert_eq!(http.get(&photo).send().await.expect("get").status(), StatusCode::NOT_FOUND);
     cleanup(&app);
 }

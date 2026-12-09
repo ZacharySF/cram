@@ -3916,10 +3916,37 @@ export function createFixture(): Api {
 		},
 		async putLocalProfile(b) {
 			await tick();
-			const p: LocalProfile = { name: b.name.trim(), school: b.school.trim(), major: b.major.trim() };
+			const p: LocalProfile = { name: b.name.trim(), school: b.school.trim(), major: b.major.trim(), picture: local?.picture ?? '' };
 			if (!p.name) throw new Error('Your name can’t be empty.');
 			local = p;
 			return clone(p);
+		},
+		// the demo keeps the photo as an object URL for this page's life, checked like the server does
+		async putLocalPhoto(photo, onProgress) {
+			if (photo.size > 5 * 1024 * 1024) throw new Error('That picture is over 5 MB. Choose a smaller one.');
+			const b = new Uint8Array(await photo.slice(0, 12).arrayBuffer());
+			const ascii = (from: number, to: number) => String.fromCharCode(...b.slice(from, to));
+			const png = b[0] === 0x89 && ascii(1, 4) === 'PNG';
+			const jpeg = b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+			const webp = ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP';
+			if (!png && !jpeg && !webp) throw new Error('That file isn’t a PNG, JPEG or WebP picture. Choose a photo in one of those formats.');
+			if (!local && !signedIn) throw new Error('Make your profile first, then add a photo.');
+			for (const sent of [0.25, 0.6, 0.9, 1]) {
+				await wait(140);
+				onProgress?.(sent);
+			}
+			if (local?.picture) URL.revokeObjectURL(local.picture);
+			const picture = URL.createObjectURL(photo);
+			local = local ? { ...local, picture } : { name: me.name, school: me.school ?? '', major: me.major ?? '', picture };
+			return clone(local);
+		},
+		async deleteLocalPhoto() {
+			await tick();
+			if (local?.picture) {
+				URL.revokeObjectURL(local.picture);
+				local = { ...local, picture: '' };
+			}
+			return clone(local);
 		},
 		async signOut() {
 			await tick();

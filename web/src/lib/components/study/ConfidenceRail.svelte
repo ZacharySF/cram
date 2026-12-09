@@ -7,15 +7,16 @@
 	/**
 	 * How sure, before seeing the answer: learnharness's rail with three stops (Guess, Unsure, Sure). The rail fills
 	 * with the dither up to the chosen stop; keys 1/2/3 pick when `keys` is on (the parent routes them). Read-only
-	 * shows the answered state.
+	 * shows the answered state. `large` runs the rail the full width of its container with bigger stops (review).
 	 */
 	let {
 		value = $bindable(null),
 		readonly = false,
 		keys = true,
 		label = 'How sure are you?',
+		size = 'base',
 		onchange
-	}: { value?: Confidence | null; readonly?: boolean; keys?: boolean; label?: string; onchange?: (c: Confidence) => void } = $props();
+	}: { value?: Confidence | null; readonly?: boolean; keys?: boolean; label?: string; size?: 'base' | 'large'; onchange?: (c: Confidence) => void } = $props();
 
 	const at = $derived(value === null ? -1 : CONFIDENCES.findIndex((c) => c.value === value));
 
@@ -26,7 +27,7 @@
 	}
 </script>
 
-<div class="rail" class:readonly role="radiogroup" aria-label={label}>
+<div class="rail" class:readonly class:large={size === 'large'} role="radiogroup" aria-label={label}>
 	<span class="dx-label head">{label}</span>
 	<div class="track" aria-hidden="true">
 		{#if at >= 0}
@@ -96,8 +97,8 @@
 		background: none;
 		border: 1px solid transparent;
 		color: var(--dx-ink-3);
-		font-family: var(--dx-mono);
-		font-size: 12px;
+		font-family: var(--dx-sans);
+		font-size: 13px;
 		cursor: pointer;
 	}
 	button:hover:not(:disabled) {
@@ -112,5 +113,24 @@
 	}
 	button:disabled {
 		opacity: 0.45;
+	}
+	.large {
+		max-inline-size: none;
+		gap: 10px;
+	}
+	.large .track {
+		block-size: 10px;
+		margin-inline: 10px;
+	}
+	.large .tick {
+		inset-block-start: -6px;
+		inline-size: 13px;
+		block-size: 20px;
+		margin-inline-start: -6.5px;
+	}
+	.large button {
+		min-block-size: max(40px, var(--dx-tap));
+		padding: 0 12px;
+		font-size: 15px;
 	}
 </style>

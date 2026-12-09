@@ -38,6 +38,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}", patch(patch_course).delete(delete_course))
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/courses/{id}/links", post(add_link))
+        .route("/hear", post(hear))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", axum::routing::delete(delete_source))
         .route("/courses/{id}/build", post(build))
@@ -65,6 +67,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}/priming/skip", post(skip_priming))
         .route("/priming/{id}", get(priming_session))
         .route("/priming/{id}/answer", post(priming_answer))
+        .route("/priming/{id}/confidence", post(priming_confidence))
+        .route("/priming/{id}/flag", post(priming_flag))
         .route("/priming/{id}/rate", post(priming_rate))
         .route("/priming/{id}/finish", post(finish_priming))
         .route("/priming/{id}/abandon", post(abandon_priming))
@@ -230,6 +234,12 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
     if saved.is_empty() {
         return Err(ApiErr::bad("Attach at least one file (form field `file`)."));
     }
+    if kind == Some(SourceKind::Link) {
+        for (_, p, _) in &saved {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        return Err(ApiErr::bad("A file can't be a link. Add web addresses with POST /courses/{id}/links."));
+    }
     let now = now_ms();
     let sources: Vec<Source> = saved
         .into_iter()
@@ -258,8 +268,19 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
     Ok(Json(sources))
 }
 
+async fn add_link(State(app): S, Path(course_id): Path<String>, Json(b): Json<NewLink>) -> J<Source> {
+    Ok(Json(app.add_link(course_id, b).await?))
+}
+
+async fn hear(Json(b): Json<HearRequest>) -> J<Heard> {
+    Ok(Json(cram_core::heard::hear(&b.text, crate::app::clock())))
+}
+
 async fn source_file(State(app): S, Path(id): Path<String>) -> ApiResult<Response> {
     let s = app.db.call(move |c| db::source(c, &id)).await?;
+    if s.kind == SourceKind::Link {
+        return Ok(axum::response::Redirect::to(&s.path).into_response());
+    }
     let file = tokio::fs::File::open(&s.path).await.map_err(|_| ApiErr::not_found("The source file"))?;
     let mime = mime_guess::from_path(&s.name).first_or_octet_stream();
     let ascii: String =
@@ -281,7 +302,9 @@ async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
             Ok(s)
         })
         .await?;
-    let _ = tokio::fs::remove_file(&s.path).await;
+    if s.kind != SourceKind::Link {
+        let _ = tokio::fs::remove_file(&s.path).await;
+    }
     app.emit(Event::GraphChanged { course_id: s.course_id });
     Ok(StatusCode::NO_CONTENT)
 }
@@ -445,6 +468,18 @@ async fn priming_session(State(app): S, Path(id): Path<String>) -> J<PrimingSess
 
 async fn priming_answer(State(app): S, Path(id): Path<String>, Json(b): Json<PrimingAnswer>) -> J<PrimingSession> {
     Ok(Json(priming::answer(&app, id, b).await?))
+}
+
+async fn priming_confidence(
+    State(app): S,
+    Path(id): Path<String>,
+    Json(b): Json<PrimingConfidence>,
+) -> J<PrimingSession> {
+    Ok(Json(priming::confidence(&app, id, b).await?))
+}
+
+async fn priming_flag(State(app): S, Path(id): Path<String>, Json(b): Json<FlagPrimingQuestion>) -> J<PrimingSession> {
+    Ok(Json(priming::flag(&app, id, b).await?))
 }
 
 async fn priming_rate(State(app): S, Path(id): Path<String>, Json(b): Json<SelfRating>) -> J<PrimingSession> {

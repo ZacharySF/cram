@@ -145,7 +145,8 @@
 	}
 	.score {
 		text-align: end;
-		font-family: var(--dx-mono);
+		font-family: var(--dx-sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--dx-ink);
 	}
 	@media (max-width: 760px) {

@@ -17,7 +17,7 @@ use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
 use super::tools::{self, Ctx, args, definitions, role_tools};
 use crate::app::{AppRef, clock, new_id, now_ms};
-use crate::db::{self, ChatRow};
+use crate::db::{self, ChatRow, enc};
 use crate::error::{ApiErr, ApiResult};
 
 const MAX_LIVE: usize = 3;
@@ -842,20 +842,59 @@ pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiRes
     let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::sources(c, &cid)?))).await?;
     let chat =
         insert_chat(app, new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new())).await?;
-    let shown = if req.instructions.trim().is_empty() {
-        "Build the map from my sources.".to_owned()
-    } else {
-        req.instructions.trim().to_owned()
-    };
-    let mut prompt =
-        format!("Build the study map for {} from its sources:\n{}\n", course.title, prompts::source_lines(&sources));
-    if !req.instructions.trim().is_empty() {
-        prompt.push_str(&format!("\nMy instructions (they override the sources): {}\n", req.instructions.trim()));
-    }
+    let (shown, prompt) = build_prompt(&course.title, &sources, &req);
     let m = store(app, message(&chat.id, Author::Learner, shown)).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, prompt, Some(m.id), false);
     Ok(chat)
+}
+
+fn card_kind_name(k: CardKind) -> &'static str {
+    match k {
+        CardKind::Basic => "Basic (question and answer)",
+        CardKind::Cloze => "Cloze (fill the blank)",
+        CardKind::Explain => "Explain (why or how)",
+        CardKind::Problem => "Problem (a worked problem)",
+    }
+}
+
+/// The builder's first message as the learner sees it, and the prompt omp gets: the sources, then the learner's
+/// choices from New course (videos, card kinds) and their own words.
+pub fn build_prompt(title: &str, sources: &[Source], req: &BuildRequest) -> (String, String) {
+    let mut shown = vec![if req.instructions.trim().is_empty() {
+        "Build the map from my sources.".to_owned()
+    } else {
+        req.instructions.trim().to_owned()
+    }];
+    let mut prompt = format!("Build the study map for {title} from its sources:\n{}\n", prompts::source_lines(sources));
+    let videos = match req.videos {
+        Videos::Off => None,
+        Videos::Short => Some(("short YouTube videos (under about ten minutes)", "Videos: short ones from YouTube.")),
+        Videos::Any => Some(("YouTube videos of any length", "Videos: from YouTube, any length.")),
+    };
+    if let Some((what, said)) = videos {
+        shown.push(said.to_owned());
+        prompt.push_str(&format!(
+            "\nVideos: after creating the units, find one to three {what} for each unit with `web_search`, ones that \
+             teach exactly that unit well. Add each with `add_link` (title: the video's title and its length), then \
+             cite it in the unit's sourceRefs with `update_unit` (locator: \"video, <length>\"). Skip a unit rather than \
+             add an off-topic or weak video.\n"
+        ));
+    }
+    let all = [CardKind::Basic, CardKind::Cloze, CardKind::Explain, CardKind::Problem];
+    let mut kinds: Vec<CardKind> = all.into_iter().filter(|k| req.card_kinds.contains(k)).collect();
+    kinds.dedup();
+    if !kinds.is_empty() && kinds.len() < all.len() {
+        let names = kinds.iter().map(|&k| card_kind_name(k)).collect::<Vec<_>>().join(", ");
+        shown.push(format!("Cards: {}.", kinds.iter().map(|&k| enc(&k)).collect::<Vec<_>>().join(", ")));
+        prompt.push_str(&format!(
+            "\nCards: write only these kinds when you seed cards: {names}. Cover every objective with them.\n"
+        ));
+    }
+    if !req.instructions.trim().is_empty() {
+        prompt.push_str(&format!("\nMy instructions (they override the sources): {}\n", req.instructions.trim()));
+    }
+    (shown.join("\n"), prompt)
 }
 
 pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {

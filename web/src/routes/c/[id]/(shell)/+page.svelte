@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import X from '@lucide/svelte/icons/x';
@@ -36,25 +35,6 @@
 		if (session) return { cells: sessionCells(session), onrate: rateInSession };
 		if (result) return { cells: priorCells(g.units, result.session.unitIds), onrate: ratePrior };
 		return null;
-	});
-	// the session needs the room: the agent dock folds away while it's on the map and comes back as it was after
-	// (not saved, so the learner's own dock setting is untouched)
-	let dockBefore: boolean | null = null;
-	$effect(() => {
-		const on = priming;
-		untrack(() => {
-			if (on && dockBefore === null) {
-				dockBefore = ui.dockOpen;
-				ui.dockOpen = false;
-			} else if (!on && dockBefore !== null) {
-				ui.dockOpen = dockBefore;
-				dockBefore = null;
-			}
-		});
-	});
-	$effect(() => () => {
-		if (dockBefore !== null) ui.dockOpen = dockBefore;
-		dockBefore = null;
 	});
 	// offered on a course that was never primed, once the builder is done and no session is open; Not now hides it
 	// until an import or update brings it back
@@ -144,7 +124,7 @@
 		try {
 			const c = await api.build(store.id, '');
 			store.upsertChat(c);
-			ui.openChat(store.id, c.id);
+			ui.showChat(store.id, c.id);
 		} catch (err) {
 			ui.say(`Couldn’t start the builder: ${message(err)}`);
 		} finally {
@@ -164,7 +144,7 @@
 			<div class="band" aria-hidden="true"><DotField energy={building ? 0.9 : 0.1} /></div>
 			{#if building}
 				<h2 class="dx-title">Reading your sources</h2>
-				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the dock.</p>
+				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the <a href={`/c/${store.id}/tutor`}>Tutor</a>.</p>
 			{:else}
 				<h2 class="dx-title">No units yet</h2>
 				<p class="dx-soft">

@@ -117,6 +117,8 @@ pub enum SourceKind {
     Notes,
     PastExam,
     Other,
+    /// A web page or video: `path` holds its `http(s)` address and `bytes` is 0. Agents read it with `read`.
+    Link,
 }
 
 // ───────────────────────────── the unit graph ─────────────────────────────
@@ -1187,6 +1189,61 @@ pub struct ChatPatch {
 pub struct BuildRequest {
     /// Extra steer for the map builder ("only chapters 10–16 are on the final").
     pub instructions: String,
+    /// Whether the builder finds YouTube videos for each unit and adds them as Link sources.
+    pub videos: Videos,
+    /// The card kinds the builder seeds; empty = its own mix of all four.
+    pub card_kinds: Vec<CardKind>,
+}
+
+/// Videos the map builder adds to each unit.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Videos {
+    /// None.
+    #[default]
+    Off,
+    /// A few short ones (under about ten minutes).
+    Short,
+    /// A few of any length.
+    Any,
+}
+
+/// A web page or video added as a source (`POST /courses/{id}/links`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewLink {
+    /// `http(s)://` address.
+    pub url: String,
+    /// What to call it; empty = the address without its scheme.
+    pub title: String,
+}
+
+/// Spoken or typed words about a new course (`POST /hear`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HearRequest {
+    pub text: String,
+}
+
+/// What `POST /hear` picked out of the words; empty / `None` where nothing was said about it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Heard {
+    /// Course code, as "MATH 251".
+    pub code: String,
+    /// The course's name: "Calc III".
+    pub title: String,
+    /// "Exam 2", "Midterm", "Final exam".
+    pub exam_label: String,
+    /// Local exam day, `YYYY-MM-DD`, never in the past.
+    pub exam_day: Option<String>,
+    /// Exam time, `HH:MM`.
+    pub exam_time: Option<String>,
+    pub topics: Vec<String>,
+    /// What the learner is worried about.
+    pub worries: Vec<String>,
+    /// Minutes a day they can study.
+    pub minutes: Option<u16>,
 }
 
 /// Error body for every non-2xx response.
@@ -1356,10 +1413,12 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, ApiError, AgentInfo, ShareOptions,
+        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
+        ApiError, AgentInfo, ShareOptions,
         CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
         PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,
-        UnitBelief, PrimingSession, StartPriming, PrimingAnswer, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
+        UnitBelief, PrimingSession, StartPriming, PrimingAnswer, PrimingFeedback, PrimingConfidence,
+        FlagPrimingQuestion, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
         PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
         UnitFlag, UnitFlagPatch, SchedulerInfo,
     );
@@ -1645,6 +1704,9 @@ pub struct PrimingSession {
     pub beliefs: Vec<UnitBelief>,
     /// The question to answer now; `None` when Preparing, Done, or every unit is settled.
     pub current: Option<PrimingQuestion>,
+    /// The answer just given, waiting for "How confident were you?" before it counts (`PrimingConfidence`). While
+    /// it is here no other question can be answered.
+    pub feedback: Option<PrimingFeedback>,
     pub answered: u32,
     /// Rough number of questions left, for "about 6 more".
     pub remaining_estimate: u32,
@@ -1666,15 +1728,50 @@ pub struct StartPriming {
     pub mode: Option<PrimingMode>,
 }
 
+/// An answer to the current question. How confident the learner was comes after the feedback (`PrimingConfidence`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrimingAnswer {
     pub question_id: Id,
     pub response: String,
-    pub confidence: Option<Confidence>,
     /// "I haven't learned this yet".
     pub dont_know: bool,
     pub elapsed_ms: u32,
+}
+
+/// An answer graded and shown back: right or wrong, the answer and why. It counts once the learner says how confident
+/// they were.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingFeedback {
+    /// The question answered (it may no longer be `current`: a question can go stale while its feedback shows).
+    pub question: PrimingQuestion,
+    /// As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet".
+    pub response: String,
+    pub correct: bool,
+    pub dont_know: bool,
+    /// The answer key, like `response`: the choice index for mcq/true-false, else the number.
+    pub answer: String,
+    /// Why, when the question has one.
+    pub explanation: String,
+}
+
+/// "How confident were you?", after the feedback: makes the answer count and moves on.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrimingConfidence {
+    pub question_id: Id,
+    /// 1–10; `None` when not given (and after "I haven't learned this yet"). 1–3 counts as a guess, 4–6 unsure,
+    /// 7–10 sure (`cram_core::priming::confidence`).
+    pub sure: Option<u8>,
+}
+
+/// Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
+/// when the session still needs them.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagPrimingQuestion {
+    pub question_id: Id,
 }
 
 /// Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result).

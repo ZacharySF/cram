@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Upload from '@lucide/svelte/icons/upload';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import Globe from '@lucide/svelte/icons/globe';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
@@ -80,10 +81,10 @@
 	<ul class="list">
 		{#each g.sources as s (s.id)}
 			<li>
-				<FileText size={16} aria-hidden="true" />
+				{#if s.kind === 'link'}<Globe size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
 				<span class="main">
 					<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="name">{s.name} <ExternalLink size={11} aria-hidden="true" /></a>
-					<span class="dx-label">{bytes(s.bytes)} · added {date(s.addedAt)}</span>
+					<span class="dx-label">{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added {date(s.addedAt)}</span>
 				</span>
 				<span class="dx-chip">{sourceKindLabel(s.kind)}</span>
 				{#if confirm === s.id}

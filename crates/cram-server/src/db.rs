@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_lessons.sql"),
     include_str!("../migrations/006_crunch.sql"),
     include_str!("../migrations/007_fsrs7.sql"),
+    include_str!("../migrations/008_priming_flag.sql"),
 ];
 
 #[derive(Clone)]
@@ -1045,6 +1046,8 @@ pub struct BankRow {
     pub created_at: Ms,
     /// Some session has an answer to it (then it is kept even when stale: the answer still counts).
     pub answered: bool,
+    /// The learner flagged it as wrong or unclear: never asked again, kept to show the writer what not to write.
+    pub flagged: bool,
 }
 
 fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
@@ -1053,6 +1056,7 @@ fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
         unit_hash: r.get("unit_hash")?,
         created_at: r.get("created_at")?,
         answered: r.get("answered")?,
+        flagged: r.get("flagged")?,
     })
 }
 
@@ -1105,6 +1109,11 @@ pub fn set_bank_hash(c: &Connection, id: &str, unit_hash: &str) -> ApiResult<()>
     Ok(())
 }
 
+pub fn flag_bank_question(c: &Connection, id: &str) -> ApiResult<()> {
+    c.execute("UPDATE priming_questions SET flagged = 1 WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 /// When agents edited units by title, from the chats' tool lines ("Updated <title>"): (at, title).
 pub fn agent_unit_edits(c: &Connection, course_id: &str) -> ApiResult<Vec<(Ms, String)>> {
     let mut stmt = c.prepare_cached(
@@ -1127,6 +1136,8 @@ pub struct PrimingAnswerRow {
     pub response: String,
     pub correct: bool,
     pub confidence: Option<Confidence>,
+    /// "How confident were you?", 1–10; `confidence` is its three-level reading.
+    pub sure: Option<u8>,
     pub dont_know: bool,
     pub elapsed_ms: u32,
     pub at: Ms,
@@ -1140,6 +1151,7 @@ fn priming_answer_row(r: &Row) -> rusqlite::Result<PrimingAnswerRow> {
         response: r.get("response")?,
         correct: r.get("correct")?,
         confidence: r.get::<_, Option<String>>("confidence")?.map(dec).transpose()?,
+        sure: r.get("sure")?,
         dont_know: r.get("dont_know")?,
         elapsed_ms: r.get("elapsed_ms")?,
         at: r.get("at")?,
@@ -1149,7 +1161,7 @@ fn priming_answer_row(r: &Row) -> rusqlite::Result<PrimingAnswerRow> {
 pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<()> {
     c.execute(
         "INSERT OR REPLACE INTO priming_answers (session_id, question_id, unit_id, response, correct, confidence, \
-         dont_know, elapsed_ms, at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+         dont_know, elapsed_ms, at, sure) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             a.session_id,
             a.question_id,
@@ -1159,9 +1171,15 @@ pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<
             a.confidence.as_ref().map(enc),
             a.dont_know,
             a.elapsed_ms,
-            a.at
+            a.at,
+            a.sure
         ],
     )?;
+    Ok(())
+}
+
+pub fn delete_priming_answer(c: &Connection, session_id: &str, question_id: &str) -> ApiResult<()> {
+    c.execute("DELETE FROM priming_answers WHERE session_id = ?1 AND question_id = ?2", [session_id, question_id])?;
     Ok(())
 }
 

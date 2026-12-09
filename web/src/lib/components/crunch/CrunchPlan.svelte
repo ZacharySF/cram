@@ -144,7 +144,7 @@
 		<aside class="side">
 			<section class="cover">
 				<div class="pct">
-					<span class="big dx-pixel num">{pct(plan.coverage ?? 0)}</span>
+					<span class="big dx-figure num">{pct(plan.coverage ?? 0)}</span>
 					<span class="dx-soft">of what’s left on the exam, covered</span>
 				</div>
 				<Meter value={plan.coverage ?? 0} label={`Coverage ${pct(plan.coverage ?? 0)}`} />

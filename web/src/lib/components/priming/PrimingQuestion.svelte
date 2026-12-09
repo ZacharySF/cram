@@ -1,111 +1,208 @@
 <script lang="ts">
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import CircleX from '@lucide/svelte/icons/circle-x';
+	import CircleDashed from '@lucide/svelte/icons/circle-dashed';
+	import Flag from '@lucide/svelte/icons/flag';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
-	import type { Confidence, PrimingAnswer, PrimingQuestion } from '#lib/api/bindings.ts';
+	import SureSlider from '#lib/components/study/SureSlider.svelte';
+	import type { PrimingAnswer, PrimingFeedback, PrimingQuestion } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * One priming question: pick (1–4) or type a number, say how sure (G, U, S), Enter answers. "I haven't learned this
-	 * yet" (0) is a real answer, as big as the rest. Nothing is marked right or wrong here; the map shows what it means.
-	 * Keyed by question id, so every question starts fresh.
+	 * One priming question on two slides. Slide 1: the question alone, Flag at the top right; pick (1–4) or type a
+	 * number, Enter answers; "I haven't learned this yet" (0) is a real answer, as big as the rest. Slide 2 (once the
+	 * session holds its `feedback`): right or wrong, the answer and why, and in the same section "How confident were
+	 * you?" on 1–10 (keys 1–9, 0), then Next (Enter) makes the answer count. Flag works on both slides: the question
+	 * stays on screen marked Flagged (`flagged`) until Next. Keyed by question id, so every question starts fresh.
 	 */
-	let { question: q, busy, onanswer }: { question: PrimingQuestion; busy: boolean; onanswer: (a: PrimingAnswer) => void } = $props();
+	let {
+		question: q,
+		feedback,
+		flagged = false,
+		busy,
+		onanswer,
+		onconfidence,
+		onflag,
+		onnext
+	}: {
+		question: PrimingQuestion;
+		feedback: PrimingFeedback | null;
+		flagged?: boolean;
+		busy: 'answer' | 'confidence' | 'flag' | null;
+		onanswer: (a: PrimingAnswer) => void;
+		onconfidence: (sure: number | null) => void;
+		onflag: (q: PrimingQuestion) => void;
+		/** After flagging: on to whatever the session asks next. */
+		onnext: () => void;
+	} = $props();
 
 	let pick = $state<number | null>(null);
 	let response = $state('');
-	let confidence = $state<Confidence | null>(null);
+	let sure = $state<number | null>(null);
 	let field = $state<HTMLInputElement>();
 	let root = $state<HTMLElement>();
 	const shownAt = Date.now();
 
 	const choice = $derived(q.kind === 'mcq' || q.kind === 'trueFalse');
 	const ready = $derived(choice ? pick !== null : response.trim() !== '');
+	const slide = $derived(flagged ? 'flagged' : feedback ? 'feedback' : 'ask');
+	/** A response or key as the learner saw it: the choice for mcq/true-false, else the number. */
+	const shown = (raw: string) => (choice ? (q.choices[Number(raw)] ?? raw) : raw);
 
 	$effect(() => {
-		if (field && matchMedia('(pointer: fine)').matches) field.focus();
+		if (field && slide === 'ask' && matchMedia('(pointer: fine)').matches) field.focus();
 	});
 
 	function submit() {
 		if (!ready || busy) return;
-		onanswer({ questionId: q.id, response: choice ? String(pick) : response.trim(), confidence, dontKnow: false, elapsedMs: Date.now() - shownAt });
+		onanswer({ questionId: q.id, response: choice ? String(pick) : response.trim(), dontKnow: false, elapsedMs: Date.now() - shownAt });
 	}
 	function notYet() {
 		if (busy) return;
-		onanswer({ questionId: q.id, response: '', confidence: null, dontKnow: true, elapsedMs: Date.now() - shownAt });
+		onanswer({ questionId: q.id, response: '', dontKnow: true, elapsedMs: Date.now() - shownAt });
+	}
+	function next() {
+		if (busy) return;
+		if (slide === 'flagged') onnext();
+		else if (slide === 'feedback') onconfidence(feedback!.dontKnow ? null : sure);
 	}
 
-	const SURE: Record<string, Confidence> = { g: 'guess', u: 'unsure', s: 'sure' };
 	function key(e: KeyboardEvent) {
-		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
 		const t = e.target as HTMLElement;
-		// the map's own keys (0 fits it) and the level menu on a unit keep theirs
+		// the map's own keys and the level menu on a unit keep theirs
 		if (t.closest('.map, [data-picker], [role="dialog"]')) return;
 		const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
 		if (e.key === 'Enter') {
-			// Enter answers from anywhere in the question (a picked choice, the confidence rail, the number field);
-			// other controls on the page, and "I haven't learned this yet", keep their own Enter
-			const here = t === document.body || (!!root?.contains(t) && !t.closest('.notyet'));
+			// Enter answers (or goes on) from anywhere in the question: a picked choice, the slider, the number field;
+			// other controls on the page, Flag and "I haven't learned this yet" keep their own Enter
+			const here = t === document.body || (!!root?.contains(t) && !t.closest('.notyet, .flag'));
 			if (!here || (typing && t !== field)) return;
 			e.preventDefault();
-			submit();
+			if (slide === 'ask') submit();
+			else next();
 			return;
 		}
-		if (typing) return;
+		if (typing || !/^[0-9]$/.test(e.key)) return;
 		const n = Number(e.key);
-		if (e.key === '0') {
+		if (slide === 'feedback' && !feedback!.dontKnow) {
+			e.preventDefault();
+			sure = n === 0 ? 10 : n;
+		} else if (slide === 'ask' && n === 0) {
 			e.preventDefault();
 			notYet();
-		} else if (choice && n >= 1 && n <= Math.min(4, q.choices.length)) {
+		} else if (slide === 'ask' && choice && n >= 1 && n <= Math.min(4, q.choices.length)) {
 			e.preventDefault();
 			pick = n - 1;
-		} else if (SURE[e.key.toLowerCase()]) {
-			e.preventDefault();
-			confidence = SURE[e.key.toLowerCase()];
 		}
 	}
 </script>
 
 <svelte:window onkeydown={key} />
 
-<article class="q" bind:this={root} in:dissolve={{ duration: 200 }} aria-busy={busy || undefined}>
-	<p class="dx-label about">From <span class="unit">{q.unitTitle}</span></p>
-	<div class="prompt"><Markdown text={q.prompt} /></div>
+<article class="q" bind:this={root} in:dissolve={{ duration: 200 }} aria-busy={!!busy || undefined}>
+	<header class="top">
+		<p class="dx-label about">From <span class="unit">{q.unitTitle}</span></p>
+		<button
+			type="button"
+			class="flag"
+			class:flagged
+			aria-pressed={flagged}
+			disabled={flagged || !!busy}
+			title={flagged ? 'Flagged: it won’t count or be asked again' : 'Flag this question as wrong or unclear'}
+			onclick={() => onflag(q)}
+		>
+			<Flag size={14} aria-hidden="true" fill={flagged ? 'currentColor' : 'none'} />
+			<span>{busy === 'flag' ? 'Flagging…' : flagged ? 'Flagged' : 'Flag'}</span>
+		</button>
+	</header>
 
-	{#if choice}
-		<div class="choices" role="radiogroup" aria-label="Pick one">
-			{#each q.choices.slice(0, 4) as c, i (i)}
-				<button type="button" role="radio" aria-checked={pick === i} class:on={pick === i} disabled={busy} onclick={() => (pick = i)}>
-					<kbd>{i + 1}</kbd>
-					<Markdown text={c} inline />
-				</button>
-			{/each}
+	{#if slide === 'ask'}
+		<div class="prompt"><Markdown text={q.prompt} /></div>
+
+		{#if choice}
+			<div class="choices" role="radiogroup" aria-label="Pick one">
+				{#each q.choices.slice(0, 4) as c, i (i)}
+					<button type="button" role="radio" aria-checked={pick === i} class:on={pick === i} disabled={!!busy} onclick={() => (pick = i)}>
+						<kbd>{i + 1}</kbd>
+						<Markdown text={c} inline />
+					</button>
+				{/each}
+			</div>
+		{:else}
+			<input
+				bind:this={field}
+				class="dx-input big num"
+				bind:value={response}
+				inputmode="decimal"
+				placeholder="A number"
+				aria-label="Your answer"
+				autocomplete="off"
+				disabled={!!busy}
+			/>
+		{/if}
+
+		<div class="row">
+			<Button variant="primary" size="lg" busy={busy === 'answer'} disabled={!ready || !!busy} onclick={submit}>Answer <kbd class="k">Enter</kbd></Button>
+			<span class="dx-hint keys">{choice ? '1–4 choose · ' : ''}Enter answer</span>
 		</div>
+
+		<button type="button" class="notyet" disabled={!!busy} onclick={notYet}>
+			<kbd>0</kbd>
+			<span>I haven’t learned this yet</span>
+		</button>
 	{:else}
-		<input
-			bind:this={field}
-			class="dx-input big num"
-			bind:value={response}
-			inputmode="decimal"
-			placeholder="A number"
-			aria-label="Your answer"
-			autocomplete="off"
-			disabled={busy}
-		/>
+		<div class="yours" in:dissolve={{ duration: 160 }}>
+			<div class="small"><Markdown text={q.prompt} /></div>
+			{#if feedback}
+				<div class="mine">
+					<span class="dx-label">Your answer</span>
+					{#if feedback.dontKnow}
+						<span>Not learned yet</span>
+					{:else}
+						{#if choice}<kbd>{Number(feedback.response) + 1}</kbd>{/if}
+						<Markdown text={shown(feedback.response)} inline />
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		{#if slide === 'flagged'}
+			<section class="after quiet" in:dissolve={{ duration: 160 }}>
+				<p class="verdict"><span class="mark"><Flag size={20} aria-hidden="true" fill="currentColor" />Flagged</span></p>
+				<p class="why">This question won’t count, and it won’t be asked again. If its unit runs out of questions, new ones are written.</p>
+			</section>
+		{:else if feedback}
+			<section class="after" class:wrong={!feedback.correct} class:quiet={feedback.dontKnow} in:dissolve={{ duration: 160 }}>
+				<div class="verdict">
+					{#if feedback.dontKnow}
+						<span class="mark"><CircleDashed size={22} aria-hidden="true" />Not learned yet</span>
+					{:else if feedback.correct}
+						<span class="mark"><CircleCheck size={22} aria-hidden="true" />Right</span>
+					{:else}
+						<span class="mark"><CircleX size={22} aria-hidden="true" />Not quite</span>
+					{/if}
+					<span class="answer">The answer is <Markdown text={shown(feedback.answer)} inline /></span>
+				</div>
+				{#if feedback.explanation.trim()}
+					<div class="why"><Markdown text={feedback.explanation} /></div>
+				{/if}
+				{#if !feedback.dontKnow}
+					<hr />
+					<SureSlider bind:value={sure} keys disabled={!!busy} />
+				{/if}
+			</section>
+		{/if}
+
+		<div class="row">
+			<Button variant="primary" size="lg" busy={busy === 'confidence'} disabled={!!busy} onclick={next}>Next <kbd class="k">Enter</kbd></Button>
+			{#if slide === 'feedback' && !feedback?.dontKnow}
+				<span class="dx-hint keys">1–0 how confident · Enter next</span>
+			{/if}
+		</div>
 	{/if}
-
-	<ConfidenceRail bind:value={confidence} keys={false} />
-
-	<div class="row">
-		<Button variant="secondary" busy={busy} disabled={!ready || busy} onclick={submit}>Answer <kbd class="k">Enter</kbd></Button>
-		<span class="dx-hint keys">{choice ? '1–4 choose · ' : ''}G U S how sure</span>
-	</div>
-
-	<button type="button" class="notyet" disabled={busy} onclick={notYet}>
-		<kbd>0</kbd>
-		<span>I haven’t learned this yet</span>
-	</button>
 </article>
 
 <style>
@@ -113,7 +210,14 @@
 		display: grid;
 		gap: 14px;
 	}
+	.top {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
 	.about {
+		flex: 1;
+		min-inline-size: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -121,8 +225,38 @@
 	.unit {
 		color: var(--dx-ink-2);
 	}
+	.flag {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		flex: none;
+		block-size: 30px;
+		padding: 0 12px 0 10px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
+		background: var(--dx-sunk);
+		color: var(--dx-ink-2);
+		font: 500 13px / 1 var(--dx-sans);
+		white-space: nowrap;
+		cursor: pointer;
+		transition:
+			border-color 140ms var(--dx-ease),
+			color 140ms var(--dx-ease);
+	}
+	.flag:hover:not(:disabled) {
+		border-color: var(--dx-line-3);
+		color: var(--dx-ink);
+	}
+	.flag:disabled {
+		cursor: default;
+	}
+	.flag.flagged {
+		border-color: color-mix(in oklch, var(--dx-accent) 60%, transparent);
+		background: color-mix(in oklch, var(--dx-accent) 16%, var(--dx-sunk));
+		color: var(--dx-accent-ink);
+	}
 	.prompt {
-		font-size: 17px;
+		font-size: 19px;
 		line-height: 1.5;
 		color: var(--dx-ink);
 	}
@@ -134,9 +268,10 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		min-block-size: 46px;
-		padding: 8px 12px;
+		min-block-size: 48px;
+		padding: 8px 14px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: 8px;
 		background: var(--dx-sunk);
 		text-align: start;
 		font-size: 15px;
@@ -165,19 +300,22 @@
 	}
 	.k {
 		margin-inline-start: 6px;
+		border-color: color-mix(in oklch, currentColor 35%, transparent);
+		color: inherit;
+		opacity: 0.75;
 	}
 	.notyet {
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		gap: 12px;
-		min-block-size: 58px;
+		min-block-size: 54px;
 		margin-block-start: 4px;
 		padding: 10px 16px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
 		background: var(--dx-pane-solid);
-		font-size: 16px;
-		font-weight: 550;
+		font: 500 15.5px / 1.2 var(--dx-sans);
 		color: var(--dx-ink);
 		cursor: pointer;
 		transition: border-color 140ms var(--dx-ease);
@@ -189,10 +327,88 @@
 		opacity: 0.55;
 		cursor: default;
 	}
+	.yours {
+		display: grid;
+		gap: 8px;
+	}
+	.small {
+		font-size: 15px;
+		line-height: 1.45;
+		color: var(--dx-ink-2);
+	}
+	.small :global(p) {
+		margin: 0;
+	}
+	.mine {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		font-size: 15px;
+	}
+	.after {
+		--tone: var(--dx-accent-ink);
+		display: grid;
+		gap: 12px;
+		padding: 16px 18px;
+		border: 1px solid var(--dx-line-2);
+		border-inline-start: 3px solid var(--tone);
+		border-radius: 8px;
+		background: var(--dx-pane-solid);
+	}
+	.after.wrong {
+		--tone: var(--dx-a2);
+	}
+	.after.quiet {
+		--tone: var(--dx-ink-3);
+	}
+	.verdict {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
+	}
+	.mark {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--tone);
+		font: 600 20px / 1 var(--dx-sans);
+	}
+	.answer {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		color: var(--dx-ink-2);
+		font-size: 14.5px;
+		line-height: 1.35;
+	}
+	.why {
+		color: var(--dx-ink-2);
+		font-size: 14.5px;
+		line-height: 1.55;
+	}
+	.why :global(p) {
+		margin: 0;
+	}
+	hr {
+		margin: 2px 0;
+		border: 0;
+		border-block-start: 1px solid var(--dx-line);
+	}
 	@media (pointer: coarse) {
 		.keys,
 		kbd {
 			display: none;
+		}
+	}
+	@media (max-width: 760px) {
+		.prompt {
+			font-size: 17px;
+		}
+		.after {
+			padding: 14px 14px;
 		}
 	}
 </style>

@@ -39,6 +39,7 @@ export const STATUS_ABOUT: Record<UnitStatus, string> = {
 	fading: 'Was mastered; its cards need a review to hold until the exam.'
 };
 
+/** The kinds a file can be (a Link is added by its address, never picked for a file). */
 export const SOURCE_KINDS: readonly { value: SourceKind; label: string }[] = [
 	{ value: 'syllabus', label: 'Syllabus' },
 	{ value: 'textbook', label: 'Textbook' },
@@ -47,7 +48,7 @@ export const SOURCE_KINDS: readonly { value: SourceKind; label: string }[] = [
 	{ value: 'pastExam', label: 'Past exam' },
 	{ value: 'other', label: 'Other' }
 ];
-export const sourceKindLabel = (k: SourceKind) => SOURCE_KINDS.find((s) => s.value === k)?.label ?? k;
+export const sourceKindLabel = (k: SourceKind) => (k === 'link' ? 'Link' : (SOURCE_KINDS.find((s) => s.value === k)?.label ?? k));
 
 /** Guesses a file's kind from its name; the chip stays editable. */
 export function guessKind(name: string): SourceKind {

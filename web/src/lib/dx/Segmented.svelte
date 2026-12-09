@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A row of square choices; the chosen one holds a dither. Arrow keys move the choice (a radio group). */
+	/** A pill row of pill choices; the chosen one holds a dither. Arrow keys move the choice (a radio group). */
 	let {
 		options,
 		value = $bindable(),
@@ -45,30 +45,33 @@
 <style>
 	.seg {
 		display: inline-flex;
+		gap: 2px;
+		padding: 2px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
 		background: var(--dx-sunk);
 	}
 	button {
 		position: relative;
 		isolation: isolate;
-		min-block-size: var(--dx-tap);
+		overflow: hidden;
+		min-block-size: calc(var(--dx-tap) - 6px);
 		padding: 0 12px;
 		background: none;
-		border: 0;
-		border-inline-start: 1px solid var(--dx-line);
-		font-family: var(--dx-mono);
-		font-size: 11.5px;
+		border: 1px solid transparent;
+		border-radius: 999px;
+		font-family: var(--dx-sans);
+		font-size: 12.5px;
+		font-weight: 500;
 		color: var(--dx-ink-3);
 		cursor: pointer;
-	}
-	button:first-child {
-		border: 0;
 	}
 	button:hover {
 		color: var(--dx-ink);
 	}
 	button.on {
 		color: var(--dx-ink);
+		border-color: var(--dx-accent);
 	}
 	span {
 		position: relative;

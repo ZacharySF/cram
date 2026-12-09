@@ -791,6 +791,7 @@ fn update_adds_new_quizzes_sources_chats_but_leaves_existing_alone() {
         kind: SourceKind::Notes,
         bytes: 10,
         included: false,
+        url: String::new(),
     });
     let mut chat = b2.chats[0].clone();
     chat.key = "chat2".into();

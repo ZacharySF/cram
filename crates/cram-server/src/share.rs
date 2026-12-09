@@ -571,7 +571,11 @@ fn apply(
 
     for s in &plan.sources_add {
         let id = new_id();
-        let (path, bytes) = files.get(&s.key).cloned().unwrap_or((String::new(), s.bytes));
+        let (path, bytes) = if s.kind == SourceKind::Link {
+            (s.url.clone(), 0)
+        } else {
+            files.get(&s.key).cloned().unwrap_or((String::new(), s.bytes))
+        };
         let source = Source {
             id: id.clone(),
             course_id: course_id.to_owned(),

@@ -9,15 +9,15 @@
 	import PrimingResult from './PrimingResult.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Familiarity, PrimingAnswer, PrimingMode } from '#lib/api/bindings.ts';
+	import type { Familiarity, PrimingAnswer, PrimingMode, PrimingQuestion as Question } from '#lib/api/bindings.ts';
 	import { startPriming } from '#lib/actions.ts';
 	import { topoOrder } from '#lib/model.ts';
 	import { isOpen, planLine } from '#lib/priming.ts';
 
 	/**
 	 * The right side of the map while finding what you know: Preparing (questions being written, the first one shows
-	 * as soon as it's ready), one question at a time or the self-sort list, the live plan line, "Good enough" at any
-	 * time, and the result once it's finished.
+	 * as soon as it's ready), one question at a time (asked, then its feedback with "How confident were you?") or the
+	 * self-sort list, the live plan line, "Good enough" at any time, and the result once it's finished.
 	 */
 	let { store, onrate }: { store: CourseStore; onrate: (unitId: string, level: Familiarity) => void } = $props();
 
@@ -41,9 +41,13 @@
 		return n === 1 ? `Just ${last}` : `${last} and the ${n - 1} ${n === 2 ? 'unit' : 'units'} it builds on`;
 	});
 
-	let busy = $state<'answer' | 'finish' | 'stop' | null>(null);
+	let busy = $state<'answer' | 'confidence' | 'flag' | 'finish' | 'stop' | null>(null);
 	let error = $state<string | null>(null);
 	let stopping = $state(false);
+	/** The question just flagged: it stays on screen, marked Flagged, until Next (the session has moved on). */
+	let held = $state<Question | null>(null);
+	/** What the question area shows: a flagged question, an answer's feedback, or the question being asked. */
+	const shown = $derived(open ? (held ?? open.feedback?.question ?? (open.status === 'ready' ? open.current : null)) : null);
 
 	async function answer(a: PrimingAnswer) {
 		if (!open || busy) return;
@@ -58,9 +62,39 @@
 		}
 	}
 
+	/** "How confident were you?" (1–10, or none): the answer counts and the next question comes. */
+	async function confide(sure: number | null) {
+		if (!open?.feedback || busy) return;
+		busy = 'confidence';
+		error = null;
+		try {
+			store.setPriming(await api.confidencePriming(open.id, { questionId: open.feedback.question.id, sure }));
+		} catch (e) {
+			error = `That didn’t go through: ${message(e)}`;
+		} finally {
+			busy = null;
+		}
+	}
+
+	async function flag(q: Question) {
+		if (!open || busy) return;
+		busy = 'flag';
+		error = null;
+		try {
+			const s = await api.flagPriming(open.id, { questionId: q.id });
+			held = q;
+			store.setPriming(s);
+		} catch (e) {
+			error = `Couldn’t flag it: ${message(e)}`;
+		} finally {
+			busy = null;
+		}
+	}
+
 	async function finish() {
 		if (!open || busy) return;
 		busy = 'finish';
+		held = null;
 		error = null;
 		try {
 			const r = await api.finishPriming(open.id);
@@ -78,6 +112,7 @@
 	async function stop() {
 		if (!open || busy) return;
 		busy = 'stop';
+		held = null;
 		error = null;
 		try {
 			await api.abandonPriming(open.id);
@@ -143,7 +178,20 @@
 		</header>
 
 		<div class="body">
-			{#if open.status === 'preparing' && open.answered > 0}
+			{#if shown}
+				{#key shown.id}
+					<PrimingQuestion
+						question={shown}
+						feedback={held ? null : open.feedback}
+						flagged={!!held}
+						busy={busy === 'answer' || busy === 'confidence' || busy === 'flag' ? busy : null}
+						onanswer={answer}
+						onconfidence={confide}
+						onflag={flag}
+						onnext={() => (held = null)}
+					/>
+				{/key}
+			{:else if open.status === 'preparing' && open.answered > 0}
 				<!-- later questions are still being written: the answers so far count, and the learner can stop here -->
 				<div class="more-coming" in:dissolve={{ duration: 200 }}>
 					<p class="wait"><Loader kind="spiral" size={18} label="Writing more questions" /> Writing more questions…</p>
@@ -163,10 +211,6 @@
 				</div>
 			{:else if open.mode === 'selfSort'}
 				<PrimingSort units={scopeUnits} beliefs={open.beliefs} {onrate} />
-			{:else if open.current}
-				{#key open.current.id}
-					<PrimingQuestion question={open.current} busy={busy === 'answer'} onanswer={answer} />
-				{/key}
 			{:else}
 				<div class="enough" in:dissolve={{ duration: 200 }}>
 					<p class="lead">That’s everything I needed to ask.</p>

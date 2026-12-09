@@ -143,7 +143,9 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
-		font-family: var(--dx-pixel);
+		font-family: var(--dx-sans);
+		font-weight: 300;
+		font-variant-numeric: tabular-nums;
 		font-size: 22px;
 		line-height: 1.1;
 	}

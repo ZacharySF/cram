@@ -18,29 +18,47 @@
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
+	import Search from '@lucide/svelte/icons/search';
 	import DitherFill from './DitherFill.svelte';
 	import { dissolve, levelTile } from './dither.ts';
 	import { ink } from './theme.svelte.ts';
 
-	/** Ctrl+K: one field over a dithered scrim; typing filters units, courses and commands, Enter runs. */
+	/**
+	 * Ctrl+K: one 22px query line over a dithered scrim; typing filters units, courses and commands. The first row is
+	 * the top hit (Enter runs it, or whichever row the arrows picked); Ctrl 1–9 runs the rows under it directly.
+	 */
 	let { items, onclose }: { items: PaletteItem[]; onclose: () => void } = $props();
+
+	const ICON = { unit: Box, course: BookOpen, command: ChevronRight };
+	const KIND = { unit: 'unit', course: 'course', command: 'do' };
 
 	let query = $state('');
 	let at = $state(0);
 	let input = $state<HTMLInputElement>();
-	const shown = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		if (!q) return items.slice(0, 9);
-		const words = q.split(/\s+/);
-		return items
-			.filter((i) => words.every((w) => `${i.label} ${i.hint ?? ''} ${i.keywords ?? ''}`.toLowerCase().includes(w)))
-			.slice(0, 9);
-	});
+	let list = $state<HTMLUListElement>();
+	const words = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
+	// the top hit plus nine more, one for each of Ctrl 1–9
+	const shown = $derived(
+		words.length ? items.filter((i) => words.every((w) => `${i.label} ${i.hint ?? ''} ${i.keywords ?? ''}`.toLowerCase().includes(w))).slice(0, 10) : items.slice(0, 10)
+	);
+	const hit = $derived(words.length ? new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null);
 	const scrim = $derived(levelTile(20, 2, ink.scrim));
 
 	$effect(() => {
 		input?.focus();
 	});
+	$effect(() => {
+		list?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: 'nearest' });
+	});
+
+	/** The label cut into runs, with every hit of a query word marked; split's capture group puts hits at odd places. */
+	function marks(text: string): { text: string; hit: boolean }[] {
+		if (!hit) return [{ text, hit: false }];
+		return text
+			.split(hit)
+			.map((part, i) => ({ text: part, hit: i % 2 === 1 }))
+			.filter((p) => p.text);
+	}
 
 	function run(item: PaletteItem) {
 		onclose();
@@ -48,7 +66,12 @@
 	}
 
 	function key(e: KeyboardEvent) {
-		if (e.key === 'ArrowDown') {
+		const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+		if (digit && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+			e.preventDefault();
+			const item = shown[Number(digit[2])];
+			if (item) run(item);
+		} else if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			at = Math.min(shown.length - 1, at + 1);
 		} else if (e.key === 'ArrowUp') {
@@ -67,8 +90,9 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="scrim dx-scrim" style:--scrim-tile={`url(${scrim.url})`} style:--scrim-size={`${scrim.css}px`} onclick={onclose} transition:dissolve={{ duration: 160 }}></div>
 <div class="palette dx-pane dx-raised" role="dialog" aria-modal="true" aria-label="Go to or do" transition:dissolve={{ duration: 200 }}>
-	<div class="field">
+	<label class="field">
 		<DitherFill ramp="center" from={-0.2} to={0.4} cell={3} colors={ink.sweep} opacity={0.4} />
+		<span class="glass" aria-hidden="true"><Search /></span>
 		<input
 			bind:this={input}
 			bind:value={query}
@@ -83,18 +107,27 @@
 			autocomplete="off"
 			spellcheck="false"
 		/>
-	</div>
-	<ul id="palette-list" role="listbox" aria-label="Results">
+	</label>
+	<ul id="palette-list" role="listbox" aria-label="Results" bind:this={list}>
 		{#each shown as item, i (item.id)}
-			<li id={`pal-${item.id}`} role="option" aria-selected={i === at}>
-				<button type="button" tabindex="-1" class:on={i === at} onpointermove={() => (at = i)} onclick={() => run(item)}>
+			{@const Icon = ICON[item.kind]}
+			{@const top = i === 0}
+			<li id={`pal-${item.id}`} role="option" aria-selected={i === at} data-row={i}>
+				<button type="button" tabindex="-1" class:top class:on={i === at} onpointermove={() => (at = i)} onclick={() => run(item)}>
 					{#if i === at}<DitherFill ramp="left" from={-0.3} to={0.5} cell={2} colors={[ink.accent]} />{/if}
-					<span class="ic" aria-hidden="true">
-						{#if item.kind === 'unit'}<Box />{:else if item.kind === 'course'}<BookOpen />{:else}<ChevronRight />{/if}
+					<span class="ic" aria-hidden="true"><Icon /></span>
+					<span class="label">{#each marks(item.label) as part, p (p)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+					<span class="tag">{KIND[item.kind]}</span>
+					<span class="end">
+						{#if top}
+							<span class="hint dx-label">{item.hint ? `Top hit · ${item.hint}` : 'Top hit'}</span>
+						{:else if item.hint}
+							<span class="hint dx-label">{item.hint}</span>
+						{/if}
+						{#if item.keys}<kbd class="own" aria-label={`Shortcut ${item.keys}`}>{item.keys}</kbd>{/if}
+						{#if i === at}<kbd aria-label="Enter"><CornerDownLeft size={10} /></kbd>{/if}
+						{#if !top}<kbd aria-label={`Control ${i}`}>ctrl {i}</kbd>{/if}
 					</span>
-					<span class="label">{item.label}</span>
-					{#if item.hint}<span class="hint dx-label">{item.hint}</span>{/if}
-					{#if item.keys}<kbd class="keys" aria-label={`Shortcut ${item.keys}`}>{item.keys}</kbd>{/if}
 				</button>
 			</li>
 		{:else}
@@ -104,6 +137,7 @@
 	<footer class="dx-label">
 		<span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
 		<span><kbd><CornerDownLeft size={10} /></kbd> go</span>
+		<span><kbd>ctrl 1–9</kbd> pick</span>
 		<span><kbd>esc</kbd> close</span>
 	</footer>
 </div>
@@ -120,24 +154,47 @@
 		inset-block-start: 14vh;
 		inset-inline: 0;
 		margin-inline: auto;
-		inline-size: min(600px, calc(100% - 24px));
+		inline-size: min(640px, calc(100% - 24px));
 	}
 	.field {
 		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding-inline: 18px;
 		border-block-end: 1px solid var(--dx-line-2);
 		isolation: isolate;
+		cursor: text;
+	}
+	.field > :not(:global(canvas)) {
+		position: relative;
+	}
+	.glass {
+		display: grid;
+		place-items: center;
+		color: var(--dx-ink-3);
+	}
+	.glass :global(svg) {
+		inline-size: 20px;
+		block-size: 20px;
 	}
 	input {
-		position: relative;
-		inline-size: 100%;
-		block-size: 52px;
-		padding: 0 18px;
+		flex: 1;
+		min-inline-size: 0;
+		block-size: 60px;
+		padding: 0;
 		background: transparent;
 		border: 0;
 		outline: none;
 		font: inherit;
-		font-size: 16px;
+		font-size: 22px;
+		letter-spacing: -0.01em;
 		color: var(--dx-ink);
+		caret-color: var(--dx-ink);
+	}
+	/* the query line is the whole field; it needs no ring of its own */
+	input:focus-visible {
+		outline: none;
 	}
 	input::placeholder {
 		color: var(--dx-ink-3);
@@ -146,7 +203,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 6px;
-		max-block-size: 50vh;
+		max-block-size: 56vh;
 		overflow: auto;
 	}
 	button {
@@ -169,25 +226,74 @@
 	button > :not(:global(canvas)) {
 		position: relative;
 	}
+	button.top {
+		min-block-size: max(50px, var(--dx-tap));
+		padding: 0 12px;
+		font-size: 16px;
+		font-weight: 500;
+	}
 	button.on {
 		color: var(--dx-ink);
 	}
 	.ic {
 		display: grid;
 		place-items: center;
-		inline-size: 16px;
+		inline-size: 18px;
+		flex: none;
 		color: var(--dx-ink-3);
 	}
 	.ic :global(svg) {
 		inline-size: 14px;
 		block-size: 14px;
 	}
+	.top .ic {
+		color: var(--dx-ink-2);
+	}
+	.top .ic :global(svg) {
+		inline-size: 18px;
+		block-size: 18px;
+	}
 	.label {
-		flex: 1;
 		min-inline-size: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	mark {
+		color: inherit;
+		background: none;
+		text-decoration: underline;
+		text-decoration-color: var(--dx-accent);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
+	}
+	.tag {
+		flex: none;
+		padding: 0 5px;
+		border: 1px solid var(--dx-line-2);
+		background: var(--dx-sunk);
+		color: var(--dx-ink-3);
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 16px;
+	}
+	.end {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-inline-start: auto;
+		padding-inline-start: 8px;
+		flex: none;
+	}
+	.hint {
+		max-inline-size: 220px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 500;
+	}
+	.top .hint {
+		color: var(--dx-ink-2);
 	}
 	.none {
 		padding: 10px;
@@ -195,8 +301,21 @@
 	}
 	footer {
 		display: flex;
-		gap: 16px;
+		flex-wrap: wrap;
+		gap: 6px 16px;
 		padding: 8px 14px;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	@media (max-width: 560px) {
+		.palette {
+			inset-block-start: 8vh;
+		}
+		button:not(.top) .hint,
+		.end kbd {
+			display: none;
+		}
+		.top .hint {
+			max-inline-size: 120px;
+		}
 	}
 </style>

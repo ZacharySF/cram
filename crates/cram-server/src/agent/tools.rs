@@ -28,6 +28,7 @@ pub const BUILDER_TOOLS: &[&str] = &[
     "unlink_prereqs",
     "add_cards",
     "update_card",
+    "add_link",
 ];
 pub const TUTOR_TOOLS: &[&str] = &[
     "course_overview",
@@ -53,6 +54,7 @@ pub const GUIDE_TOOLS: &[&str] = &[
     "unlink_prereqs",
     "add_cards",
     "update_card",
+    "add_link",
     "set_outline",
     "teach_step",
     "ask_learner",
@@ -194,6 +196,17 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                     "suspended": { "type": "boolean" }
                 },
                 "required": ["cardId"]
+            }),
+        ),
+        "add_link" => (
+            "Add a web page or video as a source of this course. Returns its sourceId for sourceRefs.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "The http(s) address." },
+                    "title": { "type": "string", "description": "What the learner sees: the page or video title (a video's with its length)." }
+                },
+                "required": ["url", "title"]
             }),
         ),
         "set_outline" => (
@@ -434,6 +447,7 @@ pub async fn run(ctx: &Ctx, tool: &str, v: Value) -> Outcome {
         "update_card" => update_card(ctx, v).await,
         "start_unit" => start_unit(ctx, v).await,
         "make_quiz" => make_quiz(ctx, v).await,
+        "add_link" => add_link(ctx, v).await,
         other => Err(format!("There is no tool called {other} here.")),
     };
     result.unwrap_or_else(|e| Outcome::fail(e, failure_line(tool)))
@@ -451,6 +465,7 @@ fn failure_line(tool: &str) -> String {
         "start_unit" => "start a unit",
         "make_quiz" => "make a quiz",
         "unit_detail" => "open a unit",
+        "add_link" => "add a link",
         _ => "use a tool",
     };
     format!("Tried to {what}, but it didn't work")
@@ -580,7 +595,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                 "tier": enc(&q.tier), "objective": q.objective, "prompt": q.prompt,
                 "response": if a.dont_know { "(hasn't learned this yet)".to_owned() } else { priming::shown(q, &a.response) },
                 "answer": priming::shown(q, &q.answer), "correct": a.correct,
-                "confidence": a.confidence.as_ref().map(enc), "at": day_text(a.at),
+                "confidence": a.confidence.as_ref().map(enc), "sure": a.sure, "at": day_text(a.at),
             })
         })
         .collect();
@@ -927,6 +942,12 @@ async fn start_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let unit = resolve(&s, &a.unit_id)?.clone();
     ctx.app.start_unit(unit.id.clone()).await.map_err(api)?;
     Ok(Outcome::ok(json!({ "started": unit.id }), format!("Started {}", unit.title)))
+}
+
+async fn add_link(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
+    let a: NewLink = args("add_link", v)?;
+    let s = ctx.app.add_link(ctx.course_id.clone(), a).await.map_err(api)?;
+    Ok(Outcome::ok(json!({ "sourceId": s.id, "name": s.name }), format!("Added a link: {}", s.name)))
 }
 
 #[derive(Deserialize)]

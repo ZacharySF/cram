@@ -28,7 +28,7 @@
 				{#if depth}<CornerDownRight size={12} aria-hidden="true" />{/if}
 				<span class="role dx-label">{ROLE_LABEL[chat.role]}</span>
 				<span class="title">{chat.title}</span>
-				{#if chat.status === 'working'}<Braille label="Working" />{:else if chat.status === 'asking'}<span class="ask dx-label">your turn</span>{:else if chat.status === 'error'}<span class="dx-label">stopped</span>{/if}
+				{#if chat.status === 'working'}<Braille label="Working" />{:else if chat.status === 'asking'}<span class="ask dx-label">Your turn</span>{:else if chat.status === 'error'}<span class="dx-label">Stopped</span>{/if}
 			</button>
 		</li>
 	{:else}

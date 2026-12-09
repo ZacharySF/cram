@@ -1,12 +1,14 @@
 <script lang="ts">
-	import Send from '@lucide/svelte/icons/send-horizontal';
+	import { tick } from 'svelte';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Square from '@lucide/svelte/icons/square';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import CornerUpLeft from '@lucide/svelte/icons/corner-up-left';
 	import SquarePlus from '@lucide/svelte/icons/square-plus';
-	import Button from '#lib/dx/Button.svelte';
+	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+	import Quote from '@lucide/svelte/icons/quote';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
@@ -23,12 +25,14 @@
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * One chat: agent text unboxed, the learner's in a quiet pane, tool activity as single muted lines, inline
-	 * questions as cards, lesson steps as cards with their controls under the lesson plan pinned on top, streaming
-	 * text with a loader, Stop. Selecting text in any message offers "Branch from here" (a side thread forked at that
-	 * message) and "Make a card".
+	 * One chat in a Tutor pane, as a centred reading column with the input pinned at the foot: agent text unboxed,
+	 * the learner's in a quiet bubble, tool activity as single muted lines, inline questions as cards, lesson steps as
+	 * cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
+	 * offers "New chat from this" (a branch forked at that message, seeded with the selection, opened beside this one),
+	 * "Quote" (into this chat's input) and "Make a card". `pane` is the Tutor half this chat shows in; `focused`, the
+	 * half that takes `/`.
 	 */
-	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
+	let { store, chat, pane = 0, focused = true }: { store: CourseStore; chat: Chat; pane?: number; focused?: boolean } = $props();
 
 	const res = $derived(store.messagesOf(chat.id));
 	const messages = $derived(res.value ?? []);
@@ -81,8 +85,9 @@
 		const el = scroller;
 		if (el && pinned) requestAnimationFrame(() => requestAnimationFrame(() => (el.scrollTop = el.scrollHeight)));
 	});
+	// `/` focuses the input of the half the learner was last in
 	$effect(() => {
-		if (ui.focusComposer) composer?.focus();
+		if (ui.focusComposer && focused) composer?.focus();
 	});
 
 	async function send(e?: SubmitEvent) {
@@ -110,12 +115,10 @@
 		}
 	}
 
-	// ── selection → branch / card ──
-	let sel = $state<{ text: string; messageId: string; x: number; y: number } | null>(null);
-	let branching = $state<{ text: string; messageId: string } | null>(null);
-	let question = $state('');
-	let branchBusy = $state(false);
-	let branchError = $state<string | null>(null);
+	// ── selection → new chat / quote / card ──
+	type Sel = { text: string; messageId: string; x: number; y: number };
+	let sel = $state<Sel | null>(null);
+	let splitting = $state(false);
 	let carding = $state<string | null>(null);
 
 	function readSelection() {
@@ -132,62 +135,56 @@
 			return;
 		}
 		const r = s.getRangeAt(0).getBoundingClientRect();
-		sel = { text: t.slice(0, 600), messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 230, Math.max(8, r.left + r.width / 2 - 110)), y: Math.max(8, r.top - 46) };
+		sel = { text: t.slice(0, 600), messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
 	}
 
-	async function branch(e: SubmitEvent) {
-		e.preventDefault();
-		if (!branching || branchBusy) return;
-		branchBusy = true;
-		branchError = null;
+	/** A real new chat (a branch of this one at that message) seeded with the selection, opened in the other half. */
+	async function newChatFrom(s: Sel) {
+		if (splitting) return;
+		splitting = true;
+		sel = null;
+		getSelection()?.removeAllRanges();
 		try {
-			const c = await api.branch(chat.id, { messageId: branching.messageId, excerpt: branching.text, message: question.trim() });
+			const c = await api.branch(chat.id, { messageId: s.messageId, excerpt: s.text, message: '' });
 			store.upsertChat(c);
-			ui.openChat(store.id, c.id);
-			branching = null;
-			question = '';
+			ui.splitChat(store.id, c.id, pane);
 		} catch (err) {
-			branchError = message(err);
+			ui.say(`Couldn’t start a new chat from that: ${message(err)}`);
 		} finally {
-			branchBusy = false;
+			splitting = false;
 		}
+	}
+
+	/** The selection as a Markdown quote at the end of this chat's input, ready for the question about it. */
+	async function quote(s: Sel) {
+		sel = null;
+		getSelection()?.removeAllRanges();
+		const q = s.text
+			.split('\n')
+			.map((l) => `> ${l}`)
+			.join('\n');
+		text = `${text.trim() ? `${text.trimEnd()}\n\n` : ''}${q}\n\n`;
+		await tick();
+		composer?.focus();
+		composer?.setSelectionRange(text.length, text.length);
 	}
 
 	const branchesAt = (m: ChatMessage) => branches.filter((b) => b.branchMessageId === m.id);
 
-	/** "Why does that work?" under a lesson step: a side thread on that step; the lesson keeps waiting. */
+	/** "Why does that work?" under a lesson step: a side thread on that step beside the lesson, which keeps waiting. */
 	async function whyBranch(m: ChatMessage) {
 		const l = m.lesson;
 		if (!l) return;
 		const excerpt = `${l.title}: ${l.explanation}`.slice(0, 600);
 		const c = await api.branch(chat.id, { messageId: m.id, excerpt, message: 'Why does that work?' });
 		store.upsertChat(c);
-		ui.openChat(store.id, c.id);
+		ui.splitChat(store.id, c.id, pane);
 	}
 </script>
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
 
 <section class="chat" aria-label={`${ROLE_LABEL[chat.role]} chat: ${chat.title}`}>
-	<header class="head">
-		<div class="meta">
-			<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
-			<h3 class="title">{chat.title}</h3>
-		</div>
-		{#if units.length}
-			<p class="units dx-label">
-				{#each units as u, i (u.id)}{#if i}, {/if}<a href={`/c/${store.id}?unit=${u.id}`}>{u.title}</a>{/each}
-			</p>
-		{/if}
-		{#if parent}
-			<div class="from">
-				<button type="button" class="dx-link" onclick={() => ui.openChat(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
-				{#if chat.excerpt}<blockquote><Markdown text={chat.excerpt} inline /></blockquote>{/if}
-			</div>
-		{/if}
-	</header>
-	<div class="pinned">{#if outline}<LessonPlan {outline} />{/if}</div>
-
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		class="log"
@@ -200,6 +197,22 @@
 		aria-relevant="additions"
 		tabindex="-1"
 	>
+		<header class="head">
+			<p class="meta">
+				<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
+				{#each units as u (u.id)}<a class="dx-label unit" href={`/c/${store.id}?unit=${u.id}`}>{u.title}</a>{/each}
+			</p>
+			{#if chat.excerpt}
+				<blockquote>
+					<Markdown text={chat.excerpt} />
+					{#if parent}<button type="button" class="src dx-link" onclick={() => ui.showChat(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>{/if}
+				</blockquote>
+			{:else if parent}
+				<button type="button" class="src dx-link" onclick={() => ui.showChat(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
+			{/if}
+		</header>
+		{#if outline}<div class="pinned"><LessonPlan {outline} /></div>{/if}
+
 		{#if res.error && !res.value}
 			<div class="dx-error" role="alert"><span>Couldn’t load this chat: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
 		{:else if !res.value}
@@ -214,14 +227,14 @@
 						<time class="dx-label" datetime={new Date(m.at).toISOString()}>{time(m.at)}</time>
 					</p>
 				{:else if m.author === 'learner'}
-					<div class="you dx-pane"><Markdown text={m.text} /></div>
+					<div class="you"><Markdown text={m.text} /></div>
 				{:else if m.text}
 					<div class="agent"><Markdown text={m.text} /></div>
 				{/if}
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === liveLesson} total={outline?.steps.length ?? 0} onwhy={() => whyBranch(m)} />{/if}
 				{#if m.widget}<WidgetCard widget={m.widget} rung={rungs.get(m.widget.id)} />{/if}
 				{#each branchesAt(m) as b (b.id)}
-					<button type="button" class="branch-chip dx-chip" onclick={() => ui.openChat(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
+					<button type="button" class="branch-chip dx-chip" onclick={() => ui.splitChat(store.id, b.id, pane)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
 				{/each}
 			</article>
 		{/each}
@@ -231,7 +244,7 @@
 			</article>
 		{/each}
 		{#if working}
-			<p class="working"><Loader kind="spiral" size={14} label="The agent is working" /> <span class="dx-label">working</span></p>
+			<p class="working"><Loader kind="spiral" size={14} label="The agent is working" /> <span class="dx-label">Working</span></p>
 		{:else if chat.status === 'asking'}
 			<p class="working dx-label">{lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
@@ -254,9 +267,12 @@
 							? 'Or tell the tutor what’s unclear'
 							: working
 								? 'Add a follow-up (sent when it’s done)'
-								: `Message the ${ROLE_LABEL[chat.role].toLowerCase()}`}
+								: chat.excerpt
+									? 'Ask about this…'
+									: `Ask the ${ROLE_LABEL[chat.role].toLowerCase()}…`}
 				aria-label="Message"
 				disabled={locked}
+				onfocus={() => (ui.tutorFocus[store.id] = pane)}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 						e.preventDefault();
@@ -267,51 +283,26 @@
 			{#if working}
 				<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={stop}><Square /></button>
 			{/if}
-			<button type="submit" class="dx-icon send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><Send /></button>
+			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
 		</div>
-		<p class="dx-label keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text to branch</p>
+		<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text for a new chat from it</p>
 	</form>
 </section>
 
 {#if sel}
-	<div class="selbar dx-pane dx-raised" style:left={`${sel.x}px`} style:top={`${sel.y}px`} role="toolbar" aria-label="Selection" transition:dissolve={{ duration: 120 }}>
+	{@const s = sel}
+	<div class="selbar dx-pane dx-raised" style:left={`${s.x}px`} style:top={`${s.y}px`} role="toolbar" aria-label="Selection" transition:dissolve={{ duration: 120 }}>
+		<button type="button" class="new" onpointerdown={(e) => e.preventDefault()} onclick={() => newChatFrom(s)} disabled={splitting}><MessageSquarePlus size={14} aria-hidden="true" /> New chat from this</button>
+		<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => quote(s)} disabled={locked}><Quote size={14} aria-hidden="true" /> Quote</button>
 		<button
 			type="button"
 			onpointerdown={(e) => e.preventDefault()}
 			onclick={() => {
-				if (!sel) return;
-				branching = { text: sel.text, messageId: sel.messageId };
+				carding = s.text;
 				sel = null;
-			}}><GitBranch size={13} aria-hidden="true" /> Branch from here</button
-		>
-		<button
-			type="button"
-			onpointerdown={(e) => e.preventDefault()}
-			onclick={() => {
-				if (!sel) return;
-				carding = sel.text;
-				sel = null;
-			}}><SquarePlus size={13} aria-hidden="true" /> Make a card</button
+			}}><SquarePlus size={14} aria-hidden="true" /> Make a card</button
 		>
 	</div>
-{/if}
-
-{#if branching}
-	<Sheet title="Branch from here" about="A side thread that starts from this point. The main chat stays as it is." onclose={() => (branching = null)} width={520}>
-		<form class="branchform" onsubmit={branch}>
-			<blockquote><Markdown text={branching.text} /></blockquote>
-			<label class="dx-field">
-				<span class="dx-label">Your question <span class="dx-faint">(optional)</span></span>
-				<!-- svelte-ignore a11y_autofocus -->
-				<textarea class="dx-textarea" bind:value={question} rows="2" placeholder="Why does this hold?" autofocus></textarea>
-			</label>
-			{#if branchError}<div class="dx-error" role="alert"><span>{branchError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-			<footer>
-				<Button variant="quiet" onclick={() => (branching = null)}>Cancel</Button>
-				<Button variant="secondary" type="submit" busy={branchBusy}>Open the branch</Button>
-			</footer>
-		</form>
-	</Sheet>
 {/if}
 
 {#if carding !== null}
@@ -322,63 +313,74 @@
 
 <style>
 	.chat {
+		--col: 760px;
+		--top: 28px;
+		/* the reading column, centred: side padding grows with the pane */
+		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
-		/* header, the pinned lesson plan (empty without one), the log, the composer */
-		grid-template-rows: auto auto minmax(0, 1fr) auto;
+		grid-template-rows: minmax(0, 1fr) auto;
 		grid-template-columns: minmax(0, 1fr);
 		min-block-size: 0;
 		block-size: 100%;
 	}
+	.log {
+		overflow: auto;
+		padding: var(--top) var(--side) 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+		outline: none;
+		font-size: 16px;
+		line-height: 1.6;
+	}
 	.head {
 		display: grid;
-		gap: 6px;
-		padding: 10px 14px;
-		border-block-end: 1px solid var(--dx-line);
+		gap: 12px;
 	}
 	.meta {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
-		min-inline-size: 0;
+		gap: 6px 12px;
+		margin: 0;
 	}
-	.title {
-		font-size: 14px;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.unit {
+		color: var(--dx-ink-3);
 	}
-	.from {
-		display: grid;
-		gap: 4px;
-	}
-	.from button {
+	.src {
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
+		justify-self: start;
+		font-size: 12.5px;
+		font-style: normal;
 	}
 	blockquote {
 		margin: 0;
-		padding-inline-start: 10px;
-		border-inline-start: 1px solid var(--dx-line-3);
-		font-size: 12.5px;
+		padding: 10px 16px;
+		border-inline-start: 3px solid var(--dx-accent);
+		background: var(--dx-sunk);
 		font-style: italic;
-		color: var(--dx-ink-3);
+		color: var(--dx-ink-2);
+		display: grid;
+		gap: 4px;
+	}
+	blockquote :global(p) {
+		margin: 0;
 		display: -webkit-box;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
-	.log {
-		overflow: auto;
-		padding: 14px 14px 8px;
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-		outline: none;
-		font-size: 14.5px;
-		line-height: 1.55;
+	.pinned {
+		position: sticky;
+		/* flush with the top of the scrolled area, over its padding */
+		inset-block-start: calc(-1 * var(--top));
+		z-index: 1;
+		background: var(--dx-pane-solid);
+		border: 1px solid var(--dx-line);
+		border-radius: 8px;
 	}
 	.wait {
 		display: grid;
@@ -387,15 +389,24 @@
 	}
 	.msg {
 		display: grid;
-		/* wide math scrolls inside its block instead of widening the dock */
+		/* wide math scrolls inside its block instead of widening the column */
 		grid-template-columns: minmax(0, 1fr);
-		gap: 6px;
+		gap: 8px;
 	}
 	.you {
-		padding: 8px 12px;
-		background: var(--dx-sunk);
-		color: var(--dx-ink-2);
-		margin-inline-start: 12%;
+		justify-self: end;
+		max-inline-size: 78%;
+		padding: 10px 16px;
+		border-radius: 18px;
+		background: var(--dx-pane-2);
+		border: 1px solid var(--dx-line-2);
+		color: var(--dx-ink);
+	}
+	.you :global(p:first-child) {
+		margin-block-start: 0;
+	}
+	.you :global(p:last-child) {
+		margin-block-end: 0;
 	}
 	.agent {
 		color: var(--dx-ink);
@@ -404,8 +415,9 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		font-family: var(--dx-mono);
-		font-size: 11.5px;
+		margin: 0;
+		font-size: 12.5px;
+		line-height: 1.4;
 		color: var(--dx-ink-3);
 	}
 	.tool span {
@@ -423,19 +435,20 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		margin: 0;
 	}
 	.compose {
 		display: grid;
 		gap: 6px;
-		padding: 10px;
-		border-block-start: 1px solid var(--dx-line);
+		padding: 10px var(--side) 16px;
 	}
 	.field {
 		display: flex;
 		align-items: flex-end;
 		gap: 4px;
-		padding: 4px 4px 4px 12px;
+		padding: 6px 6px 6px 16px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: 14px;
 		background: var(--dx-sunk);
 	}
 	.field:focus-within {
@@ -447,59 +460,104 @@
 	}
 	.field textarea {
 		flex: 1;
-		min-block-size: 32px;
-		max-block-size: 180px;
+		min-block-size: 36px;
+		max-block-size: 220px;
 		field-sizing: content;
 		resize: none;
-		padding: 6px 0;
+		padding: 7px 0;
 		background: none;
 		border: 0;
 		outline: none;
 		font: inherit;
+		font-size: 15px;
 		color: var(--dx-ink);
 	}
 	.field textarea::placeholder {
 		color: var(--dx-ink-3);
 	}
-	.send:not(:disabled) {
-		color: var(--dx-accent-ink);
+	.send {
+		display: grid;
+		place-items: center;
+		flex: none;
+		inline-size: 36px;
+		block-size: 36px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		background: var(--dx-ink);
+		color: var(--dx-ground);
+		cursor: pointer;
+	}
+	.send :global(svg) {
+		inline-size: 17px;
+		block-size: 17px;
+	}
+	.send:disabled {
+		background: var(--dx-line-2);
+		color: var(--dx-ink-3);
+		cursor: default;
 	}
 	.keys {
-		padding-inline: 2px;
+		margin: 0;
+		padding-inline: 4px;
 	}
 	.selbar {
 		position: fixed;
 		z-index: 70;
 		display: flex;
-		padding: 3px;
+		padding: 4px;
 		gap: 2px;
+		border-radius: 999px;
 	}
 	.selbar button {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		min-block-size: var(--dx-tap);
-		padding: 0 10px;
+		min-block-size: 34px;
+		padding: 0 12px;
 		background: none;
 		border: 0;
-		font-family: var(--dx-mono);
-		font-size: 12px;
+		border-radius: 999px;
+		font: inherit;
+		font-size: 13px;
 		color: var(--dx-ink);
+		white-space: nowrap;
 		cursor: pointer;
 	}
-	.selbar button:hover {
+	.selbar button:hover:not(:disabled) {
 		background: var(--dx-line);
 	}
-	.branchform {
-		display: grid;
-		gap: 14px;
+	.selbar button.new {
+		background: var(--dx-ink);
+		color: var(--dx-ground);
+		font-weight: 600;
 	}
-	.branchform footer {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
+	.selbar button.new:hover:not(:disabled) {
+		background: var(--dx-accent);
+	}
+	.selbar button:disabled {
+		opacity: 0.5;
+		cursor: default;
 	}
 	@media (pointer: coarse) {
+		.keys {
+			display: none;
+		}
+		.selbar button {
+			min-block-size: 44px;
+		}
+	}
+	@media (max-width: 760px) {
+		.log {
+			--top: 16px;
+			font-size: 15.5px;
+		}
+		.compose {
+			padding-block-end: 10px;
+		}
+		.you {
+			max-inline-size: 88%;
+		}
 		.keys {
 			display: none;
 		}

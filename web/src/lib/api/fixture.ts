@@ -42,6 +42,8 @@ import type {
 	PlanMode,
 	Prereq,
 	PrimingAnswer,
+	PrimingConfidence,
+	FlagPrimingQuestion,
 	PrimingMode,
 	PrimingResult,
 	PrimingSession,
@@ -63,7 +65,9 @@ import type {
 	UnitState,
 	SchedulerInfo,
 	UnitStatus,
-	Widget
+	Videos,
+	Widget,
+	Heard
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday, weekdayIndex } from '../format.ts';
 import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
@@ -77,6 +81,57 @@ const wait = (ms: number) => {
 	setTimeout(resolve, ms);
 	return promise;
 };
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * The demo's stand-in for the server's word rules (cram-core `heard.rs`), covering the common phrasings only: a
+ * course code, "December 20", "at 9 am", a list after "covers", one after "worried about", "N minutes a day".
+ */
+function demoHear(text: string): Heard {
+	const t = text.replace(/[’]/g, "'");
+	const code = /\b([a-z]{2,5})\s?(\d{3,4})\b/i.exec(t);
+	const after = code ? /^[,\s]+([a-z][a-z' ]{2,40}?)(?=[,.]|\s+(?:the|and|exam|my|i|it)\b|$)/i.exec(t.slice(code.index + code[0].length)) : null;
+	const date = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i.exec(t);
+	let examDay: string | null = null;
+	if (date) {
+		const today = new Date();
+		today.setHours(0, 0, 0, 0);
+		const d = new Date(today.getFullYear(), MONTHS.indexOf(date[1].toLowerCase()), Number(date[2]));
+		if (d < today) d.setFullYear(d.getFullYear() + 1);
+		examDay = dayKey(d.getTime());
+	}
+	const time = /\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?/i.exec(t);
+	let examTime: string | null = null;
+	if (time) {
+		let h = Number(time[1]);
+		const pm = time[3]?.toLowerCase().startsWith('p') ?? (h >= 1 && h <= 7);
+		if (pm && h < 12) h += 12;
+		if (time[3]?.toLowerCase().startsWith('a') && h === 12) h = 0;
+		examTime = `${String(h).padStart(2, '0')}:${time[2] ?? '00'}`;
+	}
+	const list = (re: RegExp) => {
+		const m = re.exec(t);
+		if (!m) return [];
+		const tail = m[1].split(/[.;!?]|\b(?:i|i'm|my|the exam|exam|but|so)\b/i)[0];
+		return tail
+			.split(/,|\band\b|\bplus\b/i)
+			.map((s) => s.trim().replace(/^(?:the|a|an)\s+/i, ''))
+			.filter((s) => s && s.split(/\s+/).length <= 6);
+	};
+	const label = /\b(midterm|final|exam|test)\s*(\d)?\b/i.exec(t);
+	const mins = /\b(\d{1,3})\s*(?:minutes|mins?)\s+(?:a|per|each|every)\s+(?:day|night)/i.exec(t) ?? (/\ban hour\s+(?:a|per|each|every)\s+(?:day|night)/i.test(t) ? ['', '60'] : null);
+	return {
+		code: code ? `${code[1].toUpperCase()} ${code[2]}` : '',
+		title: after ? after[1].trim().replace(/\b\w/g, (c) => c.toUpperCase()) : '',
+		examLabel: label ? (label[1].toLowerCase() === 'final' ? 'Final exam' : `${label[1][0].toUpperCase()}${label[1].slice(1).toLowerCase()}${label[2] ? ` ${label[2]}` : ''}`) : '',
+		examDay,
+		examTime,
+		topics: list(/\b(?:covers|covering|topics are|topics include)\s+(.+)/i),
+		worries: list(/\b(?:worried about|scared of|struggle with|struggling with|don't understand)\s+(.+)/i),
+		minutes: mins ? Number(mins[1]) : null
+	};
+}
 
 const SETTINGS: CourseSettings = {
 	targetRetention: 0.9,
@@ -1919,8 +1974,12 @@ export function createFixture(): Api {
 		noKnown: Set<string>;
 		misses: ConfidentMiss[];
 		timers: number[];
+		/** The answer shown back, waiting for "How confident were you?" before it counts. */
+		waiting: { q: BankQuestion; response: string; correct: boolean; dontKnow: boolean } | null;
 	};
 	const runs = new Map<string, Run>();
+	/** Questions the learner flagged as wrong or unclear: never asked again, in any session. */
+	const flaggedQuestions = new Set<string>();
 	const run = (sid: string) => {
 		const r = runs.get(sid);
 		if (!r) throw new Error('That session no longer exists.');
@@ -2007,7 +2066,7 @@ export function createFixture(): Api {
 		const deepest = Math.max(0, ...depth.values());
 		let best: { q: BankQuestion; score: number; mid: number; id: string } | null = null;
 		for (const id of unsettled) {
-			const q = belief(r, id).asked === 0 ? bankQuestion(r, id, 'core') : undefined;
+			const q = belief(r, id).asked === 0 ? (bankQuestion(r, id, 'core') ?? bankQuestion(r, id, 'recall') ?? bankQuestion(r, id, 'stretch')) : undefined;
 			if (!q) continue;
 			const u = db.units.find((x) => x.id === id)!;
 			const reach = [...ancestors(pre, id), ...descendants(pre, id)].filter((x) => unsettled.has(x)).length;
@@ -2060,6 +2119,7 @@ export function createFixture(): Api {
 						: { unitId: u.id, level: null, settled: false, source: 'unreached', asked: 0, missedObjectives: [] }
 				),
 				current: null,
+				feedback: null,
 				answered: 0,
 				remainingEstimate: 0,
 				planMinutesBefore: learningMinutes(cid),
@@ -2068,13 +2128,14 @@ export function createFixture(): Api {
 				createdAt: now()
 			},
 			prev: c.priming,
-			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor) : [],
+			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor).filter((q) => !flaggedQuestions.has(q.id)) : [],
 			asked: new Set(),
 			stage: new Map(),
 			coreObjective: new Map(),
 			noKnown: new Set(),
 			misses: [],
-			timers: []
+			timers: [],
+			waiting: null
 		};
 		runs.set(r.s.id, r);
 		c.priming = 'inProgress';
@@ -2107,29 +2168,46 @@ export function createFixture(): Api {
 		return clone(r.s);
 	}
 
+	/** Grades an answer and shows it back; it counts once the learner says how confident (`countAnswer`). */
 	function answerRun(sid: string, a: PrimingAnswer): PrimingSession {
 		const r = run(sid);
+		if (r.waiting?.q.id === a.questionId) return clone(r.s);
+		if (r.waiting) throw new Error('Say how confident you were in the last answer first.');
 		const q = r.bank.find((x) => x.id === a.questionId);
 		if (!q || r.s.current?.id !== q.id) throw new Error('That question was already answered. The next one is on screen.');
+		const response = a.dontKnow ? '' : a.response;
+		r.waiting = { q, response, correct: !a.dontKnow && gradePriming(q, response), dontKnow: a.dontKnow };
+		r.s.feedback = { question: clone(r.s.current), response, correct: r.waiting.correct, dontKnow: a.dontKnow, answer: q.answer, explanation: q.explanation };
+		changed(r);
+		return clone(r.s);
+	}
+
+	/** Makes the waiting answer count, `sure` 1–10 read as cram-core does: 1–3 guess, 4–6 unsure, 7–10 sure. */
+	function countAnswer(r: Run, sure: number | null) {
+		const w = r.waiting;
+		if (!w) return;
+		r.waiting = null;
+		r.s.feedback = null;
+		const q = w.q;
 		const uid = q.unitId;
 		r.asked.add(q.id);
 		r.s.answered++;
 		belief(r, uid).asked++;
 		const coreObj = r.coreObjective.get(uid) ?? q.objective;
-		if (a.dontKnow) {
+		if (w.dontKnow) {
 			settle(r, uid, 'new', 'asked');
 			spread(r, uid, 'new');
 		} else {
-			const right = gradePriming(q, a.response);
-			const sure = a.confidence === 'sure';
-			if (!right && sure) {
+			const right = w.correct;
+			const isSure = sure !== null && sure >= 7;
+			if (!right && isSure) {
 				r.noKnown.add(uid);
-				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, a.response), answer: shown(q, q.answer), explanation: q.explanation });
+				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, w.response), answer: shown(q, q.answer), explanation: q.explanation });
 			}
 			const has = (tier: PrimingTier) => r.bank.some((x) => x.unitId === uid && x.tier === tier && !r.asked.has(x.id));
 			if (q.tier === 'core') {
 				r.coreObjective.set(uid, q.objective);
-				if (right && sure) {
+				if (right && isSure) {
 					settle(r, uid, 'known', 'asked');
 					spread(r, uid, 'known');
 				} else if (right) {
@@ -2151,6 +2229,30 @@ export function createFixture(): Api {
 				spread(r, uid, 'new');
 			}
 		}
+	}
+
+	function confidenceRun(sid: string, c: PrimingConfidence): PrimingSession {
+		const r = run(sid);
+		if (r.asked.has(c.questionId)) return clone(r.s);
+		if (c.sure !== null && (c.sure < 1 || c.sure > 10)) throw new Error('How confident is a number from 1 to 10.');
+		if (r.waiting?.q.id !== c.questionId) throw new Error('That answer isn’t waiting for how confident you were. Reload to see where you are.');
+		countAnswer(r, c.sure);
+		refresh(r);
+		changed(r);
+		return clone(r.s);
+	}
+
+	/** Flags a question: never asked again, and an answer to it still waiting is dropped. */
+	function flagRun(sid: string, f: FlagPrimingQuestion): PrimingSession {
+		const r = run(sid);
+		const ours = r.s.current?.id === f.questionId || r.asked.has(f.questionId) || r.waiting?.q.id === f.questionId;
+		if (!ours) throw new Error('That question isn’t part of this session.');
+		flaggedQuestions.add(f.questionId);
+		if (r.waiting?.q.id === f.questionId) {
+			r.waiting = null;
+			r.s.feedback = null;
+		}
+		r.bank = r.bank.filter((q) => q.id !== f.questionId);
 		refresh(r);
 		changed(r);
 		return clone(r.s);
@@ -2158,6 +2260,8 @@ export function createFixture(): Api {
 
 	function finishRun(sid: string): PrimingResult {
 		const r = run(sid);
+		// "Good enough" while an answer's feedback shows: it counts, without a confidence
+		countAnswer(r, null);
 		const cid = r.s.courseId;
 		const c = course(cid);
 		const t = now();
@@ -2441,8 +2545,8 @@ export function createFixture(): Api {
 		return `Here’s the core of ${unit ? `**${unit.title}**` : 'it'} in one line: $f_x(a,b) = \\lim_{h\\to0}\\frac{f(a+h,b)-f(a,b)}{h}$. Try the next widget when you’re ready, or select any sentence to branch off with a side question.`;
 	}
 
-	/** A new course's map grows unit by unit while the builder "reads". */
-	async function buildMap(cid: string, chat: Chat) {
+	/** A new course's map grows unit by unit while the builder "reads"; with videos it then finds a few per unit. */
+	async function buildMap(cid: string, chat: Chat, videos: Videos = 'off') {
 		await wait(500);
 		note(chat, `Read ${db.sources.filter((s) => s.courseId === cid).length || 'no'} source files`, 'read');
 		const seeds = UNITS.slice(0, 7);
@@ -2473,6 +2577,28 @@ export function createFixture(): Api {
 			emit({ type: 'graphChanged', courseId: cid });
 		}
 		note(chat, `Created ${seeds.length} units with ${seeds.length - 1} prerequisites`, 'create_units');
+		if (videos !== 'off') {
+			for (const uid of made.slice(0, 3)) {
+				const u = db.units.find((x) => x.id === uid);
+				if (!u) continue;
+				await wait(600);
+				note(chat, `Searched the web for “${u.title} explained”`, 'web_search');
+				const length = videos === 'short' ? '6:12' : '24:05';
+				const s: Source = {
+					id: id('src'),
+					courseId: cid,
+					name: `${u.title}, explained (${length})`,
+					kind: 'link',
+					path: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${u.title} explained`)}`,
+					bytes: 0,
+					addedAt: now()
+				};
+				db.sources.push(s);
+				u.sourceRefs = [...u.sourceRefs, { sourceId: s.id, locator: `video, ${length}` }];
+				note(chat, `Added a link: ${s.name}`, 'add_link');
+				emit({ type: 'graphChanged', courseId: cid });
+			}
+		}
 		// a new course's priming questions are written while the builder wraps up, so Start opens straight away
 		db.banked.set(cid, new Set([...(db.banked.get(cid) ?? []), ...made]));
 		await reply(
@@ -2807,14 +2933,30 @@ export function createFixture(): Api {
 			emit({ type: 'graphChanged', courseId: cid });
 			return clone(out);
 		},
-		sourceUrl: (sid) => `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${db.sources.find((s) => s.id === sid)?.name ?? 'source'} would open here.`)}`,
+		async addLink(cid, b) {
+			await tick();
+			const url = (b.url ?? '').trim();
+			if (!/^https?:\/\/[^\s/]+\.[^\s]*$/.test(url)) throw new Error('That isn’t a web address. Paste a link that starts with https://.');
+			const s: Source = { id: id('src'), courseId: cid, name: (b.title ?? '').trim() || url.replace(/^https?:\/\//, '').replace(/\/$/, ''), kind: 'link', path: url, bytes: 0, addedAt: now() };
+			db.sources.push(s);
+			emit({ type: 'graphChanged', courseId: cid });
+			return clone(s);
+		},
+		async hear(b) {
+			await tick();
+			return demoHear(b.text ?? '');
+		},
+		sourceUrl: (sid) => {
+			const s = db.sources.find((x) => x.id === sid);
+			return s?.kind === 'link' ? s.path : `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
+		},
 		async deleteSource(sid) {
 			await tick();
 			const s = db.sources.find((x) => x.id === sid);
 			db.sources = db.sources.filter((x) => x.id !== sid);
 			if (s) emit({ type: 'graphChanged', courseId: s.courseId });
 		},
-		async build(cid, instructions) {
+		async build(cid, instructions, choices) {
 			await tick();
 			const c: Chat = {
 				id: id('chat'),
@@ -2833,7 +2975,7 @@ export function createFixture(): Api {
 			db.chats.push(c);
 			emit({ type: 'chatCreated', chat: clone(c) });
 			if (instructions) learner(c, instructions);
-			if (unitsOf(cid).length === 0) void buildMap(cid, c);
+			if (unitsOf(cid).length === 0) void buildMap(cid, c, choices?.videos ?? 'off');
 			else void reply(c, cannedReply(c, instructions));
 			return clone(c);
 		},
@@ -3425,6 +3567,14 @@ export function createFixture(): Api {
 			await wait(180);
 			return answerRun(sid, a);
 		},
+		async confidencePriming(sid, b) {
+			await wait(120);
+			return confidenceRun(sid, b);
+		},
+		async flagPriming(sid, b) {
+			await wait(120);
+			return flagRun(sid, b);
+		},
 		async ratePriming(sid, b) {
 			await tick();
 			const r = run(sid);
@@ -3444,6 +3594,8 @@ export function createFixture(): Api {
 			for (const x of r.timers) clearTimeout(x);
 			r.s.status = 'abandoned';
 			r.s.current = null;
+			r.s.feedback = null;
+			r.waiting = null;
 			course(r.s.courseId).priming = r.prev;
 			changed(r);
 			emit({ type: 'courseChanged', courseId: r.s.courseId });

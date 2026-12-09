@@ -82,6 +82,7 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
                 at: l.at,
                 card_id: Some(card.id.clone()),
                 question_id: None,
+                note: String::new(),
             })
         })
         .collect();
@@ -104,6 +105,7 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
                 at,
                 card_id: None,
                 question_id: Some(q.id.clone()),
+                note: answer.note.clone(),
             });
         }
     }
@@ -234,6 +236,7 @@ mod tests {
             feedback: String::new(),
             graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },
             elapsed_ms: 1000,
+            note: String::new(),
         }
     }
 
@@ -271,7 +274,7 @@ mod tests {
                 question("q4", QuestionKind::Short, "limits"),
             ],
             answers: vec![
-                answer("q1", "0", Some(0.0), Some(Confidence::Sure)),
+                Answer { note: "I picked the first one too fast".into(), ..answer("q1", "0", Some(0.0), Some(Confidence::Sure)) },
                 answer("q2", "ok", Some(0.6), None),
                 answer("q3", "fine", Some(1.0), None),
                 answer("q4", "?", None, None),
@@ -308,6 +311,8 @@ mod tests {
         assert_eq!(ins.mistakes[0].correct, "back c1");
         assert_eq!((ins.mistakes[1].response.as_str(), ins.mistakes[1].correct.as_str()), ("alpha", "gamma"));
         assert_eq!(ins.mistakes[1].question_id.as_deref(), Some("q1"));
+        assert_eq!(ins.mistakes[1].note, "I picked the first one too fast", "the tutor reads what they added");
+        assert_eq!(ins.mistakes[0].note, "");
 
         // Weak objectives: chain rule (0 + 0.6)/2, then gradients 1.0; pending and other-course answers ignored.
         let w: Vec<(&str, u32)> = ins.weak_objectives.iter().map(|w| (w.objective.as_str(), w.attempts)).collect();

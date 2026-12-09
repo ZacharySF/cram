@@ -61,7 +61,7 @@ pub fn router(app: AppRef) -> Router {
         .route("/quizzes/{id}", get(quiz).delete(delete_quiz))
         .route("/quizzes/{id}/start", post(start_quiz))
         .route("/quizzes/{id}/answer", post(answer))
-        .route("/quizzes/{id}/sure", post(quiz_sure))
+        .route("/quizzes/{id}/reflect", post(reflect))
         .route("/quizzes/{id}/finish", post(finish_quiz))
         .route("/courses/{id}/plan", get(plan))
         .route("/courses/{id}/overrides", axum::routing::put(overrides))
@@ -456,8 +456,8 @@ async fn start_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
     Ok(Json(app.start_quiz(id).await?))
 }
 
-async fn quiz_sure(State(app): S, Path(id): Path<String>, Json(s): Json<QuizSure>) -> J<Answer> {
-    Ok(Json(workers::rate(&app, id, s).await?))
+async fn reflect(State(app): S, Path(id): Path<String>, Json(r): Json<AnswerReflection>) -> J<Answer> {
+    Ok(Json(workers::reflect(&app, id, r).await?))
 }
 
 async fn answer(State(app): S, Path(id): Path<String>, Json(a): Json<AnswerInput>) -> J<Answer> {

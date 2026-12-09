@@ -388,6 +388,7 @@ async fn prove_it_grades_each_unit_on_its_own() {
             feedback: String::new(),
             graded_by: GradedBy::Auto,
             elapsed_ms: 0,
+            note: String::new(),
         })
         .collect();
     let mut config =

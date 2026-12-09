@@ -41,12 +41,23 @@ export type Answer = {
 	feedback: string,
 	gradedBy: GradedBy,
 	elapsedMs: number,
+	/**  What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes. */
+	note?: string,
 };
 
 export type AnswerInput = {
 	questionId: string,
 	response: string,
 	elapsedMs: number,
+};
+
+/**  What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`). */
+export type AnswerReflection = {
+	questionId: string,
+	/**  How sure they were, 1–10 (1–3 counts as a guess, 4–6 unsure, 7–10 sure); `None` when not asked. */
+	sure: number | null,
+	/**  Anything they want to add (up to 2000 characters). */
+	note?: string,
 };
 
 /**  Error body for every non-2xx response. */
@@ -653,6 +664,8 @@ export type Mistake = {
 	/**  The card or question it came from. */
 	cardId: string | null,
 	questionId: string | null,
+	/**  What the learner added on a quiz answer's feedback; empty for cards. */
+	note: string,
 };
 
 export type NewChat = {
@@ -1078,13 +1091,6 @@ export type QuizStatus =
 "writing" | "ready" | "inProgress" | 
 /**  Submitted; agent-graded answers may still be pending. */
 "grading" | "done" | "failed";
-
-/**  "How sure were you?" on the feedback after an answer (`POST /quizzes/{id}/sure`). */
-export type QuizSure = {
-	questionId: string,
-	/**  1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
-	sure: number,
-};
 
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";

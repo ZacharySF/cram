@@ -30,9 +30,9 @@ export const WEAK: WeakObjective[] = [
 ];
 
 export const MISTAKES: Mistake[] = [
-	{ unitId: 'u7', prompt: 'If $z = f(x, y)$ with $x = x(t)$ and $y = y(t)$, what is $dz/dt$?', response: '$f_x \\, x′(t)$', correct: '$f_x \\, x′(t) + f_y \\, y′(t)$', confident: true, at: at(12, 6), cardId: 'k1', questionId: null },
-	{ unitId: 'u5', prompt: 'What is the curvature of a circle of radius 3?', response: '3', correct: '$1/3$', confident: true, at: at(12, 5), cardId: null, questionId: 'q1' },
-	{ unitId: 'u2', prompt: 'Is the cross product commutative?', response: 'Yes', correct: 'No: $a \\times b = -(b \\times a)$', confident: false, at: at(12, 1), cardId: 'k2', questionId: null }
+	{ unitId: 'u7', prompt: 'If $z = f(x, y)$ with $x = x(t)$ and $y = y(t)$, what is $dz/dt$?', response: '$f_x \\, x′(t)$', correct: '$f_x \\, x′(t) + f_y \\, y′(t)$', confident: true, at: at(12, 6), cardId: 'k1', questionId: null, note: '' },
+	{ unitId: 'u5', prompt: 'What is the curvature of a circle of radius 3?', response: '3', correct: '$1/3$', confident: true, at: at(12, 5), cardId: null, questionId: 'q1', note: '' },
+	{ unitId: 'u2', prompt: 'Is the cross product commutative?', response: 'Yes', correct: 'No: $a \\times b = -(b \\times a)$', confident: false, at: at(12, 1), cardId: 'k2', questionId: null, note: '' }
 ];
 
 /** Reviews per day, Nov 9 – Dec 8: studied Dec 3 – 8 (a six-day run), off Dec 2. */

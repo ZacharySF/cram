@@ -11,7 +11,7 @@ import type {
 	Answer,
 	AuthStart,
 	AnswerInput,
-	QuizSure,
+	AnswerReflection,
 	ApiError,
 	BranchChat,
 	BuildRequest,
@@ -125,8 +125,8 @@ export interface Api {
 	quiz(id: string): Promise<Quiz>;
 	startQuiz(id: string): Promise<Quiz>;
 	answer(quizId: string, body: AnswerInput): Promise<Answer>;
-	/** How sure the learner was, said on the feedback after an answer. */
-	rateAnswer(quizId: string, body: QuizSure): Promise<Answer>;
+	/** How sure the learner was and anything they added, said on the feedback after an answer. */
+	reflectAnswer(quizId: string, body: AnswerReflection): Promise<Answer>;
 	finishQuiz(id: string): Promise<Quiz>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
@@ -394,7 +394,7 @@ export const http: Api = {
 	quiz: (id) => call('GET', `/quizzes/${enc(id)}`),
 	startQuiz: (id) => call('POST', `/quizzes/${enc(id)}/start`),
 	answer: (id, b) => call('POST', `/quizzes/${enc(id)}/answer`, b),
-	rateAnswer: (id, b) => call('POST', `/quizzes/${enc(id)}/sure`, b),
+	reflectAnswer: (id, b) => call('POST', `/quizzes/${enc(id)}/reflect`, b),
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),

@@ -9,7 +9,7 @@
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
-	import { DOT_STYLES, PALETTES, theme, type DotStyle, type PaletteId } from '#lib/dx/theme.svelte.ts';
+	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating, Visibility } from '#lib/api/bindings.ts';
@@ -119,7 +119,6 @@
 		}
 	}
 
-	const palettes = Object.entries(PALETTES).map(([value, p]) => ({ value: value as PaletteId, label: p.name }));
 	const dots = DOT_STYLES.map((d) => ({ value: d as DotStyle, label: d === 'fine' ? 'Fine' : 'Mesh' }));
 </script>
 
@@ -166,11 +165,7 @@
 			<p class="dx-hint">Minutes; 0 is a rest day.</p>
 		</fieldset>
 
-		<fieldset>
-			<legend class="dx-label">Look</legend>
-			<Segmented options={palettes} bind:value={theme.id} onchange={() => theme.save()} label="Palette" />
-			<p class="dx-hint">{theme.p.about.charAt(0).toUpperCase() + theme.p.about.slice(1)}. This device only; applies right away.</p>
-		</fieldset>
+		<p class="look"><a href="/profile#look">Colours are in your profile →</a></p>
 
 		<details class="more" bind:this={more}>
 			<summary>
@@ -374,6 +369,10 @@
 	.day input {
 		text-align: center;
 		padding: 0 4px;
+	}
+	.look {
+		margin: 0;
+		font-size: 14px;
 	}
 	.more {
 		border-block: 1px solid var(--dx-line);

@@ -10,6 +10,7 @@
 	import PhotoSlot from '#lib/components/account/PhotoSlot.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
+	import LookSettings from '#lib/components/settings/LookSettings.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -17,7 +18,8 @@
 
 	/**
 	 * Your profile: the header (edit name, school and major in place, and the photo: uploaded to this computer and
-	 * shown in place of Google's), your courses and who sees each, sign out.
+	 * shown in place of Google's), your courses and who sees each, sign out, and the Look (main and chat colours, on
+	 * this computer; shown with no profile too).
 	 * Signed in with Google, the courses are the ones listed online. With only the profile made on this computer, every
 	 * course here shows with who can see it (changeable), and a quiet line says what an online account adds.
 	 */
@@ -221,6 +223,7 @@
 			{/if}
 		</section>
 	{/if}
+	{#snippet foot()}<LookSettings />{/snippet}
 </AccountPage>
 
 <style>

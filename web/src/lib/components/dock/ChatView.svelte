@@ -29,8 +29,8 @@
 
 	/**
 	 * One chat in a Tutor pane, as a centred reading column with the input pinned at the foot: agent text unboxed,
-	 * the learner's in a quiet bubble, tool activity as single muted lines, inline questions as cards, lesson steps as
-	 * cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
+	 * the learner's in a bubble of the chat colour, tool activity as single muted lines, inline questions as cards,
+	 * lesson steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
 	 * offers "New chat from this" (a branch forked at that message, seeded with the selection, opened beside this one),
 	 * "Quote" (into this chat's input) and "Make a card". `pane` is the Tutor half this chat shows in; `focused`, the
 	 * half that takes `/`.
@@ -370,7 +370,7 @@
 	blockquote {
 		margin: 0;
 		padding: 10px 16px;
-		border-inline-start: 3px solid var(--dx-accent);
+		border-inline-start: 3px solid var(--dx-chat);
 		background: var(--dx-sunk);
 		font-style: italic;
 		color: var(--dx-ink-2);
@@ -405,13 +405,15 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 	}
+	/* your side of the chat wears the chat colour (Profile → Look; the main colour unless chosen); mixed in oklab so
+	   the panes' own hue never bends it */
 	.you {
 		justify-self: end;
 		max-inline-size: 78%;
 		padding: 10px 16px;
 		border-radius: 18px;
-		background: var(--dx-pane-2);
-		border: 1px solid var(--dx-line-2);
+		background: color-mix(in oklab, var(--dx-chat) 20%, var(--dx-pane-2));
+		border: 1px solid color-mix(in oklab, var(--dx-chat) 50%, transparent);
 		color: var(--dx-ink);
 	}
 	.you :global(p:first-child) {
@@ -441,7 +443,7 @@
 	}
 	.branch-chip {
 		justify-self: start;
-		color: var(--dx-accent-ink);
+		color: var(--dx-chat-ink);
 	}
 	.whats-next {
 		display: grid;
@@ -472,7 +474,7 @@
 		background: var(--dx-sunk);
 	}
 	.field:focus-within {
-		border-color: var(--dx-accent);
+		border-color: var(--dx-chat);
 	}
 	.field:has(textarea:disabled) {
 		opacity: 0.45;
@@ -553,7 +555,7 @@
 		font-weight: 600;
 	}
 	.selbar button.new:hover:not(:disabled) {
-		background: var(--dx-accent);
+		background: var(--dx-chat);
 	}
 	.selbar button:disabled {
 		opacity: 0.5;

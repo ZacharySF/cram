@@ -93,6 +93,14 @@
 			{ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) },
 			{ id: 'cmd-quick-cram', kind: 'command', label: 'Quick cram', hint: 'go over one thing with the tutor', keywords: 'quick fast tutor topic one thing', run: () => (ui.quickCram = true) },
 			{ id: 'cmd-import', kind: 'command', label: 'Import a course', hint: 'a .cram file or a share link', run: () => ui.openImport() },
+			{
+				id: 'cmd-colours',
+				kind: 'command',
+				label: 'Change colours',
+				hint: 'main colour and chat colour',
+				keywords: 'theme look color colour accent palette purple appearance chat bubble',
+				run: () => void goto('/profile#look')
+			},
 			{ id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') }
 		);
 		return out;

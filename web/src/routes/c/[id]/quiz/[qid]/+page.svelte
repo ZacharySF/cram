@@ -714,14 +714,15 @@
 		border-color: var(--dx-ink);
 		background: color-mix(in oklch, var(--dx-ink) 8%, var(--dx-sunk));
 	}
-	/* right is purple, wrong is orange, wherever an answer is marked */
+	/* right is purple (green when the main colour is purple), wrong is orange, wherever an answer is marked; mixed in
+	   oklab so the panes' hue never bends them */
 	.choices button.right {
-		border-color: oklch(0.68 0.19 300);
-		background: color-mix(in oklch, oklch(0.68 0.19 300) 16%, var(--dx-sunk));
+		border-color: oklch(0.68 0.19 var(--dx-right-h));
+		background: color-mix(in oklab, oklch(0.68 0.19 var(--dx-right-h)) 16%, var(--dx-sunk));
 	}
 	.choices button.wrong {
-		border-color: oklch(0.74 0.16 55);
-		background: color-mix(in oklch, oklch(0.74 0.16 55) 12%, var(--dx-sunk));
+		border-color: oklch(0.74 0.16 var(--dx-wrong-h));
+		background: color-mix(in oklab, oklch(0.74 0.16 var(--dx-wrong-h)) 12%, var(--dx-sunk));
 	}
 	.choices button:disabled {
 		cursor: default;
@@ -775,10 +776,10 @@
 		color: var(--dx-ink);
 	}
 	.right .tag {
-		color: oklch(0.78 0.15 300);
+		color: oklch(0.78 0.15 var(--dx-right-h));
 	}
 	.wrong .tag {
-		color: oklch(0.78 0.15 55);
+		color: oklch(0.78 0.15 var(--dx-wrong-h));
 	}
 	/* Next stays on screen however long the why runs */
 	.next {
@@ -809,10 +810,10 @@
 		font-size: 15px;
 	}
 	.verdict.good {
-		color: oklch(0.78 0.15 300);
+		color: oklch(0.78 0.15 var(--dx-right-h));
 	}
 	.verdict.bad {
-		color: oklch(0.78 0.15 55);
+		color: oklch(0.78 0.15 var(--dx-wrong-h));
 	}
 	.answer,
 	.note {
@@ -896,10 +897,10 @@
 		padding: 14px 16px;
 	}
 	.review li.good {
-		border-color: color-mix(in oklch, oklch(0.68 0.19 300) 45%, var(--dx-line));
+		border-color: color-mix(in oklab, oklch(0.68 0.19 var(--dx-right-h)) 45%, var(--dx-line));
 	}
 	.review li.bad {
-		border-color: color-mix(in oklch, oklch(0.74 0.16 55) 40%, var(--dx-line));
+		border-color: color-mix(in oklab, oklch(0.74 0.16 var(--dx-wrong-h)) 40%, var(--dx-line));
 	}
 	.review .dx-label {
 		display: flex;

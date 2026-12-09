@@ -1421,6 +1421,16 @@ export type Widget = {
 	reply: WidgetReply | null,
 };
 
+/**  An answer to check before it's sent (`POST /widgets/{id}/check`). */
+export type WidgetCheck = {
+	answer: string,
+};
+
+/**  The feedback before "how sure were you": right or wrong when matching can tell, else `None` (the tutor judges). */
+export type WidgetChecked = {
+	correct: boolean | null,
+};
+
 export type WidgetKind = 
 /**  Pick one of `choices`. */
 "choice" | 
@@ -1433,7 +1443,10 @@ export type WidgetKind =
 
 export type WidgetReply = {
 	answer: string,
+	/**  The level `sure` reads as (set by the server from `sure`). */
 	confidence: Confidence | null,
+	/**  How confident, 1–10 (the chat's slider); 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
+	sure?: number | null,
 	thinking: string,
 	/**  "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far). */
 	stuck?: StuckRung | null,

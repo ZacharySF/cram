@@ -289,7 +289,7 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
         let (result, call, owe) = match &pending {
             Pending::Widget { call, kind, answer } => {
                 let reply =
-                    WidgetReply { answer: text.to_owned(), confidence: None, thinking: String::new(), stuck: None };
+                    WidgetReply { answer: text.to_owned(), confidence: None, sure: None, thinking: String::new(), stuck: None };
                 let correct = lesson::known_correct(*kind, answer, text);
                 let owe = lesson::needs_teaching(&reply, correct);
                 let key = id.clone();
@@ -998,7 +998,24 @@ pub fn close_course(app: &AppRef, course_id: &str) {
     }
 }
 
+/// Whether an answer matches the waiting question's expected answer, without answering it: the feedback shown
+/// before "how sure were you". `None` when matching can't judge it or no agent is waiting (the tutor judges it).
+fn check_pending(asks: &HashMap<String, Pending>, widget_id: &str, answer: &str) -> Option<bool> {
+    match asks.get(widget_id)? {
+        Pending::Widget { kind, answer: expected, .. } => lesson::known_correct(*kind, expected, answer),
+        Pending::Lesson { .. } => None,
+    }
+}
+
+pub async fn widget_check(app: &AppRef, widget_id: String, answer: &str) -> ApiResult<WidgetChecked> {
+    let chat_id = app.db.call(move |c| db::message_by_widget(c, &widget_id).map(|m| (m.chat_id, widget_id))).await?;
+    let live = lock(&app.agents.pool).get(&chat_id.0).cloned();
+    let correct = live.and_then(|l| check_pending(&lock(&l.st).asks, &chat_id.1, answer));
+    Ok(WidgetChecked { correct })
+}
+
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
+    let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
     let r = reply.clone();
     let m = app
         .db
@@ -1049,8 +1066,8 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
             if reply.stuck.is_some() && !reply.answer.trim().is_empty() {
                 text.push_str(&format!("\nMy work so far: {}", reply.answer.trim()));
             }
-            if let Some(c) = reply.confidence {
-                text.push_str(&format!("\nHow sure I was: {}", crate::db::enc(&c)));
+            if let (Some(n), Some(c)) = (reply.sure, reply.confidence) {
+                text.push_str(&format!("\nHow sure I was: {n} / 10 ({})", crate::db::enc(&c)));
             }
             if !reply.thinking.trim().is_empty() {
                 text.push_str(&format!("\nMy thinking: {}", reply.thinking.trim()));
@@ -1222,4 +1239,21 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, text, Some(m.id), false);
     Ok(chat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checking_an_answer_grades_it_without_closing_the_question() {
+        let mut asks = HashMap::new();
+        asks.insert("w".to_owned(), Pending::Widget { call: "c".into(), kind: WidgetKind::Choice, answer: "$xe^{xy}$".into() });
+        assert_eq!(check_pending(&asks, "w", "$x e^{xy}$"), Some(true));
+        assert_eq!(check_pending(&asks, "w", "$ye^{xy}$"), Some(false));
+        assert!(asks.contains_key("w"), "still waiting for the reply");
+        assert_eq!(check_pending(&asks, "gone", "x"), None, "no waiting agent: the tutor judges it later");
+        asks.insert("l".to_owned(), Pending::Lesson { call: "c".into() });
+        assert_eq!(check_pending(&asks, "l", "x"), None);
+    }
 }

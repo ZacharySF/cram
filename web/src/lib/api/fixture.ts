@@ -1283,7 +1283,7 @@ function seed(): Db {
 					choices: [],
 					askConfidence: true,
 					askThinking: true,
-					reply: { answer: '$2xy$', confidence: 'unsure', thinking: 'Treat y like a number, so sin y disappears?' }
+					reply: { answer: '$2xy$', confidence: 'unsure', sure: 5, thinking: 'Treat y like a number, so sin y disappears?' }
 				}
 			}
 		),
@@ -3511,6 +3511,11 @@ export function createFixture(): Api {
 			learner(c, text);
 			void reply(c, cannedReply(c, b.message || 'why'));
 			return clone(c);
+		},
+		async checkWidget(wid, b) {
+			await tick();
+			const w = db.messages.find((x) => x.widget?.id === wid)?.widget;
+			return { correct: w?.kind === 'choice' ? b.answer === w.choices[1] : null };
 		},
 		async replyWidget(wid, b) {
 			await tick();

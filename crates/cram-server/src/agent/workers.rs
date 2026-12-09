@@ -510,8 +510,25 @@ fn shuffle(questions: &mut [Question], seed: u64) {
 
 // ───────────────────────────── answering and grading ─────────────────────────────
 
+/// Sets how sure the learner was on an answer they already gave (said on its feedback).
+pub async fn rate(app: &AppRef, quiz_id: String, input: QuizSure) -> ApiResult<Answer> {
+    let (quiz, answer) = app
+        .db
+        .call(move |c| {
+            let mut q = db::quiz(c, &quiz_id)?;
+            if q.status != QuizStatus::InProgress {
+                return Err(ApiErr::conflict("This quiz is finished; answers can't change."));
+            }
+            let answer = quiz::rate(&mut q.answers, &input.question_id, input.sure).map_err(ApiErr::bad)?.clone();
+            db::update_quiz(c, &q)?;
+            Ok((q, answer))
+        })
+        .await?;
+    app.emit(Event::QuizChanged { course_id: quiz.course_id.clone(), quiz_id: quiz.id.clone() });
+    Ok(answer)
+}
+
 pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiResult<Answer> {
-    let confidence = cram_core::priming::sure_level(input.sure).map_err(ApiErr::bad)?;
     let (quiz, answer) = app
         .db
         .call(move |c| {
@@ -531,7 +548,7 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
             let answer = Answer {
                 question_id: input.question_id.clone(),
                 response: input.response,
-                confidence,
+                confidence: None,
                 score,
                 feedback: String::new(),
                 graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },

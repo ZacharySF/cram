@@ -635,13 +635,16 @@ pub enum GradedBy {
 pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
-    /// The level `sure` reads as (set by the server from `sure`).
-    pub confidence: Option<Confidence>,
-    /// How confident, 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
-    #[serde(default)]
-    #[specta(optional)]
-    pub sure: Option<u8>,
     pub elapsed_ms: u32,
+}
+
+/// "How sure were you?" on the feedback after an answer (`POST /quizzes/{id}/sure`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuizSure {
+    pub question_id: Id,
+    /// 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
+    pub sure: u8,
 }
 
 // ───────────────────────────── plan ─────────────────────────────
@@ -1680,7 +1683,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
         NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
         QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
-        AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
+        AnswerInput, QuizSure, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,

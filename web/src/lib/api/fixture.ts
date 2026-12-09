@@ -3464,7 +3464,7 @@ export function createFixture(): Api {
 			const a: Answer = {
 				questionId: b.questionId,
 				response: b.response,
-				confidence: b.sure == null ? null : b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure',
+				confidence: null,
 				score,
 				feedback: '',
 				gradedBy: score === null ? 'pending' : 'auto',
@@ -3483,6 +3483,13 @@ export function createFixture(): Api {
 					finalize(q);
 					emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
 				});
+			return clone(a);
+		},
+		async rateAnswer(qid, b) {
+			await wait(80);
+			const a = quiz(qid).answers.find((x) => x.questionId === b.questionId);
+			if (!a) throw new Error('Answer the question first.');
+			a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
 			return clone(a);
 		},
 		async finishQuiz(qid) {

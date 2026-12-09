@@ -51,7 +51,9 @@
 	const isMulti = $derived(q?.kind === 'multiSelect');
 	const isLong = $derived(q?.kind === 'explain' || q?.kind === 'problem');
 	const given = $derived(isChoice ? (picks[0] !== undefined ? String(picks[0]) : '') : isMulti ? [...picks].sort((a, b) => a - b).join(',') : response.trim());
-	const ready = $derived(given !== '' && (!cfg?.askConfidence || sure !== null));
+	const ready = $derived(given !== '');
+	/** How sure is asked on the feedback after each answer, so only when feedback comes per question. */
+	const askSure = $derived(!!cfg?.askConfidence && cfg.feedback === 'immediate');
 	const feedback = $derived(feedbackFor ? answers.get(feedbackFor) : undefined);
 
 	// resume at the first unanswered question
@@ -106,7 +108,7 @@
 		busy = true;
 		error = null;
 		try {
-			const a = await api.answer(qid, { questionId: q.id, response: given, confidence: null, sure, elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
+			const a = await api.answer(qid, { questionId: q.id, response: given, elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
 			const list = res.value?.answers;
 			if (list) {
 				const i = list.findIndex((x) => x.questionId === a.questionId);
@@ -123,8 +125,21 @@
 	}
 
 	async function next() {
+		if (!quiz || !q) return;
+		if (feedbackFor && askSure) {
+			if (sure === null || busy) return;
+			busy = true;
+			error = null;
+			try {
+				await api.rateAnswer(qid, { questionId: q.id, sure });
+			} catch (e) {
+				error = message(e);
+				return;
+			} finally {
+				busy = false;
+			}
+		}
 		feedbackFor = null;
-		if (!quiz) return;
 		if (idx >= quiz.questions.length - 1) await finish();
 		else {
 			idx++;
@@ -156,16 +171,16 @@
 			else void submit();
 			return;
 		}
+		if (feedbackFor && askSure && /^[0-9]$/.test(e.key) && !typing && !e.ctrlKey && !e.altKey && !e.metaKey) {
+			e.preventDefault();
+			sure = e.key === '0' ? 10 : Number(e.key);
+			return;
+		}
 		if (typing || feedbackFor || e.ctrlKey || e.altKey || e.metaKey) return;
 		const n = Number(e.key);
 		if ((isChoice || isMulti) && n >= 1 && n <= Math.min(9, q.choices.length)) {
 			e.preventDefault();
 			pick(n - 1);
-			return;
-		}
-		if (cfg?.askConfidence && !isChoice && !isMulti && /^[0-9]$/.test(e.key)) {
-			e.preventDefault();
-			sure = e.key === '0' ? 10 : Number(e.key);
 		}
 	}
 	function pick(i: number) {
@@ -298,7 +313,7 @@
 					<li>{cfg.timeLimitMin ? `${minutes(cfg.timeLimitMin)} on the clock` : 'No time limit'}</li>
 					<li>Pass mark <strong class="num">{pct(cfg.passMark)}</strong></li>
 					<li>{cfg.feedback === 'immediate' ? 'Feedback after each question' : 'Feedback at the end, like the exam'}</li>
-					{#if cfg.askConfidence}<li>You’ll say how sure you are</li>{/if}
+					{#if askSure}<li>After each answer, you’ll say how sure you were</li>{/if}
 				</ul>
 				{#if quiz.config.kind === 'checkpoint'}<p class="dx-hint">Passing masters {cfg.unitIds.map(title).join(', ')} and unlocks what builds on it.</p>{/if}
 				{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
@@ -347,19 +362,18 @@
 						/>
 					{/if}
 
-					{#if cfg.askConfidence && !feedback}<SureSlider bind:value={sure} label="How sure are you?" keys={!isChoice && !isMulti} />{/if}
-
 					{#if feedback}
 						{@const a = feedback}
 						<div class="feedback" in:dissolve={{ duration: 200 }}>
 							<p class="verdict" class:good={(a.score ?? 0) >= 1}>
 								{#if a.score === null}<Loader kind="pulse" size={14} label="Being graded" />{:else if a.score >= 1}<Check size={16} aria-hidden="true" />{:else}<Minus size={16} aria-hidden="true" />{/if}
 								<strong>{verdict(a)}</strong>
-								{#if a.confidence === 'sure' && a.score !== null && a.score < 1}<span class="dx-hint">You were sure about this one; it comes back soon.</span>{/if}
 							</p>
 							{#if !isChoice && !isMulti}<div class="answer"><span class="dx-label">Answer</span><Markdown text={show(q, q.answer)} /></div>{/if}
 							{#if a.feedback}<div class="answer"><span class="dx-label">Feedback</span><Markdown text={a.feedback} /></div>{/if}
 							{#if q.explanation}<div class="answer"><span class="dx-label">Why</span><Markdown text={q.explanation} /></div>{/if}
+							{#if askSure}<SureSlider bind:value={sure} label="How sure were you?" keys />{/if}
+							{#if askSure && sure !== null && sure >= 7 && a.score !== null && a.score < 1}<p class="dx-hint">You were sure about this one; it comes back soon.</p>{/if}
 						</div>
 					{/if}
 
@@ -367,9 +381,8 @@
 
 					<footer class="row end">
 						{#if feedback}
-							<Button variant="primary" busy={busy} onclick={next}>{idx >= quiz.questions.length - 1 ? 'See results' : 'Next'} <kbd class="k">enter</kbd></Button>
+							<Button variant="primary" busy={busy} disabled={askSure && sure === null} onclick={next}>{idx >= quiz.questions.length - 1 ? 'See results' : 'Next'} <kbd class="k">enter</kbd></Button>
 						{:else}
-							<span class="dx-hint">{cfg.askConfidence && sure === null && given ? 'How sure are you?' : ''}</span>
 							<Button variant="primary" disabled={!ready} busy={busy} onclick={submit}>{idx >= quiz.questions.length - 1 && cfg.feedback === 'end' ? 'Finish' : 'Answer'} <kbd class="k">enter</kbd></Button>
 						{/if}
 					</footer>

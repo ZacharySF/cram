@@ -2,6 +2,8 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
+	import UsersRound from '@lucide/svelte/icons/users-round';
+	import UserRound from '@lucide/svelte/icons/user-round';
 	import { page } from '$app/state';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { dragsFiles, isCram } from '#lib/share.ts';
@@ -13,6 +15,7 @@
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
 	import SignIn from '#lib/components/account/SignIn.svelte';
+	import Face from '#lib/components/account/Face.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -89,6 +92,12 @@
 				{#snippet icon()}<Plus />{/snippet}
 				New course
 			</Button>
+		{/if}
+		{#if account.me}
+			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>
+			<a href="/profile" class="me" title={account.me.name} aria-label={`Your profile, ${account.me.name}`}><Face person={account.me} size={32} /></a>
+		{:else}
+			<a href="/?signin=1" class="dx-icon" title="Sign in" aria-label="Sign in"><UserRound /></a>
 		{/if}
 	</header>
 
@@ -178,6 +187,12 @@
 	}
 	.mark .dx-word {
 		font-size: 34px;
+	}
+	.me {
+		display: inline-grid;
+		place-items: center;
+		border-radius: 999px;
+		text-decoration: none;
 	}
 	.grow {
 		flex: 1;

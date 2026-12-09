@@ -13,10 +13,11 @@
 
 	type View = { k: string; text: string; fresh?: boolean };
 	const views = $derived<View[]>([{ k: 'today', text: q.today }, ...q.options]);
-	const focus = $derived(views.filter((v) => v.k === 'today' || v.k === q.picked || v.fresh));
+	const picks = $derived(q.picked === undefined ? [] : Array.isArray(q.picked) ? q.picked : [q.picked]);
+	const focus = $derived(views.filter((v) => v.k === 'today' || picks.includes(v.k) || v.fresh));
 	const hasFocus = $derived(focus.length > 1);
 	let mode = $state(untrack(() => (hasFocus ? 'focus' : 'side')));
-	let shown = $state(untrack(() => q.picked ?? 'today'));
+	let shown = $state(untrack(() => picks[0] ?? 'today'));
 	const listed = $derived(mode === 'focus' ? focus : views);
 	const current = $derived(views.find((v) => v.k === shown) ?? views[0]);
 	const name = (k: string) => (k === 'today' ? 'Today' : k);
@@ -31,7 +32,7 @@
 	<p class="caption">
 		<span class="letter" class:today={view.k === 'today'}>{name(view.k)}</span>
 		<span class="text">
-			{#if view.k === q.picked}<b class="tag picked">Picked</b>{/if}
+			{#if picks.includes(view.k)}<b class="tag picked">Picked</b>{/if}
 			{#if view.fresh}<b class="tag fresh">New</b>{/if}
 			{view.text}
 		</span>
@@ -43,7 +44,7 @@
 		<div class="heading">
 			<h3 id={`${section}-${q.id}-title`}><span class="qid">{q.id}</span>{q.title}</h3>
 			<p class="about">{q.about}</p>
-			{#if q.answer}<p class="answer" class:open={!q.picked}><span>You said</span> {q.answer}</p>{/if}
+			{#if q.answer}<p class="answer" class:open={!picks.length}><span>You said</span> {q.answer}</p>{/if}
 		</div>
 		<Pills label={`How ${q.id} is shown`} bind:value={mode} items={modes} />
 	</header>

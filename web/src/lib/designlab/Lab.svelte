@@ -74,7 +74,7 @@
 					{#each section.questions as q (q.id)}
 						<li>
 							<a href={`#${section.id}:${q.id}`}><span class="n">{q.id}</span> {q.title}</a>
-							{#if q.picked}<b class="pick">{q.picked === 'today' ? 'Today' : q.picked}</b>
+							{#if q.picked}<b class="pick">{[q.picked].flat().map((p) => (p === 'today' ? 'Today' : p)).join(' + ')}</b>
 							{:else}<b class="wait">Waiting for you</b>{/if}
 						</li>
 					{/each}

@@ -4,8 +4,8 @@
 
 /** `fresh`: added in round 2, after the first picks. */
 export type Option = { k: string; text: string; fresh?: boolean };
-/** `picked`: the letter (or 'today') chosen so far; `answer`: what was said about it, in plain words. */
-export type Question = { id: string; title: string; about: string; today: string; options: Option[]; picked?: string; answer?: string };
+/** `picked`: the letter(s) (or 'today') chosen so far; `answer`: what was said about it, in plain words. */
+export type Question = { id: string; title: string; about: string; today: string; options: Option[]; picked?: string | string[]; answer?: string };
 export type Section = { id: string; title: string; questions: Question[] };
 
 export const SECTIONS: Section[] = [
@@ -70,7 +70,8 @@ export const SECTIONS: Section[] = [
 				title: 'Navigation',
 				about: 'How you move between Map, Plan, Review, Quizzes, Insights, Sources and Settings.',
 				today: 'A top pane with the course switcher and Begin, a 168px left pane of icon links, the chat dock on the right.',
-				answer: 'Not answered yet.',
+				picked: 'A',
+				answer: 'A (read as A: “A, E, for course shell do B” could also mean B here; A fits full-screen pages best).',
 				options: [
 					{ k: 'A', text: 'Rika system bar: one 52px top bar, wordmark and course on the left, section names centred like signage, Begin on the right.' },
 					{ k: 'B', text: 'A thin top bar plus Rika’s 214px section rail: group labels, quiet rows, the current row washed with a 2px accent edge, counts on the right.' },
@@ -83,7 +84,7 @@ export const SECTIONS: Section[] = [
 				about: 'The chat with the study agent, today the Dock.',
 				today: 'A resizable 420px dock column on the right, chat list above, the open chat below.',
 				picked: 'E',
-				answer: 'Full screen. Highlight something and start a new chat, and the screen splits into two half-width chats; full screen unless two chats are going for a topic.',
+				answer: 'Likes where the tutor sits in the new options: full screen, splitting into two half-width chats when a highlighted bit starts a new one.',
 				options: [
 					{ k: 'A', text: 'Rika home column: the tutor on the left (clamp 340–460px), “Ask the tutor…” field with Rika’s ring mark at its foot.' },
 					{ k: 'B', text: 'Rika dock: a floating panel on the right under the top bar, rounded and raised, that narrows the page when pinned.' },
@@ -103,8 +104,8 @@ export const SECTIONS: Section[] = [
 				title: 'All courses',
 				about: 'The first screen: your courses and what is due.',
 				today: 'A CRAM pixel mark, Import and New course, then a grid of square panes with pixel titles, chips and a recall meter.',
-				picked: 'E',
-				answer: 'C, but the course boxes look like today’s.',
+				picked: 'B',
+				answer: 'B (round 2 said E, C with today’s boxes; round 3 said “b for 6”).',
 				options: [
 					{ k: 'A', text: 'StandBy tiles: 26px-corner tiles, one tile colour per course, a big mono due count, recall as a thin ring.' },
 					{ k: 'B', text: 'Hairline widgets: each course a section under a top hairline, a 22px heading, a big light figure and a quiet line.' },
@@ -157,6 +158,8 @@ export const SECTIONS: Section[] = [
 				title: 'The new course flow',
 				about: 'Going from nothing to a course omp builds for you, on a computer. Every option is drawn in the round-1 picks (today’s colours, pills).',
 				today: 'Today’s New course: one screen, embedded on first run or in a sheet.',
+				picked: 'B',
+				answer: 'B (read from “for course shell do B”; one question per screen).',
 				options: [
 					{ k: 'A', fresh: true, text: 'One calm page, three numbered blocks: 1 What is it (name, exam date), 2 Your material (drop files, photos, links), 3 How you study (videos, minutes a day). A summary on the right and one “Build with omp” button.' },
 					{ k: 'B', fresh: true, text: 'One question per screen, big type, progress dots at the top, Back / Next: name → material → exam → videos and pace → check and build. Shown on step 2, material.' },
@@ -168,6 +171,8 @@ export const SECTIONS: Section[] = [
 				title: 'Adding your material',
 				about: 'Documents, photos of notes or slides, and links, in one place.',
 				today: 'Today’s way of adding sources to a new course.',
+				picked: 'A',
+				answer: 'A for adding material.',
 				options: [
 					{ k: 'A', fresh: true, text: 'One big drop zone with three doors under it: Documents, Photos, Links. Added items list below with a status each (reading, ready, failed) and a remove button.' },
 					{ k: 'B', fresh: true, text: 'Tabs: Files · Photos · Links · Paste text. The Links tab shown: a URL field that previews the page title, plus the list of what is added so far.' },
@@ -179,6 +184,8 @@ export const SECTIONS: Section[] = [
 				title: 'Videos and settings',
 				about: 'Choosing whether omp finds videos, how long a day, and how hard it pushes.',
 				today: 'Today’s course settings at creation (exam date, daily minutes).',
+				picked: 'A',
+				answer: 'A.',
 				options: [
 					{ k: 'A', fresh: true, text: 'A short settings list: Videos (on, short ones), Minutes a day (slider), Exam date, Quiz mix (chips), each with a one-line hint.' },
 					{ k: 'B', fresh: true, text: 'Three preset cards: Cram for an exam, Steady learning, Just review. Picking one fills everything; “Change details” opens the list from A.' },
@@ -190,6 +197,8 @@ export const SECTIONS: Section[] = [
 				title: 'While omp builds it',
 				about: 'What you see between pressing Build and the course being ready.',
 				today: 'Today’s build progress for a new course.',
+				picked: 'B',
+				answer: 'B.',
 				options: [
 					{ k: 'A', fresh: true, text: 'A checklist that ticks itself: Reading 7 files → Finding units → Making cards → Picking videos, with the unit map growing beside it.' },
 					{ k: 'B', fresh: true, text: 'Full screen, quiet: today’s dithered field gently moving, one status line and a time estimate, “we’ll let you know” so you can leave.' },
@@ -224,12 +233,14 @@ export const SECTIONS: Section[] = [
 				title: 'One probe question: flag it, answer, then say how sure',
 				about: 'The “Find what you know” question. Flagging a bad question must be one easy click. You answer first; only after Enter does it ask how confident you were, on a 1–10 slider whose track is a sweep of the theme’s own colours.',
 				today: '“Find what you know” panel: the question, numbered choices, then Guess / Unsure / Sure before you answer, Answer (Enter), and “I haven’t learned this yet”. No flag.',
-				answer: 'Flag a question in a corner; answer first, then Enter, then “How confident were you?” as a 1–10 slider with a theme-coloured gradient.',
+				picked: 'E',
+				answer: 'Feedback and confidence together, but on the next slide: question → feedback and confidence. Flag at the top right.',
 				options: [
 					{ k: 'A', fresh: true, text: 'Flag at the top right. Answer first; after Enter the choices lock (yours marked) and “How sure were you?” rises under them: a 1–10 slider on the theme sweep, then Next.' },
 					{ k: 'B', fresh: true, text: 'Flag at the top left, beside “From <unit>”, opening a tiny reason menu (wrong answer · unclear · not in my course). After Enter the confidence step replaces the answer row; slider with ticks 1–10, “Guessing” and “Certain” at the ends, keys 1–0.' },
 					{ k: 'C', fresh: true, text: 'Two frames: answering (flag top right, already flagged state shown), then the confidence step: your choice shown small, a big 1–10 slider, the chosen number large in the colour under the thumb.' },
-					{ k: 'D', fresh: true, text: 'Feedback and confidence together: after Enter, one section under the question shows right or wrong with the short why, and in the same section “How confident were you?” with the 1–10 slider, then Next.' }
+					{ k: 'D', fresh: true, text: 'Feedback and confidence together: after Enter, one section under the question shows right or wrong with the short why, and in the same section “How confident were you?” with the 1–10 slider, then Next.' },
+					{ k: 'E', fresh: true, text: 'Two slides: slide 1 is the question alone with Flag at the top right and Answer (Enter); slide 2 is the feedback (right or wrong, the answer, the short why) with “How confident were you?” and the 1–10 slider in the same section, then Next.' }
 				]
 			},
 			{
@@ -237,7 +248,8 @@ export const SECTIONS: Section[] = [
 				title: 'Talk it out: a spoken brain dump',
 				about: 'Making a course by just talking: what the class is, when the exam is, what you are worried about. Speech becomes text, and omp pulls the course out of it.',
 				today: 'No voice: the new course flow is typing only.',
-				answer: 'Wants an easy speech-to-text brain dump when making a course.',
+				picked: ['A', 'C'],
+				answer: 'A, and the phone one (C).',
 				options: [
 					{ k: 'A', fresh: true, text: 'A big mic button as the first step, “Tell omp about this course”: tap to talk, the words appear live, and omp lifts out chips (course name, exam date, topics, worries) you can tick or fix.' },
 					{ k: 'B', fresh: true, text: 'A “Brain dump” pill beside the flow’s fields opens a full-screen listening view: a dithered wave that moves with your voice, the transcript, Done; what it heard fills the form.' },
@@ -266,6 +278,8 @@ export const SECTIONS: Section[] = [
 				title: 'Your profile',
 				about: 'What you and your friends see on a profile.',
 				today: 'No profiles.',
+				picked: ['A', 'B', 'C'],
+				answer: 'Likes all the profile options.',
 				options: [
 					{ k: 'A', fresh: true, text: 'A header (photo, name, school, friends count, Edit) over a grid of your courses; private ones show a lock and only you see them.' },
 					{ k: 'B', fresh: true, text: 'A profile card on the left; tabs on the right: Courses, Friends, Activity (streaks, what was studied this week).' },
@@ -277,6 +291,8 @@ export const SECTIONS: Section[] = [
 				title: 'Friends',
 				about: 'Adding friends and seeing what they study.',
 				today: 'No friends.',
+				picked: ['A', 'B', 'C'],
+				answer: 'Likes all the friends options.',
 				options: [
 					{ k: 'A', fresh: true, text: 'A Friends page: add by email or invite link at the top, requests waiting, then a list of friends with what each is studying now.' },
 					{ k: 'B', fresh: true, text: 'Friends as a row of faces on home; tap one to open their profile; “Add friend” at the end of the row.' },

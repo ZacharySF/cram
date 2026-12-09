@@ -2479,7 +2479,8 @@ export function createFixture(): Api {
 					confident: true,
 					at: t - 7 * DAY,
 					cardId: null,
-					questionId: 'q3'
+					questionId: 'q3',
+					note: ''
 				},
 				{
 					unitId: 'u_planes',
@@ -2489,7 +2490,8 @@ export function createFixture(): Api {
 					confident: true,
 					at: t - 2 * DAY,
 					cardId: 'c_planes_0',
-					questionId: null
+					questionId: null,
+					note: ''
 				},
 				{
 					unitId: 'u_cross',
@@ -2499,7 +2501,8 @@ export function createFixture(): Api {
 					confident: false,
 					at: t - 3 * DAY,
 					cardId: 'c_cross_1',
-					questionId: null
+					questionId: null,
+					note: ''
 				}
 			],
 			weakObjectives: [
@@ -3485,11 +3488,12 @@ export function createFixture(): Api {
 				});
 			return clone(a);
 		},
-		async rateAnswer(qid, b) {
+		async reflectAnswer(qid, b) {
 			await wait(80);
 			const a = quiz(qid).answers.find((x) => x.questionId === b.questionId);
 			if (!a) throw new Error('Answer the question first.');
-			a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+			if (b.sure != null) a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+			a.note = (b.note ?? '').trim();
 			return clone(a);
 		},
 		async finishQuiz(qid) {

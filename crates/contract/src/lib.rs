@@ -620,6 +620,9 @@ pub struct Answer {
     pub feedback: String,
     pub graded_by: GradedBy,
     pub elapsed_ms: u32,
+    /// What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes.
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -638,13 +641,16 @@ pub struct AnswerInput {
     pub elapsed_ms: u32,
 }
 
-/// "How sure were you?" on the feedback after an answer (`POST /quizzes/{id}/sure`).
+/// What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct QuizSure {
+pub struct AnswerReflection {
     pub question_id: Id,
-    /// 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
-    pub sure: u8,
+    /// How sure they were, 1–10 (1–3 counts as a guess, 4–6 unsure, 7–10 sure); `None` when not asked.
+    pub sure: Option<u8>,
+    /// Anything they want to add (up to 2000 characters).
+    #[serde(default)]
+    pub note: String,
 }
 
 // ───────────────────────────── plan ─────────────────────────────
@@ -803,6 +809,8 @@ pub struct Mistake {
     /// The card or question it came from.
     pub card_id: Option<Id>,
     pub question_id: Option<Id>,
+    /// What the learner added on a quiz answer's feedback; empty for cards.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1683,7 +1691,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
         NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
         QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
-        AnswerInput, QuizSure, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
+        AnswerInput, AnswerReflection, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,

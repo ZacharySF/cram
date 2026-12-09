@@ -98,7 +98,6 @@
 		<div class="ticks" aria-hidden="true">
 			{#each STEPS as n (n)}
 				<span class="tick" class:on={n === value} style:inset-inline-start={`${at(n) * 100}%`}>
-					<i></i>
 					{#if keys}<kbd>{n % 10}</kbd>{/if}<span class="n num">{n}</span>
 				</span>
 			{/each}
@@ -136,7 +135,7 @@
 	}
 	.rail {
 		position: relative;
-		margin-inline: calc(var(--th) / 2);
+		margin-inline: calc(var(--th) * 0.7);
 		padding-block-start: calc((var(--th) - var(--h)) / 2);
 		cursor: pointer;
 		touch-action: none;
@@ -171,15 +170,13 @@
 	.thumb {
 		position: absolute;
 		inset-block-start: 0;
-		inline-size: var(--th);
+		--tw: calc(var(--th) * 1.4);
+		inline-size: var(--tw);
 		block-size: var(--th);
-		margin-inline-start: calc(var(--th) / -2);
-		border-radius: 999px;
+		margin-inline-start: calc(var(--tw) / -2);
+		border-radius: 6px;
 		background: var(--c);
-		border: 2px solid var(--dx-pane-2);
-		box-shadow:
-			0 0 0 1.5px var(--dx-ink),
-			0 6px 16px -4px oklch(0 0 0 / 0.6);
+		box-shadow: 0 4px 12px -4px oklch(0 0 0 / 0.6);
 		transition: inset-inline-start 90ms var(--dx-ease);
 	}
 	.ticks {
@@ -197,17 +194,9 @@
 		color: var(--dx-ink-3);
 		font: 500 12px / 1 var(--dx-sans);
 	}
-	.tick i {
-		inline-size: 1px;
-		block-size: 5px;
-		background: var(--dx-line-3);
-	}
 	.tick.on {
 		color: var(--dx-ink);
 		font-weight: 700;
-	}
-	.tick.on i {
-		background: var(--dx-ink);
 	}
 	.tick.on kbd {
 		border-color: var(--dx-ink);

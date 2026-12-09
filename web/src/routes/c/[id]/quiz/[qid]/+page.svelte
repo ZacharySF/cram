@@ -38,6 +38,8 @@
 	let response = $state('');
 	let picks = $state<number[]>([]);
 	let sure = $state<number | null>(null);
+	/** Anything the learner adds on the feedback; the tutor reads it with their mistakes. */
+	let note = $state('');
 	let shownAt = Date.now();
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -83,6 +85,7 @@
 		response = '';
 		picks = [];
 		sure = null;
+		note = '';
 		error = null;
 		shownAt = Date.now();
 		queueMicrotask(() => field?.focus());
@@ -126,12 +129,12 @@
 
 	async function next() {
 		if (!quiz || !q) return;
-		if (feedbackFor && askSure) {
-			if (sure === null || busy) return;
+		if (feedbackFor && (askSure || note.trim())) {
+			if ((askSure && sure === null) || busy) return;
 			busy = true;
 			error = null;
 			try {
-				await api.rateAnswer(qid, { questionId: q.id, sure });
+				await api.reflectAnswer(qid, { questionId: q.id, sure: askSure ? sure : null, note: note.trim() });
 			} catch (e) {
 				error = message(e);
 				return;
@@ -374,6 +377,10 @@
 							{#if q.explanation}<div class="answer"><span class="dx-label">Why</span><Markdown text={q.explanation} /></div>{/if}
 							{#if askSure}<SureSlider bind:value={sure} label="How sure were you?" keys />{/if}
 							{#if askSure && sure !== null && sure >= 7 && a.score !== null && a.score < 1}<p class="dx-hint">You were sure about this one; it comes back soon.</p>{/if}
+							<label class="dx-field">
+								<span class="dx-label">Anything to add? <span class="dx-faint">(optional)</span></span>
+								<textarea class="dx-textarea" bind:value={note} rows="2" maxlength="2000" placeholder="What tripped you up, a question for the tutor, or why you think you were right"></textarea>
+							</label>
 						</div>
 					{/if}
 
@@ -448,6 +455,7 @@
 							</div>
 							{#if a?.feedback}<div class="note"><span class="dx-label">Feedback</span><Markdown text={a.feedback} /></div>{/if}
 							{#if qq.explanation}<div class="note"><span class="dx-label">Why</span><Markdown text={qq.explanation} /></div>{/if}
+							{#if a?.note}<div class="note"><span class="dx-label">You added</span><p class="added">{a.note}</p></div>{/if}
 						</li>
 					{/each}
 				</ol>

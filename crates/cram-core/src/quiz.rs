@@ -8,11 +8,24 @@ use crate::{
     QuizKind,
 };
 
-/// "How sure were you?" (1–10), said on the feedback after an answer: sets that answer's confidence level.
-pub fn rate<'a>(answers: &'a mut [crate::Answer], question_id: &str, sure: u8) -> Result<&'a crate::Answer, &'static str> {
-    let level = crate::priming::sure_level(Some(sure))?;
+/// What the learner says on the feedback after an answer: how sure they were (1–10; `None` keeps what was said)
+/// and anything they want to add (trimmed, up to 2000 characters).
+pub fn reflect<'a>(
+    answers: &'a mut [crate::Answer],
+    question_id: &str,
+    sure: Option<u8>,
+    note: &str,
+) -> Result<&'a crate::Answer, &'static str> {
+    let level = crate::priming::sure_level(sure)?;
+    let note = note.trim();
+    if note.chars().count() > 2000 {
+        return Err("Keep the comment to 2000 characters.");
+    }
     let a = answers.iter_mut().find(|a| a.question_id == question_id).ok_or("Answer the question first.")?;
-    a.confidence = level;
+    if level.is_some() {
+        a.confidence = level;
+    }
+    a.note = note.to_owned();
     Ok(a)
 }
 
@@ -434,6 +447,7 @@ mod tests {
                     feedback: String::new(),
                     graded_by,
                     elapsed_ms: 1000,
+                    note: String::new(),
                 })
                 .collect(),
             score: None,
@@ -562,12 +576,12 @@ mod tests {
 }
 
 #[cfg(test)]
-mod rate_tests {
+mod reflect_tests {
     use super::*;
     use contract::*;
 
     #[test]
-    fn how_sure_is_said_after_the_answer_and_only_for_answered_questions() {
+    fn how_sure_and_a_comment_are_said_after_the_answer_and_only_for_answered_questions() {
         let mut answers = vec![Answer {
             question_id: "q0".into(),
             response: "r".into(),
@@ -576,10 +590,15 @@ mod rate_tests {
             feedback: String::new(),
             graded_by: GradedBy::Auto,
             elapsed_ms: 1,
+            note: String::new(),
         }];
-        assert_eq!(rate(&mut answers, "q0", 8).map(|a| a.confidence), Ok(Some(Confidence::Sure)));
+        let a = reflect(&mut answers, "q0", Some(8), "  mixed up the sign  ").unwrap();
+        assert_eq!((a.confidence, a.note.as_str()), (Some(Confidence::Sure), "mixed up the sign"));
         assert_eq!(answers[0].score, Some(0.0), "the grade stays");
-        assert!(rate(&mut answers, "q1", 5).is_err(), "not answered yet");
-        assert!(rate(&mut answers, "q0", 11).is_err());
+        let a = reflect(&mut answers, "q0", None, "only a comment").unwrap();
+        assert_eq!((a.confidence, a.note.as_str()), (Some(Confidence::Sure), "only a comment"), "no rating keeps the old one");
+        assert!(reflect(&mut answers, "q1", Some(5), "").is_err(), "not answered yet");
+        assert!(reflect(&mut answers, "q0", Some(11), "").is_err());
+        assert!(reflect(&mut answers, "q0", None, &"x".repeat(2001)).is_err(), "comments are up to 2000 characters");
     }
 }

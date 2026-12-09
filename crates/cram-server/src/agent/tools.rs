@@ -636,7 +636,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "cards": cards,
         "checkpoints": checkpoints,
         "weakObjectives": ins.weak_objectives.iter().filter(|w| w.unit_id == unit.id).map(|w| json!({ "objective": w.objective, "score": round2(w.score), "attempts": w.attempts })).collect::<Vec<_>>(),
-        "recentMistakes": mistakes.iter().map(|m| json!({ "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "at": day_text(m.at) })).collect::<Vec<_>>(),
+        "recentMistakes": mistakes.iter().map(|m| json!({ "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "note": m.note, "at": day_text(m.at) })).collect::<Vec<_>>(),
         "confidentErrors": mistakes.iter().filter(|m| m.confident).count(),
         "prior": unit.prior.as_ref().map(|p| json!({ "level": enc(&p.level), "source": enc(&p.source), "missedObjectives": p.missed_objectives, "at": day_text(p.at) })),
         "primingAnswers": priming_answers,
@@ -670,7 +670,7 @@ async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
         .collect();
     let out = json!({
         "calibration": ins.calibration,
-        "recentMistakes": ins.mistakes.iter().take(10).map(|m| json!({ "unit": titles.get(m.unit_id.as_str()), "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident })).collect::<Vec<_>>(),
+        "recentMistakes": ins.mistakes.iter().take(10).map(|m| json!({ "unit": titles.get(m.unit_id.as_str()), "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "note": m.note })).collect::<Vec<_>>(),
         "weakObjectives": ins.weak_objectives.iter().take(8).map(|w| json!({ "unit": titles.get(w.unit_id.as_str()), "objective": w.objective, "score": round2(w.score) })).collect::<Vec<_>>(),
         "leeches": leeches,
         "dueNow": due,

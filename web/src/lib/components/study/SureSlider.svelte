@@ -108,8 +108,8 @@
 
 <style>
 	.sure {
-		--h: 10px;
-		--th: 24px;
+		--h: 6px;
+		--th: 20px;
 		display: grid;
 		gap: 12px;
 	}
@@ -218,7 +218,7 @@
 	}
 	@media (pointer: coarse) {
 		.sure {
-			--th: 30px;
+			--th: 28px;
 		}
 		.keys .n {
 			display: block;

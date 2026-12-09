@@ -511,6 +511,7 @@ fn shuffle(questions: &mut [Question], seed: u64) {
 // ───────────────────────────── answering and grading ─────────────────────────────
 
 pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiResult<Answer> {
+    let confidence = cram_core::priming::sure_level(input.sure).map_err(ApiErr::bad)?;
     let (quiz, answer) = app
         .db
         .call(move |c| {
@@ -530,7 +531,7 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
             let answer = Answer {
                 question_id: input.question_id.clone(),
                 response: input.response,
-                confidence: input.confidence,
+                confidence,
                 score,
                 feedback: String::new(),
                 graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },

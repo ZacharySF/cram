@@ -635,7 +635,12 @@ pub enum GradedBy {
 pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
+    /// The level `sure` reads as (set by the server from `sure`).
     pub confidence: Option<Confidence>,
+    /// How confident, 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
     pub elapsed_ms: u32,
 }
 

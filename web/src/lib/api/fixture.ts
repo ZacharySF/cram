@@ -3464,7 +3464,7 @@ export function createFixture(): Api {
 			const a: Answer = {
 				questionId: b.questionId,
 				response: b.response,
-				confidence: b.confidence,
+				confidence: b.sure == null ? null : b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure',
 				score,
 				feedback: '',
 				gradedBy: score === null ? 'pending' : 'auto',

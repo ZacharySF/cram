@@ -46,7 +46,10 @@ export type Answer = {
 export type AnswerInput = {
 	questionId: string,
 	response: string,
+	/**  The level `sure` reads as (set by the server from `sure`). */
 	confidence: Confidence | null,
+	/**  How confident, 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
+	sure?: number | null,
 	elapsedMs: number,
 };
 

@@ -234,12 +234,15 @@
 		const a = answers.get(qq.id);
 		return !a || (a.score !== null && a.score < 1);
 	}));
+	/** Misses they were sure about: the server already made each a card that comes back within a day. */
+	const sureMisses = $derived(misses.filter((qq) => answers.get(qq.id)?.confidence === 'sure'));
+	const toCard = $derived(misses.filter((qq) => !sureMisses.includes(qq)));
 	let carding = $state(false);
 	let carded = $state(false);
 	async function makeCards() {
 		carding = true;
 		try {
-			for (const qq of misses)
+			for (const qq of toCard)
 				await api.createCard({
 					unitId: qq.unitId,
 					kind: qq.kind === 'explain' || qq.kind === 'problem' ? (qq.kind === 'problem' ? 'problem' : 'explain') : 'basic',
@@ -250,7 +253,7 @@
 					sourceLocator: ''
 				});
 			carded = true;
-			ui.say(`${misses.length === 1 ? 'One card' : `${misses.length} cards`} added. They come up in your next review.`);
+			ui.say(`${toCard.length === 1 ? 'One card' : `${toCard.length} cards`} added. They come up in your next review.`);
 		} catch (e) {
 			ui.say(`Couldn’t make all the cards: ${message(e)}`, { label: 'Retry', run: () => void makeCards() });
 		} finally {
@@ -423,10 +426,11 @@
 						{/if}
 					</div>
 					<div class="row">
-						{#if misses.length}<Button variant="secondary" busy={carding} disabled={carded} onclick={makeCards}>{carded ? 'Cards made' : 'Make cards from my misses'}</Button>{/if}
+						{#if toCard.length}<Button variant="secondary" busy={carding} disabled={carded} onclick={makeCards}>{carded ? 'Cards made' : sureMisses.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</Button>{/if}
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
 					</div>
+					{#if sureMisses.length}<p class="dx-hint">{sureMisses.length === 1 ? 'The one you were sure about is already a card' : `The ${sureMisses.length} you were sure about are already cards`}; {sureMisses.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 				</header>
 
 				{#if objectives.length > 1}

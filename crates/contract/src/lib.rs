@@ -613,7 +613,11 @@ pub struct Quiz {
 pub struct Answer {
     pub question_id: Id,
     pub response: String,
+    /// How sure they were, as said on the feedback: the level the rules use.
     pub confidence: Option<Confidence>,
+    /// The same as the 1–10 they picked; `None` when not asked (and on answers given before it was kept).
+    #[serde(default)]
+    pub sure: Option<u8>,
     /// 0–1; `None` while an agent is grading it.
     #[specta(type = Option<Num>)]
     pub score: Option<f64>,

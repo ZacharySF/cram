@@ -35,7 +35,10 @@ export type AgentInfo = {
 export type Answer = {
 	questionId: string,
 	response: string,
+	/**  How sure they were, as said on the feedback: the level the rules use. */
 	confidence: Confidence | null,
+	/**  The same as the 1–10 they picked; `None` when not asked (and on answers given before it was kept). */
+	sure?: number | null,
 	/**  0–1; `None` while an agent is grading it. */
 	score: number | null,
 	feedback: string,

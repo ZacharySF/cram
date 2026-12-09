@@ -2794,12 +2794,48 @@ export function createFixture(): Api {
 		}
 	}
 
+	/** Like the server: every answer they were sure about and didn't get fully right becomes a card due in a minute. */
+	function seedSureMisses(q: Quiz) {
+		const t = now();
+		for (const question of q.questions) {
+			const a = q.answers.find((x) => x.questionId === question.id);
+			if (a?.confidence !== 'sure' || a.score === null || a.score >= 1) continue;
+			const u = db.units.find((x) => x.id === question.unitId);
+			if (!u) continue;
+			const choice = question.kind === 'mcq' || question.kind === 'multiSelect' || question.kind === 'trueFalse';
+			db.cards.push({
+				id: id('card'),
+				unitId: u.id,
+				kind: question.kind === 'explain' ? 'explain' : question.kind === 'problem' ? 'problem' : 'basic',
+				front: question.prompt,
+				back: choice
+					? question.answer
+							.split(',')
+							.filter(Boolean)
+							.map((i) => question.choices[Number(i)] ?? i)
+							.join('; ')
+					: question.answer,
+				explanation: question.explanation,
+				hint: '',
+				sourceLocator: '',
+				memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t + 60_000, lastReview: t, reps: 1, lapses: 0 },
+				suspended: false,
+				leech: false,
+				origin: 'user',
+				createdAt: t
+			});
+			touched(u.courseId);
+			emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
+		}
+	}
+
 	function finalize(q: Quiz) {
 		const graded = q.answers.filter((a) => a.score !== null);
 		const pending = q.answers.some((a) => a.gradedBy === 'pending');
 		const total = q.questions.length;
 		q.score = graded.length ? graded.reduce((s, a) => s + (a.score ?? 0), 0) / total : 0;
 		if (!pending && (q.status === 'grading' || q.status === 'done')) {
+			if (q.status === 'grading') seedSureMisses(q);
 			q.status = 'done';
 			q.passed = q.score >= q.config.passMark;
 			if (db.proveIts.has(q.id)) gradeProveIt(q);
@@ -3492,7 +3528,10 @@ export function createFixture(): Api {
 			await wait(80);
 			const a = quiz(qid).answers.find((x) => x.questionId === b.questionId);
 			if (!a) throw new Error('Answer the question first.');
-			if (b.sure != null) a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+			if (b.sure != null) {
+				a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+				a.sure = b.sure;
+			}
 			a.note = (b.note ?? '').trim();
 			return clone(a);
 		},

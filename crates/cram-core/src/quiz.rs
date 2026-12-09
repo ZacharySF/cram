@@ -2,20 +2,22 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use serde::Serialize;
+
 use crate::graph::{ancestors, topo_order, unit_states};
 use crate::{
-    Clock, Course, CourseView, Difficulty, FeedbackTiming, GradedBy, Id, Question, QuestionKind, Quiz, QuizConfig,
-    QuizKind,
+    Answer, CardKind, Clock, Confidence, Course, CourseView, Difficulty, FeedbackTiming, GradedBy, Id, Question,
+    QuestionKind, Quiz, QuizConfig, QuizKind, QuizStatus,
 };
 
 /// What the learner says on the feedback after an answer: how sure they were (1–10; `None` keeps what was said)
 /// and anything they want to add (trimmed, up to 2000 characters).
 pub fn reflect<'a>(
-    answers: &'a mut [crate::Answer],
+    answers: &'a mut [Answer],
     question_id: &str,
     sure: Option<u8>,
     note: &str,
-) -> Result<&'a crate::Answer, &'static str> {
+) -> Result<&'a Answer, &'static str> {
     let level = crate::priming::sure_level(sure)?;
     let note = note.trim();
     if note.chars().count() > 2000 {
@@ -24,9 +26,182 @@ pub fn reflect<'a>(
     let a = answers.iter_mut().find(|a| a.question_id == question_id).ok_or("Answer the question first.")?;
     if level.is_some() {
         a.confidence = level;
+        a.sure = sure;
     }
     a.note = note.to_owned();
     Ok(a)
+}
+
+/// What a quiz answer asks of the tutor, most urgent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Focus {
+    /// Sure and not fully right: a misconception to fix before anything else.
+    FixFirst,
+    /// Wrong, partly right or skipped without being sure: teach it.
+    Teach,
+    /// Right on a guess or unsure: shaky knowledge to reinforce.
+    Reinforce,
+    /// Right and sure, or right without being asked how sure: don't reteach it.
+    Skip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Right,
+    Partly,
+    Wrong,
+    Skipped,
+}
+
+/// One question of a finished quiz as the tutor reads it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionResult {
+    /// Its number in the quiz, from 1.
+    pub n: usize,
+    pub question_id: Id,
+    pub kind: QuestionKind,
+    pub prompt: String,
+    pub objective: String,
+    /// What they answered, choices as their text; empty when skipped.
+    pub response: String,
+    /// The right answer, choices as their text.
+    pub correct: String,
+    pub explanation: String,
+    pub outcome: Outcome,
+    /// 0–1; `None` when skipped.
+    pub score: Option<f64>,
+    pub confidence: Option<Confidence>,
+    /// How sure, 1–10, when they said it.
+    pub sure: Option<u8>,
+    /// Their comment on the feedback.
+    pub note: String,
+    /// The comment asks something: answer it.
+    pub asks: bool,
+    /// The grader's feedback on a written answer.
+    pub feedback: String,
+    pub focus: Focus,
+}
+
+/// The unit's questions in a finished quiz, in teaching order: by focus, a comment that asks something first, then
+/// quiz order. Answers still being graded are left out.
+pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult> {
+    let answers: HashMap<&str, &Answer> = quiz.answers.iter().map(|a| (a.question_id.as_str(), a)).collect();
+    let mut out: Vec<QuestionResult> = quiz
+        .questions
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.unit_id == unit_id)
+        .filter_map(|(i, q)| {
+            let a = answers.get(q.id.as_str()).copied();
+            let score = match a {
+                Some(a) => Some(a.score?),
+                None => None,
+            };
+            let outcome = match score {
+                None => Outcome::Skipped,
+                Some(s) if s >= 1.0 => Outcome::Right,
+                Some(s) if s > 0.0 => Outcome::Partly,
+                Some(_) => Outcome::Wrong,
+            };
+            let confidence = a.and_then(|a| a.confidence);
+            let focus = match (outcome, confidence) {
+                (Outcome::Right, Some(Confidence::Guess | Confidence::Unsure)) => Focus::Reinforce,
+                (Outcome::Right, _) => Focus::Skip,
+                (_, Some(Confidence::Sure)) => Focus::FixFirst,
+                _ => Focus::Teach,
+            };
+            let note = a.map(|a| a.note.clone()).unwrap_or_default();
+            Some(QuestionResult {
+                n: i + 1,
+                question_id: q.id.clone(),
+                kind: q.kind,
+                prompt: q.prompt.clone(),
+                objective: q.objective.clone(),
+                response: a.map(|a| shown(q, &a.response)).unwrap_or_default(),
+                correct: shown(q, &q.answer),
+                explanation: q.explanation.clone(),
+                outcome,
+                score,
+                confidence,
+                sure: a.and_then(|a| a.sure),
+                asks: asks(&note),
+                note,
+                feedback: a.map(|a| a.feedback.clone()).unwrap_or_default(),
+                focus,
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| (r.focus, !r.asks, r.n));
+    out
+}
+
+/// Whether a comment asks something: a question mark, or a question word first ("why", "how do I", "is it").
+fn asks(note: &str) -> bool {
+    const OPENERS: [&str; 18] = [
+        "why", "how", "what", "when", "where", "which", "who", "is", "are", "does", "do", "did", "can", "could",
+        "should", "would", "isn't", "doesn't",
+    ];
+    let note = note.trim();
+    let first = note.split(|c: char| !c.is_alphanumeric() && c != '\'').next().unwrap_or("").to_lowercase();
+    note.contains('?') || OPENERS.contains(&first.as_str())
+}
+
+/// The newest finished quiz, of any kind, with a question on the unit.
+pub fn latest<'a>(quizzes: &'a [Quiz], unit_id: &str) -> Option<&'a Quiz> {
+    quizzes
+        .iter()
+        .filter(|q| q.status == QuizStatus::Done && q.questions.iter().any(|x| x.unit_id == unit_id))
+        .max_by_key(|q| (q.finished_at.unwrap_or(q.created_at), q.created_at))
+}
+
+/// Questions the learner was sure about and didn't get fully right, once graded: each comes back as a card
+/// ("You were sure about this one; it comes back soon").
+pub fn sure_misses(quiz: &Quiz) -> Vec<&Question> {
+    quiz.questions
+        .iter()
+        .filter(|q| {
+            quiz.answers.iter().any(|a| {
+                a.question_id == q.id && a.confidence == Some(Confidence::Sure) && a.score.is_some_and(|s| s < 1.0)
+            })
+        })
+        .collect()
+}
+
+/// A card from a quiz question: the prompt on the front, the answer (choices as text) on the back.
+pub fn card_input(q: &Question) -> contract::CardInput {
+    contract::CardInput {
+        unit_id: q.unit_id.clone(),
+        kind: match q.kind {
+            QuestionKind::Explain => CardKind::Explain,
+            QuestionKind::Problem => CardKind::Problem,
+            _ => CardKind::Basic,
+        },
+        front: q.prompt.clone(),
+        back: shown(q, &q.answer),
+        explanation: q.explanation.clone(),
+        hint: String::new(),
+        source_locator: String::new(),
+    }
+}
+
+/// Choice questions store indices; show the choice text instead ("0,2" → "alpha; gamma").
+pub fn shown(q: &Question, value: &str) -> String {
+    if !matches!(q.kind, QuestionKind::Mcq | QuestionKind::MultiSelect | QuestionKind::TrueFalse) {
+        return value.to_owned();
+    }
+    let texts: Option<Vec<&str>> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<usize>().ok().and_then(|i| q.choices.get(i)).map(String::as_str))
+        .collect();
+    match texts {
+        Some(texts) if !texts.is_empty() => texts.join("; "),
+        _ => value.to_owned(),
+    }
 }
 
 /// Auto-gradable kinds (Mcq, MultiSelect, TrueFalse, Numeric, Cloze, Short when normalized text matches)
@@ -443,6 +618,7 @@ mod tests {
                     question_id: format!("q{i}"),
                     response: "r".into(),
                     confidence: Some(Confidence::Unsure),
+                    sure: None,
                     score,
                     feedback: String::new(),
                     graded_by,
@@ -586,6 +762,7 @@ mod reflect_tests {
             question_id: "q0".into(),
             response: "r".into(),
             confidence: None,
+            sure: None,
             score: Some(0.0),
             feedback: String::new(),
             graded_by: GradedBy::Auto,
@@ -593,12 +770,194 @@ mod reflect_tests {
             note: String::new(),
         }];
         let a = reflect(&mut answers, "q0", Some(8), "  mixed up the sign  ").unwrap();
-        assert_eq!((a.confidence, a.note.as_str()), (Some(Confidence::Sure), "mixed up the sign"));
+        assert_eq!((a.confidence, a.sure, a.note.as_str()), (Some(Confidence::Sure), Some(8), "mixed up the sign"));
         assert_eq!(answers[0].score, Some(0.0), "the grade stays");
         let a = reflect(&mut answers, "q0", None, "only a comment").unwrap();
-        assert_eq!((a.confidence, a.note.as_str()), (Some(Confidence::Sure), "only a comment"), "no rating keeps the old one");
+        assert_eq!(
+            (a.confidence, a.sure, a.note.as_str()),
+            (Some(Confidence::Sure), Some(8), "only a comment"),
+            "no rating keeps the old one"
+        );
         assert!(reflect(&mut answers, "q1", Some(5), "").is_err(), "not answered yet");
         assert!(reflect(&mut answers, "q0", Some(11), "").is_err());
         assert!(reflect(&mut answers, "q0", None, &"x".repeat(2001)).is_err(), "comments are up to 2000 characters");
+    }
+}
+
+#[cfg(test)]
+mod results_tests {
+    use super::*;
+    use contract::*;
+
+    const NOW: Ms = 1_800_000_000_000;
+
+    fn question(id: &str, unit: &str, kind: QuestionKind) -> Question {
+        Question {
+            id: id.into(),
+            unit_id: unit.into(),
+            kind,
+            prompt: format!("prompt {id}"),
+            choices: vec!["alpha".into(), "beta".into(), "gamma".into()],
+            answer: "2".into(),
+            tolerance: 0.0,
+            explanation: format!("why {id}"),
+            objective: format!("objective {id}"),
+            difficulty: 2,
+        }
+    }
+
+    fn answer(q: &str, response: &str, score: Option<f64>, sure: Option<u8>, note: &str) -> Answer {
+        Answer {
+            question_id: q.into(),
+            response: response.into(),
+            confidence: sure.map(crate::priming::confidence),
+            sure,
+            score,
+            feedback: format!("feedback {q}"),
+            graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },
+            elapsed_ms: 1000,
+            note: note.into(),
+        }
+    }
+
+    fn quiz(id: &str, units: &[&str], finished_at: Option<Ms>, status: QuizStatus) -> Quiz {
+        let course = Course { id: "c".into(), ..crate::testutil::course(None) };
+        Quiz {
+            id: id.into(),
+            course_id: "c".into(),
+            title: format!("Checkpoint {id}"),
+            config: default_config(QuizKind::Checkpoint, units.iter().map(|u| (*u).to_owned()).collect(), &course),
+            status,
+            questions: Vec::new(),
+            answers: Vec::new(),
+            score: Some(0.5),
+            passed: Some(false),
+            created_at: NOW - 3_600_000,
+            started_at: Some(NOW - 3_600_000),
+            finished_at,
+            error: String::new(),
+        }
+    }
+
+    /// Seven questions on unit a (and one on b) covering every combination the tutor plans from.
+    fn checkpoint() -> Quiz {
+        let mut q = quiz("z", &["a"], Some(NOW), QuizStatus::Done);
+        q.questions = vec![
+            question("q1", "a", QuestionKind::Mcq),
+            question("q2", "a", QuestionKind::Mcq),
+            question("q3", "a", QuestionKind::Mcq),
+            question("q4", "a", QuestionKind::Mcq),
+            question("q5", "a", QuestionKind::Mcq),
+            question("q6", "a", QuestionKind::Explain),
+            question("q7", "a", QuestionKind::Short),
+            question("q8", "b", QuestionKind::Mcq),
+        ];
+        q.questions[5].answer = "Because the inner rate multiplies.".into();
+        q.questions[6].answer = "zero".into();
+        q.answers = vec![
+            answer("q1", "0", Some(0.0), Some(9), "I thought it was the other way round"),
+            answer("q2", "2", Some(1.0), Some(2), "why is it not beta?"),
+            answer("q3", "2", Some(1.0), Some(10), ""),
+            answer("q4", "1", Some(0.0), Some(5), ""),
+            answer("q5", "2", Some(1.0), None, "easy"),
+            answer("q6", "the chain rule", Some(0.5), Some(8), ""),
+            // q7 skipped
+            answer("q8", "0", Some(0.0), Some(10), ""),
+        ];
+        q
+    }
+
+    #[test]
+    fn every_question_of_the_unit_with_answer_sureness_comment_and_what_to_do_with_it() {
+        let quiz = checkpoint();
+        let r = results(&quiz, "a");
+        let order: Vec<(&str, Focus)> = r.iter().map(|x| (x.question_id.as_str(), x.focus)).collect();
+        assert_eq!(
+            order,
+            [
+                ("q1", Focus::FixFirst),
+                ("q6", Focus::FixFirst),
+                ("q4", Focus::Teach),
+                ("q7", Focus::Teach),
+                ("q2", Focus::Reinforce),
+                ("q3", Focus::Skip),
+                ("q5", Focus::Skip),
+            ],
+            "sure and wrong first, then misses, then shaky rights, then what is known; unit b left out"
+        );
+        let q1 = &r[0];
+        assert_eq!((q1.n, q1.prompt.as_str(), q1.objective.as_str()), (1, "prompt q1", "objective q1"));
+        assert_eq!((q1.response.as_str(), q1.correct.as_str()), ("alpha", "gamma"), "choices as text");
+        assert_eq!(
+            (q1.outcome, q1.score, q1.confidence, q1.sure),
+            (Outcome::Wrong, Some(0.0), Some(Confidence::Sure), Some(9))
+        );
+        assert_eq!((q1.note.as_str(), q1.asks), ("I thought it was the other way round", false));
+        assert_eq!((q1.feedback.as_str(), q1.explanation.as_str()), ("feedback q1", "why q1"));
+        let q6 = &r[1];
+        assert_eq!((q6.outcome, q6.correct.as_str()), (Outcome::Partly, "Because the inner rate multiplies."));
+        let q7 = &r[3];
+        assert_eq!((q7.outcome, q7.response.as_str(), q7.score, q7.confidence), (Outcome::Skipped, "", None, None));
+        let q2 = &r[4];
+        assert_eq!((q2.outcome, q2.confidence, q2.asks), (Outcome::Right, Some(Confidence::Guess), true));
+        assert_eq!(r[6].confidence, None, "right without being asked how sure: nothing to reinforce");
+    }
+
+    #[test]
+    fn a_comment_that_asks_something_leads_its_group() {
+        let mut quiz = checkpoint();
+        quiz.answers[3].note = "How do I tell them apart".into();
+        let r = results(&quiz, "a");
+        let teach: Vec<&str> = r.iter().filter(|x| x.focus == Focus::Teach).map(|x| x.question_id.as_str()).collect();
+        assert_eq!(teach, ["q4", "q7"]);
+        quiz.answers[3].note = String::new();
+        quiz.answers.push(answer("q7", "nil", Some(0.0), None, "Is zero the same as nothing?"));
+        let r = results(&quiz, "a");
+        let teach: Vec<&str> = r.iter().filter(|x| x.focus == Focus::Teach).map(|x| x.question_id.as_str()).collect();
+        assert_eq!(teach, ["q7", "q4"], "the question is answered first");
+        for (note, asks) in [
+            ("why is it not beta?", true),
+            ("How do I tell them apart", true),
+            ("does the sign flip", true),
+            ("I mixed up the sign", false),
+            ("", false),
+            ("whatever, easy", false),
+        ] {
+            assert_eq!(super::asks(note), asks, "{note:?}");
+        }
+    }
+
+    #[test]
+    fn the_latest_finished_quiz_with_questions_on_the_unit() {
+        let mut older = checkpoint();
+        older.id = "older".into();
+        older.finished_at = Some(NOW - 86_400_000);
+        let mut writing = quiz("writing", &["a"], None, QuizStatus::Writing);
+        writing.questions = vec![question("w1", "a", QuestionKind::Mcq)];
+        let mut on_b = quiz("on-b", &["b"], Some(NOW + 1), QuizStatus::Done);
+        on_b.questions = vec![question("b1", "b", QuestionKind::Mcq)];
+        let mut mock = quiz("mock", &[], Some(NOW), QuizStatus::Done);
+        mock.questions = vec![question("m1", "a", QuestionKind::Mcq)];
+        let quizzes = vec![older.clone(), writing, on_b, mock];
+        assert_eq!(latest(&quizzes, "a").map(|q| q.id.as_str()), Some("mock"), "any kind, by its questions");
+        assert_eq!(latest(&quizzes[..3], "a").map(|q| q.id.as_str()), Some("older"));
+        assert_eq!(latest(&quizzes, "b").map(|q| q.id.as_str()), Some("on-b"));
+        assert!(latest(&quizzes, "c").is_none());
+    }
+
+    #[test]
+    fn sure_misses_become_cards_that_come_back_within_a_day() {
+        let quiz = checkpoint();
+        let misses: Vec<&str> = sure_misses(&quiz).iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(misses, ["q1", "q6", "q8"], "sure and not fully right, on every unit");
+        let card = card_input(&quiz.questions[0]);
+        assert_eq!(
+            (card.unit_id.as_str(), card.kind, card.front.as_str(), card.back.as_str(), card.explanation.as_str()),
+            ("a", CardKind::Basic, "prompt q1", "gamma", "why q1")
+        );
+        assert_eq!(card_input(&quiz.questions[5]).kind, CardKind::Explain);
+        let mut grading = quiz.clone();
+        grading.answers[0].score = None;
+        assert!(!sure_misses(&grading).iter().any(|q| q.id == "q1"), "not until it is graded");
     }
 }

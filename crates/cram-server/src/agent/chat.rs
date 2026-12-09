@@ -769,11 +769,11 @@ async fn require_agent(app: &AppRef) -> ApiResult<()> {
 
 pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     let cid = input.course_id.clone();
-    let units = app
+    let (units, quizzes) = app
         .db
         .call(move |c| {
             db::course(c, &cid)?;
-            db::units(c, &cid)
+            Ok((db::units(c, &cid)?, db::quizzes(c, &cid)?))
         })
         .await?;
     for u in &input.unit_ids {
@@ -802,9 +802,28 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         send(app, &chat.id, input.message).await?;
     } else if input.role == ChatRole::Tutor && app.agents.info(app).await.available {
         set_status(app, &chat.id, ChatStatus::Working, "").await;
-        deliver_later(app, &chat.id, "Let's begin this unit.".to_owned(), None, false);
+        deliver_later(app, &chat.id, tutor_opener(&quizzes, &input.unit_ids), None, false);
     }
     Ok(chat)
+}
+
+/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one.
+fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
+    let begin = "Let's begin this unit.";
+    let Some(q) = unit_ids.iter().find_map(|u| cram_core::quiz::latest(quizzes, u)) else {
+        return begin.to_owned();
+    };
+    let score = q.score.map(|s| format!("{}%", (s * 100.0).round())).unwrap_or_else(|| "not scored".to_owned());
+    let passed = match q.passed {
+        Some(true) => ", passed",
+        Some(false) => ", not passed",
+        None => "",
+    };
+    format!(
+        "{begin} I took “{}” ({score}{passed}). Plan from it first: `latestQuiz` in `unit_detail` has every \
+         question with my answer, how sure I was and my comments.",
+        q.title
+    )
 }
 
 /// The Tutor chat for a cram block: the unit's latest Tutor chat, or a new one. `brief` (depth, minute budget and
@@ -1310,5 +1329,58 @@ mod tests {
         assert_eq!((none.correct, none.answer), (None, None), "no waiting agent: nothing to grade by");
         asks.insert("l".to_owned(), Pending::Lesson { call: "c".into() });
         assert_eq!(check_pending(&mut asks, &widget("l"), "x").unwrap().correct, None);
+    }
+
+    #[test]
+    fn a_new_tutor_chat_after_a_quiz_starts_from_its_results() {
+        assert_eq!(tutor_opener(&[], &["u".into()]), "Let's begin this unit.");
+        let course = Course {
+            id: "c".into(),
+            title: "Calculus".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: crate::ops::default_settings(),
+            created_at: 0,
+            origin: None,
+            share: None,
+            priming: PrimingStatus::NotStarted,
+            visibility: Visibility::Private,
+            quick: false,
+        };
+        let mut q = Quiz {
+            id: "z".into(),
+            course_id: "c".into(),
+            title: "Checkpoint: The chain rule".into(),
+            config: cram_core::quiz::default_config(QuizKind::Checkpoint, vec!["u".into()], &course),
+            status: QuizStatus::Done,
+            questions: vec![Question {
+                id: "q1".into(),
+                unit_id: "u".into(),
+                kind: QuestionKind::Short,
+                prompt: "p".into(),
+                choices: vec![],
+                answer: "a".into(),
+                tolerance: 0.0,
+                explanation: String::new(),
+                objective: "o".into(),
+                difficulty: 1,
+            }],
+            answers: vec![],
+            score: Some(0.625),
+            passed: Some(false),
+            created_at: 1,
+            started_at: Some(1),
+            finished_at: Some(2),
+            error: String::new(),
+        };
+        let opener = tutor_opener(std::slice::from_ref(&q), &["u".into()]);
+        assert!(
+            opener.starts_with("Let's begin this unit. I took “Checkpoint: The chain rule” (63%, not passed)"),
+            "{opener}"
+        );
+        assert!(opener.contains("`latestQuiz`"), "{opener}");
+        q.status = QuizStatus::Writing;
+        assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
     }
 }

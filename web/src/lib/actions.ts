@@ -11,12 +11,16 @@ import { live, message } from './api/events.svelte.ts';
 import type { ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
 import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
-import { HOUR, minutes } from './format.ts';
+import { HOUR, minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 
-/** Opens the latest tutor chat for a unit, or starts one (and marks the unit started). */
+/**
+ * Opens the latest tutor chat for a unit, or starts one (and marks the unit started; the server's first prompt points
+ * the tutor at the unit's latest quiz). A quiz on the unit finished since the open chat last moved is sent to it, so
+ * the tutor goes over it: what they were sure about and got wrong, and their comments, first.
+ */
 export async function learnWithTutor(store: CourseStore, unitId: string): Promise<void> {
 	const g = store.graph.value;
 	const unit = g?.units.find((u) => u.id === unitId);
@@ -26,6 +30,18 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	if (existing) {
 		ui.openChat(store.id, existing.id);
+		if (existing.status === 'working' || existing.status === 'asking') return;
+		try {
+			const quizzes = store.quizzes.value ?? (await api.quizzes(store.id));
+			const taken = quizzes
+				.filter((q) => q.status === 'done' && (q.finishedAt ?? 0) > existing.updatedAt && q.questions.some((x) => x.unitId === unitId))
+				.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
+			if (!taken) return;
+			const result = taken.score === null ? '' : ` (${pct(taken.score)}${taken.passed === true ? ', passed' : taken.passed === false ? ', not passed' : ''})`;
+			await api.send(existing.id, { text: `I took “${taken.title}”${result}. Go over it with me: start with what I was sure about and got wrong, and my comments.` });
+		} catch (e) {
+			ui.say(`Couldn’t tell the tutor about your quiz: ${message(e)}`, { label: 'Retry', run: () => void learnWithTutor(store, unitId) });
+		}
 		return;
 	}
 	try {

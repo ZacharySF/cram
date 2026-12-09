@@ -2,9 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::quiz::shown;
 use crate::{
     ActivityPoint, CalibrationBin, Card, Clock, Confidence, CourseView, ForecastPoint, HOUR, Insights, Mistake, Phase,
-    Question, QuestionKind, Quiz, Rating, ReviewLog, WeakObjective, day_string, mean,
+    Question, Quiz, Rating, ReviewLog, WeakObjective, day_string, mean,
 };
 
 const FORECAST_DAYS_WITHOUT_EXAM: i64 = 30;
@@ -99,8 +100,8 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
             all.push(Mistake {
                 unit_id: q.unit_id.clone(),
                 prompt: q.prompt.clone(),
-                response: choice_text(q, &answer.response),
-                correct: choice_text(q, &q.answer),
+                response: shown(q, &answer.response),
+                correct: shown(q, &q.answer),
                 confident: answer.confidence == Some(Confidence::Sure),
                 at,
                 card_id: None,
@@ -112,23 +113,6 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
     all.sort_by(|a, b| b.confident.cmp(&a.confident).then(b.at.cmp(&a.at)).then_with(|| a.prompt.cmp(&b.prompt)));
     all.truncate(MAX_MISTAKES);
     all
-}
-
-/// Choice questions store indices; show the choice text instead ("0,2" → "alpha; gamma").
-fn choice_text(q: &Question, value: &str) -> String {
-    if !matches!(q.kind, QuestionKind::Mcq | QuestionKind::MultiSelect | QuestionKind::TrueFalse) {
-        return value.to_owned();
-    }
-    let texts: Option<Vec<&str>> = value
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<usize>().ok().and_then(|i| q.choices.get(i)).map(String::as_str))
-        .collect();
-    match texts {
-        Some(texts) if !texts.is_empty() => texts.join("; "),
-        _ => value.to_owned(),
-    }
 }
 
 /// Mean score per (unit, objective) over graded quiz answers; the lowest 10.
@@ -195,7 +179,7 @@ fn activity(logs: &[&ReviewLog], clock: Clock) -> Vec<ActivityPoint> {
 mod tests {
     use super::*;
     use crate::testutil::*;
-    use crate::{Answer, DAY, GradedBy, QuizKind, QuizStatus, quiz::default_config};
+    use crate::{Answer, DAY, GradedBy, QuestionKind, QuizKind, QuizStatus, quiz::default_config};
 
     fn log(card: &str, at: i64, rating: Rating, confidence: Option<Confidence>, response: &str) -> ReviewLog {
         ReviewLog {
@@ -232,6 +216,7 @@ mod tests {
             question_id: q.into(),
             response: response.into(),
             confidence,
+            sure: None,
             score,
             feedback: String::new(),
             graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },

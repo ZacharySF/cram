@@ -87,8 +87,12 @@ pub mod session {
     /// `weights`: the learner's scheduler weights.
     pub fn grade(card: &Card, unit_weight: u8, input: &GradeInput, course: &Course, weights: &fsrs::Weights,
         clock: Clock, log_id: Id) -> (Card, ReviewLog, GradeResult);
-    /// The memory grading the card's logs (oldest first) again in order would leave; without logs New stays New
-    /// and a priming-seeded card is seeded again at its seed time.
+    /// A new card for a quiz answer the learner was sure about and got wrong: the memory after a confident error at
+    /// `at` (learning steps, due within a day), so it is queued whatever the unit's status.
+    pub fn seed_missed(at: Ms, params: &fsrs::Params, exam: Option<Ms>, card_id: &str) -> Memory;
+    /// The memory grading the card's logs (oldest first) again in order would leave; without logs New stays New,
+    /// a quiz-seeded confident miss is seeded again that way, and a priming-seeded card is seeded again at its seed
+    /// time.
     pub fn rebuild(card: &Card, logs: &[&ReviewLog], params: &fsrs::Params, exam: Option<Ms>, now: Ms) -> Memory;
     pub fn new_seen_on(logs: &[ReviewLog], cards: &[Card], day: &Day, clock: Clock) -> u32;
 }
@@ -103,6 +107,19 @@ pub mod quiz {
     /// Adaptive, plus prerequisites when `include_prereqs` (≈25% of the count). Sums to `config.count`.
     pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)>;
     pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig;
+    /// Sets how sure (level and the 1–10 itself) and the comment on an answer, said on its feedback.
+    pub fn reflect<'a>(answers: &'a mut [Answer], question_id: &str, sure: Option<u8>, note: &str)
+        -> Result<&'a Answer, &'static str>;
+    /// The newest finished quiz, of any kind, with a question on the unit.
+    pub fn latest<'a>(quizzes: &'a [Quiz], unit_id: &str) -> Option<&'a Quiz>;
+    /// The unit's questions in a finished quiz, in teaching order: Focus FixFirst (sure, not right), Teach (missed,
+    /// not sure), Reinforce (right on a guess or unsure), Skip (right and sure); a comment that asks something
+    /// leads its group. Each with prompt, objective, response and correct answer as text, outcome, confidence,
+    /// sure (1–10), note, asks, grader feedback.
+    pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult>;
+    /// Sure and not fully right, once graded. On settling, each becomes a card (`card_input`, `seed_missed`).
+    pub fn sure_misses(quiz: &Quiz) -> Vec<&Question>;
+    pub fn card_input(q: &Question) -> CardInput;
 }
 
 pub mod plan {
@@ -253,7 +270,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | Tool | Roles | Does |
 |---|---|---|
 | `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path). |
-| `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, weak objectives, recent mistakes and confident errors. |
+| `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: `quiz::results` plus `comesBack` for sure misses already carded, counts per focus), weak objectives, recent mistakes and confident errors. |
 | `learner_profile` | all | Calibration, recent mistakes, leeches, what is due, plan for today. |
 | `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. |
 | `update_unit` `{unitId, ...UnitPatch}` | builder, guide, tutor | Edits a unit. |
@@ -305,6 +322,6 @@ The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, n
 | Generation / prediction | Predict widgets before explanations; cloze cards. |
 | Worked examples → faded problems | `teach_step` lesson cards with step-by-step worked examples; faded then independent `ask_learner` problems; the stuck ladder (hint → next step → solution). |
 | Dual coding | Agents draw mermaid diagrams and use KaTeX; rendered in chat. |
-| Error log | Mistakes view; "make cards from misses" after quizzes; leeches routed to the tutor for rewriting. |
+| Error log | Mistakes view; quiz answers they were sure about and got wrong become cards due within a day, "make cards from misses" for the rest; the tutor plans from the latest quiz (sure-and-wrong and their comments first); leeches routed to the tutor for rewriting. |
 | Distributed practice planning | Planner spreads learning before the exam, reserves a mock exam and a consolidation day. |
 | Short focused sessions | Session length setting; reviews end with a clear stop, no backlog guilt. |

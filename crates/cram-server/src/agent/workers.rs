@@ -549,6 +549,7 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
                 question_id: input.question_id.clone(),
                 response: input.response,
                 confidence: None,
+                sure: None,
                 score,
                 feedback: String::new(),
                 graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },

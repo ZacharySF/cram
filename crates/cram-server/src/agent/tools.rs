@@ -135,7 +135,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
             empty,
         ),
         "unit_detail" => (
-            "One unit: summary, objectives, sources, its cards, checkpoint history, weak objectives, recent mistakes and confident errors, and what priming found (prior level, missed objectives, priming answers, confident misses).",
+            "One unit: summary, objectives, sources, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: every question with their answer, the answer, right or not, how sure, their comment and what to do with it), weak objectives, recent mistakes and confident errors, and what priming found (prior level, missed objectives, priming answers, confident misses).",
             unit_id,
         ),
         "learner_profile" => {
@@ -588,6 +588,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .map(|q| json!({ "quizId": q.id, "kind": enc(&q.config.kind), "score": q.score.map(round2), "passed": q.passed, "at": q.finished_at.map(day_text) }))
         .collect();
     let mistakes: Vec<&Mistake> = ins.mistakes.iter().filter(|m| m.unit_id == unit.id).take(10).collect();
+    let latest = quiz::latest(&s.quizzes, &unit.id).map(|q| latest_quiz(q, &unit.id));
     let priming_answers: Vec<Value> = primed
         .iter()
         .map(|(a, q)| {
@@ -635,6 +636,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "state": state.map(|x| json!({ "status": enc(&x.status), "mastery": round2(x.mastery), "recall": x.recall.map(round2), "blockedBy": x.blocked_by })),
         "cards": cards,
         "checkpoints": checkpoints,
+        "latestQuiz": latest,
         "weakObjectives": ins.weak_objectives.iter().filter(|w| w.unit_id == unit.id).map(|w| json!({ "objective": w.objective, "score": round2(w.score), "attempts": w.attempts })).collect::<Vec<_>>(),
         "recentMistakes": mistakes.iter().map(|m| json!({ "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "note": m.note, "at": day_text(m.at) })).collect::<Vec<_>>(),
         "confidentErrors": mistakes.iter().filter(|m| m.confident).count(),
@@ -644,6 +646,35 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "crunch": crunch,
     });
     Ok(Outcome::ok(out, format!("Looked at {}", unit.title)))
+}
+
+/// The unit's part of its latest finished quiz, every question in teaching order (`quiz::results`): what they
+/// answered and the answer, right or not, how sure (level and 1–10), their comment and whether it asks something,
+/// the grader's feedback, the focus, and `comesBack` when a sure miss is already a card due within a day.
+fn latest_quiz(q: &Quiz, unit_id: &str) -> Value {
+    let results = quiz::results(q, unit_id);
+    let carded: Vec<&str> = quiz::sure_misses(q).iter().map(|x| x.id.as_str()).collect();
+    let count = |f: quiz::Focus| results.iter().filter(|r| r.focus == f).count();
+    let unit_score = (!results.is_empty())
+        .then(|| results.iter().map(|r| r.score.unwrap_or(0.0)).sum::<f64>() / results.len() as f64);
+    let questions: Vec<Value> = results
+        .iter()
+        .map(|r| {
+            let mut v = json!(r);
+            v["score"] = json!(r.score.map(round2));
+            v["comesBack"] = json!(carded.contains(&r.question_id.as_str()));
+            v
+        })
+        .collect();
+    json!({
+        "quizId": q.id, "kind": enc(&q.config.kind), "title": q.title, "at": q.finished_at.map(day_text),
+        "score": q.score.map(round2), "unitScore": unit_score.map(round2), "passed": q.passed,
+        "passMark": q.config.pass_mark,
+        "fixFirst": count(quiz::Focus::FixFirst), "teach": count(quiz::Focus::Teach),
+        "reinforce": count(quiz::Focus::Reinforce), "skip": count(quiz::Focus::Skip),
+        "asks": results.iter().filter(|r| r.asks).count(),
+        "questions": questions,
+    })
 }
 
 async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
@@ -988,3 +1019,6 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     out.link = format!("[{}](/c/{}/quiz/{})", q.title, q.course_id, q.id);
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

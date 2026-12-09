@@ -384,6 +384,7 @@ async fn prove_it_grades_each_unit_on_its_own() {
             question_id: q.id.clone(),
             response: if s > 0.5 { "0" } else { "1" }.into(),
             confidence: None,
+            sure: None,
             score: Some(s),
             feedback: String::new(),
             graded_by: GradedBy::Auto,

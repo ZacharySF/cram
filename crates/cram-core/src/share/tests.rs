@@ -385,6 +385,7 @@ fn sharer() -> Local {
             question_id: "q1".into(),
             response: "LEAKED-ANSWER".into(),
             confidence: None,
+            sure: None,
             score: Some(1.0),
             feedback: "LEAKED-FEEDBACK".into(),
             graded_by: GradedBy::Auto,

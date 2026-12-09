@@ -297,6 +297,17 @@ pub struct Memory {
     pub last_review: Option<Ms>,
     pub reps: u32,
     pub lapses: u32,
+    /// FSRS-7's fast-trace stability in days (`stability` is the slow trace). 0 for FSRS-6 memories and new cards.
+    #[serde(default)]
+    #[specta(type = Num)]
+    pub stability_fast: f64,
+    /// Scheduler model that produced this state: 6 or 7. Cards saved before FSRS-7 read as 6 and are rebuilt.
+    #[serde(default = "model_six")]
+    pub model: u8,
+}
+
+fn model_six() -> u8 {
+    6
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -1350,9 +1361,31 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,
         UnitBelief, PrimingSession, StartPriming, PrimingAnswer, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
         PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
-        UnitFlag, UnitFlagPatch,
+        UnitFlag, UnitFlagPatch, SchedulerInfo,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
+}
+
+/// The spaced-repetition scheduler, shared by every course on this machine.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerInfo {
+    /// "FSRS-7".
+    pub model: String,
+    /// Fitted to this learner's reviews (pooled across courses), else the published defaults.
+    pub fitted: bool,
+    /// Reviews available for fitting (across all courses).
+    pub reviews: u32,
+    /// Reviews needed before fitting is worth it.
+    pub needed: u32,
+    #[specta(type = Option<Num>)]
+    pub fitted_at: Option<Ms>,
+    /// How much better the fitted parameters predict this learner's recall than the defaults (log-loss drop, 0–1).
+    #[specta(type = Option<Num>)]
+    pub improvement: Option<f64>,
+    /// A fit is running.
+    pub fitting: bool,
+    pub error: String,
 }
 
 // ───────────────────────────── time-aware planning (docs/crunch.md) ─────────────────────────────

@@ -486,6 +486,10 @@ export type Memory = {
 	lastReview: number | null,
 	reps: number,
 	lapses: number,
+	/**  FSRS-7's fast-trace stability in days (`stability` is the slow trace). 0 for FSRS-6 memories and new cards. */
+	stabilityFast?: number,
+	/**  Scheduler model that produced this state: 6 or 7. Cards saved before FSRS-7 read as 6 and are rebuilt. */
+	model?: number,
 };
 
 /**  What an import update did (or would do). Your progress is always kept. */
@@ -903,6 +907,24 @@ export type ReviewReason =
 "beforeExam" | 
 /**  Optional extra practice the learner asked for (not due). */
 "extra";
+
+/**  The spaced-repetition scheduler, shared by every course on this machine. */
+export type SchedulerInfo = {
+	/**  "FSRS-7". */
+	model: string,
+	/**  Fitted to this learner's reviews (pooled across courses), else the published defaults. */
+	fitted: boolean,
+	/**  Reviews available for fitting (across all courses). */
+	reviews: number,
+	/**  Reviews needed before fitting is worth it. */
+	needed: number,
+	fittedAt: number | null,
+	/**  How much better the fitted parameters predict this learner's recall than the defaults (log-loss drop, 0–1). */
+	improvement: number | null,
+	/**  A fit is running. */
+	fitting: boolean,
+	error: string,
+};
 
 /**  Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result). */
 export type SelfRating = {

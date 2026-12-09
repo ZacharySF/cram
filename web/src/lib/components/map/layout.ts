@@ -1,7 +1,7 @@
 /**
- * The map's geometry: units laid out left→right by dagre (prerequisites point right), modules as clusters so each
- * module's units sit together under a faint labelled band, pinned units at their saved positions, and chats as small
- * round nodes beside their unit (branches beside their parent chat).
+ * The map's geometry: units laid out top→bottom by dagre (what unlocks first at the top, prerequisites point down to
+ * what they unlock), modules as clusters so each module's units sit together under a faint labelled band, pinned
+ * units at their saved positions, and chats as small round nodes under their unit (branches beside their parent chat).
  */
 import { Graph, layout } from '@dagrejs/dagre';
 import type { Chat, CourseGraph } from '../../api/bindings.ts';
@@ -15,11 +15,16 @@ export type Placed = { id: string; x: number; y: number };
 /** `overlaps`: another module's box intersects this one, so only the label is drawn. */
 export type Band = { module: string; box: Box; overlaps: boolean };
 export type ChatDot = { chat: Chat; x: number; y: number; tether: { x: number; y: number } | null };
-export type MapLayout = { units: Map<string, Placed>; bands: Band[]; chats: ChatDot[]; bounds: Box };
+/** Horizontal offsets (px from the card's centre) where an edge leaves its prerequisite and enters its dependent. */
+export type Port = { out: number; in: number };
+export type MapLayout = { units: Map<string, Placed>; bands: Band[]; chats: ChatDot[]; ports: Map<string, Port>; bounds: Box };
 
 export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: number; y: number }>): MapLayout {
 	const dg = new Graph({ compound: true, multigraph: false });
-	dg.setGraph({ rankdir: 'LR', nodesep: 26, ranksep: 74, marginx: 24, marginy: 24 });
+	// The map is vertical by decision: prerequisites on top, what they unlock below. scripts/check-map-direction.mjs
+	// fails `pnpm check` if this stops being 'TB'. nodesep is the gap between cards in a rank, ranksep the vertical gap
+	// between ranks (room for the chat dots under a card and the arrows into the next rank).
+	dg.setGraph({ rankdir: 'TB', nodesep: 28, ranksep: 70, marginx: 24, marginy: 24 });
 	dg.setDefaultEdgeLabel(() => ({}));
 	const modules = [...new Set(g.units.map((u) => u.module || 'Unsorted'))];
 	const many = modules.length > 1;
@@ -89,18 +94,36 @@ export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: nu
 			pending.splice(i--, 1);
 		}
 
+	// spread several edges along a card's bottom (out) and top (in) edge, ordered by the other end's x so they don't
+	// cross; out-ports stay clear of the chat dots in the card's bottom-left corner
+	const ports = new Map<string, Port>();
+	const edges = g.prereqs.filter((p) => units.has(p.from) && units.has(p.to));
+	const spread = (list: { key: string; x: number }[], span: number, side: keyof Port) => {
+		list.sort((a, b) => a.x - b.x);
+		const step = list.length > 1 ? Math.min(18, (span * 2) / (list.length - 1)) : 0;
+		list.forEach((e, i) => {
+			const p = ports.get(e.key) ?? { out: 0, in: 0 };
+			p[side] = (i - (list.length - 1) / 2) * step;
+			ports.set(e.key, p);
+		});
+	};
+	for (const id of units.keys()) {
+		spread(edges.filter((p) => p.from === id).map((p) => ({ key: `${p.from}>${p.to}`, x: units.get(p.to)!.x })), 36, 'out');
+		spread(edges.filter((p) => p.to === id).map((p) => ({ key: `${p.from}>${p.to}`, x: units.get(p.from)!.x })), 70, 'in');
+	}
+
 	const xs = [...units.values()].flatMap((p) => [p.x - NODE_W / 2, p.x + NODE_W / 2]).concat(bands.flatMap((b) => [b.box.x, b.box.x + b.box.w]), chats.map((c) => c.x));
 	const ys = [...units.values()].flatMap((p) => [p.y - NODE_H / 2, p.y + NODE_H / 2]).concat(bands.flatMap((b) => [b.box.y, b.box.y + b.box.h]), chats.map((c) => c.y + 10));
 	const bounds = xs.length ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { x: 0, y: 0, w: 1, h: 1 };
-	return { units, bands, chats, bounds };
+	return { units, bands, chats, ports, bounds };
 }
 
-/** A left→right curve from one unit's right edge to the next unit's left edge. */
-export function edgePath(a: Placed, b: Placed): string {
-	const x1 = a.x + NODE_W / 2;
-	const y1 = a.y;
-	const x2 = b.x - NODE_W / 2 - 6;
-	const y2 = b.y;
-	const dx = Math.max(30, Math.abs(x2 - x1) * 0.5);
-	return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+/** A top→bottom curve from the prerequisite's bottom edge to the dependent's top edge (shifted by `port`). */
+export function edgePath(a: Placed, b: Placed, port: Port = { out: 0, in: 0 }): string {
+	const x1 = a.x + port.out;
+	const y1 = a.y + NODE_H / 2;
+	const x2 = b.x + port.in;
+	const y2 = b.y - NODE_H / 2 - 6;
+	const dy = Math.max(30, Math.abs(y2 - y1) * 0.5);
+	return `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
 }

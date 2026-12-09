@@ -1,28 +1,38 @@
 <script lang="ts">
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import type { CourseStore } from '#lib/api/events.svelte.ts';
+	import PrimingSort from './PrimingSort.svelte';
+	import { api } from '#lib/api/client.ts';
+	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, PrimingResult } from '#lib/api/bindings.ts';
-	import { LEVEL_WORD, planLine, readyLine } from '#lib/priming.ts';
+	import { topoOrder } from '#lib/model.ts';
+	import { LEVEL_WORD, levelNow, planLine, readyLine } from '#lib/priming.ts';
+	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * What a finished session found: how the units sorted (live, so a level changed on the map counts), the plan change
-	 * in one line, the answers the learner was sure of and missed, and the way on to the plan.
+	 * What a finished session found: how the units sorted (live, so a level changed here or on the map counts), the
+	 * plan change in one line, the answers the learner was sure of and missed, the units to change by hand, and the
+	 * way on to the plan.
 	 */
 	let { store, result, onplan, onclose }: { store: CourseStore; result: PrimingResult; onplan: () => void; onclose: () => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	const scope = $derived(new Set(result.session.unitIds));
+	const units = $derived(
+		topoOrder(g.units, g.prereqs)
+			.filter((id) => scope.has(id))
+			.map((id) => g.units.find((u) => u.id === id)!)
+	);
+	const levels = $derived(new Map(units.map((u) => [u.id, levelNow(u)])));
 	const counts = $derived.by(() => {
 		const c: Record<Familiarity, number> = { known: 0, partial: 0, new: 0 };
 		let prove = 0;
-		for (const u of g.units) {
-			if (!scope.has(u.id)) continue;
-			const proven = u.testedOut || u.masteredAt !== null;
-			c[proven ? 'known' : (u.prior?.level ?? 'new')]++;
-			if (!proven && u.prior?.level === 'known') prove++;
+		for (const u of units) {
+			c[levelNow(u)]++;
+			if (!u.testedOut && u.masteredAt === null && u.prior?.level === 'known') prove++;
 		}
 		return { ...c, prove };
 	});
@@ -33,6 +43,17 @@
 	});
 	const ready = $derived(readyLine(result.readyBefore, result.readyAfter));
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'A unit';
+
+	let changing = $state(false);
+	async function rate(unitId: string, level: Familiarity) {
+		try {
+			const u = await api.patchPrior(unitId, { level });
+			const i = g.units.findIndex((x) => x.id === u.id);
+			if (i >= 0) g.units[i] = u;
+		} catch (err) {
+			ui.say(`Couldn’t change it: ${message(err)}`);
+		}
+	}
 </script>
 
 <div class="result" in:dissolve={{ duration: 240 }}>
@@ -47,7 +68,6 @@
 
 	<div class="plan">
 		<p class="num"><strong>{planLine(result.session.planMinutesBefore, result.session.planMinutesNow, true)}.</strong>{#if ready}&nbsp;{ready}{/if}</p>
-		<p class="dx-hint">Click a unit on the map to change its level. The plan follows.</p>
 	</div>
 
 	{#if counts.prove}
@@ -80,16 +100,30 @@
 		</section>
 	{/if}
 
+	<section class="change">
+		<button type="button" class="toggle" aria-expanded={changing} onclick={() => (changing = !changing)}>
+			<span>Change a unit’s level</span>
+			<ChevronDown size={18} aria-hidden="true" />
+		</button>
+		{#if changing}
+			<div class="units" transition:dissolve={{ duration: 160 }}>
+				<p class="dx-hint">The plan follows. You can also change one later from its card on the map.</p>
+				<PrimingSort {units} {levels} onrate={rate} brief />
+			</div>
+		{/if}
+	</section>
+
 	<div class="row">
-		<Button variant="primary" onclick={onplan}>Go to my plan</Button>
-		<Button variant="quiet" onclick={onclose}>Back to the map</Button>
+		<Button variant="primary" size="lg" onclick={onplan}>Go to my plan</Button>
+		<Button variant="quiet" size="lg" onclick={onclose}>Back to the map</Button>
 	</div>
 </div>
 
 <style>
 	.result {
 		display: grid;
-		gap: 18px;
+		gap: 26px;
+		min-inline-size: 0;
 	}
 	.counts {
 		list-style: none;
@@ -97,12 +131,12 @@
 		padding: 0;
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
-		gap: 6px;
+		gap: 8px;
 	}
 	.counts li {
 		display: grid;
-		gap: 2px;
-		padding: 10px 12px;
+		gap: 6px;
+		padding: 18px 20px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-sunk);
 	}
@@ -113,7 +147,7 @@
 		border-color: var(--dx-a3);
 	}
 	.n {
-		font: 300 30px / 1 var(--dx-sans);
+		font: 300 clamp(36px, 4vw, 52px) / 1 var(--dx-sans);
 		font-variant-numeric: tabular-nums;
 	}
 	.known .n {
@@ -123,33 +157,34 @@
 		color: var(--dx-a3);
 	}
 	.plan {
-		display: grid;
-		gap: 4px;
-		font-size: 15px;
+		font-size: clamp(17px, 1.6vw, 20px);
+		line-height: 1.45;
 	}
 	.plan strong {
 		font-weight: 600;
 	}
 	.prove {
 		display: flex;
-		gap: 10px;
+		gap: 12px;
 		align-items: flex-start;
-		padding: 10px 12px;
+		padding: 14px 16px;
 		border: 1px dashed var(--dx-accent);
-		font-size: 13.5px;
+		font-size: 15.5px;
+		line-height: 1.5;
 		color: var(--dx-ink-2);
 	}
 	.prove :global(svg) {
 		flex: none;
-		margin-block-start: 2px;
+		margin-block-start: 3px;
 		color: var(--dx-accent-ink);
 	}
 	.misses {
 		display: grid;
-		gap: 8px;
+		gap: 10px;
+		min-inline-size: 0;
 	}
 	h3 {
-		font-size: 15px;
+		font-size: 19px;
 		font-weight: 600;
 	}
 	ol {
@@ -161,27 +196,41 @@
 	}
 	ol li {
 		display: grid;
-		gap: 8px;
-		padding: 12px;
+		gap: 10px;
+		min-inline-size: 0;
+		padding: 16px 18px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-pane-solid);
 	}
 	.prompt {
-		font-size: 14.5px;
+		font-size: 17px;
+		line-height: 1.5;
+	}
+	.prompt,
+	dd,
+	.why {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
+	.prompt :global(.katex-display),
+	.why :global(.katex-display) {
+		overflow-x: auto;
+		overflow-y: hidden;
 	}
 	dl {
 		margin: 0;
 		display: grid;
 		grid-template-columns: 1fr 1fr;
-		gap: 8px;
+		gap: 10px;
 	}
 	dl div {
 		display: grid;
-		gap: 2px;
+		gap: 4px;
+		min-inline-size: 0;
 	}
 	dd {
 		margin: 0;
-		font-size: 14px;
+		font-size: 16px;
 	}
 	.said dd {
 		color: var(--dx-ink-3);
@@ -192,14 +241,55 @@
 		color: var(--dx-accent-ink);
 	}
 	.why {
-		font-size: 13.5px;
+		font-size: 15px;
+		line-height: 1.55;
 		color: var(--dx-ink-2);
-		padding-block-start: 8px;
+		padding-block-start: 10px;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	.change {
+		display: grid;
+		gap: 10px;
+		border-block-start: 1px solid var(--dx-line);
+		padding-block-start: 14px;
+	}
+	.toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		justify-self: start;
+		min-block-size: var(--dx-tap);
+		padding: 0;
+		border: 0;
+		background: none;
+		font: 500 16px / 1.2 var(--dx-sans);
+		color: var(--dx-ink-2);
+		cursor: pointer;
+	}
+	.toggle:hover {
+		color: var(--dx-ink);
+	}
+	.toggle :global(svg) {
+		transition: transform 160ms var(--dx-ease);
+	}
+	.toggle[aria-expanded='true'] :global(svg) {
+		transform: rotate(180deg);
+	}
+	.units {
+		display: grid;
+		gap: 10px;
 	}
 	.row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
+		gap: 10px;
+	}
+	@media (max-width: 760px) {
+		.counts li {
+			padding: 12px;
+		}
+		dl {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>

@@ -38,7 +38,7 @@ export function sweepAt(t: number): string {
 /** A 1–10 value's place along the slider, 0–1. */
 export const at10 = (v: number) => (v - 1) / 9;
 
-/** What finding-what-you-know has said about a unit so far (lib/priming.ts PrimeCell), drawn as MapView does. */
+/** What finding-what-you-know has said about a unit so far, drawn on this mock's map. */
 export type Prime = 'known' | 'partial' | 'new' | 'unknown' | 'asking';
 
 type AskUnit = { id: string; title: string; module: string; col: number; row: number; prime: Prime; inferred?: boolean };

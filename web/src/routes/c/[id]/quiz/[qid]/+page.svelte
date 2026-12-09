@@ -368,7 +368,7 @@
 					{#if feedback}
 						{@const a = feedback}
 						<div class="feedback" in:dissolve={{ duration: 200 }}>
-							<p class="verdict" class:good={(a.score ?? 0) >= 1}>
+							<p class="verdict" class:good={(a.score ?? 0) >= 1} class:bad={a.score !== null && a.score < 1}>
 								{#if a.score === null}<Loader kind="pulse" size={14} label="Being graded" />{:else if a.score >= 1}<Check size={16} aria-hidden="true" />{:else}<Minus size={16} aria-hidden="true" />{/if}
 								<strong>{verdict(a)}</strong>
 							</p>
@@ -443,7 +443,7 @@
 				<ol class="review">
 					{#each quiz.questions as qq, i (qq.id)}
 						{@const a = answers.get(qq.id)}
-						<li class="dx-pane" class:good={(a?.score ?? 0) >= 1}>
+						<li class="dx-pane" class:good={(a?.score ?? 0) >= 1} class:bad={!!a && a.score !== null && a.score < 1}>
 							<p class="dx-label">
 								{i + 1} · {verdict(a)}{a?.confidence ? ` · you were ${a.confidence === 'sure' ? 'sure' : a.confidence === 'unsure' ? 'unsure' : 'guessing'}` : ''}
 								{#if a?.gradedBy === 'pending'}<Loader kind="pulse" size={11} label="Being graded" />{/if}
@@ -591,13 +591,14 @@
 		border-color: var(--dx-ink);
 		background: color-mix(in oklch, var(--dx-ink) 8%, var(--dx-sunk));
 	}
+	/* right is purple, wrong is orange, wherever an answer is marked */
 	.choices button.right {
-		border-color: var(--dx-accent);
-		background: color-mix(in oklch, var(--dx-accent) 14%, var(--dx-sunk));
+		border-color: oklch(0.68 0.19 300);
+		background: color-mix(in oklch, oklch(0.68 0.19 300) 16%, var(--dx-sunk));
 	}
 	.choices button.wrong {
-		border-style: dashed;
-		color: var(--dx-ink-3);
+		border-color: oklch(0.74 0.16 55);
+		background: color-mix(in oklch, oklch(0.74 0.16 55) 12%, var(--dx-sunk));
 	}
 	.choices button:disabled {
 		cursor: default;
@@ -620,7 +621,10 @@
 		font-size: 15px;
 	}
 	.verdict.good {
-		color: var(--dx-accent-ink);
+		color: oklch(0.78 0.15 300);
+	}
+	.verdict.bad {
+		color: oklch(0.78 0.15 55);
 	}
 	.answer,
 	.note {
@@ -704,7 +708,10 @@
 		padding: 14px 16px;
 	}
 	.review li.good {
-		border-color: color-mix(in oklch, var(--dx-accent) 35%, var(--dx-line));
+		border-color: color-mix(in oklch, oklch(0.68 0.19 300) 45%, var(--dx-line));
+	}
+	.review li.bad {
+		border-color: color-mix(in oklch, oklch(0.74 0.16 55) 40%, var(--dx-line));
 	}
 	.review .dx-label {
 		display: flex;

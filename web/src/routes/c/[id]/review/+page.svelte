@@ -14,6 +14,7 @@
 	import type { CheckResult, Confidence, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
 	import { CONFIDENCES, RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
 	import { until } from '#lib/format.ts';
+	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -79,6 +80,10 @@
 	const askSure = $derived(course.settings.askConfidence);
 	const needSure = $derived(askSure && confidence === null);
 	const done = $derived(queue !== null && at >= items.length);
+	// what the play button's Continue comes back to: this review and how many cards are left in it
+	$effect(() => {
+		if (queue) lastSeen.mark(id, { kind: 'review', query: page.url.search, left: Math.max(0, items.length - at) });
+	});
 
 	function reset() {
 		confidence = null;

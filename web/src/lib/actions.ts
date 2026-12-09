@@ -1,7 +1,7 @@
 /**
  * The study actions several screens share: learn a unit with the tutor, review a branch, set up a quiz, find what the
- * learner already knows, and the one "Begin" step for today. Failures surface as a notice with the server's words,
- * never silently.
+ * learner already knows, and the one play button for today (Continue what you were on, else Begin the next step).
+ * Failures surface as a notice with the server's words, never silently.
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -9,9 +9,10 @@ import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
 import { live, message } from './api/events.svelte.ts';
 import type { ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
-import { defaultQuizConfig, isCrunch, topoOrder } from './model.ts';
+import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
-import { minutes } from './format.ts';
+import { HOUR, minutes } from './format.ts';
+import { lastSeen } from './last.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 
@@ -283,4 +284,97 @@ export function nextStep(store: CourseStore): Step | null {
 	if (fading.length) return { label: 'Review', detail: 'fading units', run: () => reviewUnits(store.id, fading, true) };
 	if (!g.units.length) return null;
 	return { label: 'Practice', detail: 'your weak spots', run: () => newQuiz(store, 'practice', []) };
+}
+
+/** A guide or builder chat left alone this long is no longer what the learner was on, unless it waits on them. */
+const STALE = 12 * HOUR;
+
+/**
+ * The last thing the learner was on (`lastSeen`) while it is still unfinished, by the server's state: a chat still
+ * teaching or waiting on them, a quiz not handed in, an open "Find what you know" or cram session, a review with
+ * cards left. `null` once it is finished or gone, and while that state is still loading.
+ */
+export function resumeStep(store: CourseStore): Step | null {
+	const g = store.graph.value;
+	const last = lastSeen.of(store.id);
+	if (!g || !last) return null;
+	switch (last.kind) {
+		case 'chat': {
+			const c = g.chats.find((x) => x.id === last.chatId);
+			if (!c) return null;
+			// its lesson plan says whether the teaching is over (loaded once, then kept live by the events)
+			const log = store.messagesOf(c.id).value;
+			const outline = log?.findLast((m) => m.outline)?.outline ?? null;
+			const waiting = c.status === 'asking' || !!log?.findLast((m) => m.lesson)?.lesson?.awaits;
+			const learned = (id: string) => {
+				const u = g.units.find((x) => x.id === id);
+				return !u || u.masteredAt !== null || u.testedOut;
+			};
+			const taught = (outline !== null && outline.current >= outline.steps.length) || (c.role === 'tutor' && c.unitIds.length > 0 && c.unitIds.every(learned));
+			const stale = c.role !== 'tutor' && Date.now() - last.at > STALE;
+			if (!waiting && c.status !== 'working' && (taught || stale)) return null;
+			const detail = waiting
+				? 'your turn'
+				: c.status === 'working'
+					? 'writing…'
+					: outline
+						? `step ${Math.min(outline.current + 1, outline.steps.length)} of ${outline.steps.length}`
+						: 'pick up where you left off';
+			return { label: `${ROLE_LABEL[c.role]}: ${c.title}`, detail, run: () => ui.openChat(store.id, c.id) };
+		}
+		case 'quiz': {
+			const q = store.quizOf(last.quizId).value;
+			if (!q || (q.status !== 'writing' && q.status !== 'ready' && q.status !== 'inProgress')) return null;
+			const kind = q.config.kind;
+			const label = kind === 'placement' && q.title.startsWith('Prove it') ? 'Prove it' : kind === 'mock' ? 'Mock exam' : `${quizKindLabel(kind)} quiz`;
+			const n = q.questions.length;
+			const detail = q.status === 'writing' ? 'questions being written' : q.status === 'ready' ? `${n} questions, not started` : `${q.answers.length} of ${n} answered`;
+			return { label, detail, run: () => void goto(`/c/${store.id}/quiz/${q.id}`) };
+		}
+		case 'prime': {
+			store.priming.ensure();
+			const s = store.priming.value;
+			if (!isOpen(s)) return null;
+			const detail = s.status === 'preparing' ? 'questions being written' : s.mode === 'selfSort' ? 'sorting the units' : s.answered ? `${s.answered} answered` : 'pick up where you left off';
+			return { label: 'Find what you know', detail, run: () => void startPriming(store) };
+		}
+		case 'cram': {
+			store.cram.ensure();
+			const s = store.cram.value;
+			if (!isOpenCram(s)) return null;
+			const b = s.blocks[activeIndex(s)] ?? s.blocks[nextIndex(s)];
+			return { label: 'Cram session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
+		}
+		case 'review': {
+			const q = new URLSearchParams(last.query);
+			// a cram session's recall block is over with its session
+			if (q.get('back') === 'cram') {
+				store.cram.ensure();
+				if (!isOpenCram(store.cram.value)) return null;
+			}
+			const units = q.get('units')?.split(',').filter(Boolean) ?? [];
+			const due = g.states.filter((s) => !units.length || units.includes(s.unitId)).reduce((n, s) => n + s.cardsDue, 0);
+			const left = last.left ?? due;
+			if (left <= 0 || (q.get('extra') !== '1' && due === 0)) return null;
+			const scope = units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : units.length ? `${units.length} units` : 'everything due';
+			return { label: `Review, ${left} left`, detail: scope, run: () => void goto(`/c/${store.id}/review${last.query}`) };
+		}
+	}
+}
+
+export type Play = { verb: 'Continue' | 'Begin'; step: Step; title: string };
+
+/**
+ * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step.
+ * `here` is what the screen shows now (a chat id, or `cram`): Continue never points at the place you are already on.
+ */
+export function playStep(store: CourseStore, here: string | null = null): Play | null {
+	const last = lastSeen.of(store.id);
+	const on = last?.kind === 'chat' ? last.chatId : (last?.kind ?? null);
+	const resume = on !== here ? resumeStep(store) : null;
+	if (resume) return { verb: 'Continue', step: resume, title: `Continue where you left off: ${resume.label} · ${resume.detail}. Once it’s finished, this goes back to the next planned step.` };
+	const next = nextStep(store);
+	if (!next) return null;
+	const why = !last ? '' : on === here ? ' (you’re on what you were doing last)' : ' (what you were on last is finished)';
+	return { verb: 'Begin', step: next, title: `Next planned step${why}: ${next.label} · ${next.detail}` };
 }

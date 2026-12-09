@@ -1447,6 +1447,20 @@ pub struct Account {
     /// The learner chose "Use without an account" on this computer.
     #[serde(default)]
     pub skipped: bool,
+    /// The profile kept on this computer only, signed in or not.
+    #[serde(default)]
+    #[specta(optional)]
+    pub local: Option<LocalProfile>,
+}
+
+/// `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account (the face is
+/// the name's initials). Signing in with Google later fills the online profile's empty fields from it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProfile {
+    pub name: String,
+    pub school: String,
+    pub major: String,
 }
 
 /// `POST /api/auth/start`: where to send the browser to sign in with Google.
@@ -1608,8 +1622,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         UnitBelief, PrimingSession, StartPriming, PrimingAnswer, PrimingFeedback, PrimingConfidence,
         FlagPrimingQuestion, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
         PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
-        UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, AuthStart, MePatch, Person, ProfileCourse,
-        Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
+        UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, LocalProfile, AuthStart, MePatch, Person,
+        ProfileCourse, Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }
@@ -1925,6 +1939,9 @@ pub struct PrimingAnswer {
     pub response: String,
     /// "I haven't learned this yet".
     pub dont_know: bool,
+    /// "Not sure": seen it but can't answer it (the unit leans Partial). Never with `dont_know`.
+    #[serde(default)]
+    pub not_sure: bool,
     pub elapsed_ms: u32,
 }
 
@@ -1935,10 +1952,13 @@ pub struct PrimingAnswer {
 pub struct PrimingFeedback {
     /// The question answered (it may no longer be `current`: a question can go stale while its feedback shows).
     pub question: PrimingQuestion,
-    /// As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet".
+    /// As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet" and
+    /// "Not sure".
     pub response: String,
     pub correct: bool,
     pub dont_know: bool,
+    #[serde(default)]
+    pub not_sure: bool,
     /// The answer key, like `response`: the choice index for mcq/true-false, else the number.
     pub answer: String,
     /// Why, when the question has one.
@@ -1950,9 +1970,13 @@ pub struct PrimingFeedback {
 #[serde(rename_all = "camelCase")]
 pub struct PrimingConfidence {
     pub question_id: Id,
-    /// 1–10; `None` when not given (and after "I haven't learned this yet"). 1–3 counts as a guess, 4–6 unsure,
-    /// 7–10 sure (`cram_core::priming::confidence`).
+    /// 1–10; `None` when not given (and after "I haven't learned this yet" or "Not sure"). 1–3 counts as a guess,
+    /// 4–6 unsure, 7–10 sure (`cram_core::priming::confidence`).
     pub sure: Option<u8>,
+    /// What they knew and what they didn't, in their words (optional, up to 2000 characters; trimmed). The tutor
+    /// reads it.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
@@ -1980,6 +2004,9 @@ pub struct ConfidentMiss {
     pub response: String,
     pub answer: String,
     pub explanation: String,
+    /// What they said they knew and didn't (`PrimingConfidence::note`); '' when they wrote nothing.
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]

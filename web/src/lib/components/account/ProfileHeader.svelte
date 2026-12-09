@@ -4,7 +4,8 @@
 
 	/**
 	 * The top of a profile: the face, the name, school · major and the friends count (a link to /friends on your own
-	 * profile). `children` takes the place of the words (the edit form on yours); `actions` sits at the far end.
+	 * profile; none for a profile kept on this computer, `friends: null`). `children` takes the place of the words (the
+	 * edit form on yours); `actions` sits at the far end.
 	 */
 	let {
 		person,
@@ -31,9 +32,11 @@
 		{:else}
 			<h1 class="dx-title">{person.name}</h1>
 			{#if where}<p class="dx-soft">{where}</p>{/if}
-			<p class="dx-faint">
-				{#if linkFriends}<a class="count" href="/friends">{friendsWords}</a>{:else}{friendsWords}{/if}
-			</p>
+			{#if person.friends != null}
+				<p class="dx-faint">
+					{#if linkFriends}<a class="count" href="/friends">{friendsWords}</a>{:else}{friendsWords}{/if}
+				</p>
+			{/if}
 		{/if}
 	</div>
 	<span class="grow"></span>

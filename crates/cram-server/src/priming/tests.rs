@@ -124,11 +124,17 @@ fn level(units: &[Unit], id: &str) -> Option<Familiarity> {
 }
 
 fn reply(question_id: &str, response: &str) -> PrimingAnswer {
-    PrimingAnswer { question_id: question_id.into(), response: response.into(), dont_know: false, elapsed_ms: 1000 }
+    PrimingAnswer {
+        question_id: question_id.into(),
+        response: response.into(),
+        dont_know: false,
+        not_sure: false,
+        elapsed_ms: 1000,
+    }
 }
 
 fn sure(question_id: &str, sure: Option<u8>) -> PrimingConfidence {
-    PrimingConfidence { question_id: question_id.into(), sure }
+    PrimingConfidence { question_id: question_id.into(), sure, note: String::new() }
 }
 
 /// Answers, then says how confident: the two steps that make an answer count.
@@ -174,7 +180,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 9);
+    assert_eq!(version, 11);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert_eq!(units.len(), 1);
@@ -284,6 +290,62 @@ async fn question_session_over_a_stored_bank() {
     assert_eq!(r.confident_misses.len(), 1);
     assert_eq!(r.confident_misses[0].response, "wrong");
     assert_eq!(r.confident_misses[0].answer, "right");
+}
+
+#[tokio::test]
+async fn a_note_on_what_they_knew_is_kept_and_reaches_the_tutor() {
+    let app = app("note");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    let q = s.current.clone().expect("a question");
+    let s = answer(&app, s.id.clone(), reply(&q.id, "1")).await.expect("answer");
+    let with_note = |note: String| PrimingConfidence { question_id: q.id.clone(), sure: Some(9), note };
+
+    // Too long is refused, and the answer still waits.
+    let err = confidence(&app, s.id.clone(), with_note("x".repeat(NOTE_MAX + 1))).await.expect_err("too long");
+    assert!(err.message.contains("note"), "{}", err.message);
+    assert_eq!(get(&app, s.id.clone()).await.expect("get").answered, 0);
+
+    // Stored trimmed.
+    let mut s =
+        confidence(&app, s.id.clone(), with_note("  I knew the rule\nbut mixed up the order 2 vs 3  \n".into()))
+            .await
+            .expect("confidence");
+    let stored = answers_of(&app, &s.id).await;
+    assert_eq!(stored[0].note, "I knew the rule\nbut mixed up the order 2 vs 3");
+    // A blank note is no note.
+    let next = s.current.clone().expect("next question");
+    s = answer(&app, s.id.clone(), reply(&next.id, "0")).await.expect("answer");
+    s = confidence(
+        &app,
+        s.id.clone(),
+        PrimingConfidence { question_id: next.id.clone(), sure: Some(10), note: " \n ".into() },
+    )
+    .await
+    .expect("confidence");
+    assert_eq!(answers_of(&app, &s.id).await[1].note, "");
+
+    while let Some(q) = s.current.clone() {
+        s = answer_sure(&app, &s.id, &q.id, "0", 10).await;
+    }
+    let r = finish(&app, s.id.clone()).await.expect("finish");
+    assert_eq!(r.confident_misses[0].note, "I knew the rule\nbut mixed up the order 2 vs 3");
+
+    // The tutor sees it on the unit, with the answer and among the confident misses.
+    let ctx = crate::agent::tools::Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
+    let out = crate::agent::tools::run(&ctx, "unit_detail", json!({ "unitId": q.unit_id })).await;
+    assert!(out.ok, "{}", out.text);
+    let detail: serde_json::Value = serde_json::from_str(&out.text).expect("json");
+    let noted = |list: &str| {
+        detail[list]
+            .as_array()
+            .expect(list)
+            .iter()
+            .any(|a| a["note"] == "I knew the rule\nbut mixed up the order 2 vs 3")
+    };
+    assert!(noted("primingAnswers"), "{}", detail["primingAnswers"]);
+    assert!(noted("primingConfidentMisses"), "{}", detail["primingConfidentMisses"]);
 }
 
 #[tokio::test]
@@ -837,7 +899,13 @@ async fn not_learned_yet_shows_the_answer_and_takes_no_confidence() {
     let s = answer(
         &app,
         s.id.clone(),
-        PrimingAnswer { question_id: core.id.clone(), response: String::new(), dont_know: true, elapsed_ms: 500 },
+        PrimingAnswer {
+            question_id: core.id.clone(),
+            response: String::new(),
+            dont_know: true,
+            not_sure: false,
+            elapsed_ms: 500,
+        },
     )
     .await
     .expect("not yet");
@@ -849,6 +917,43 @@ async fn not_learned_yet_shows_the_answer_and_takes_no_confidence() {
     assert_eq!((b.level, b.settled), (Some(Familiarity::New), true));
     let stored = answers_of(&app, &s.id).await;
     assert_eq!((stored[0].sure, stored[0].confidence), (None, None), "no confidence after not learned yet");
+}
+
+#[tokio::test]
+async fn not_sure_shows_the_answer_takes_no_confidence_and_leans_partial() {
+    let (app, units, s) = limits_session("notsure").await;
+    let core = s.current.clone().expect("core");
+    let both = PrimingAnswer { dont_know: true, not_sure: true, ..reply(&core.id, "") };
+    assert!(answer(&app, s.id.clone(), both).await.is_err(), "one or the other");
+    let s =
+        answer(&app, s.id.clone(), PrimingAnswer { not_sure: true, ..reply(&core.id, "1") }).await.expect("not sure");
+    let fb = s.feedback.clone().expect("feedback");
+    assert_eq!((fb.not_sure, fb.dont_know, fb.correct), (true, false, false));
+    assert_eq!((fb.response.as_str(), fb.answer.as_str()), ("", "0"), "no response kept, the answer shown");
+
+    // A confidence sent anyway is dropped; the note stays.
+    let s = confidence(
+        &app,
+        s.id.clone(),
+        PrimingConfidence { question_id: core.id.clone(), sure: Some(9), note: "Which side the limit is from".into() },
+    )
+    .await
+    .expect("next");
+    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
+    assert_eq!((b.level, b.settled), (Some(Familiarity::Partial), true), "some of it, not new");
+    assert_eq!(b.missed_objectives, [units[0].objectives[0].clone()]);
+    let stored = answers_of(&app, &s.id).await;
+    assert_eq!((stored[0].sure, stored[0].confidence, stored[0].not_sure), (None, None, true));
+    assert_eq!(stored[0].note, "Which side the limit is from");
+
+    finish(&app, s.id.clone()).await.expect("finish");
+    let ctx = crate::agent::tools::Ctx { app: Arc::clone(&app), course_id: units[0].course_id.clone() };
+    let out = crate::agent::tools::run(&ctx, "unit_detail", json!({ "unitId": units[0].id })).await;
+    let detail: serde_json::Value = serde_json::from_str(&out.text).expect("json");
+    let a = &detail["primingAnswers"][0];
+    assert_eq!(a["notSure"], true, "{a}");
+    assert_eq!(a["note"], "Which side the limit is from");
+    assert!(a["response"].as_str().is_some_and(|r| r.contains("not sure")), "{a}");
 }
 
 #[tokio::test]

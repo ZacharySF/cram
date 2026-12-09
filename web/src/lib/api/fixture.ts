@@ -10,7 +10,8 @@
  * word by word, so every screen can be exercised and screenshotted without `cram` running. Loaded only when
  * `?fixture=1` or `VITE_FIXTURE=1` is set in a dev build; the UI labels it "Demo data".
  * Accounts: signed in as Zachary Stubbs with three friends, a friend request, a course Priya sent and profiles with
- * listed courses; `?account=out` starts signed out (the sign-in page), `?account=new` as a first sign-in (no school).
+ * listed courses; `?account=out` starts signed out (the sign-in page), `?account=new` as a first sign-in (no school),
+ * `?account=local` with only a profile on this computer and Google sign-in not set up (`&google=off` alone: the latter).
  */
 import type { Api, StreamState } from './client.ts';
 import type {
@@ -38,6 +39,7 @@ import type {
 	Insights,
 	InboxItem,
 	LessonStep,
+	LocalProfile,
 	Memory,
 	Me,
 	MergeReport,
@@ -2047,9 +2049,11 @@ export function createFixture(): Api {
 		/** Sure and wrong somewhere: never Known by inference. */
 		noKnown: Set<string>;
 		misses: ConfidentMiss[];
+		/** What the learner wrote they knew and didn't, by question id (trimmed; none when blank). */
+		notes: Map<string, string>;
 		timers: number[];
 		/** The answer shown back, waiting for "How confident were you?" before it counts. */
-		waiting: { q: BankQuestion; response: string; correct: boolean; dontKnow: boolean } | null;
+		waiting: { q: BankQuestion; response: string; correct: boolean; dontKnow: boolean; notSure: boolean } | null;
 	};
 	const runs = new Map<string, Run>();
 	/** Questions the learner flagged as wrong or unclear: never asked again, in any session. */
@@ -2208,6 +2212,7 @@ export function createFixture(): Api {
 			coreObjective: new Map(),
 			noKnown: new Set(),
 			misses: [],
+			notes: new Map(),
 			timers: [],
 			waiting: null
 		};
@@ -2249,15 +2254,17 @@ export function createFixture(): Api {
 		if (r.waiting) throw new Error('Say how confident you were in the last answer first.');
 		const q = r.bank.find((x) => x.id === a.questionId);
 		if (!q || r.s.current?.id !== q.id) throw new Error('That question was already answered. The next one is on screen.');
-		const response = a.dontKnow ? '' : a.response;
-		r.waiting = { q, response, correct: !a.dontKnow && gradePriming(q, response), dontKnow: a.dontKnow };
-		r.s.feedback = { question: clone(r.s.current), response, correct: r.waiting.correct, dontKnow: a.dontKnow, answer: q.answer, explanation: q.explanation };
+		if (a.dontKnow && a.notSure) throw new Error('Answer either “I haven’t learned this yet” or “Not sure”, not both.');
+		const notSure = !!a.notSure;
+		const response = a.dontKnow || notSure ? '' : a.response;
+		r.waiting = { q, response, correct: !a.dontKnow && !notSure && gradePriming(q, response), dontKnow: a.dontKnow, notSure };
+		r.s.feedback = { question: clone(r.s.current), response, correct: r.waiting.correct, dontKnow: a.dontKnow, notSure, answer: q.answer, explanation: q.explanation };
 		changed(r);
 		return clone(r.s);
 	}
 
 	/** Makes the waiting answer count, `sure` 1–10 read as cram-core does: 1–3 guess, 4–6 unsure, 7–10 sure. */
-	function countAnswer(r: Run, sure: number | null) {
+	function countAnswer(r: Run, sure: number | null, note = '') {
 		const w = r.waiting;
 		if (!w) return;
 		r.waiting = null;
@@ -2265,18 +2272,22 @@ export function createFixture(): Api {
 		const q = w.q;
 		const uid = q.unitId;
 		r.asked.add(q.id);
+		if (note) r.notes.set(q.id, note);
 		r.s.answered++;
 		belief(r, uid).asked++;
 		const coreObj = r.coreObjective.get(uid) ?? q.objective;
 		if (w.dontKnow) {
 			settle(r, uid, 'new', 'asked');
 			spread(r, uid, 'new');
+		} else if (w.notSure) {
+			// seen it, can't answer: some of it, missing this objective (and the Core one after a miss there); spreads nowhere
+			settle(r, uid, 'partial', 'asked', [...new Set(q.tier === 'recall' ? [coreObj, q.objective] : [q.objective])]);
 		} else {
 			const right = w.correct;
 			const isSure = sure !== null && sure >= 7;
 			if (!right && isSure) {
 				r.noKnown.add(uid);
-				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, w.response), answer: shown(q, q.answer), explanation: q.explanation });
+				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, w.response), answer: shown(q, q.answer), explanation: q.explanation, note });
 			}
 			const has = (tier: PrimingTier) => r.bank.some((x) => x.unitId === uid && x.tier === tier && !r.asked.has(x.id));
 			if (q.tier === 'core') {
@@ -2309,8 +2320,10 @@ export function createFixture(): Api {
 		const r = run(sid);
 		if (r.asked.has(c.questionId)) return clone(r.s);
 		if (c.sure !== null && (c.sure < 1 || c.sure > 10)) throw new Error('How confident is a number from 1 to 10.');
+		const note = (c.note ?? '').trim();
+		if ([...note].length > 2000) throw new Error('Keep the note under 2000 characters.');
 		if (r.waiting?.q.id !== c.questionId) throw new Error('That answer isn’t waiting for how confident you were. Reload to see where you are.');
-		countAnswer(r, c.sure);
+		countAnswer(r, c.sure, note);
 		refresh(r);
 		changed(r);
 		return clone(r.s);
@@ -2792,8 +2805,11 @@ export function createFixture(): Api {
 		major: accountParam === 'new' ? '' : 'Marine Biology',
 		friends: 0
 	};
-	let signedIn = accountParam !== 'out';
+	let signedIn = accountParam !== 'out' && accountParam !== 'local';
 	let skipped = false;
+	/** `?account=local`: a profile made on this computer, no online account, and Google sign-in not set up yet. */
+	let local: LocalProfile | null = accountParam === 'local' ? { name: 'Zachary Stubbs', school: TAMUG, major: 'Marine Biology' } : null;
+	const googleOff = accountParam === 'local' || new URLSearchParams(location.search).get('google') === 'off';
 	let friendIds = [PRIYA.id, MARCUS.id, ANA.id];
 	let incoming: FriendRequest[] = [{ id: 'fr_sam', person: personOf(SAM), at: now() - 2 * HOUR }];
 	let outgoing: FriendRequest[] = [];
@@ -3882,16 +3898,28 @@ export function createFixture(): Api {
 		},
 		async account(): Promise<Account> {
 			await tick();
-			return signedIn ? { signedIn: true, me: meNow(), skipped: false } : { signedIn: false, me: null, skipped };
+			return signedIn ? { signedIn: true, me: meNow(), skipped: false, local: clone(local) } : { signedIn: false, me: null, skipped, local: clone(local) };
 		},
 		async startSignIn() {
 			await tick();
+			if (googleOff) throw new Error('Google sign-in isn’t set up yet. Make a profile on this computer for now.');
 			// Google comes back with only a name, email and photo: the first sign-in asks for the school
 			signedIn = true;
 			skipped = false;
 			me.school = '';
 			me.major = '';
 			return { url: '/?account=new' };
+		},
+		async localProfile() {
+			await tick();
+			return clone(local);
+		},
+		async putLocalProfile(b) {
+			await tick();
+			const p: LocalProfile = { name: b.name.trim(), school: b.school.trim(), major: b.major.trim() };
+			if (!p.name) throw new Error('Your name can’t be empty.');
+			local = p;
+			return clone(p);
 		},
 		async signOut() {
 			await tick();

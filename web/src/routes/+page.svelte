@@ -20,14 +20,15 @@
 	import { live } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	// the sign-in page (and right after the first sign-in, its school step) comes first until the learner signs in or
-	// chooses to go on without an account (`/?signin` brings it back then); an account that can't be read (an older
-	// server, say) never blocks home
+	// the sign-in page (and right after the first sign-in, its "Nice to meet you" step) comes first until the learner
+	// signs in, makes a profile on this computer or chooses to go on without an account (`/?signin` brings it back
+	// then); an account that can't be read (an older server, say) never blocks home
 	void account.load();
 	const gate = $derived.by(() => {
 		const a = account.current;
 		if (!a) return account.error ? 'home' : 'wait';
-		return (!a.signedIn && (!a.skipped || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
+		const chose = a.skipped || !!a.local;
+		return (!a.signedIn && (!chose || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
 	});
 
 	const courses = $derived(
@@ -95,7 +96,9 @@
 		{/if}
 		{#if account.me}
 			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>
-			<a href="/profile" class="me" title={account.me.name} aria-label={`Your profile, ${account.me.name}`}><Face person={account.me} size={32} /></a>
+		{/if}
+		{#if account.who}
+			<a href="/profile" class="me" title={account.who.name} aria-label={`Your profile, ${account.who.name}`}><Face person={account.who} size={32} /></a>
 		{:else}
 			<a href="/?signin=1" class="dx-icon" title="Sign in" aria-label="Sign in"><UserRound /></a>
 		{/if}

@@ -99,14 +99,14 @@
 	});
 
 	/**
-	 * The profile behind the round button at the top of the sidebar: the signed-in person's photo or initials, opening
-	 * their profile; signed out, a person that leads to the sign-in page.
+	 * The profile behind the round button at the top of the sidebar: the signed-in person's photo or initials (or the
+	 * profile made on this computer's initials), opening their profile; with neither, a person that leads to sign-in.
 	 */
 	void account.load();
 	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {
-		const me = account.me;
-		if (!me) return { href: '/?signin=1', name: 'Sign in', initials: '', picture: '' };
-		return { href: '/profile', name: me.name, initials: initials(me.name), picture: me.picture ?? '' };
+		const who = account.who;
+		if (!who) return { href: '/?signin=1', name: 'Sign in', initials: '', picture: '' };
+		return { href: '/profile', name: who.name, initials: initials(who.name), picture: who.picture };
 	});
 
 	// the sidebar: full or an icon strip. `auto` folds it under 1140px; the collapse button (or `[`) picks for good.

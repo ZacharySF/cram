@@ -94,13 +94,13 @@
 		}
 	}
 
-	/** "How confident were you?" (1–10, or none): the answer counts and the next question comes. */
-	async function confide(sure: number | null) {
+	/** "How confident were you?" (1–10, or none) and their note on what they knew: the answer counts and the next question comes. */
+	async function confide(sure: number | null, note: string) {
 		if (!open?.feedback || busy) return;
 		busy = 'confidence';
 		error = null;
 		try {
-			store.setPriming(await api.confidencePriming(open.id, { questionId: open.feedback.question.id, sure }));
+			store.setPriming(await api.confidencePriming(open.id, { questionId: open.feedback.question.id, sure, note }));
 		} catch (e) {
 			error = `That didn’t go through: ${message(e)}`;
 		} finally {

@@ -3,24 +3,27 @@
 	import { page } from '$app/state';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { account } from '#lib/account.svelte.ts';
+	import GoogleSignIn from './GoogleSignIn.svelte';
 
 	/**
 	 * The frame of the account pages (profile, someone's profile, friends): the cram! wordmark home, Profile and
-	 * Friends, then the page once the account is known. Signed out, a calm line in its place points at sign-in.
+	 * Friends, then the page once the account is known. A page that works with the profile made on this computer says
+	 * `local`; without an online account any other shows a calm line saying it needs one, with Google's button.
 	 */
-	let { children }: { children: Snippet } = $props();
+	let { local = false, children }: { local?: boolean; children: Snippet } = $props();
 
 	$effect(() => {
 		if (!account.current) void account.load();
 	});
 	const path = $derived(page.url.pathname);
+	const open = $derived(!!account.current?.signedIn || (local && !!account.local));
 </script>
 
 <main class="people">
 	<header class="top">
 		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
 		<span class="grow"></span>
-		{#if account.current?.signedIn}
+		{#if account.current?.signedIn || account.local}
 			<nav class="nav" aria-label="People">
 				<a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>Profile</a>
 				<a href="/friends" aria-current={path === '/friends' ? 'page' : undefined}>Friends</a>
@@ -36,11 +39,20 @@
 		</div>
 	{:else if !account.current}
 		<div class="calm"><Loader kind="breathe" size={20} label="Loading" /></div>
-	{:else if !account.current.signedIn}
+	{:else if !open && local}
 		<div class="calm">
-			<h1 class="dx-title">Sign in to see profiles</h1>
-			<p class="dx-soft">Profiles and friends need a CRAM account. Your courses work without one.</p>
-			<p><a class="dx-link" href="/?signin=1">Sign in</a></p>
+			<h1 class="dx-title">No profile yet</h1>
+			<p class="dx-soft">Make one on this computer with your name, school and major. Adding friends needs an online account.</p>
+			<p><a class="dx-link" href="/?signin=1">Make a profile on this computer</a> · <a href="/">All courses</a></p>
+		</div>
+	{:else if !open}
+		<div class="calm">
+			<h1 class="dx-title">Friends need an online account</h1>
+			<p class="dx-soft">
+				Adding friends, seeing their profiles and sending them courses work through a CRAM account. Your courses{account.local ? ' and your profile' : ''} work without one, on this computer.
+			</p>
+			<div class="go"><GoogleSignIn /></div>
+			<p><a href={account.local ? '/profile' : '/'}>{account.local ? 'Your profile' : 'All courses'}</a></p>
 		</div>
 	{:else}
 		{@render children()}
@@ -105,6 +117,12 @@
 	.calm p {
 		margin: 0;
 		max-inline-size: 48ch;
+	}
+	.go {
+		display: grid;
+		justify-items: center;
+		gap: 10px;
+		margin-block: 4px;
 	}
 	@media (max-width: 600px) {
 		.people {

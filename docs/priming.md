@@ -32,7 +32,7 @@ Existing data must keep working and gain priming:
 pub struct BankQuestion { pub id: Id, pub unit_id: Id, pub tier: PrimingTier, pub kind: QuestionKind,
     pub prompt: String, pub choices: Vec<String>, pub answer: String, pub tolerance: f64,
     pub explanation: String, pub objective: String }
-pub struct Outcome { pub question_id: Id, pub correct: bool, pub confidence: Option<Confidence>, pub dont_know: bool }
+pub struct Outcome { pub question_id: Id, pub correct: bool, pub confidence: Option<Confidence>, pub dont_know: bool, pub not_sure: bool }
 
 /// Initial beliefs: mastered/tested-out units start settled Known (source Proven); everything else unknown.
 pub fn start(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief>;
@@ -57,6 +57,8 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
   stretch question's objective). If no Stretch exists → Partial.
 - **Core wrong** → ask Recall; Recall correct → Partial (missed = core objective); Recall wrong → New.
 - **"I haven't learned this" or Recall wrong** → New, settled; every unsettled descendant → New, settled, Inferred.
+- **"Not sure"** (seen it, can't answer it; weaker than a wrong answer, stronger than not learned) → Partial, settled,
+  missing that question's objective (plus the Core one when it answers the Recall after a Core miss); spreads nowhere.
 - **Sure + wrong** anywhere → recorded as a confident miss; the unit can't be Known from inference.
 - Inferred units can still be asked if the session has budget, but `next` prefers unasked, unsettled units.
 - `next` picks the unsettled unit maximizing `weight × (1 + unsettled ancestors + unsettled descendants)` (it settles the
@@ -82,7 +84,7 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 ## Server
 
 Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not given) and
-`priming_questions.flagged`. Endpoints (`/api`):
+`priming_questions.flagged`; 010 adds `priming_answers.note` ('' when none). Endpoints (`/api`):
 
 | Method & path | Body → Response |
 |---|---|
@@ -90,7 +92,7 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
 | GET `/courses/:id/priming` | → `PrimingSession \| null` (the open session, for resuming after reload) |
 | GET `/priming/:id` | → `PrimingSession` |
 | POST `/priming/:id/answer` | `PrimingAnswer` → `PrimingSession` with `feedback` (right or wrong, the answer key, the explanation); not counted yet, and no other answer is taken until its confidence |
-| POST `/priming/:id/confidence` | `PrimingConfidence` (`sure` 1–10 or null) → `PrimingSession` (the answer counts with that confidence; next `current`) |
+| POST `/priming/:id/confidence` | `PrimingConfidence` (`sure` 1–10 or null, optional `note` up to 2000 characters, trimmed) → `PrimingSession` (the answer counts with that confidence; next `current`) |
 | POST `/priming/:id/flag` | `FlagPrimingQuestion` → `PrimingSession` (the question is withdrawn and never asked again; an answer to it still waiting is dropped) |
 | POST `/priming/:id/rate` | `SelfRating` → `PrimingSession` (self-sort, or correcting a unit before finishing) |
 | POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done) |
@@ -140,10 +142,15 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
 - **Session**: full screen at `/c/[id]/prime`, a focus mode like Review: no course chrome, a thin progress line
   with the count, **×** or Esc back to the map (an open session keeps going and resumes there from any way in). One
   centred column with the question large, on two slides. Slide 1: the question alone, **Flag** top right, keys 1–4
-  choose (choices as large rows; a number answer is one big field), Enter answers, and a large **I haven't learned
-  this yet** (key 0); no confidence yet. Slide 2: right or wrong, the answer and why, and in the same section "How
-  confident were you?" on a 1–10 slider (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 /
-  10"), then **Next** (Enter). Flag on either slide marks it Flagged and holds it on screen until Next. The foot:
+  choose (choices as large rows; a number answer is one big field), Enter answers, and side by side, the same size,
+  **Not sure** (key N; `PrimingAnswer.notSure`) and **I haven't learned this yet** (key 0); no confidence yet. Slide
+  2: right or wrong (or Not sure / Not learned yet), the answer and why, and in the same section "How confident were
+  you?" on a 1–10 slider (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 / 10"; not after
+  Not sure or not learned), and under it "What did you know, and what didn't you?" (after "I haven't learned this
+  yet": "What have you seen of this?"; after Not sure: "What part were you unsure about?"), an optional note the
+  tutor reads in `unit_detail` (`note` and `notSure` on `primingAnswers`, `note` on
+  `primingConfidentMisses`); while typing in it digits and Enter are text, Ctrl/Cmd Enter is Next, Esc leaves it.
+  Then **Next** (Enter). Flag on either slide marks it Flagged and holds it on screen until Next. The foot:
   "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any time, and
   **Stop** (drops the session). Preparing: a Loader and "Writing questions for 26 units…", first question as soon as
   ready. Reload resumes the open session (on slide 2 if an answer waits for its confidence). Once nothing is left

@@ -2,19 +2,22 @@
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
+	import Button from '#lib/dx/Button.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import GoogleButton from './GoogleButton.svelte';
-	import SchoolStep from './SchoolStep.svelte';
+	import ProfileStep from './ProfileStep.svelte';
 
 	/**
-	 * The first page: the wordmark, one line, Continue with Google and a quiet way to go on without an account. Right
-	 * after the first sign-in it holds the one "Your school" step instead. A failed sign-in comes back as
-	 * `/?signinError=…` and shows here in plain words; `/?signin=1` opens it for someone who went on without one.
+	 * The first page: the wordmark, one line, Continue with Google, making a profile on this computer (no online
+	 * account needed) and a quiet way to go on without either. Right after the first sign-in it holds the one "Nice to
+	 * meet you" step instead. A failed sign-in comes back as `/?signinError=…` and shows here in plain words, as does
+	 * Google sign-in not being set up yet; `/?signin=1` opens it for someone who went on without an account.
 	 */
 	let error = $state(page.url.searchParams.get('signinError') ?? '');
 	let going = $state(false);
 	let skipping = $state(false);
+	let making = $state(false);
 
 	onMount(() => {
 		// keep the message, drop it from the address so a reload doesn't show it again
@@ -22,6 +25,11 @@
 		const url = new URL(page.url.href);
 		url.searchParams.delete('signinError');
 		replaceState(url, {});
+	});
+
+	// a saved profile on this computer opens home (the gate follows); `/?signin=1` is left behind
+	$effect(() => {
+		if (making && account.local && page.url.searchParams.has('signin')) void goto('/', { replaceState: true });
 	});
 
 	async function google() {
@@ -50,9 +58,9 @@
 
 <main class="signin">
 	<div class="band" aria-hidden="true"><DotField energy={0.15} /></div>
-	{#if account.needsSchool}
+	{#if account.needsSchool || making}
 		<section class="panel dx-pane step">
-			<SchoolStep />
+			<ProfileStep local={making} onback={() => (making = false)} />
 		</section>
 	{:else}
 		<section class="panel dx-pane" aria-labelledby="signin-title">
@@ -60,8 +68,9 @@
 			<p class="what dx-soft">Your classes, turned into courses that teach you a little every day.</p>
 			{#if error}<p class="oops" role="alert">{error}</p>{/if}
 			<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
+			<Button variant="secondary" size="lg" wide disabled={going || skipping} onclick={() => ((making = true), (error = ''))}>Make a profile on this computer</Button>
 			<button type="button" class="skip" disabled={going || skipping} onclick={skip}>Use without an account</button>
-			<p class="privacy dx-faint">We only use your Google name, email and photo.</p>
+			<p class="privacy dx-faint">We only use your Google name, email and photo. A profile on this computer stays on it.</p>
 		</section>
 	{/if}
 </main>

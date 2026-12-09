@@ -38,6 +38,7 @@ import type {
 	Insights,
 	LessonResponse,
 	Friends,
+	LocalProfile,
 	Me,
 	MePatch,
 	MergeReport,
@@ -151,7 +152,7 @@ export interface Api {
 	primingSession(id: string): Promise<PrimingSession>;
 	/** Grades an answer and shows it back (`feedback`); it counts after `confidencePriming`. */
 	answerPriming(id: string, body: PrimingAnswer): Promise<PrimingSession>;
-	/** "How confident were you?" (1–10) after the feedback: the answer counts and the next question comes. */
+	/** "How confident were you?" (1–10) and an optional note on what they knew, after the feedback: the answer counts and the next question comes. */
 	confidencePriming(id: string, body: PrimingConfidence): Promise<PrimingSession>;
 	/** Flags a question as wrong or unclear: it never counts or gets asked again. */
 	flagPriming(id: string, body: FlagPrimingQuestion): Promise<PrimingSession>;
@@ -190,6 +191,9 @@ export interface Api {
 	signOut(): Promise<void>;
 	/** "Use without an account": remembered on this computer. */
 	skipAccount(): Promise<void>;
+	/** The profile kept on this computer (`null` until one is made); works without an online account. */
+	localProfile(): Promise<LocalProfile | null>;
+	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
 	patchMe(body: MePatch): Promise<Me>;
 	/** Someone's profile, courses filtered to what the viewer may see. */
 	user(id: string): Promise<Profile>;
@@ -399,6 +403,8 @@ export const http: Api = {
 	startSignIn: () => call('POST', '/auth/start'),
 	signOut: () => call('POST', '/auth/signout'),
 	skipAccount: () => call('POST', '/account/skip'),
+	localProfile: () => call('GET', '/profile/local'),
+	putLocalProfile: (b) => call('PUT', '/profile/local', b),
 	patchMe: (b) => call('PATCH', '/account/me', b),
 	user: (id) => call('GET', `/users/${enc(id)}`),
 	friends: () => call('GET', '/friends'),

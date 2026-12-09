@@ -485,7 +485,7 @@ mod tests {
             })
             .await
             .expect("read");
-        assert_eq!(version, 9);
+        assert_eq!(version, 11);
         assert_eq!(
             (old.len(), old[0].text.as_str(), &old[0].lesson, &old[0].outline),
             (1, "Before lessons.", &None, &None)

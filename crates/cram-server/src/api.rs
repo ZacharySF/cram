@@ -100,6 +100,7 @@ pub fn router(app: AppRef) -> Router {
         .route("/account", get(account))
         .route("/account/me", patch(patch_me))
         .route("/account/skip", post(skip_account))
+        .route("/profile/local", get(local_profile).put(put_local_profile))
         .route("/auth/start", post(auth_start))
         .route("/auth/callback", get(auth_callback))
         .route("/auth/signout", post(sign_out))
@@ -720,7 +721,7 @@ async fn account(State(app): S) -> J<Account> {
 
 async fn auth_start(State(app): S, headers: HeaderMap) -> J<AuthStart> {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    Ok(Json(app.auth_start(host)?))
+    Ok(Json(app.auth_start(host).await?))
 }
 
 /// Where Google's answer comes back (through the share service); the browser lands on the app either way.
@@ -741,6 +742,14 @@ async fn sign_out(State(app): S) -> ApiResult<StatusCode> {
 async fn skip_account(State(app): S) -> ApiResult<StatusCode> {
     app.skip_account().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_profile(State(app): S) -> J<Option<LocalProfile>> {
+    Ok(Json(app.local_profile().await?))
+}
+
+async fn put_local_profile(State(app): S, Json(b): Json<LocalProfile>) -> J<LocalProfile> {
+    Ok(Json(app.put_local_profile(b).await?))
 }
 
 async fn patch_me(State(app): S, Json(b): Json<MePatch>) -> J<Me> {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Button from '#lib/dx/Button.svelte';
 	import type { ProfileCourse } from '#lib/api/bindings.ts';
@@ -7,8 +8,19 @@
 	/**
 	 * A course as a profile lists it: code, title, units and who sees it. On someone else's profile (`onadd`) it ends
 	 * in "Add to my courses", and a course like one of yours leads with its badge. Private courses read as yours alone.
+	 * A course of yours on this computer (`href`, no unit count) opens it, and `children` (who can see it) ends it.
 	 */
-	let { course, onadd }: { course: ProfileCourse; onadd?: () => void } = $props();
+	let {
+		course,
+		href,
+		onadd,
+		children
+	}: {
+		course: Pick<ProfileCourse, 'code' | 'title' | 'visibility' | 'similarTo' | 'overlap'> & { units?: number };
+		href?: string;
+		onadd?: () => void;
+		children?: Snippet;
+	} = $props();
 
 	const similar = $derived(course.similarTo && course.overlap != null ? `Similar to your ${course.similarTo} · ${Math.round(course.overlap * 100)}% the same units` : '');
 </script>
@@ -16,11 +28,11 @@
 <article class="tile dx-pane" class:private={course.visibility === 'private'}>
 	{#if similar}<span class="badge">{similar}</span>{/if}
 	<header>
-		<h3 class="code">{course.code || course.title}</h3>
+		<h3 class="code">{#if href}<a {href}>{course.code || course.title}</a>{:else}{course.code || course.title}{/if}</h3>
 		<VisibilityMark visibility={course.visibility} />
 	</header>
 	{#if course.code}<p class="title dx-soft">{course.title}</p>{/if}
-	<p class="units dx-faint">{course.units} {course.units === 1 ? 'unit' : 'units'}</p>
+	{#if course.units != null}<p class="units dx-faint">{course.units} {course.units === 1 ? 'unit' : 'units'}</p>{/if}
 	{#if onadd}
 		<div class="act">
 			<Button variant={similar ? 'primary' : 'secondary'} onclick={onadd}>
@@ -28,6 +40,8 @@
 				Add to my courses
 			</Button>
 		</div>
+	{:else if children}
+		<div class="act">{@render children()}</div>
 	{:else if course.visibility === 'private'}
 		<p class="note dx-faint">Only you see this one</p>
 	{/if}
@@ -57,6 +71,14 @@
 		font: 600 22px / 1.1 var(--dx-sans);
 		letter-spacing: -0.01em;
 		overflow-wrap: anywhere;
+	}
+	.code a {
+		color: inherit;
+		text-decoration: none;
+	}
+	.code a:hover {
+		text-decoration: underline;
+		text-underline-offset: 0.15em;
 	}
 	p {
 		margin: 0;

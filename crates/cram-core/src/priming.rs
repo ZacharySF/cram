@@ -42,6 +42,9 @@ pub struct Outcome {
     pub confidence: Option<Confidence>,
     /// "I haven't learned this yet".
     pub dont_know: bool,
+    /// "Not sure": seen it, can't answer it. Weaker than a wrong answer, stronger than not learned: the unit is
+    /// Partial, missing this objective.
+    pub not_sure: bool,
 }
 
 /// Initial beliefs for the units in `scope` (empty = the whole course), in learning order. Mastered and tested-out
@@ -121,6 +124,17 @@ pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o
     let spread = if o.dont_know {
         set(b, Familiarity::New, true, Vec::new());
         Spread::NewDown
+    } else if o.not_sure {
+        // Seen it but can't answer: some of it, missing this objective (and any missed before), settled here;
+        // it says nothing about the units around it.
+        let mut missed = std::mem::take(&mut b.missed_objectives);
+        for o in objective() {
+            if !missed.contains(&o) {
+                missed.push(o);
+            }
+        }
+        set(b, Familiarity::Partial, true, missed);
+        Spread::Nowhere
     } else {
         match (q.tier, o.correct) {
             (PrimingTier::Core, true) if sure => {
@@ -442,11 +456,15 @@ mod tests {
     }
 
     fn answer(id: &str, correct: bool, confidence: Option<Confidence>) -> Outcome {
-        Outcome { question_id: id.into(), correct, confidence, dont_know: false }
+        Outcome { question_id: id.into(), correct, confidence, dont_know: false, not_sure: false }
     }
 
     fn dont_know(id: &str) -> Outcome {
-        Outcome { question_id: id.into(), correct: false, confidence: None, dont_know: true }
+        Outcome { question_id: id.into(), correct: false, confidence: None, dont_know: true, not_sure: false }
+    }
+
+    fn not_sure(id: &str) -> Outcome {
+        Outcome { question_id: id.into(), correct: false, confidence: None, dont_know: false, not_sure: true }
     }
 
     fn b<'a>(beliefs: &'a [UnitBelief], id: &str) -> &'a UnitBelief {
@@ -512,6 +530,37 @@ mod tests {
         update(&mut beliefs, &view, q(&bank, "c-recall"), &answer("c-recall", false, None));
         assert_eq!(state(&beliefs, "c"), (Some(Familiarity::New), true, PriorSource::Asked));
         assert_eq!(state(&beliefs, "d"), (Some(Familiarity::New), true, PriorSource::Inferred));
+    }
+
+    #[test]
+    fn not_sure_settles_partial_missing_the_objective_and_spreads_nowhere() {
+        let f = Fixture::new(&["a", "b", "c", "d"], &[("a", "b"), ("b", "c"), ("c", "d")]);
+        let (view, bank) = (f.view(), f.bank());
+
+        // Seen it, can't answer: some of it, not New (a wrong Core would wait for Recall at a tentative New).
+        let mut beliefs = start(&view, &[]);
+        update(&mut beliefs, &view, q(&bank, "b-core"), &not_sure("b-core"));
+        assert_eq!(state(&beliefs, "b"), (Some(Familiarity::Partial), true, PriorSource::Asked));
+        assert_eq!(b(&beliefs, "b").missed_objectives, ["b core objective"]);
+        assert_eq!(b(&beliefs, "b").asked, 1);
+        for id in ["a", "c", "d"] {
+            assert!(!b(&beliefs, id).settled, "{id}: not sure says nothing about other units");
+        }
+
+        // After a wrong Core, not sure on Recall is still Partial (a wrong Recall is New and settles descendants).
+        let mut beliefs = start(&view, &[]);
+        update(&mut beliefs, &view, q(&bank, "c-core"), &answer("c-core", false, None));
+        update(&mut beliefs, &view, q(&bank, "c-recall"), &not_sure("c-recall"));
+        assert_eq!(state(&beliefs, "c"), (Some(Familiarity::Partial), true, PriorSource::Asked));
+        assert_eq!(b(&beliefs, "c").missed_objectives, ["c core objective", "c recall objective"]);
+        assert!(!b(&beliefs, "d").settled);
+
+        // On Stretch, like a miss there: Partial, missing that objective.
+        let mut beliefs = start(&view, &[]);
+        update(&mut beliefs, &view, q(&bank, "a-core"), &answer("a-core", true, UNSURE));
+        update(&mut beliefs, &view, q(&bank, "a-stretch"), &not_sure("a-stretch"));
+        assert_eq!(state(&beliefs, "a"), (Some(Familiarity::Partial), true, PriorSource::Asked));
+        assert_eq!(b(&beliefs, "a").missed_objectives, ["a stretch objective"]);
     }
 
     #[test]

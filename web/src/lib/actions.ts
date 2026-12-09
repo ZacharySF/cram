@@ -11,7 +11,7 @@ import { live, message } from './api/events.svelte.ts';
 import type { Chat, ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
 import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
-import { HOUR, minutes, pct } from './format.ts';
+import { minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
 import { nextChatThinking } from './thinking.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
@@ -50,7 +50,12 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', thinking: nextChatThinking(store.id) });
 		store.upsertChat(chat);
 		ui.openChat(store.id, chat.id);
-		if (unit.startedAt === null) void api.startUnit(unitId).catch(() => undefined);
+		// started today: the plan's Learn for it is done, so the play button moves on to the next step
+		if (unit.startedAt === null)
+			void api
+				.startUnit(unitId)
+				.then(() => store.plan.load())
+				.catch(() => undefined);
 	} catch (e) {
 		ui.say(`Couldn’t start the tutor: ${message(e)}`, { label: 'Retry', run: () => void learnWithTutor(store, unitId) });
 	}
@@ -246,69 +251,94 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 export type Step = { label: string; detail: string; run: () => void };
 
 /**
- * The one next thing to do today: finding what you know on a course that was never primed, then due reviews, then
- * Prove it, then the next unit to learn with the tutor, then a checkpoint, then practice. Reads today's plan when it
- * is loaded.
+ * The unit to learn next: today's first planned Learn (or once-over) not yet done, else the first unit in learning
+ * order being learned or ready to learn. `null` when there is none.
  */
-export function nextStep(store: CourseStore): Step | null {
+export function nextUnit(store: CourseStore): string | null {
 	const g = store.graph.value;
 	if (!g) return null;
-	const today = store.plan.value?.days[0];
-	const open = today?.items.filter((i) => !i.done) ?? [];
-	if (isOpen(store.priming.value)) return { label: 'Find what you know', detail: 'pick up where you left off', run: () => void startPriming(store) };
-	const prime = open.find((i) => i.kind === 'prime');
-	if (prime) {
-		// a course under way only has the rest to find; the offer card says the same
-		const units = hasProgress(g.units) ? unproven(g.units).length : g.units.length;
-		const about = primeMinutes(units, live.agent.value?.available === false);
-		return { label: 'Find what you know', detail: `about ${about} min`, run: () => void startPriming(store) };
-	}
-	// short on time: Begin asks how long there is right now, and an open session picks up where it was
-	if (isCrunch(store.plan.value?.mode)) {
-		const s = store.cram.value;
-		if (isOpenCram(s)) {
-			const b = s.blocks[activeIndex(s)] ?? s.blocks[nextIndex(s)];
-			return { label: 'Back to the session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
-		}
-		return { label: 'Study now', detail: 'you pick how long', run: () => (ui.howLong = store.id) };
-	}
-	const due = g.states.reduce((s, x) => s + x.cardsDue, 0);
-	if (due > 0) {
-		const m = today?.items.find((i) => i.kind === 'review')?.minutes;
-		return { label: 'Review', detail: m ? minutes(m) : 'what’s due', run: () => reviewUnits(store.id) };
-	}
-	const prove = open.find((i) => i.kind === 'proveIt');
-	if (prove) return { label: 'Prove it', detail: minutes(prove.minutes), run: () => void openProveIt(store) };
-	const learn = open.find((i) => i.kind === 'learn' && i.unitId);
-	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'the next unit';
-	if (learn?.unitId) {
-		const uid = learn.unitId;
-		return { label: 'Learn', detail: title(uid), run: () => void learnWithTutor(store, uid) };
-	}
+	store.plan.ensure();
+	const planned = store.plan.value?.days[0]?.items.find((i) => (i.kind === 'learn' || i.kind === 'onceOver') && !i.done && i.unitId)?.unitId;
+	if (planned) return planned;
 	const statusOf = (id: string) => g.states.find((s) => s.unitId === id)?.status;
-	const order = topoOrder(g.units, g.prereqs);
-	if (!today) {
-		const next = order.find((id) => statusOf(id) === 'learning' || statusOf(id) === 'ready');
-		if (next) return { label: 'Learn', detail: title(next), run: () => void learnWithTutor(store, next) };
-	}
-	const check = open.find((i) => i.kind === 'checkpoint' && i.unitId);
-	if (check?.unitId) {
-		const uid = check.unitId;
-		return { label: 'Checkpoint', detail: title(uid), run: () => newQuiz(store, 'checkpoint', [uid]) };
-	}
-	if (open.some((i) => i.kind === 'mock')) return { label: 'Mock exam', detail: 'the whole course', run: () => newQuiz(store, 'mock', []) };
-	const fading = g.states.filter((s) => s.status === 'fading').map((s) => s.unitId);
-	if (fading.length) return { label: 'Review', detail: 'fading units', run: () => reviewUnits(store.id, fading, true) };
-	if (!g.units.length) return null;
-	return { label: 'Practice', detail: 'your weak spots', run: () => newQuiz(store, 'practice', []) };
+	return topoOrder(g.units, g.prereqs).find((id) => statusOf(id) === 'learning' || statusOf(id) === 'ready') ?? null;
 }
 
-/** A guide or builder chat left alone this long is no longer what the learner was on, unless it waits on them. */
-const STALE = 12 * HOUR;
+/**
+ * The one next thing to do today: a "Find what you know" already under way (some answers in), else a cram session
+ * still open, else today's first open plan item in the plan's order (Find what you know on a course never primed,
+ * Learn a unit with the tutor, due reviews, Prove it, a checkpoint, a mock), else due reviews, else What's next.
+ * `here`: the chat on screen; the Learn of a unit it teaches is already under way, so the step after it is next.
+ */
+export function nextStep(store: CourseStore, here: string | null = null): Step | null {
+	const g = store.graph.value;
+	if (!g) return null;
+	store.priming.ensure();
+	store.plan.ensure();
+	const s = store.priming.value;
+	// an open session nobody answered in (opened by a stray click or key) never stands in front of the plan
+	if (isOpen(s) && s.answered > 0) return { label: 'Find what you know', detail: `${s.answered} answered`, run: () => void startPriming(store) };
+	if (isCrunch(store.plan.value?.mode)) {
+		store.cram.ensure();
+		const c = store.cram.value;
+		if (isOpenCram(c)) {
+			const b = c.blocks[activeIndex(c)] ?? c.blocks[nextIndex(c)];
+			return { label: 'Back to the session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
+		}
+	}
+	// the plan decides what comes next: nothing to say until it loaded (unless it can't)
+	if (store.plan.value === undefined && !store.plan.error) return null;
+	const due = g.states.reduce((n, x) => n + x.cardsDue, 0);
+	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'the next unit';
+	for (const item of store.plan.value?.days[0]?.items ?? []) {
+		if (item.done) continue;
+		const uid = item.unitId;
+		switch (item.kind) {
+			case 'prime': {
+				// a course under way only has the rest to find; the offer card says the same
+				const units = hasProgress(g.units) ? unproven(g.units).length : g.units.length;
+				const about = primeMinutes(units, live.agent.value?.available === false);
+				return { label: 'Find what you know', detail: `about ${about} min`, run: () => void startPriming(store) };
+			}
+			case 'learn':
+			case 'onceOver':
+				if (uid && !g.chats.some((c) => c.id === here && c.role === 'tutor' && c.unitIds.includes(uid)))
+					return { label: `Learn: ${title(uid)}`, detail: `about ${minutes(item.minutes)} with the tutor`, run: () => void learnWithTutor(store, uid) };
+				break;
+			case 'review':
+			case 'recap':
+			case 'warmup':
+				if (due > 0) return { label: 'Review', detail: minutes(item.minutes), run: () => reviewUnits(store.id) };
+				break;
+			case 'consolidate': {
+				const fading = g.states.filter((x) => x.status === 'fading').map((x) => x.unitId);
+				if (fading.length) return { label: 'Review', detail: 'fading units', run: () => reviewUnits(store.id, fading, true) };
+				break;
+			}
+			case 'proveIt':
+				return { label: 'Prove it', detail: minutes(item.minutes), run: () => void openProveIt(store) };
+			case 'checkpoint':
+				if (uid) return { label: 'Checkpoint', detail: title(uid), run: () => newQuiz(store, 'checkpoint', [uid]) };
+				break;
+			case 'mock':
+			case 'miniMock':
+				return { label: 'Mock exam', detail: 'the whole course', run: () => newQuiz(store, 'mock', []) };
+			case 'lastLook':
+				return { label: 'Last look', detail: 'the cram sheet', run: () => void goto(`/c/${store.id}/sheet`) };
+			case 'break':
+			case 'rest':
+				break;
+		}
+	}
+	if (due > 0) return { label: 'Review', detail: 'what’s due', run: () => reviewUnits(store.id) };
+	if (!g.units.length) return null;
+	return { label: 'What’s next', detail: 'pick what to learn', run: () => (ui.whatsNext = store.id) };
+}
 
 /**
- * The last thing the learner was on (`lastSeen`) while it is still unfinished, by the server's state: a chat still
- * teaching or waiting on them, a quiz not handed in, an open "Find what you know" or cram session, a review with
+ * The last thing the learner was on (`lastSeen`) while it is still unfinished, by the server's state: a tutor lesson
+ * still teaching or waiting on them, a builder or guide chat only while a question it asked waits on them (a
+ * finished build is not resumable), a quiz not handed in, an open "Find what you know" or cram session, a review with
  * cards left. `null` once it is finished or gone, and while that state is still loading.
  */
 export function resumeStep(store: CourseStore): Step | null {
@@ -320,11 +350,15 @@ export function resumeStep(store: CourseStore): Step | null {
 			const c = g.chats.find((x) => x.id === last.chatId);
 			if (!c) return null;
 			const log = store.messagesOf(c.id).value;
+			const label = `${ROLE_LABEL[c.role]}: ${c.title}`;
+			if (c.role !== 'tutor') {
+				const widget = log?.at(-1)?.widget;
+				const asks = c.status === 'asking' || (!!widget && widget.reply === null);
+				return asks ? { label, detail: 'your turn', run: () => ui.openChat(store.id, c.id) } : null;
+			}
 			const outline = log?.findLast((m) => m.outline)?.outline ?? null;
 			const waiting = c.status === 'asking' || !!log?.findLast((m) => m.lesson)?.lesson?.awaits;
-			const taught = lessonDone(store, c);
-			const stale = c.role !== 'tutor' && Date.now() - last.at > STALE;
-			if (!waiting && c.status !== 'working' && (taught || stale)) return null;
+			if (!waiting && c.status !== 'working' && lessonDone(store, c)) return null;
 			const detail = waiting
 				? 'your turn'
 				: c.status === 'working'
@@ -332,7 +366,7 @@ export function resumeStep(store: CourseStore): Step | null {
 					: outline
 						? `step ${Math.min(outline.current + 1, outline.steps.length)} of ${outline.steps.length}`
 						: 'pick up where you left off';
-			return { label: `${ROLE_LABEL[c.role]}: ${c.title}`, detail, run: () => ui.openChat(store.id, c.id) };
+			return { label, detail, run: () => ui.openChat(store.id, c.id) };
 		}
 		case 'quiz': {
 			const q = store.quizOf(last.quizId).value;
@@ -393,8 +427,8 @@ export function lessonDone(store: CourseStore, c: Chat): boolean {
 }
 
 /**
- * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step;
- * right after a Tutor lesson finished, Begin opens What's next so they pick the next unit.
+ * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step
+ * (`nextStep`: the plan's next item, What's next once the plan has nothing left today).
  * `here` is what the screen shows now (a chat id, or `cram`): Continue never points at the place you are already on.
  */
 export function playStep(store: CourseStore, here: string | null = null): Play | null {
@@ -402,13 +436,15 @@ export function playStep(store: CourseStore, here: string | null = null): Play |
 	const on = last?.kind === 'chat' ? last.chatId : (last?.kind ?? null);
 	const resume = on !== here ? resumeStep(store) : null;
 	if (resume) return { verb: 'Continue', step: resume, title: `Continue where you left off: ${resume.label} · ${resume.detail}. Once it’s finished, this goes back to the next planned step.` };
-	const tutored = last?.kind === 'chat' ? store.graph.value?.chats.find((c) => c.id === last.chatId) : undefined;
-	if (tutored?.role === 'tutor' && tutored.status !== 'working' && tutored.status !== 'asking' && lessonDone(store, tutored)) {
-		const step = { label: 'What’s next', detail: 'pick the next unit', run: () => (ui.whatsNext = store.id) };
-		return { verb: 'Begin', step, title: `The lesson on ${tutored.title} is finished: pick what to learn next.` };
-	}
-	const next = nextStep(store);
+	const next = nextStep(store, here);
 	if (!next) return null;
-	const why = !last ? '' : on === here ? ' (you’re on what you were doing last)' : ' (what you were on last is finished)';
+	const tutored = last?.kind === 'chat' ? store.graph.value?.chats.find((c) => c.id === last.chatId) : undefined;
+	const why = !last
+		? ''
+		: tutored?.role === 'tutor' && lessonDone(store, tutored)
+			? ` (the lesson on ${tutored.title} is finished)`
+			: on === here
+				? ' (you’re on what you were doing last)'
+				: ' (what you were on last is finished)';
 	return { verb: 'Begin', step: next, title: `Next planned step${why}: ${next.label} · ${next.detail}` };
 }

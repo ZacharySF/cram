@@ -237,6 +237,33 @@ async fn self_sort_sets_priors_seeds_known_cards_and_plans_prove_it() {
 }
 
 #[tokio::test]
+async fn a_second_session_stopped_early_keeps_what_the_first_found() {
+    let app = app("again");
+    let (course, units) = course(&app).await;
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    for (u, level) in [(&units[0], Familiarity::Known), (&units[1], Familiarity::Partial)] {
+        rate(&app, s.id.clone(), SelfRating { unit_id: u.id.clone(), level }).await.expect("rate");
+    }
+    finish(&app, s.id).await.expect("finish");
+
+    // Opened again over the whole course, one unit answered, then Good enough: the units it never reached keep
+    // their levels (and Known's seeded cards stay seeded).
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start again");
+    rate(&app, s.id.clone(), SelfRating { unit_id: units[1].id.clone(), level: Familiarity::Known })
+        .await
+        .expect("rate");
+    let r = finish(&app, s.id).await.expect("finish again");
+    assert_eq!((r.known, r.partial, r.new), (2, 0, 1));
+    let after = units_of(&app, &course.id).await;
+    assert_eq!(level(&after, &units[0].id), Some(Familiarity::Known));
+    let first = after.iter().find(|u| u.id == units[0].id).and_then(|u| u.prior.as_ref());
+    assert_eq!(first.map(|p| p.source), Some(PriorSource::SelfRated), "the earlier level itself, not a copy");
+    assert_eq!(level(&after, &units[1].id), Some(Familiarity::Known));
+    assert_eq!(level(&after, &units[2].id), Some(Familiarity::New));
+    assert!(unit_cards(&app, &units[0].id).await.iter().all(|c| c.memory.reps == 1));
+}
+
+#[tokio::test]
 async fn question_session_over_a_stored_bank() {
     let app = app("questions");
     let (course, units) = course(&app).await;

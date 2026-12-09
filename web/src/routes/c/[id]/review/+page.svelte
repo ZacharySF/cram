@@ -14,6 +14,7 @@
 	import type { CheckResult, Confidence, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
 	import { CONFIDENCES, RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
 	import { until } from '#lib/format.ts';
+	import { learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -31,6 +32,14 @@
 	const budget = $derived(Number(page.url.searchParams.get('minutes')) || null);
 	const leave = $derived(fromCram ? `/c/${id}/cram` : `/c/${id}`);
 	const course = $derived(g.course);
+	const agentOff = $derived(live.agent.value?.available === false);
+	// with nothing due: how many cards there are at all in scope, and the unit to learn instead
+	const scopeCards = $derived(g.states.filter((s) => !units.length || units.includes(s.unitId)).reduce((n, s) => n + s.cardsTotal, 0));
+	const learnNext = $derived.by(() => {
+		const uid = nextUnit(store);
+		const u = uid ? g.units.find((x) => x.id === uid) : undefined;
+		return u ? { id: u.id, title: u.title } : null;
+	});
 
 	let queue = $state<ReviewQueue | null>(null);
 	let items = $state<ReviewItem[]>([]);
@@ -249,8 +258,13 @@
 		{:else if done}
 			<section class="end" in:dissolve={{ duration: 260 }}>
 				{#if seen === 0}
-					<h1 class="dx-title">Nothing is due right now</h1>
-					<p class="dx-soft">Everything is above your target recall{course.examAt ? ' for the exam' : ''}. Reviewing now would be early; CRAM asks again right before you’d forget.</p>
+					<h1 class="dx-title">{scopeCards === 0 ? 'No cards to review yet' : 'No cards are due right now'}</h1>
+					<p class="dx-soft">
+						{scopeCards === 0
+							? 'Cards come from learning: the tutor writes them as you go through a unit, and they come back here when they’re due.'
+							: `None of your ${scopeCards === 1 ? 'one card' : `${scopeCards} cards`} is due. Reviewing now would be early; CRAM asks again right before you’d forget${course.examAt ? ', and before the exam' : ''}.`}
+						{#if !fromCram && learnNext}The best use of this time is learning the next unit.{/if}
+					</p>
 				{:else}
 					<h1 class="dx-title">{queue.moreDue > 0 ? 'That’s a good session' : extra ? 'Extra practice done' : 'That’s everything due'}</h1>
 					<p class="dx-soft">
@@ -269,8 +283,15 @@
 					</div>
 				{/if}
 				<div class="row">
-					<Button variant="primary" onclick={() => goto(leave)}>{fromCram ? 'Back to the session' : 'Back to the map'}</Button>
-					<Button variant="quiet" onclick={() => load(true)}>A few more</Button>
+					{#if seen === 0 && !fromCram && learnNext}
+						<Button variant="primary" disabled={agentOff} onclick={() => learnWithTutor(store, learnNext.id)} title={agentOff ? 'The agents are off' : `Learn ${learnNext.title} with the tutor`}>
+							Learn the next unit: {learnNext.title}
+						</Button>
+						<Button variant="secondary" onclick={() => goto(leave)}>Back to the map</Button>
+					{:else}
+						<Button variant="primary" onclick={() => goto(leave)}>{fromCram ? 'Back to the session' : 'Back to the map'}</Button>
+					{/if}
+					{#if scopeCards > 0}<Button variant="quiet" onclick={() => load(true)}>A few more</Button>{/if}
 				</div>
 			</section>
 		{:else if item && card}

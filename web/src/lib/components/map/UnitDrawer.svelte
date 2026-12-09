@@ -34,8 +34,10 @@
 
 	/**
 	 * Everything about one unit, editable, with the ways to learn and prove it, in three pages (About, Your level,
-	 * Study). `part` picks the opening page (`about`, `level`, `study`); the first otherwise. It can fill the whole map
-	 * (remembered for the session); Esc leaves that first, then closes.
+	 * Study) under a pager that is always there, its Next naming the next page. About starts (or continues) the lesson
+	 * with the tutor too, so starting a unit never needs paging. `part` picks the opening page (`about`, `level`,
+	 * `study`); the first otherwise. It can fill the whole map (remembered for the session); Esc leaves that first, then
+	 * closes.
 	 */
 	let { store, unitId, part = null, onclose }: { store: CourseStore; unitId: string; part?: string | null; onclose: () => void } = $props();
 
@@ -56,8 +58,15 @@
 	const prior = $derived(unit ? priorWords(unit) : null);
 	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
 	const branch = $derived(ancestors(g.prereqs, unitId));
+	// a lesson on it was started: Learn with tutor goes back to it
+	const tutorChat = $derived(g.chats.some((c) => c.role === 'tutor' && c.parentId === null && c.unitIds.includes(unitId)));
 	// being taught right now: a tutor chat (a lesson) on it and not yet proven; probing or reviews alone don't count
 	const tutoring = $derived(!proven && g.chats.some((c) => c.role === 'tutor' && c.unitIds.includes(unitId)));
+	const learn = $derived({
+		label: tutorChat ? 'Continue with tutor' : 'Learn with tutor',
+		off: agentOff && !tutorChat,
+		title: agentOff && !tutorChat ? 'The agents are off' : tutorChat ? 'Back to your lesson on this unit' : 'Learn it with the tutor'
+	});
 	// what the plan does with this unit before the exam: its depth, skipped, or left out
 	const planned = $derived.by(() => {
 		const units = store.plan.value?.units;
@@ -361,6 +370,13 @@
 								</ul>
 							</section>
 						{/if}
+						<section class="start">
+							<Button variant="primary" disabled={learn.off} onclick={() => learnWithTutor(store, unitId)} title={learn.title}>
+								{#snippet icon()}<GraduationCap />{/snippet}
+								{learn.label}
+							</Button>
+							<button type="button" class="dx-link" onclick={() => go(PAGES.length - 1)}>More ways to study</button>
+						</section>
 						<section class="danger">
 							{#if deletingUnit}
 								<p class="dx-hint">Its cards and links go too. Chats stay.</p>
@@ -429,9 +445,9 @@
 					{/if}
 				{:else}
 					<section class="actions">
-						<Button variant="secondary" disabled={agentOff} onclick={() => learnWithTutor(store, unitId)} title={agentOff ? 'The agents are off' : 'Learn it with the tutor'}>
+						<Button variant="primary" disabled={learn.off} onclick={() => learnWithTutor(store, unitId)} title={learn.title}>
 							{#snippet icon()}<GraduationCap />{/snippet}
-							Learn with tutor
+							{learn.label}
 						</Button>
 						<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'checkpoint', [unitId])}>Checkpoint quiz</Button>
 						<Button variant="quiet" disabled={agentOff} onclick={() => newQuiz(store, 'pretest', [unitId])}>Pretest</Button>
@@ -460,29 +476,29 @@
 			</div>
 		</div>
 
-		{#if !editing}
-			<footer class="pager">
-				<Button variant="quiet" disabled={at === 0} onclick={() => go(at - 1)}>{#snippet icon()}<ChevronLeft />{/snippet}Back</Button>
-				<div class="dots">
-					{#each PAGES as p, i (p.key)}
-						<button
-							type="button"
-							class="dot"
-							class:on={i === at}
-							aria-label={`${p.name}, page ${i + 1} of ${PAGES.length}`}
-							aria-current={i === at ? 'step' : undefined}
-							onclick={() => go(i)}
-						></button>
-					{/each}
-					<span class="dx-label">{PAGES[at].name}</span>
-				</div>
-				{#if at < PAGES.length - 1}
-					<Button variant="secondary" onclick={() => go(at + 1)}>Next: {PAGES[at + 1].name}<ChevronRight /></Button>
-				{:else}
-					<Button variant="quiet" disabled>Next<ChevronRight /></Button>
-				{/if}
-			</footer>
-		{/if}
+		<!-- always there, so Study is never out of reach; while editing it waits for Save or Cancel -->
+		<footer class="pager">
+			<Button variant="quiet" disabled={editing || at === 0} onclick={() => go(at - 1)}>{#snippet icon()}<ChevronLeft />{/snippet}Back</Button>
+			<div class="dots">
+				{#each PAGES as p, i (p.key)}
+					<button
+						type="button"
+						class="dot"
+						class:on={i === at}
+						disabled={editing}
+						aria-label={`${p.name}, page ${i + 1} of ${PAGES.length}`}
+						aria-current={i === at ? 'step' : undefined}
+						onclick={() => go(i)}
+					></button>
+				{/each}
+				<span class="dx-label">{PAGES[at].name}</span>
+			</div>
+			{#if at < PAGES.length - 1}
+				<Button variant="secondary" disabled={editing} onclick={() => go(at + 1)} title={editing ? 'Save or cancel first' : undefined}>Next: {PAGES[at + 1].name}<ChevronRight /></Button>
+			{:else}
+				<Button variant="quiet" disabled>Next<ChevronRight /></Button>
+			{/if}
+		</footer>
 	{/if}
 </aside>
 
@@ -687,6 +703,12 @@
 	.small {
 		font-size: 12.5px;
 	}
+	.start {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
@@ -751,6 +773,9 @@
 		border-radius: 999px;
 		background: var(--dx-line-3);
 		transition: background-color 160ms var(--dx-ease);
+	}
+	.dot:disabled {
+		cursor: default;
 	}
 	.dot:hover::before {
 		background: var(--dx-ink-3);

@@ -719,13 +719,21 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
                 if unit.mastered_at.is_some() || unit.tested_out {
                     continue;
                 }
-                match prior.level {
+                // Not reached this time (stopped early, or a session opened again by mistake): what an earlier
+                // session or the learner found stays.
+                let kept = unit
+                    .prior
+                    .as_ref()
+                    .filter(|p| prior.source == PriorSource::Unreached && p.source != PriorSource::Unreached);
+                match kept.map_or(prior.level, |p| p.level) {
                     Familiarity::Known => known += 1,
                     Familiarity::Partial => partial += 1,
                     Familiarity::New => new += 1,
                 }
-                let mut unit = unit.clone();
-                set_prior(&tx, &s.course, &mut unit, Some(prior), now)?;
+                if kept.is_none() {
+                    let mut unit = unit.clone();
+                    set_prior(&tx, &s.course, &mut unit, Some(prior), now)?;
+                }
             }
             row.status = PrimingSessionStatus::Done;
             row.current_id = None;

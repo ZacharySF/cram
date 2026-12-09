@@ -26,6 +26,7 @@ fn app(tag: &str) -> Arc<App> {
         shutdown: CancellationToken::new(),
         share: ShareClient::new("http://127.0.0.1:9"),
         imports: Imports::default(),
+        fitting: Default::default(),
     })
 }
 

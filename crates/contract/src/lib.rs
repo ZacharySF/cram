@@ -919,6 +919,14 @@ pub struct Widget {
     pub ask_thinking: bool,
     /// Filled once answered.
     pub reply: Option<WidgetReply>,
+    /// The right choice's index, revealed once answered (never sent before).
+    #[serde(default)]
+    #[specta(optional)]
+    pub answer: Option<u16>,
+    /// Why the right choice is right, revealed once answered; '' when the tutor gave none.
+    #[serde(default)]
+    #[specta(optional)]
+    pub explanation: Option<String>,
 }
 
 /// An answer to check before it's sent (`POST /widgets/{id}/check`).
@@ -928,11 +936,20 @@ pub struct WidgetCheck {
     pub answer: String,
 }
 
-/// The feedback before "how sure were you": right or wrong when matching can tell, else `None` (the tutor judges).
+/// The feedback before "how sure were you": right or wrong when the server holds the right choice, else `None`
+/// (no tutor waiting). Checking fixes the pick: the reply must send the same one.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetChecked {
     pub correct: Option<bool>,
+    /// The right choice's index, when graded.
+    #[serde(default)]
+    #[specta(optional)]
+    pub answer: Option<u16>,
+    /// Why the right choice is right, when graded and the tutor gave one.
+    #[serde(default)]
+    #[specta(optional)]
+    pub explanation: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -963,6 +980,10 @@ pub struct WidgetReply {
     #[serde(default)]
     #[specta(optional)]
     pub stuck: Option<StuckRung>,
+    /// Set by the server when it grades the pick: whether it was the right choice.
+    #[serde(default)]
+    #[specta(optional)]
+    pub correct: Option<bool>,
 }
 
 /// The stuck ladder under every tutor problem: each press asks for more help than the last.

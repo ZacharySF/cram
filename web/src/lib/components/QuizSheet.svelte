@@ -8,8 +8,8 @@
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
+	import type { QuizConfig, QuizKind } from '#lib/api/bindings.ts';
+	import { DIFFICULTIES, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -30,7 +30,7 @@
 	const prereqCount = $derived(cfg.includePrereqs ? new Set(cfg.unitIds.flatMap((u) => ancestors(g.prereqs, u))).size : 0);
 	const agentOff = $derived(live.agent.value?.available === false);
 	const needsScope = $derived((cfg.kind === 'checkpoint' || cfg.kind === 'placement' || cfg.kind === 'pretest') && cfg.unitIds.length === 0);
-	const valid = $derived(cfg.kinds.length > 0 && !needsScope);
+	const valid = $derived(!needsScope);
 
 	function setKind(k: QuizKind) {
 		const keep = cfg.unitIds;
@@ -38,9 +38,6 @@
 		cfg = { ...d, instructions: cfg.instructions };
 		limited = d.timeLimitMin !== null;
 		limit = d.timeLimitMin ?? limit;
-	}
-	function toggleKind(k: QuestionKind) {
-		cfg.kinds = cfg.kinds.includes(k) ? cfg.kinds.filter((x) => x !== k) : [...cfg.kinds, k];
 	}
 
 	async function create(e: SubmitEvent) {
@@ -110,16 +107,6 @@
 				<Slider bind:value={cfg.passMark} min={0.5} max={1} step={0.05} label="Pass mark" format={pct} />
 				{#if cfg.kind === 'checkpoint'}<p class="dx-hint">Passing masters the unit and unlocks what depends on it.</p>{/if}
 			</div>
-		</div>
-
-		<div class="dx-field">
-			<span class="dx-label">Question types</span>
-			<div class="chips">
-				{#each QUESTION_KINDS as k (k.value)}
-					<button type="button" class="dx-chip" aria-pressed={cfg.kinds.includes(k.value)} onclick={() => toggleKind(k.value)}>{k.label}</button>
-				{/each}
-			</div>
-			{#if !cfg.kinds.length}<p class="dx-hint">Pick at least one.</p>{/if}
 		</div>
 
 		<div class="grid">

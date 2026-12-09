@@ -291,14 +291,14 @@ fn apportion(weights: &[f64], total: u32, min_one: bool) -> Vec<u32> {
 
 /// Sensible defaults per quiz kind.
 pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig {
-    use QuestionKind::*;
     let settings = &course.settings;
     let base = QuizConfig {
         kind,
         unit_ids,
         include_prereqs: false,
         count: 8,
-        kinds: vec![Mcq, Short, Explain, Numeric],
+        // Every question the learner answers is multiple choice.
+        kinds: vec![QuestionKind::Mcq],
         difficulty: Difficulty::Mixed,
         time_limit_min: None,
         pass_mark: settings.mastery_threshold,
@@ -311,7 +311,6 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         QuizKind::Checkpoint => QuizConfig { ask_confidence: true, ..base },
         QuizKind::Pretest => QuizConfig {
             count: 5,
-            kinds: vec![Mcq, TrueFalse, Short],
             pass_mark: 0.0,
             feedback: FeedbackTiming::End,
             ..base
@@ -322,13 +321,11 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         QuizKind::Practice => QuizConfig {
             count: 10,
             include_prereqs: true,
-            kinds: vec![Mcq, MultiSelect, Short, Numeric, Explain],
             difficulty: Difficulty::Adaptive,
             ..base
         },
         QuizKind::Mock => QuizConfig {
             count: 30,
-            kinds: vec![Mcq, MultiSelect, TrueFalse, Short, Numeric, Cloze, Explain, Problem],
             time_limit_min: Some(90),
             feedback: FeedbackTiming::End,
             ..base
@@ -541,7 +538,9 @@ mod tests {
         course.settings.ask_confidence = false;
         let c = default_config(QuizKind::Checkpoint, vec!["a".into()], &course);
         assert_eq!((c.count, c.pass_mark, c.feedback, c.ask_confidence), (8, 0.75, FeedbackTiming::Immediate, true));
-        assert_eq!(c.kinds, [QuestionKind::Mcq, QuestionKind::Short, QuestionKind::Explain, QuestionKind::Numeric]);
+        for k in [QuizKind::Checkpoint, QuizKind::Pretest, QuizKind::Placement, QuizKind::Practice, QuizKind::Mock] {
+            assert_eq!(default_config(k, vec![], &course).kinds, [QuestionKind::Mcq], "{k:?}: multiple choice only");
+        }
         assert_eq!(c.unit_ids, ["a"]);
         let p = default_config(QuizKind::Pretest, vec![], &course);
         assert_eq!((p.count, p.pass_mark, p.feedback), (5, 0.0, FeedbackTiming::End));
@@ -550,6 +549,6 @@ mod tests {
         let pr = default_config(QuizKind::Practice, vec![], &course);
         assert_eq!((pr.count, pr.difficulty), (10, Difficulty::Adaptive));
         let m = default_config(QuizKind::Mock, vec![], &course);
-        assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 8));
+        assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 1));
     }
 }

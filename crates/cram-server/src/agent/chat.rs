@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use contract::*;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -15,7 +14,7 @@ use tokio::task::AbortHandle;
 use super::lesson::{self, Guard};
 use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
-use super::tools::{self, Ctx, args, definitions, role_tools};
+use super::tools::{self, Ctx, definitions, role_tools};
 use crate::app::{AppRef, clock, new_id, now_ms};
 use crate::db::{self, ChatRow, enc};
 use crate::error::{ApiErr, ApiResult};
@@ -38,9 +37,18 @@ pub struct Live {
 
 /// What the agent is blocked on: a question widget or a lesson step waiting for the learner.
 enum Pending {
-    /// `answer`: the expected answer the agent gave, never shown; grades the reply.
-    Widget { call: String, kind: WidgetKind, answer: String },
-    Lesson { call: String },
+    Widget {
+        call: String,
+        /// The right choice the agent gave: grades the reply. Shown once answered or checked, with `explanation`.
+        answer: String,
+        /// Why the right choice is right.
+        explanation: String,
+        /// The pick already checked (and shown graded): the only one the reply may send.
+        picked: Option<String>,
+    },
+    Lesson {
+        call: String,
+    },
 }
 
 impl Pending {
@@ -287,27 +295,39 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
     let open: Vec<(String, Pending)> = lock(&live.st).asks.drain().collect();
     for (id, pending) in open {
         let (result, call, owe) = match &pending {
-            Pending::Widget { call, kind, answer } => {
-                let reply =
-                    WidgetReply { answer: text.to_owned(), confidence: None, sure: None, thinking: String::new(), stuck: None };
-                let correct = lesson::known_correct(*kind, answer, text);
-                let owe = lesson::needs_teaching(&reply, correct);
-                let key = id.clone();
+            Pending::Widget { call, answer, explanation, .. } => {
+                let reply = WidgetReply {
+                    answer: text.to_owned(),
+                    confidence: None,
+                    sure: None,
+                    thinking: String::new(),
+                    stuck: None,
+                    correct: None,
+                };
+                let (key, answer, explanation) = (id.clone(), answer.clone(), explanation.clone());
                 let r = reply.clone();
                 let updated = app
                     .db
                     .call(move |c| {
                         let mut m = db::message_by_widget(c, &key)?;
-                        if let Some(w) = m.widget.as_mut() {
+                        let mut r = r;
+                        let correct = m.widget.as_mut().and_then(|w| {
+                            let correct = lesson::grade(w, &mut r, &answer, &explanation);
                             w.reply = Some(r);
-                        }
+                            correct
+                        });
                         db::update_message(c, &m)?;
-                        Ok(m)
+                        Ok((m, correct))
                     })
                     .await;
-                if let Ok(m) = updated {
-                    app.emit(Event::ChatMessage { message: m });
-                }
+                let correct = match updated {
+                    Ok((m, correct)) => {
+                        app.emit(Event::ChatMessage { message: m });
+                        correct
+                    }
+                    Err(_) => None,
+                };
+                let owe = lesson::needs_teaching(&reply, correct);
                 (lesson::widget_result(&reply, correct), call, owe)
             }
             Pending::Lesson { call } => {
@@ -483,32 +503,11 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
     lock(&live.st).host_tasks.remove(&call_id);
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AskArg {
-    kind: WidgetKind,
-    prompt: String,
-    #[serde(default)]
-    choices: Vec<String>,
-    #[serde(default)]
-    answer: String,
-    #[serde(default)]
-    ask_confidence: bool,
-    #[serde(default)]
-    ask_thinking: bool,
-}
-
 async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
-    let a: AskArg = match args("ask_learner", v) {
+    let a = match lesson::ask(v) {
         Ok(a) => a,
         Err(e) => return live.omp.tool_result(call_id, &e, true),
     };
-    if a.prompt.trim().is_empty() {
-        return live.omp.tool_result(call_id, "The question needs a prompt.", true);
-    }
-    if a.kind == WidgetKind::Choice && a.choices.len() < 2 {
-        return live.omp.tool_result(call_id, "A choice question needs at least two choices.", true);
-    }
     let refused = lock(&live.st).guard.ask();
     if let Err(e) = refused {
         tracing::info!("chat {}: held a question back until something is taught", live.chat_id);
@@ -518,7 +517,9 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
         id: new_id(),
         kind: a.kind,
         prompt: a.prompt,
-        choices: if a.kind == WidgetKind::Choice { a.choices } else { Vec::new() },
+        choices: a.choices,
+        answer: None,
+        explanation: None,
         ask_confidence: a.ask_confidence,
         ask_thinking: a.ask_thinking,
         reply: None,
@@ -528,7 +529,8 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     if let Err(e) = store(app, m).await {
         return live.omp.tool_result(call_id, &format!("Could not show the question: {e}"), true);
     }
-    let pending = Pending::Widget { call: call_id.to_owned(), kind: a.kind, answer: a.answer };
+    let pending =
+        Pending::Widget { call: call_id.to_owned(), answer: a.answer, explanation: a.explanation, picked: None };
     lock(&live.st).asks.insert(widget.id, pending);
     set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
 }
@@ -998,26 +1000,52 @@ pub fn close_course(app: &AppRef, course_id: &str) {
     }
 }
 
-/// Whether an answer matches the waiting question's expected answer, without answering it: the feedback shown
-/// before "how sure were you". `None` when matching can't judge it or no agent is waiting (the tutor judges it).
-fn check_pending(asks: &HashMap<String, Pending>, widget_id: &str, answer: &str) -> Option<bool> {
-    match asks.get(widget_id)? {
-        Pending::Widget { kind, answer: expected, .. } => lesson::known_correct(*kind, expected, answer),
-        Pending::Lesson { .. } => None,
+/// Once a pick was checked, the reply may only send that pick.
+const PICKED: &str = "You already picked an answer and saw the right one.";
+
+/// The feedback before "how sure were you": the pick graded against the waiting question's right choice, without
+/// answering it, and fixed as the pick the reply must send. Ungraded when no agent is waiting (nothing to grade by).
+fn check_pending(asks: &mut HashMap<String, Pending>, w: &Widget, pick: &str) -> ApiResult<WidgetChecked> {
+    let Some(Pending::Widget { answer, explanation, picked, .. }) = asks.get_mut(&w.id) else {
+        return Ok(WidgetChecked { correct: None, answer: None, explanation: None });
+    };
+    if picked.as_deref().is_some_and(|p| p != pick) {
+        return Err(ApiErr::conflict(PICKED));
     }
+    *picked = Some(pick.to_owned());
+    Ok(lesson::check(w, pick, answer, explanation))
 }
 
 pub async fn widget_check(app: &AppRef, widget_id: String, answer: &str) -> ApiResult<WidgetChecked> {
-    let chat_id = app.db.call(move |c| db::message_by_widget(c, &widget_id).map(|m| (m.chat_id, widget_id))).await?;
-    let live = lock(&app.agents.pool).get(&chat_id.0).cloned();
-    let correct = live.and_then(|l| check_pending(&lock(&l.st).asks, &chat_id.1, answer));
-    Ok(WidgetChecked { correct })
+    let m = app.db.call(move |c| db::message_by_widget(c, &widget_id)).await?;
+    let Some(w) = m.widget else { return Err(ApiErr::not_found("Question")) };
+    if w.reply.is_some() {
+        return Err(ApiErr::conflict("That question was already answered."));
+    }
+    let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
+    match live {
+        Some(l) => check_pending(&mut lock(&l.st).asks, &w, answer.trim()),
+        None => Ok(WidgetChecked { correct: None, answer: None, explanation: None }),
+    }
 }
 
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
     let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
-    let r = reply.clone();
-    let m = app
+    // The right choice lives with the open call: grade the pick before it is stored, so it shows at once.
+    let lives: Vec<Arc<Live>> = lock(&app.agents.pool).values().cloned().collect();
+    let key = lives.iter().find_map(|l| match lock(&l.st).asks.get(&widget_id) {
+        Some(Pending::Widget { answer, explanation, picked, .. }) => {
+            Some((answer.clone(), explanation.clone(), picked.clone()))
+        }
+        _ => None,
+    });
+    if let Some((_, _, Some(p))) = &key
+        && (reply.stuck.is_some() || reply.answer.trim() != p)
+    {
+        return Err(ApiErr::conflict(PICKED));
+    }
+    let mut reply = WidgetReply { correct: None, ..reply };
+    let (m, correct) = app
         .db
         .call(move |c| {
             let mut m = db::message_by_widget(c, &widget_id)?;
@@ -1025,19 +1053,20 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
             if w.reply.is_some() {
                 return Err(ApiErr::conflict("That question was already answered."));
             }
-            w.reply = Some(r);
+            let correct = key.and_then(|(answer, why, _)| lesson::grade(w, &mut reply, &answer, &why));
+            w.reply = Some(reply);
             db::update_message(c, &m)?;
-            Ok(m)
+            Ok((m, correct))
         })
         .await?;
     app.emit(Event::ChatMessage { message: m.clone() });
     let Some(widget) = m.widget else { return Ok(()) };
+    let Some(reply) = widget.reply.clone() else { return Ok(()) };
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
     let waiting = live.as_ref().and_then(|l| {
         let mut st = lock(&l.st);
         match st.asks.remove(&widget.id) {
-            Some(Pending::Widget { call, kind, answer }) => {
-                let correct = lesson::known_correct(kind, &answer, &reply.answer);
+            Some(Pending::Widget { call, .. }) => {
                 if lesson::needs_teaching(&reply, correct) {
                     st.guard.owe();
                 }
@@ -1245,15 +1274,40 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
 mod tests {
     use super::*;
 
+    fn widget(id: &str) -> Widget {
+        Widget {
+            id: id.into(),
+            kind: WidgetKind::Choice,
+            prompt: "d/dy?".into(),
+            choices: vec!["$ye^{xy}$".into(), "$xe^{xy}$".into(), "$e^{xy}$".into()],
+            ask_confidence: true,
+            ask_thinking: false,
+            reply: None,
+            answer: None,
+            explanation: None,
+        }
+    }
+
     #[test]
-    fn checking_an_answer_grades_it_without_closing_the_question() {
+    fn checking_a_pick_grades_it_reveals_the_right_choice_and_fixes_the_pick() {
         let mut asks = HashMap::new();
-        asks.insert("w".to_owned(), Pending::Widget { call: "c".into(), kind: WidgetKind::Choice, answer: "$xe^{xy}$".into() });
-        assert_eq!(check_pending(&asks, "w", "$x e^{xy}$"), Some(true));
-        assert_eq!(check_pending(&asks, "w", "$ye^{xy}$"), Some(false));
-        assert!(asks.contains_key("w"), "still waiting for the reply");
-        assert_eq!(check_pending(&asks, "gone", "x"), None, "no waiting agent: the tutor judges it later");
+        let waiting = |picked: Option<&str>| Pending::Widget {
+            call: "c".into(),
+            answer: "$xe^{xy}$".into(),
+            explanation: "Hold x fixed.".into(),
+            picked: picked.map(str::to_owned),
+        };
+        asks.insert("w".to_owned(), waiting(None));
+        let c = check_pending(&mut asks, &widget("w"), "$ye^{xy}$").unwrap();
+        assert_eq!((c.correct, c.answer, c.explanation.as_deref()), (Some(false), Some(1), Some("Hold x fixed.")));
+        assert!(matches!(asks.get("w"), Some(Pending::Widget { picked: Some(p), .. }) if p == "$ye^{xy}$"));
+        assert!(check_pending(&mut asks, &widget("w"), "$ye^{xy}$").is_ok(), "the same pick again is fine");
+        assert!(check_pending(&mut asks, &widget("w"), "$xe^{xy}$").is_err(), "no second pick after the reveal");
+        asks.insert("r".to_owned(), waiting(None));
+        assert_eq!(check_pending(&mut asks, &widget("r"), "$xe^{xy}$").unwrap().correct, Some(true));
+        let none = check_pending(&mut asks, &widget("gone"), "x").unwrap();
+        assert_eq!((none.correct, none.answer), (None, None), "no waiting agent: nothing to grade by");
         asks.insert("l".to_owned(), Pending::Lesson { call: "c".into() });
-        assert_eq!(check_pending(&asks, "l", "x"), None);
+        assert_eq!(check_pending(&mut asks, &widget("l"), "x").unwrap().correct, None);
     }
 }

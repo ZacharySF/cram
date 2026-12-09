@@ -84,17 +84,6 @@ export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: strin
 ];
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
 
-export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
-	{ value: 'mcq', label: 'Multiple choice' },
-	{ value: 'multiSelect', label: 'Select all' },
-	{ value: 'trueFalse', label: 'True / false' },
-	{ value: 'short', label: 'Short answer' },
-	{ value: 'numeric', label: 'Numeric' },
-	{ value: 'cloze', label: 'Fill the blank' },
-	{ value: 'explain', label: 'Explain' },
-	{ value: 'problem', label: 'Problem' }
-];
-
 export const DIFFICULTIES: readonly { value: Difficulty; label: string }[] = [
 	{ value: 'easier', label: 'Easier' },
 	{ value: 'mixed', label: 'Mixed' },
@@ -218,7 +207,7 @@ export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Cou
 		unitIds: kind === 'mock' ? [] : unitIds,
 		includePrereqs: kind === 'checkpoint' || kind === 'mock' || kind === 'practice',
 		count: kind === 'mock' ? 20 : kind === 'pretest' ? 5 : kind === 'placement' ? 10 : 8,
-		kinds: kind === 'mock' ? ['mcq', 'numeric', 'short', 'problem'] : ['mcq', 'numeric', 'short', 'explain'],
+		kinds: ['mcq'],
 		difficulty: kind === 'practice' ? 'adaptive' : 'mixed',
 		timeLimitMin: kind === 'mock' ? 50 : null,
 		passMark: kind === 'placement' ? Math.max(0.85, course.settings.masteryThreshold) : course.settings.masteryThreshold,

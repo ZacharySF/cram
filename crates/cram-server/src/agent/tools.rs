@@ -122,8 +122,8 @@ fn card_schema() -> Value {
     })
 }
 
-const QUESTION_KINDS: [&str; 8] =
-    ["mcq", "multiSelect", "trueFalse", "short", "numeric", "cloze", "explain", "problem"];
+/// Every question the learner answers is multiple choice.
+const QUESTION_KINDS: [&str; 1] = ["mcq"];
 
 /// (description, parameters) for a tool.
 fn spec(name: &str) -> Option<(&'static str, Value)> {
@@ -259,18 +259,19 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
             }),
         ),
         "ask_learner" => (
-            "Show the learner an inline question and wait for their answer. Use it only after teaching. Returns {answer, confidence, thinking, stuck?, correct?, next?}: `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` compares with your `answer`; follow `next`. Refused while you owe them teaching.",
+            "Show the learner an inline multiple-choice question and wait for their pick. Always multiple choice: never ask for a typed answer. Use it only after teaching. Returns {answer, confidence, thinking, stuck?, correct?, next?}: `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` says whether they picked your right choice (CRAM has already shown them right or wrong, the right choice and your `explanation`, so don't just repeat it); follow `next`. Refused while you owe them teaching, or without choices.",
             json!({
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": ["choice", "text", "predict", "explainBack"] },
+                    "kind": { "type": "string", "enum": ["choice", "predict"], "description": "predict: they guess the outcome before you explain. Default choice." },
                     "prompt": { "type": "string", "description": "Markdown + KaTeX." },
-                    "choices": { "type": "array", "items": { "type": "string" }, "description": "For kind choice." },
-                    "answer": { "type": "string", "description": "The expected answer (a choice verbatim, or a number), never shown. Lets CRAM tell you if they got it right." },
+                    "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
+                    "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
+                    "explanation": { "type": "string", "description": "One or two sentences on why the right choice is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
                     "askConfidence": { "type": "boolean", "description": "Ask how sure they are before answering." },
-                    "askThinking": { "type": "boolean", "description": "Show a think-out-loud field." }
+                    "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
                 },
-                "required": ["kind", "prompt"]
+                "required": ["prompt", "choices", "correct"]
             }),
         ),
         "start_unit" => ("Mark a unit as started (learning has begun).", unit_id),
@@ -282,7 +283,6 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                     "kind": { "type": "string", "enum": ["checkpoint", "pretest", "placement", "practice", "mock"] },
                     "unitIds": { "type": "array", "items": { "type": "string" }, "description": "Units in scope (ids or titles); empty for a whole-course mock." },
                     "count": { "type": "integer", "minimum": 1, "maximum": 60 },
-                    "kinds": { "type": "array", "items": { "type": "string", "enum": QUESTION_KINDS } },
                     "difficulty": { "type": "string", "enum": ["easier", "mixed", "harder", "adaptive"] },
                     "instructions": { "type": "string" }
                 },
@@ -963,7 +963,6 @@ struct MakeQuizArg {
     #[serde(default)]
     unit_ids: Vec<String>,
     count: Option<u8>,
-    kinds: Option<Vec<QuestionKind>>,
     difficulty: Option<Difficulty>,
     #[serde(default)]
     instructions: String,
@@ -976,9 +975,6 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let mut config = quiz::default_config(a.kind, unit_ids, &s.course);
     if let Some(n) = a.count {
         config.count = n;
-    }
-    if let Some(k) = a.kinds.filter(|k| !k.is_empty()) {
-        config.kinds = k;
     }
     if let Some(d) = a.difficulty {
         config.difficulty = d;

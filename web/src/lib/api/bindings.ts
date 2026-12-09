@@ -1419,6 +1419,10 @@ export type Widget = {
 	askThinking: boolean,
 	/**  Filled once answered. */
 	reply: WidgetReply | null,
+	/**  The right choice's index, revealed once answered (never sent before). */
+	answer?: number | null,
+	/**  Why the right choice is right, revealed once answered; '' when the tutor gave none. */
+	explanation?: string | null,
 };
 
 /**  An answer to check before it's sent (`POST /widgets/{id}/check`). */
@@ -1426,9 +1430,16 @@ export type WidgetCheck = {
 	answer: string,
 };
 
-/**  The feedback before "how sure were you": right or wrong when matching can tell, else `None` (the tutor judges). */
+/**
+ *  The feedback before "how sure were you": right or wrong when the server holds the right choice, else `None`
+ *  (no tutor waiting). Checking fixes the pick: the reply must send the same one.
+ */
 export type WidgetChecked = {
 	correct: boolean | null,
+	/**  The right choice's index, when graded. */
+	answer?: number | null,
+	/**  Why the right choice is right, when graded and the tutor gave one. */
+	explanation?: string | null,
 };
 
 export type WidgetKind = 
@@ -1450,6 +1461,8 @@ export type WidgetReply = {
 	thinking: string,
 	/**  "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far). */
 	stuck?: StuckRung | null,
+	/**  Set by the server when it grades the pick: whether it was the right choice. */
+	correct?: boolean | null,
 };
 
 export type WorkedStep = {

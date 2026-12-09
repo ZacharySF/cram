@@ -182,7 +182,6 @@ pub async fn create_prove_it(app: &AppRef, course: &Course, unit_ids: Vec<Id>) -
     let count = u8::try_from((unit_ids.len() * 2).min(60)).unwrap_or(60);
     let config = QuizConfig {
         count,
-        kinds: vec![QuestionKind::Mcq, QuestionKind::Numeric, QuestionKind::Short],
         feedback: FeedbackTiming::End,
         pass_mark: course.settings.mastery_threshold,
         ..quiz::default_config(QuizKind::Placement, unit_ids, course)
@@ -220,10 +219,8 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                     return Err(ApiErr::not_found("Unit"));
                 }
             }
-            if config.kinds.is_empty() {
-                config.kinds =
-                    vec![QuestionKind::Mcq, QuestionKind::Short, QuestionKind::Numeric, QuestionKind::Explain];
-            }
+            // Every question is multiple choice, whatever kinds were asked for.
+            config.kinds = vec![QuestionKind::Mcq];
             let scope: Vec<&Unit> = config.unit_ids.iter().filter_map(|u| s.unit(u)).collect();
             let q = Quiz {
                 id: new_id(),
@@ -329,7 +326,7 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
     }
     message.push_str("\nCall `submit_questions` once with all questions.");
 
-    let allowed: HashSet<QuestionKind> = quiz.config.kinds.iter().copied().collect();
+    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
     let units: HashSet<String> = allocation.iter().map(|(u, _)| u.clone()).collect();
     let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions").await?;
     let questions = worker
@@ -417,8 +414,8 @@ pub(crate) fn validate_question(
     let mut tolerance = q.tolerance;
     match q.kind {
         QuestionKind::Mcq => {
-            if choices.len() < 2 {
-                return Err(format!("Question {n} (mcq) needs at least 2 choices."));
+            if choices.len() < 3 {
+                return Err(format!("Question {n} (mcq) needs at least 3 choices (ideally 4)."));
             }
             if index_list(&answer, choices.len()).is_none_or(|l| l.len() != 1) {
                 return Err(format!(

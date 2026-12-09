@@ -253,6 +253,10 @@ pub fn content_hash(u: &Unit) -> String {
 /// Whether a bank question no longer fits its unit. Questions written before hashes existed (`unit_hash` '') are
 /// judged by what is known: stale when their objective left the unit or an agent edited the unit after them.
 fn is_stale(row: &db::BankRow, unit: Option<&Unit>, agent_edits: &[(Ms, String)]) -> bool {
+    // Questions are multiple choice only: older type-in ones are rewritten.
+    if row.question.kind != QuestionKind::Mcq {
+        return true;
+    }
     let Some(unit) = unit else { return true };
     if !row.unit_hash.is_empty() {
         return row.unit_hash != content_hash(unit);
@@ -1335,11 +1339,11 @@ fn writer_message(units: &[Unit], sources: &[Source], flagged: &[BankQuestion]) 
     message
 }
 
-/// Checks a `submit_priming_questions` call: every unit gets one question per tier, instantly gradable, each
+/// Checks a `submit_priming_questions` call: every unit gets one question per tier, multiple choice, each
 /// tied to one of its unit's objectives (normalized to the verbatim text).
 fn validate_bank(v: Value, units: &[Unit]) -> Result<Vec<BankQuestion>, String> {
     let a: BankArgs = args(TOOL, v)?;
-    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq, QuestionKind::TrueFalse, QuestionKind::Numeric].into();
+    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
     let ids: HashSet<String> = units.iter().map(|u| u.id.clone()).collect();
     let mut seen: HashSet<(Id, PrimingTier)> = HashSet::new();
     let mut out = Vec::with_capacity(a.questions.len());

@@ -507,7 +507,14 @@ fn bank_validation_needs_every_tier_and_verbatim_objectives() {
     let short = json!({ "questions": [
         { "unitId": "u", "tier": "recall", "kind": "short", "prompt": "?", "answer": "x", "explanation": "", "objective": "Compute a limit" }
     ] });
-    assert!(validate_bank(short, std::slice::from_ref(&unit)).is_err(), "only instantly gradable kinds");
+    assert!(validate_bank(short, std::slice::from_ref(&unit)).is_err(), "only multiple choice");
+    for kind in ["numeric", "trueFalse"] {
+        let typed = json!({ "questions": [
+            { "unitId": "u", "tier": "recall", "kind": kind, "prompt": "?", "answer": "1", "explanation": "", "objective": "Compute a limit" },
+            q("core", "Compute a limit"), q("stretch", "Compute a limit")
+        ] });
+        assert!(validate_bank(typed, std::slice::from_ref(&unit)).is_err(), "{kind}: only multiple choice");
+    }
 }
 
 fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
@@ -1032,4 +1039,33 @@ async fn the_writer_is_told_which_questions_were_flagged() {
     assert!(message.contains("What is lim 1/x at 0?"), "{message}");
     let plain = writer_message(&units[..1], &[], &[]);
     assert!(plain.contains("Compute Limits") && !plain.contains("flagged"), "{plain}");
+}
+
+#[tokio::test]
+async fn stored_type_in_questions_are_stale_and_rewritten() {
+    let app = app("typein");
+    let (_, units) = course(&app).await;
+    let u = &units[0];
+    let row = |kind| db::BankRow {
+        question: BankQuestion {
+            id: new_id(),
+            unit_id: u.id.clone(),
+            tier: PrimingTier::Core,
+            kind,
+            prompt: "?".into(),
+            choices: if kind == QuestionKind::Mcq { vec!["a".into(), "b".into(), "c".into()] } else { Vec::new() },
+            answer: "0".into(),
+            tolerance: 0.01,
+            explanation: String::new(),
+            objective: u.objectives[0].clone(),
+        },
+        unit_hash: content_hash(u),
+        created_at: 0,
+        answered: false,
+        flagged: false,
+    };
+    assert!(!is_stale(&row(QuestionKind::Mcq), Some(u), &[]));
+    for kind in [QuestionKind::Numeric, QuestionKind::Short, QuestionKind::TrueFalse] {
+        assert!(is_stale(&row(kind), Some(u), &[]), "{kind:?}");
+    }
 }

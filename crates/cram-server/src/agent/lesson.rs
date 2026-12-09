@@ -84,13 +84,108 @@ fn number(s: &str) -> Option<f64> {
     plain(s).parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
+/// A validated `ask_learner` call: always multiple choice.
+#[derive(Debug, PartialEq)]
+pub struct Ask {
+    pub kind: WidgetKind,
+    pub prompt: String,
+    pub choices: Vec<String>,
+    /// The right choice, verbatim (the grading key; never shown).
+    pub answer: String,
+    /// Why the right choice is right, shown once they answered.
+    pub explanation: String,
+    pub ask_confidence: bool,
+    pub ask_thinking: bool,
+}
+
+/// The tool error for a question without proper choices.
+pub const GIVE_CHOICES: &str = "Questions are always multiple choice: give `choices` (4 distinct options: the right \
+     one plus distractors from common mistakes) and `correct`, the 1-based number of the right one. Never ask for \
+     typed answers.";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AskArg {
+    #[serde(default)]
+    kind: Option<WidgetKind>,
+    prompt: String,
+    #[serde(default)]
+    choices: Vec<String>,
+    #[serde(default)]
+    correct: Option<usize>,
+    #[serde(default)]
+    explanation: String,
+    #[serde(default)]
+    ask_confidence: bool,
+    #[serde(default)]
+    ask_thinking: bool,
+}
+
+/// Parses `ask_learner` arguments; free-text asks are refused with a tool error asking for choices.
+pub fn ask(v: Value) -> Result<Ask, String> {
+    let a: AskArg = args("ask_learner", v)?;
+    if a.prompt.trim().is_empty() {
+        return Err("The question needs a prompt.".into());
+    }
+    let kind = match a.kind.unwrap_or(WidgetKind::Choice) {
+        k @ (WidgetKind::Choice | WidgetKind::Predict) => k,
+        WidgetKind::Text | WidgetKind::ExplainBack => return Err(GIVE_CHOICES.into()),
+    };
+    let choices: Vec<String> = a.choices.iter().map(|c| c.trim().to_owned()).collect();
+    let distinct = choices.iter().enumerate().all(|(i, c)| !c.is_empty() && !choices[..i].iter().any(|d| plain(d) == plain(c)));
+    if !(3..=6).contains(&choices.len()) || !distinct {
+        return Err(GIVE_CHOICES.into());
+    }
+    let Some(answer) = a.correct.and_then(|n| n.checked_sub(1)).and_then(|i| choices.get(i)).cloned() else {
+        return Err(GIVE_CHOICES.into());
+    };
+    Ok(Ask {
+        kind,
+        prompt: a.prompt,
+        choices,
+        answer,
+        explanation: a.explanation.trim().to_owned(),
+        ask_confidence: a.ask_confidence,
+        ask_thinking: a.ask_thinking,
+    })
+}
+
+/// Grades a pick against the right choice without storing anything: right or wrong and, when it can be judged, the
+/// right choice's index and the why. The feedback step before "how sure were you" shows this.
+pub fn check(w: &Widget, pick: &str, key: &str, explanation: &str) -> WidgetChecked {
+    let correct = known_correct(w.kind, key, pick);
+    if correct.is_none() {
+        return WidgetChecked { correct, answer: None, explanation: None };
+    }
+    WidgetChecked {
+        correct,
+        answer: w.choices.iter().position(|c| plain(c) == plain(key)).and_then(|i| u16::try_from(i).ok()),
+        explanation: (!explanation.is_empty()).then(|| explanation.to_owned()),
+    }
+}
+
+/// Grades a pick the moment it arrives and, when it can be judged, reveals the right choice and the why on the
+/// widget so the learner sees right or wrong at once. A stuck press is not graded (the same problem comes back).
+pub fn grade(w: &mut Widget, reply: &mut WidgetReply, key: &str, explanation: &str) -> Option<bool> {
+    if reply.stuck.is_some() {
+        return None;
+    }
+    let c = check(w, &reply.answer, key, explanation);
+    reply.correct = c.correct;
+    if c.correct.is_some() {
+        w.answer = c.answer;
+        w.explanation = c.explanation;
+    }
+    c.correct
+}
+
 /// Grades a reply against the answer the tutor gave `ask_learner` (never shown to the learner). `None`: no key, or
 /// free text that can't be judged by matching.
 pub fn known_correct(kind: WidgetKind, key: &str, reply: &str) -> Option<bool> {
     if key.trim().is_empty() || kind == WidgetKind::ExplainBack {
         return None;
     }
-    if kind == WidgetKind::Choice {
+    if matches!(kind, WidgetKind::Choice | WidgetKind::Predict) {
         return Some(plain(key) == plain(reply));
     }
     if let (Some(k), Some(r)) = (number(key), number(reply)) {
@@ -301,7 +396,7 @@ mod tests {
     use super::*;
 
     fn reply(answer: &str, stuck: Option<StuckRung>) -> WidgetReply {
-        WidgetReply { answer: answer.into(), confidence: None, sure: None, thinking: String::new(), stuck }
+        WidgetReply { answer: answer.into(), confidence: None, sure: None, thinking: String::new(), stuck, correct: None }
     }
 
     #[test]
@@ -315,6 +410,35 @@ mod tests {
         assert!(rated(WidgetReply { sure: Some(0), ..reply("3", None) }).is_err());
     }
 
+    fn widget() -> Widget {
+        let a = ask(json!({ "prompt": "lim?", "choices": ["0", "1/6", "1/3", "DNE"], "correct": 2, "explanation": "Rationalize." }))
+            .unwrap();
+        Widget {
+            id: "w".into(),
+            kind: a.kind,
+            prompt: a.prompt,
+            choices: a.choices,
+            ask_confidence: true,
+            ask_thinking: true,
+            reply: None,
+            answer: None,
+            explanation: None,
+        }
+    }
+
+    #[test]
+    fn a_pick_is_graded_at_once_and_reveals_the_right_choice() {
+        let (mut w, mut r) = (widget(), reply("1/3", None));
+        assert_eq!(grade(&mut w, &mut r, "1/6", "Rationalize."), Some(false));
+        assert_eq!((r.correct, w.answer, w.explanation.as_deref()), (Some(false), Some(1), Some("Rationalize.")));
+        let (mut w, mut r) = (widget(), reply("1/6", None));
+        assert_eq!(grade(&mut w, &mut r, "1/6", ""), Some(true));
+        assert_eq!((r.correct, w.answer, w.explanation), (Some(true), Some(1), None));
+        let (mut w, mut r) = (widget(), reply("", Some(StuckRung::Hint)));
+        assert_eq!(grade(&mut w, &mut r, "1/6", "x"), None, "stuck: the same problem comes back unrevealed");
+        assert_eq!((r.correct, w.answer), (None, None));
+    }
+
     #[test]
     fn hears_dont_know_and_nothing_else() {
         for t in
@@ -325,6 +449,32 @@ mod tests {
         for t in ["3", "$\\frac{6}{5}$", "the projection is 6/5 b", "I know this one: 12", "forgetting curve"] {
             assert!(!dont_know(t), "{t:?}");
         }
+    }
+
+    #[test]
+    fn questions_are_always_multiple_choice() {
+        let ok = ask(json!({ "prompt": "lim?", "choices": ["1/6", "0", "1/3", "DNE"], "correct": 1, "askConfidence": true }))
+            .unwrap();
+        assert_eq!(ok.kind, WidgetKind::Choice);
+        assert_eq!(ok.answer, "1/6");
+        assert_eq!(ok.explanation, "");
+        assert!(ok.ask_confidence);
+        let p = ask(json!({ "kind": "predict", "prompt": "p", "choices": ["a", "b", "c"], "correct": 3 })).unwrap();
+        assert_eq!((p.kind, p.answer.as_str()), (WidgetKind::Predict, "c"));
+        for bad in [
+            json!({ "kind": "text", "prompt": "Evaluate it. Give the exact value.", "answer": "1/6" }),
+            json!({ "kind": "explainBack", "prompt": "Explain", "choices": ["a", "b", "c"], "correct": 1 }),
+            json!({ "prompt": "q" }),
+            json!({ "prompt": "q", "choices": ["a", "b"], "correct": 1 }),
+            json!({ "prompt": "q", "choices": ["a", "b", "c", "d"] }),
+            json!({ "prompt": "q", "choices": ["a", "b", "c", "d"], "correct": 0 }),
+            json!({ "prompt": "q", "choices": ["a", "b", "c", "d"], "correct": 5 }),
+            json!({ "prompt": "q", "choices": ["a", "b", "A", "d"], "correct": 1 }),
+            json!({ "prompt": "q", "choices": ["a", "", "c", "d"], "correct": 1 }),
+        ] {
+            assert_eq!(ask(bad.clone()), Err(GIVE_CHOICES.into()), "{bad}");
+        }
+        assert!(ask(json!({ "prompt": " ", "choices": ["a", "b", "c"], "correct": 1 })).is_err());
     }
 
     #[test]

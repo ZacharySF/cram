@@ -851,8 +851,7 @@ const recall = (m: Memory, at: number) =>
 
 /** A question the priming writer would have written for a unit (the answer stays here, like on the server). */
 type BankQuestion = Omit<Question, 'difficulty'> & { tier: PrimingTier };
-type BankSeed = [kind: 'mcq' | 'trueFalse' | 'numeric', prompt: string, choices: string[], answer: string, explanation: string, objective: number];
-const TF = ['True', 'False'];
+type BankSeed = [kind: 'mcq', prompt: string, choices: string[], answer: string, explanation: string, objective: number];
 /**
  * Recall, Core and Stretch for every MATH 251 unit, keyed like UNITS. Multiple-choice answers are written first
  * and rotated into place, so the right one isn't always the first choice.
@@ -860,67 +859,67 @@ const TF = ['True', 'False'];
 const BANK: Record<string, [recall: BankSeed, core: BankSeed, stretch: BankSeed]> = {
 	vec: [
 		['mcq', 'For $\\mathbf a=\\langle a_1,a_2,a_3\\rangle$ and $\\mathbf b=\\langle b_1,b_2,b_3\\rangle$, $\\mathbf a\\cdot\\mathbf b$ is', ['$a_1b_1+a_2b_2+a_3b_3$', '$\\langle a_1b_1, a_2b_2, a_3b_3\\rangle$', '$|\\mathbf a|+|\\mathbf b|$', '$a_1b_2-a_2b_1$'], '0', 'The dot product is a number: multiply matching components and add.', 0],
-		['numeric', 'Compute $\\langle 1,2,2\\rangle\\cdot\\langle 3,0,4\\rangle$.', [], '11', '$3 + 0 + 8 = 11$.', 0],
+		['mcq', 'Compute $\\langle 1,2,2\\rangle\\cdot\\langle 3,0,4\\rangle$.', ['$11$', '$\\langle 3,0,8\\rangle$', '$7$', '$15$'], '0', '$3 + 0 + 8 = 11$.', 0],
 		['mcq', 'The scalar projection of $\\mathbf b=\\langle 3,4,0\\rangle$ onto $\\mathbf a=\\langle 1,0,0\\rangle$ is', ['$3$', '$4$', '$5$', '$\\langle 3,0,0\\rangle$'], '0', '$\\mathbf a\\cdot\\mathbf b/|\\mathbf a| = 3$. The vector $\\langle 3,0,0\\rangle$ is the vector projection, not the scalar one.', 2]
 	],
 	cross: [
-		['trueFalse', '$\\mathbf a\\times\\mathbf b$ is orthogonal to both $\\mathbf a$ and $\\mathbf b$.', TF, '0', 'That is what the cross product is built for; its direction follows the right-hand rule.', 0],
+		['mcq', '$\\mathbf a\\times\\mathbf b$ is', ['orthogonal to both $\\mathbf a$ and $\\mathbf b$', 'parallel to $\\mathbf a$', 'a number', 'in the plane of $\\mathbf a$ and $\\mathbf b$'], '0', 'That is what the cross product is built for; its direction follows the right-hand rule.', 0],
 		['mcq', '$\\langle 1,0,0\\rangle\\times\\langle 0,1,0\\rangle =$', ['$\\langle 0,0,1\\rangle$', '$\\langle 0,0,-1\\rangle$', '$0$', '$\\langle 1,1,0\\rangle$'], '0', '$\\mathbf i\\times\\mathbf j=\\mathbf k$; swapping the order gives $-\\mathbf k$.', 0],
-		['numeric', 'Area of the parallelogram spanned by $\\langle 2,0,0\\rangle$ and $\\langle 1,3,0\\rangle$?', [], '6', 'The cross product is $\\langle 0,0,6\\rangle$, length 6.', 1]
+		['mcq', 'Area of the parallelogram spanned by $\\langle 2,0,0\\rangle$ and $\\langle 1,3,0\\rangle$?', ['$6$', '$3$', '$2$', '$\\langle 0,0,6\\rangle$'], '0', 'The cross product is $\\langle 0,0,6\\rangle$, length 6.', 1]
 	],
 	planes: [
 		['mcq', 'A normal vector to the plane $2x - y + 3z = 7$ is', ['$\\langle 2,-1,3\\rangle$', '$\\langle 2,1,3\\rangle$', '$\\langle 7,7,7\\rangle$', '$\\langle -1,3,7\\rangle$'], '0', 'Read the coefficients of $x$, $y$, $z$.', 0],
 		['mcq', 'The plane through $(1,0,2)$ with normal $\\langle 1,1,1\\rangle$ is', ['$x+y+z=3$', '$x+y+z=0$', '$x+2z=1$', '$x+y+z=1$'], '0', '$1(x-1)+1(y-0)+1(z-2)=0$, so $x+y+z=3$.', 0],
-		['numeric', 'Distance from the origin to the plane $2x+y+2z=9$?', [], '3', '$|{-9}|/\\sqrt{4+1+4} = 9/3 = 3$.', 2]
+		['mcq', 'Distance from the origin to the plane $2x+y+2z=9$?', ['$3$', '$9$', '$1$', '$9/5$'], '0', '$|{-9}|/\\sqrt{4+1+4} = 9/3 = 3$.', 2]
 	],
 	curves: [
 		['mcq', 'If $\\mathbf r(t)=\\langle t^2, \\sin t, e^t\\rangle$, then $\\mathbf r\'(t)=$', ['$\\langle 2t,\\cos t, e^t\\rangle$', '$\\langle t, -\\cos t, e^t\\rangle$', '$\\langle 2t, \\sin t, e^t\\rangle$', '$2t+\\cos t+e^t$'], '0', 'Differentiate each component; the result is still a vector.', 0],
-		['numeric', 'Arc length of $\\mathbf r(t)=\\langle 3t,4t\\rangle$ for $0\\le t\\le 2$?', [], '10', '$|\\mathbf r\'(t)| = 5$ over an interval of length 2.', 1],
+		['mcq', 'Arc length of $\\mathbf r(t)=\\langle 3t,4t\\rangle$ for $0\\le t\\le 2$?', ['$10$', '$5$', '$14$', '$7$'], '0', '$|\\mathbf r\'(t)| = 5$ over an interval of length 2.', 1],
 		['mcq', 'The unit tangent of $\\mathbf r(t)=\\langle \\cos t,\\sin t, t\\rangle$ is', ['$\\tfrac{1}{\\sqrt2}\\langle -\\sin t,\\cos t,1\\rangle$', '$\\langle -\\sin t,\\cos t,1\\rangle$', '$\\langle \\cos t,\\sin t,0\\rangle$', '$\\tfrac12\\langle -\\sin t,\\cos t,1\\rangle$'], '0', '$\\mathbf r\'=\\langle -\\sin t,\\cos t,1\\rangle$ has length $\\sqrt2$; divide by it.', 2]
 	],
 	multi: [
 		['mcq', 'The level curves of $f(x,y)=x^2+y^2$ are', ['circles centred at the origin', 'parallel lines', 'parabolas', 'hyperbolas'], '0', '$x^2+y^2=k$ is a circle of radius $\\sqrt k$.', 0],
-		['trueFalse', 'If $f\\to L$ along every straight line through the origin, then $\\lim_{(x,y)\\to(0,0)} f = L$.', TF, '1', 'Lines are not enough: $\\dfrac{x^2y}{x^4+y^2}$ is 0 along every line but $\\tfrac12$ along $y=x^2$.', 1],
+		['mcq', 'If $f\\to L$ along every straight line through the origin, then $\\lim_{(x,y)\\to(0,0)} f$', ['may still not exist', 'equals $L$', 'equals $0$', 'exists but may differ from $L$'], '0', 'Lines are not enough: $\\dfrac{x^2y}{x^4+y^2}$ is 0 along every line but $\\tfrac12$ along $y=x^2$.', 1],
 		['mcq', 'Along $y=mx$, $\\dfrac{xy}{x^2+y^2}$ tends to', ['$\\dfrac{m}{1+m^2}$', '$0$', '$m$', '$1$'], '0', 'Substitute: $\\dfrac{mx^2}{x^2(1+m^2)}$. It depends on $m$, so the limit does not exist.', 1]
 	],
 	partials: [
 		['mcq', 'For $f(x,y)=x^2y+\\sin y$, $f_x=$', ['$2xy$', '$x^2+\\cos y$', '$2xy+\\cos y$', '$x^2$'], '0', 'Hold $y$ fixed: $\\sin y$ is a constant.', 0],
-		['numeric', 'For $f(x,y)=x^2+3xy$, compute $f_y(2,1)$.', [], '6', '$f_y = 3x$, so $f_y(2,1)=6$.', 0],
+		['mcq', 'For $f(x,y)=x^2+3xy$, compute $f_y(2,1)$.', ['$6$', '$7$', '$10$', '$3$'], '0', '$f_y = 3x$, so $f_y(2,1)=6$.', 0],
 		['mcq', 'Using the linearization of $f(x,y)=\\sqrt{x^2+y^2}$ at $(3,4)$, $f(3.1,3.9)\\approx$', ['$4.98$', '$5.02$', '$5$', '$4.9$'], '0', '$L = 5 + \\tfrac35(0.1) + \\tfrac45(-0.1) = 4.98$.', 2]
 	],
 	gradient: [
 		['mcq', '$\\nabla f$ for $f(x,y)=x^2+y^2$ is', ['$\\langle 2x,2y\\rangle$', '$2x+2y$', '$\\langle x^2,y^2\\rangle$', '$\\langle 2,2\\rangle$'], '0', 'The gradient collects the partial derivatives into a vector.', 1],
-		['numeric', 'Directional derivative of $f(x,y)=x^2+y^2$ at $(1,2)$ in the direction of $\\langle 3,4\\rangle$?', [], '4.4', '$\\nabla f(1,2)=\\langle 2,4\\rangle$, unit direction $\\langle 0.6,0.8\\rangle$: $1.2+3.2=4.4$.', 1],
+		['mcq', 'Directional derivative of $f(x,y)=x^2+y^2$ at $(1,2)$ in the direction of $\\langle 3,4\\rangle$?', ['$4.4$', '$22$', '$\\sqrt{20}$', '$2.2$'], '0', '$\\nabla f(1,2)=\\langle 2,4\\rangle$, unit direction $\\langle 0.6,0.8\\rangle$: $1.2+3.2=4.4$.', 1],
 		['mcq', 'If $z=f(x,y)$ with $x=s^2$ and $y=st$, then $\\partial z/\\partial t=$', ['$s\\,f_y$', '$2s\\,f_x + t\\,f_y$', '$t\\,f_y$', '$s\\,f_x$'], '0', 'Only $y$ depends on $t$, and $\\partial y/\\partial t = s$.', 0]
 	],
 	extrema: [
 		['mcq', 'At a critical point with $D=f_{xx}f_{yy}-f_{xy}^2<0$, $f$ has', ['a saddle point', 'a local minimum', 'a local maximum', 'no conclusion'], '0', 'A negative discriminant means the surface curves up one way and down another.', 0],
 		['mcq', '$f(x,y)=x^2+y^2-2x$ has a critical point at $(1,0)$. It is', ['a local minimum', 'a local maximum', 'a saddle point', 'not a critical point'], '0', '$D = 2\\cdot2 - 0 = 4 > 0$ and $f_{xx}=2>0$.', 0],
-		['numeric', 'Maximize $f=xy$ subject to $x+y=10$. The maximum value?', [], '25', '$\\nabla f=\\lambda\\nabla g$ gives $y=x$, so $x=y=5$ and $f=25$.', 1]
+		['mcq', 'Maximize $f=xy$ subject to $x+y=10$. The maximum value?', ['$25$', '$5$', '$50$', '$100$'], '0', '$\\nabla f=\\lambda\\nabla g$ gives $y=x$, so $x=y=5$ and $f=25$.', 1]
 	],
 	double: [
 		['mcq', '$\\int_0^1\\!\\int_0^2 1\\,dy\\,dx$ is the area of', ['a 1 by 2 rectangle', 'a unit disk', 'a triangle', 'a 2 by 2 square'], '0', 'Integrating 1 over a region gives its area.', 0],
-		['numeric', '$\\int_0^1\\!\\int_0^2 xy\\,dy\\,dx =$', [], '1', 'Inner: $\\int_0^2 xy\\,dy = 2x$. Outer: $\\int_0^1 2x\\,dx = 1$.', 0],
+		['mcq', '$\\int_0^1\\!\\int_0^2 xy\\,dy\\,dx =$', ['$1$', '$2$', '$\\tfrac12$', '$4$'], '0', 'Inner: $\\int_0^2 xy\\,dy = 2x$. Outer: $\\int_0^1 2x\\,dx = 1$.', 0],
 		['mcq', 'In polar coordinates, $dA=$', ['$r\\,dr\\,d\\theta$', '$dr\\,d\\theta$', '$r^2\\,dr\\,d\\theta$', '$\\theta\\,dr\\,d\\theta$'], '0', 'A polar patch is about $r\\,\\Delta\\theta$ by $\\Delta r$.', 1]
 	],
 	triple: [
 		['mcq', 'Which coordinates fit the ball $x^2+y^2+z^2\\le 4$ best?', ['spherical', 'cylindrical', 'rectangular', 'polar'], '0', 'The region is $\\rho\\le 2$: one bound in spherical coordinates.', 0],
 		['mcq', 'In spherical coordinates, $dV=$', ['$\\rho^2\\sin\\varphi\\,d\\rho\\,d\\varphi\\,d\\theta$', '$\\rho\\,d\\rho\\,d\\varphi\\,d\\theta$', '$\\rho^2\\,d\\rho\\,d\\varphi\\,d\\theta$', '$r\\,dr\\,d\\theta\\,dz$'], '0', 'The last one is cylindrical; spherical needs $\\rho^2\\sin\\varphi$.', 1],
-		['numeric', 'The volume of a ball of radius 3, divided by $\\pi$?', [], '36', '$\\tfrac43\\pi\\cdot 27 = 36\\pi$.', 1]
+		['mcq', 'The volume of a ball of radius 3, divided by $\\pi$?', ['$36$', '$27$', '$12$', '$108$'], '0', '$\\tfrac43\\pi\\cdot 27 = 36\\pi$.', 1]
 	],
 	line: [
-		['trueFalse', '$\\int_C \\nabla f\\cdot d\\mathbf r$ depends only on the endpoints of $C$.', TF, '0', 'The fundamental theorem for line integrals: $f(\\text{end}) - f(\\text{start})$.', 1],
+		['mcq', '$\\int_C \\nabla f\\cdot d\\mathbf r$ depends on', ['only the endpoints of $C$', 'the length of $C$', 'the whole path $C$', 'the direction only at the start'], '0', 'The fundamental theorem for line integrals: $f(\\text{end}) - f(\\text{start})$.', 1],
 		['mcq', '$\\mathbf F=\\langle 2xy, x^2\\rangle$ is conservative with potential', ['$x^2y$', '$xy^2$', '$2x^2y$', '$x^2+y^2$'], '0', '$\\partial_x(x^2y)=2xy$ and $\\partial_y(x^2y)=x^2$.', 1],
-		['numeric', 'By Green’s theorem, $\\oint_C x\\,dy$ around the unit square, counterclockwise, equals', [], '1', '$\\oint x\\,dy = \\iint 1\\,dA$, the area.', 2]
+		['mcq', 'By Green’s theorem, $\\oint_C x\\,dy$ around the unit square, counterclockwise, equals', ['$1$', '$0$', '$-1$', '$4$'], '0', '$\\oint x\\,dy = \\iint 1\\,dA$, the area.', 2]
 	],
 	curl: [
 		['mcq', '$\\operatorname{div}\\langle P,Q,R\\rangle=$', ['$P_x+Q_y+R_z$', '$\\langle P_x,Q_y,R_z\\rangle$', '$\\nabla\\times\\mathbf F$', '$PQR$'], '0', 'Divergence is a number at each point: the sum of the matching partials.', 0],
-		['numeric', '$\\operatorname{div}\\langle x^2, yz, z\\rangle$ at $(1,1,1)$?', [], '4', '$2x + z + 1 = 4$.', 0],
+		['mcq', '$\\operatorname{div}\\langle x^2, yz, z\\rangle$ at $(1,1,1)$?', ['$4$', '$3$', '$\\langle 2,1,1\\rangle$', '$5$'], '0', '$2x + z + 1 = 4$.', 0],
 		['mcq', 'A field with zero curl everywhere on $\\mathbb R^3$ is', ['conservative', 'incompressible', 'constant', 'zero'], '0', 'On all of $\\mathbb R^3$, curl-free means it has a potential.', 1]
 	],
 	div: [
 		['mcq', 'The divergence theorem turns the flux through a closed surface into', ['a triple integral of the divergence', 'a line integral of the curl', 'a double integral of the curl', 'a single integral'], '0', '$\\iint_S \\mathbf F\\cdot d\\mathbf S = \\iiint_E \\operatorname{div}\\mathbf F\\,dV$.', 0],
-		['numeric', 'Flux of $\\mathbf F=\\langle x,y,z\\rangle$ out of the unit cube $[0,1]^3$?', [], '3', '$\\operatorname{div}\\mathbf F = 3$ over a volume of 1.', 0],
+		['mcq', 'Flux of $\\mathbf F=\\langle x,y,z\\rangle$ out of the unit cube $[0,1]^3$?', ['$3$', '$1$', '$0$', '$6$'], '0', '$\\operatorname{div}\\mathbf F = 3$ over a volume of 1.', 0],
 		['mcq', 'The divergence theorem helps most when the surface is', ['closed and the divergence is simple', 'open with a boundary curve', 'a single flat disk', 'not orientable'], '0', 'It needs a closed surface; it pays off when $\\operatorname{div}\\mathbf F$ is easy to integrate.', 1]
 	]
 };
@@ -931,16 +930,12 @@ function bankFor(u: Unit): BankQuestion[] {
 	const k = UNITS.findIndex((s) => s.title === u.title);
 	const seeds = k >= 0 ? BANK[UNITS[k].key] : undefined;
 	if (!seeds) return [];
-	return seeds.map(([kind, prompt, choices, answer, explanation, objective], ti) => {
+	return seeds.map(([kind, prompt, choices, , explanation, objective], ti) => {
 		const tier = TIERS[ti];
-		let out = choices;
-		let ans = answer;
-		if (kind === 'mcq') {
-			// rotate the right answer (written first) to a fixed, varied place
-			const r = (k + ti * 2) % choices.length;
-			out = [...choices.slice(choices.length - r), ...choices.slice(0, choices.length - r)];
-			ans = String(r);
-		}
+		// rotate the right answer (written first) to a fixed, varied place
+		const r = (k + ti * 2) % choices.length;
+		const out = [...choices.slice(choices.length - r), ...choices.slice(0, choices.length - r)];
+		const ans = String(r);
 		return {
 			id: `pq_${u.id}_${tier}`,
 			unitId: u.id,
@@ -1280,10 +1275,12 @@ function seed(): Db {
 					id: 'w_pred',
 					kind: 'predict',
 					prompt: 'What do you think $\\partial f/\\partial x$ is?',
-					choices: [],
+					choices: ['$2xy$', '$2xy + \\cos y$', '$x^2 + \\cos y$', '$2x$'],
 					askConfidence: true,
 					askThinking: true,
-					reply: { answer: '$2xy$', confidence: 'unsure', sure: 5, thinking: 'Treat y like a number, so sin y disappears?' }
+					reply: { answer: '$2xy$', confidence: 'unsure', sure: 5, thinking: 'Treat y like a number, so sin y disappears?', correct: true },
+					answer: 0,
+					explanation: 'Hold $y$ fixed: $\\sin y$ is a constant, so it vanishes, and $x^2y$ gives $2xy$.'
 				}
 			}
 		),
@@ -1389,7 +1386,7 @@ function seed(): Db {
 		unitIds: ['u_multi'],
 		includePrereqs: true,
 		count: 4,
-		kinds: ['mcq', 'numeric', 'short', 'explain'],
+		kinds: ['mcq'],
 		difficulty: 'mixed',
 		timeLimitMin: null,
 		passMark: 0.8,
@@ -1414,10 +1411,10 @@ function seed(): Db {
 		{
 			id: 'q2',
 			unitId: 'u_multi',
-			kind: 'short',
-			prompt: 'Name the level curves of $f(x,y)=x^2+y^2$.',
-			choices: [],
-			answer: 'circles centred at the origin',
+			kind: 'mcq',
+			prompt: 'The level curves of $f(x,y)=x^2+y^2$ are',
+			choices: ['parabolas', 'circles centred at the origin', 'lines through the origin', 'hyperbolas'],
+			answer: '1',
 			tolerance: 0,
 			explanation: '$x^2+y^2=k$ is a circle of radius $\\sqrt k$.',
 			objective: 'Sketch level curves',
@@ -1426,10 +1423,10 @@ function seed(): Db {
 		{
 			id: 'q3',
 			unitId: 'u_curves',
-			kind: 'numeric',
+			kind: 'mcq',
 			prompt: 'Arc length of $\\mathbf r(t)=\\langle 3t, 4t\\rangle$ for $0\\le t\\le 2$?',
-			choices: [],
-			answer: '10',
+			choices: ['$5$', '$14$', '$10$', '$7$'],
+			answer: '2',
 			tolerance: 0.01,
 			explanation: '$|\\mathbf r\'(t)| = 5$, over an interval of length 2.',
 			objective: 'Compute arc length',
@@ -1438,10 +1435,15 @@ function seed(): Db {
 		{
 			id: 'q4',
 			unitId: 'u_multi',
-			kind: 'explain',
-			prompt: 'Explain why checking the limit along every straight line is not enough.',
-			choices: [],
-			answer: 'Some functions agree on every line but differ along a curve such as $y=x^2$; a limit must agree along every path, not only lines.',
+			kind: 'mcq',
+			prompt: 'Why is checking the limit along every straight line not enough?',
+			choices: [
+				'Lines through the origin never reach it',
+				'A function can agree on every line but differ along a curve such as $y=x^2$',
+				'Lines only test the $x$ direction',
+				'It is enough; lines cover every direction'
+			],
+			answer: '1',
 			tolerance: 0,
 			explanation: 'Classic example: $\\dfrac{x^2y}{x^4+y^2}$ is 0 along lines but $1/2$ along $y=x^2$.',
 			objective: 'Show a limit does not exist with two paths',
@@ -1457,17 +1459,9 @@ function seed(): Db {
 		questions: doneQs,
 		answers: [
 			{ questionId: 'q1', response: '1', confidence: 'sure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 41_000 },
-			{ questionId: 'q2', response: 'circles', confidence: 'sure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 18_000 },
-			{ questionId: 'q3', response: '5', confidence: 'sure', score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 30_000 },
-			{
-				questionId: 'q4',
-				response: 'Because a curve like y = x^2 can give a different value than all the lines.',
-				confidence: 'unsure',
-				score: 1,
-				feedback: 'Exactly the point: a parabola can disagree with every line.',
-				gradedBy: 'agent',
-				elapsedMs: 95_000
-			}
+			{ questionId: 'q2', response: '1', confidence: 'sure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 18_000 },
+			{ questionId: 'q3', response: '0', confidence: 'sure', score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 30_000 },
+			{ questionId: 'q4', response: '1', confidence: 'unsure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 95_000 }
 		],
 		score: 0.75,
 		passed: false,
@@ -1479,7 +1473,7 @@ function seed(): Db {
 	const passed: Quiz = {
 		...clone(done),
 		id: 'quiz_passed',
-		answers: done.answers.map((a) => ({ ...a, score: 1, response: a.questionId === 'q3' ? '10' : a.response })),
+		answers: done.answers.map((a) => ({ ...a, score: 1, response: a.questionId === 'q3' ? '2' : a.response })),
 		score: 1,
 		passed: true,
 		createdAt: t - 6 * DAY,
@@ -1508,10 +1502,10 @@ function seed(): Db {
 			{
 				id: 'p2',
 				unitId: 'u_partials',
-				kind: 'numeric',
+				kind: 'mcq',
 				prompt: 'For $f(x,y) = x^2 + 3xy$, compute $f_y(2,1)$.',
-				choices: [],
-				answer: '6',
+				choices: ['$7$', '$6$', '$10$', '$3$'],
+				answer: '1',
 				tolerance: 0.001,
 				explanation: '$f_y = 3x$, so $f_y(2,1) = 6$.',
 				objective: 'Compute $f_x$, $f_y$ and second partials',
@@ -1520,10 +1514,10 @@ function seed(): Db {
 			{
 				id: 'p3',
 				unitId: 'u_partials',
-				kind: 'trueFalse',
-				prompt: 'If $f_{xy}$ and $f_{yx}$ are continuous, they are equal.',
-				choices: ['True', 'False'],
-				answer: '0',
+				kind: 'mcq',
+				prompt: 'If $f_{xy}$ and $f_{yx}$ are continuous near a point, then there',
+				choices: ['$f_{xy} = -f_{yx}$', '$f_{xy} = f_{yx}$', 'they may differ', 'both are 0'],
+				answer: '1',
 				tolerance: 0,
 				explanation: 'Clairaut’s theorem.',
 				objective: 'Compute $f_x$, $f_y$ and second partials',
@@ -1532,10 +1526,10 @@ function seed(): Db {
 			{
 				id: 'p4',
 				unitId: 'u_partials',
-				kind: 'multiSelect',
-				prompt: 'Which are equations of the tangent plane to $z = x^2+y^2$ at $(1,1,2)$?',
-				choices: ['$z = 2x + 2y - 2$', '$2x + 2y - z = 2$', '$z = x + y$', '$z - 2 = 2(x-1) + 2(y-1)$'],
-				answer: '0,1,3',
+				kind: 'mcq',
+				prompt: 'The tangent plane to $z = x^2+y^2$ at $(1,1,2)$ is',
+				choices: ['$z = x + y$', '$z = 2x + 2y - 2$', '$z = 2x + 2y + 2$', '$z = 2x + 2y$'],
+				answer: '1',
 				tolerance: 0,
 				explanation: '$f_x = 2x$, $f_y = 2y$, both 2 at $(1,1)$; the three forms are rearrangements.',
 				objective: 'Write the tangent plane to $z=f(x,y)$',
@@ -1544,10 +1538,10 @@ function seed(): Db {
 			{
 				id: 'p5',
 				unitId: 'u_partials',
-				kind: 'explain',
-				prompt: 'Use the linearization of $f(x,y)=\\sqrt{x^2+y^2}$ at $(3,4)$ to estimate $f(3.1, 3.9)$, and say why it is close.',
-				choices: [],
-				answer: '$L = 5 + \\tfrac35(0.1) + \\tfrac45(-0.1) = 4.98$; close because the step is small and $f$ is differentiable there.',
+				kind: 'mcq',
+				prompt: 'Use the linearization of $f(x,y)=\\sqrt{x^2+y^2}$ at $(3,4)$ to estimate $f(3.1, 3.9)$.',
+				choices: ['$5.02$', '$5$', '$4.9$', '$4.98$'],
+				answer: '3',
 				tolerance: 0,
 				explanation: 'The linearization is the tangent plane; near the point it hugs the surface.',
 				objective: 'Use the linearization to estimate values',
@@ -1591,7 +1585,7 @@ function seed(): Db {
 		id: 'quiz_prove',
 		courseId: course.id,
 		title: 'Prove it',
-		config: { ...qCfg, kind: 'placement', unitIds: proveUnits.map((u) => u.id), includePrereqs: false, count: proveUnits.length * 2, kinds: ['mcq', 'numeric'], askConfidence: false },
+		config: { ...qCfg, kind: 'placement', unitIds: proveUnits.map((u) => u.id), includePrereqs: false, count: proveUnits.length * 2, kinds: ['mcq'], askConfidence: false },
 		status: 'ready',
 		questions: proveUnits.flatMap((u) =>
 			bankFor(u)
@@ -2167,14 +2161,9 @@ export function createFixture(): Api {
 	const changed = (r: Run) => emit({ type: 'primingChanged', courseId: r.s.courseId, sessionId: r.s.id });
 
 	function gradePriming(q: BankQuestion, response: string): boolean {
-		if (q.kind === 'numeric') {
-			const a = Number(q.answer);
-			const v = Number(response.replace(/,/g, '').trim());
-			return Number.isFinite(v) && Math.abs(v - a) <= Math.max(1e-9, Math.abs(a) * q.tolerance);
-		}
 		return response.trim() === q.answer;
 	}
-	const shown = (q: BankQuestion, response: string) => (q.kind === 'numeric' ? response : (q.choices[Number(response)] ?? response));
+	const shown = (q: BankQuestion, response: string) => q.choices[Number(response)] ?? response;
 
 	function startRun(cid: string, body: { unitIds?: string[]; mode?: PrimingMode | null }): PrimingSession {
 		const c = course(cid);
@@ -2417,7 +2406,7 @@ export function createFixture(): Api {
 		unitIds,
 		includePrereqs: false,
 		count: unitIds.length * 2,
-		kinds: ['mcq', 'numeric', 'short'],
+		kinds: ['mcq'],
 		difficulty: 'mixed',
 		timeLimitMin: null,
 		passMark: c.settings.masteryThreshold,
@@ -2553,17 +2542,23 @@ export function createFixture(): Api {
 		emit({ type: 'chatMessage', message: msg });
 	}
 
-	/** The tutor's projection problem, faded: the first step is done. */
-	function projectionProblem(): Widget {
-		return {
-			id: id('w'),
-			kind: 'text',
-			prompt: 'Project $\\vec a = \\langle 4, 2\\rangle$ onto $\\vec b = \\langle 0, 3\\rangle$. Done for you: $\\vec a\\cdot\\vec b = 6$. Finish it.',
-			choices: [],
-			askConfidence: true,
-			askThinking: true,
-			reply: null
-		};
+	/** The right choice of each tutor question the fixture asks (the server keeps it with the open call). */
+	const widgetKeys = new Map<string, { answer: string; why: string }>([
+		['w_choice', { answer: '$xe^{xy}$', why: 'Freeze $x$: $e^{xy}$ is $e^{(\\text{const})\\cdot y}$, so the chain rule brings down $x$. $ye^{xy}$ is $g_x$.' }]
+	]);
+	/** Picks already checked (the feedback before "how sure were you"): the reply must send the same one. */
+	const checkedPicks = new Map<string, string>();
+	const PROJECTION_WHY = '$\\operatorname{proj}_{\\vec b}\\vec a = \\dfrac{\\vec a\\cdot\\vec b}{|\\vec b|^2}\\,\\vec b$: divide by the **squared** length, and the result is a multiple of $\\vec b$, not a number.';
+
+	/** The tutor's projection problem, faded: the first step is done. Multiple choice, like every question. */
+	function projectionProblem(
+		prompt = 'Project $\\vec a = \\langle 4, 2\\rangle$ onto $\\vec b = \\langle 0, 3\\rangle$. Done for you: $\\vec a\\cdot\\vec b = 6$. Finish it.',
+		choices = ['$\\langle 0, 2\\rangle$', '$\\langle 0, 6\\rangle$', '$2$', '$\\langle 0, \\tfrac23\\rangle$'],
+		right = 0
+	): Widget {
+		const w: Widget = { id: id('w'), kind: 'choice', prompt, choices, askConfidence: true, askThinking: true, reply: null };
+		widgetKeys.set(w.id, { answer: choices[right], why: PROJECTION_WHY });
+		return w;
 	}
 
 	function anotherExample(l: LessonStep): LessonStep {
@@ -2599,7 +2594,7 @@ export function createFixture(): Api {
 	/** The stuck ladder: a hint or the next step, then the same problem; the solution, then a similar one. */
 	async function stuckReply(chat: Chat, prompt: string, rung: StuckRung) {
 		if (rung !== 'solution') {
-			await reply(chat, STUCK[rung], { widget: { ...projectionProblem(), prompt } });
+			await reply(chat, STUCK[rung], { widget: projectionProblem(prompt) });
 			return;
 		}
 		await reply(chat, '', {
@@ -2620,7 +2615,7 @@ export function createFixture(): Api {
 			}
 		});
 		await reply(chat, 'A similar one, on your own.', {
-			widget: { ...projectionProblem(), prompt: 'Project $\\vec a = \\langle 5, 1\\rangle$ onto $\\vec b = \\langle 2, 0\\rangle$.' }
+			widget: projectionProblem('Project $\\vec a = \\langle 5, 1\\rangle$ onto $\\vec b = \\langle 2, 0\\rangle$.', ['$\\langle 10, 0\\rangle$', '$\\langle 5, 0\\rangle$', '$5$', '$\\langle \\tfrac52, 0\\rangle$'], 1)
 		});
 	}
 
@@ -2704,27 +2699,26 @@ export function createFixture(): Api {
 		for (let i = 0; i < cfg.count; i++) {
 			const c = pool[i % Math.max(1, pool.length)];
 			const u = c ? db.units.find((x) => x.id === c.unitId)! : units[i % units.length];
-			if (c && cfg.kinds.includes('mcq') && i % 2 === 0) {
-				const others = pool.filter((x) => x.id !== c.id && x.back).slice(i, i + 3).map((x) => x.back);
-				const right = c.back || clozeAnswers(c.front)[0] || 'None of these';
-				const choices = [right, ...others].slice(0, 4);
-				const at = i % choices.length;
-				[choices[0], choices[at]] = [choices[at], choices[0]];
-				qs.push({ id: id('q'), unitId: u.id, kind: 'mcq', prompt: c.front.replace(/\{\{[^}]+\}\}/g, '\\_\\_\\_'), choices, answer: String(at), tolerance: 0, explanation: c.explanation || 'From the unit summary.', objective: u.objectives[0] ?? u.title, difficulty: 2 });
-			} else {
-				qs.push({
-					id: id('q'),
-					unitId: u.id,
-					kind: 'explain',
-					prompt: `In two sentences: what is the key idea of **${u.title}**, and when would you use it?`,
-					choices: [],
-					answer: u.summary,
-					tolerance: 0,
-					explanation: u.summary,
-					objective: u.objectives[i % Math.max(1, u.objectives.length)] ?? u.title,
-					difficulty: 2
-				});
-			}
+			// every question is multiple choice: a card's answer among others, or the unit's idea among other units'
+			const others = c ? pool.filter((x) => x.id !== c.id && x.back).slice(i, i + 3).map((x) => x.back) : [];
+			const fromCard = !!c && i % 2 === 0 && others.length >= 2;
+			const right = fromCard ? c.back || clozeAnswers(c.front)[0] || 'None of these' : u.summary;
+			const wrong = fromCard ? others : db.units.filter((x) => x.id !== u.id && x.summary).slice(i % 3, (i % 3) + 3).map((x) => x.summary);
+			const choices = [right, ...wrong].slice(0, 4);
+			const at = i % choices.length;
+			[choices[0], choices[at]] = [choices[at], choices[0]];
+			qs.push({
+				id: id('q'),
+				unitId: u.id,
+				kind: 'mcq',
+				prompt: fromCard ? c.front.replace(/\{\{[^}]+\}\}/g, '\\_\\_\\_') : `Which is the key idea of **${u.title}**?`,
+				choices,
+				answer: String(at),
+				tolerance: 0,
+				explanation: (fromCard && c.explanation) || u.summary,
+				objective: u.objectives[i % Math.max(1, u.objectives.length)] ?? u.title,
+				difficulty: 2
+			});
 		}
 		return qs;
 	}
@@ -3515,24 +3509,40 @@ export function createFixture(): Api {
 		async checkWidget(wid, b) {
 			await tick();
 			const w = db.messages.find((x) => x.widget?.id === wid)?.widget;
-			return { correct: w?.kind === 'choice' ? b.answer === w.choices[1] : null };
+			const key = widgetKeys.get(wid);
+			if (!w || !key) return { correct: null };
+			// like the server: checking fixes the pick, and shows the verdict, the right choice and the why
+			const was = checkedPicks.get(wid);
+			if (was !== undefined && was !== b.answer) throw new Error('You already picked an answer and saw the right one.');
+			checkedPicks.set(wid, b.answer);
+			return { correct: b.answer === key.answer, answer: w.choices.indexOf(key.answer), explanation: key.why };
 		},
 		async replyWidget(wid, b) {
 			await tick();
 			const m = db.messages.find((x) => x.widget?.id === wid);
 			if (!m || !m.widget) throw new Error('That question was already closed.');
-			m.widget.reply = clone(b);
+			const was = checkedPicks.get(wid);
+			if (was !== undefined && (b.stuck || b.answer !== was)) throw new Error('You already picked an answer and saw the right one.');
+			// graded at once, like the server: the verdict, the right choice and the why show on the card
+			const key = widgetKeys.get(wid);
+			const right = !b.stuck && key ? b.answer === key.answer : null;
+			m.widget.reply = { ...clone(b), correct: right };
+			if (key && right !== null) {
+				m.widget.answer = m.widget.choices.indexOf(key.answer);
+				m.widget.explanation = key.why;
+			}
 			emit({ type: 'chatMessage', message: clone(m) });
 			const c = chat(m.chatId);
 			if (b.stuck) {
 				void stuckReply(c, m.widget.prompt, b.stuck);
 				return;
 			}
-			const right = m.widget.kind === 'choice' ? b.answer === m.widget.choices[1] : null;
 			void reply(
 				c,
-				right === null
-					? 'Thanks — that’s a good start. Notice which variable you held fixed; that choice is the whole idea.'
+				wid !== 'w_choice'
+					? right
+						? 'Yes: dot product over the squared length of $\\vec b$, times $\\vec b$.'
+						: 'Not quite. Divide $\\vec a\\cdot\\vec b$ by $|\\vec b|^2$, not $|\\vec b|$, and keep the result a multiple of $\\vec b$.'
 					: right
 						? 'Yes: with $x$ frozen, $\\dfrac{\\partial}{\\partial y}e^{xy} = x\\,e^{xy}$ by the ordinary chain rule.'
 						: 'Not quite. Freeze $x$: then $e^{xy}$ is $e^{(\\text{const})\\cdot y}$, whose derivative in $y$ is $x\\,e^{xy}$.'

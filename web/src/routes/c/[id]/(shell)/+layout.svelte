@@ -473,13 +473,31 @@
 	.tabbar {
 		display: none;
 	}
-	/* the icon strip (folded under 1140px unless picked, or by hand); names stay as tooltips */
+	/* folded (under 1140px unless picked, or by hand): the rail floats over the screen as a rounded icon dock, the
+	   screen takes the whole width (left padding keeps it clear of the dock); names stay as tooltips */
 	.shell.strip {
-		--rail: 56px;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: 'main';
+	}
+	.shell.strip .main {
+		padding-inline-start: 68px;
 	}
 	.strip .rail {
-		padding: 10px 6px 6px;
+		position: fixed;
+		z-index: 30;
+		inset-block-start: 50%;
+		inset-inline-start: 10px;
+		translate: 0 -50%;
+		inline-size: 52px;
+		max-block-size: calc(100dvh - 20px);
+		overflow-y: auto;
+		padding: 10px 6px;
+		gap: 8px;
 		align-items: stretch;
+		border-radius: 18px;
+		background: color-mix(in oklch, var(--dx-pane-solid) 88%, transparent);
+		backdrop-filter: blur(14px) saturate(140%);
+		box-shadow: 0 18px 48px -12px oklch(0 0 0 / 0.6);
 	}
 	.strip .head {
 		flex-direction: column;

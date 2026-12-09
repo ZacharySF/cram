@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/009_accounts.sql"),
     include_str!("../migrations/010_priming_note.sql"),
     include_str!("../migrations/011_local_profile.sql"),
+    include_str!("../migrations/012_profile_photo.sql"),
 ];
 
 #[derive(Clone)]
@@ -382,17 +383,42 @@ pub struct AccountRow {
     pub token: Option<String>,
     pub me: Option<Me>,
     pub skipped: bool,
+    /// With `picture` set when it has a photo.
     pub local: Option<LocalProfile>,
+    /// The photo file's extension (`<data>/profile/photo.<ext>`), when there is one.
+    pub photo: Option<String>,
+}
+
+/// Where the browser reads the local profile's photo; `rev` makes each upload a new URL.
+fn photo_url(rev: i64) -> String {
+    format!("/api/profile/local/photo?v={rev}")
 }
 
 pub fn account(c: &Connection) -> ApiResult<AccountRow> {
-    Ok(c.query_row("SELECT token, me_json, skipped, local_json FROM account WHERE id = 1", [], |r| {
-        Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)?, local: opt_json(r.get(3)?)? })
-    })?)
+    Ok(c.query_row(
+        "SELECT token, me_json, skipped, local_json, photo_ext, photo_rev FROM account WHERE id = 1",
+        [],
+        |r| {
+            let photo: Option<String> = r.get(4)?;
+            let mut local: Option<LocalProfile> = opt_json(r.get(3)?)?;
+            if let Some(local) = &mut local {
+                local.picture = if photo.is_some() { photo_url(r.get(5)?) } else { String::new() };
+            }
+            Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)?, local, photo })
+        },
+    )?)
 }
 
+/// Keeps the profile's words; its picture comes from the photo columns.
 pub fn set_local(c: &Connection, local: &LocalProfile) -> ApiResult<()> {
-    c.execute("UPDATE account SET local_json = ?1 WHERE id = 1", [to_json(local)])?;
+    let words = LocalProfile { picture: String::new(), ..local.clone() };
+    c.execute("UPDATE account SET local_json = ?1 WHERE id = 1", [to_json(&words)])?;
+    Ok(())
+}
+
+/// A new photo (`Some(ext)`) or none; either way a new revision.
+pub fn set_photo(c: &Connection, ext: Option<&str>) -> ApiResult<()> {
+    c.execute("UPDATE account SET photo_ext = ?1, photo_rev = photo_rev + 1 WHERE id = 1", [ext])?;
     Ok(())
 }
 

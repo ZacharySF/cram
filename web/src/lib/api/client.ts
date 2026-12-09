@@ -194,6 +194,13 @@ export interface Api {
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
 	localProfile(): Promise<LocalProfile | null>;
 	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
+	/**
+	 * Uploads the profile photo (PNG, JPEG or WebP, at most 5 MB) in place of the last one; `onProgress` hears the
+	 * share sent so far (0–1). Signed in without a profile on this computer, one is made from the online account.
+	 */
+	putLocalPhoto(photo: Blob, onProgress?: (sent: number) => void): Promise<LocalProfile>;
+	/** Takes the photo away; the face goes back to initials. */
+	deleteLocalPhoto(): Promise<LocalProfile | null>;
 	patchMe(body: MePatch): Promise<Me>;
 	/** Someone's profile, courses filtered to what the viewer may see. */
 	user(id: string): Promise<Profile>;
@@ -246,6 +253,31 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 	if (res.status === 204 || res.status === 202) return undefined as T;
 	const text = await res.text();
 	return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** Sends a file as the raw body with upload progress (fetch can't report it); errors read as in `request`. */
+function upload<T>(method: string, path: string, file: Blob, onProgress?: (sent: number) => void): Promise<T> {
+	const { promise, resolve, reject } = Promise.withResolvers<T>();
+	const xhr = new XMLHttpRequest();
+	xhr.open(method, BASE + path);
+	if (file.type) xhr.setRequestHeader('content-type', file.type);
+	xhr.upload.onprogress = (e) => {
+		if (e.lengthComputable && e.total) onProgress?.(e.loaded / e.total);
+	};
+	xhr.onerror = () => reject(new Error('Can’t reach CRAM. Is `cram` still running?'));
+	xhr.onload = () => {
+		let body: unknown;
+		try {
+			body = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
+		} catch {
+			body = undefined;
+		}
+		if (xhr.status >= 200 && xhr.status < 300) return resolve(body as T);
+		const err = body as ApiError | undefined;
+		reject(new Error(err && typeof err.message === 'string' && err.message ? err.message : `${xhr.status} ${xhr.statusText}`.trim()));
+	};
+	xhr.send(file);
+	return promise;
 }
 
 /** The name in `Content-Disposition` (`filename*=UTF-8''…` preferred over `filename="…"`). */
@@ -405,6 +437,8 @@ export const http: Api = {
 	skipAccount: () => call('POST', '/account/skip'),
 	localProfile: () => call('GET', '/profile/local'),
 	putLocalProfile: (b) => call('PUT', '/profile/local', b),
+	putLocalPhoto: (photo, onProgress) => upload('PUT', '/profile/local/photo', photo, onProgress),
+	deleteLocalPhoto: () => call('DELETE', '/profile/local/photo'),
 	patchMe: (b) => call('PATCH', '/account/me', b),
 	user: (id) => call('GET', `/users/${enc(id)}`),
 	friends: () => call('GET', '/friends'),

@@ -5,17 +5,19 @@
 	/**
 	 * The top of a profile: the face, the name, school · major and the friends count (a link to /friends on your own
 	 * profile; none for a profile kept on this computer, `friends: null`). `children` takes the place of the words (the
-	 * edit form on yours); `actions` sits at the far end.
+	 * edit form on yours) and `face` the face (the photo slot); `actions` sits at the far end.
 	 */
 	let {
 		person,
 		linkFriends = false,
 		children,
+		face,
 		actions
 	}: {
 		person: { name: string; picture?: string | null; school?: string | null; major?: string | null; friends?: number | null };
 		linkFriends?: boolean;
 		children?: Snippet;
+		face?: Snippet;
 		actions?: Snippet;
 	} = $props();
 
@@ -25,7 +27,7 @@
 </script>
 
 <header class="head">
-	<Face {person} size={104} />
+	{#if face}{@render face()}{:else}<Face {person} size={104} />{/if}
 	<div class="who">
 		{#if children}
 			{@render children()}

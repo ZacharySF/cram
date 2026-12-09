@@ -7,6 +7,7 @@
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
 	import GoogleSignIn from '#lib/components/account/GoogleSignIn.svelte';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
+	import PhotoSlot from '#lib/components/account/PhotoSlot.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -15,7 +16,8 @@
 	import type { Profile, Visibility } from '#lib/api/bindings.ts';
 
 	/**
-	 * Your profile: the header (edit name, school and major in place), your courses and who sees each, sign out.
+	 * Your profile: the header (edit name, school and major in place, and the photo: uploaded to this computer and
+	 * shown in place of Google's), your courses and who sees each, sign out.
 	 * Signed in with Google, the courses are the ones listed online. With only the profile made on this computer, every
 	 * course here shows with who can see it (changeable), and a quiet line says what an online account adds.
 	 */
@@ -70,12 +72,14 @@
 	let draft = $state({ name: '', school: '', major: '' });
 	let saving = $state(false);
 	let saveError = $state<string | null>(null);
+	let photoError = $state('');
 
 	function edit() {
 		const who = me ?? local;
 		if (!who) return;
 		draft = { name: who.name, school: who.school ?? '', major: who.major ?? '' };
 		saveError = null;
+		photoError = '';
 		editing = true;
 	}
 
@@ -115,7 +119,9 @@
 
 	// the header reads the account (fresh after an edit), the courses come from the profile; on this computer only,
 	// no friends count
-	const head = $derived(me ? { ...me, friends: me.friends ?? profile?.friends } : local ? { ...local, friends: null } : null);
+	const head = $derived(
+		me ? { ...me, picture: account.who?.picture ?? '', friends: me.friends ?? profile?.friends } : local ? { ...local, friends: null } : null
+	);
 	const courses = $derived(profile?.courses ?? []);
 </script>
 
@@ -125,6 +131,7 @@
 	{#if head}
 		{#if editing}
 			<ProfileHeader person={head}>
+				{#snippet face()}<PhotoSlot name={draft.name || head.name} picture={head.picture} bind:error={photoError} />{/snippet}
 				<form class="edit" onsubmit={save}>
 					<label class="dx-field">
 						<span class="dx-label">Name</span>
@@ -140,6 +147,7 @@
 							<input class="dx-input" bind:value={draft.major} placeholder="Marine Biology" />
 						</label>
 					</div>
+					{#if photoError}<p class="dx-error" role="alert">{photoError}</p>{/if}
 					{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
 					<div class="row">
 						<Button variant="primary" type="submit" busy={saving}>Save</Button>

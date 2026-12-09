@@ -20,6 +20,27 @@ use crate::share_client::{Listing, Session};
 /// How long a sign-in started here can come back.
 const STATE_TTL: Duration = Duration::from_secs(15 * 60);
 
+/// The most a profile photo may weigh (the page uploads a 512×512 crop, far smaller).
+pub const MAX_PHOTO_BYTES: usize = 5 * 1024 * 1024;
+pub const NOT_A_PHOTO: &str = "That file isn't a PNG, JPEG or WebP picture. Choose a photo in one of those formats.";
+pub const PHOTO_TOO_BIG: &str = "That picture is over 5 MB. Choose a smaller one.";
+/// The photo kinds kept: file extension and content type.
+const PHOTO_KINDS: [(&str, &str); 3] = [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")];
+
+/// What kind of picture `b` is, by its first bytes, whatever the upload claims.
+fn photo_kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    let [png, jpeg, webp] = PHOTO_KINDS;
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(png)
+    } else if b.starts_with(b"\xff\xd8\xff") {
+        Some(jpeg)
+    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        Some(webp)
+    } else {
+        None
+    }
+}
+
 /// Sign-ins started here and not back yet, by their `state`.
 #[derive(Default)]
 pub struct Auth(Mutex<HashMap<String, Instant>>);
@@ -117,19 +138,82 @@ impl App {
         Ok(self.db.call(|c| db::account(c)).await?.local)
     }
 
-    /// Keeps who the learner is on this computer, trimmed; works signed in or not.
+    /// Keeps who the learner is on this computer, trimmed; works signed in or not. The photo stays.
     pub async fn put_local_profile(&self, p: LocalProfile) -> ApiResult<LocalProfile> {
         let p = LocalProfile {
             name: p.name.trim().to_owned(),
             school: p.school.trim().to_owned(),
             major: p.major.trim().to_owned(),
+            picture: String::new(),
         };
         if p.name.is_empty() {
             return Err(ApiErr::bad("Your name can't be empty."));
         }
-        let saved = p.clone();
-        self.db.call(move |c| db::set_local(c, &saved)).await?;
-        Ok(p)
+        let local = self
+            .db
+            .call(move |c| {
+                db::set_local(c, &p)?;
+                Ok(db::account(c)?.local)
+            })
+            .await?;
+        local.ok_or_else(|| ApiErr::internal("The profile wasn't kept"))
+    }
+
+    fn photo_dir(&self) -> std::path::PathBuf {
+        self.data.join("profile")
+    }
+
+    /// Keeps `bytes` (PNG, JPEG or WebP, checked by content) as the photo of the profile on this computer, in place
+    /// of the last one. Signed in without such a profile yet, it is made from the online account's words first.
+    pub async fn put_local_photo(&self, bytes: &[u8]) -> ApiResult<LocalProfile> {
+        if bytes.len() > MAX_PHOTO_BYTES {
+            return Err(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, PHOTO_TOO_BIG));
+        }
+        let (ext, _) = photo_kind(bytes).ok_or_else(|| ApiErr::bad(NOT_A_PHOTO))?;
+        let row = self.db.call(|c| db::account(c)).await?;
+        if row.local.is_none() {
+            let me = row.me.ok_or_else(|| ApiErr::bad("Make your profile first, then add a photo."))?;
+            let made = LocalProfile { name: me.name, school: me.school, major: me.major, picture: String::new() };
+            self.db.call(move |c| db::set_local(c, &made)).await?;
+        }
+        let dir = self.photo_dir();
+        tokio::fs::create_dir_all(&dir).await?;
+        let part = dir.join(format!("photo.{ext}.part"));
+        tokio::fs::write(&part, bytes).await?;
+        tokio::fs::rename(&part, dir.join(format!("photo.{ext}"))).await?;
+        for (other, _) in PHOTO_KINDS.iter().filter(|(e, _)| *e != ext) {
+            remove_if_there(&dir.join(format!("photo.{other}"))).await?;
+        }
+        let local = self
+            .db
+            .call(move |c| {
+                db::set_photo(c, Some(ext))?;
+                Ok(db::account(c)?.local)
+            })
+            .await?;
+        local.ok_or_else(|| ApiErr::internal("The profile wasn't kept"))
+    }
+
+    /// The photo's bytes and content type.
+    pub async fn local_photo(&self) -> ApiResult<(Vec<u8>, &'static str)> {
+        let missing = || ApiErr::not_found("The profile photo");
+        let ext = self.db.call(|c| db::account(c)).await?.photo.ok_or_else(missing)?;
+        let (ext, mime) = PHOTO_KINDS.into_iter().find(|(e, _)| *e == ext).ok_or_else(missing)?;
+        let bytes = tokio::fs::read(self.photo_dir().join(format!("photo.{ext}"))).await.map_err(|_| missing())?;
+        Ok((bytes, mime))
+    }
+
+    /// Takes the photo away (the face goes back to initials); nothing to take is fine.
+    pub async fn delete_local_photo(&self) -> ApiResult<Option<LocalProfile>> {
+        for (ext, _) in PHOTO_KINDS {
+            remove_if_there(&self.photo_dir().join(format!("photo.{ext}"))).await?;
+        }
+        self.db
+            .call(|c| {
+                db::set_photo(c, None)?;
+                Ok(db::account(c)?.local)
+            })
+            .await
     }
 
     /// Where to send the browser; `host` is the `Host` the browser reached CRAM at. Asks the service first, so a
@@ -372,6 +456,13 @@ impl App {
         for course in courses.iter().filter(|c| c.share.is_some() && c.visibility != Visibility::Private) {
             self.sync_listing_quietly(&course.id).await;
         }
+    }
+}
+
+async fn remove_if_there(path: &std::path::Path) -> ApiResult<()> {
+    match tokio::fs::remove_file(path).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
 }
 

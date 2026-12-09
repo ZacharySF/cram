@@ -47,10 +47,12 @@
 		}
 	}
 
+	// opening another unit (or closing) starts it on its first page: drops a linked `part`
 	function show(id: string | null) {
 		const u = new URL(page.url.href);
 		if (id) u.searchParams.set('unit', id);
 		else u.searchParams.delete('unit');
+		u.searchParams.delete('part');
 		void goto(`${u.pathname}${u.search}`, { replace: true, reset: false });
 	}
 
@@ -156,7 +158,7 @@
 	{/if}
 
 	{#if open}
-		{#key open}<UnitDrawer {store} unitId={open} onclose={() => show(null)} onopen={(id) => show(id)} />{/key}
+		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} onclose={() => show(null)} />{/key}
 	{/if}
 </section>
 

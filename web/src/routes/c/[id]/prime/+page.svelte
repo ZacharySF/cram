@@ -318,6 +318,8 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto auto 1fr auto;
+		/* room for the fixed foot bar, so it never covers the last rows */
+		padding-block-end: 96px;
 	}
 	.progress {
 		position: relative;
@@ -394,7 +396,9 @@
 		gap: 14px;
 	}
 	.foot {
-		position: sticky;
+		/* fixed, not sticky: sticky inside the page grid let the bar scroll out of view in Firefox */
+		position: fixed;
+		inset-inline: 0;
 		inset-block-end: 0;
 		z-index: 2;
 		padding: 14px clamp(14px, 5vw, 64px);

@@ -26,6 +26,12 @@
 
 	const L = LAYOUT;
 	const b = L.bounds;
+	/** the old map's rule: a band another band crosses shows only its label */
+	const crossed = new Set(
+		L.bands
+			.filter((a) => L.bands.some((c) => a !== c && a.box.x < c.box.x + c.box.w && c.box.x < a.box.x + a.box.w && a.box.y < c.box.y + c.box.h && c.box.y < a.box.y + a.box.h))
+			.map((a) => a.module)
+	);
 	const pos = (u: string) => L.units.get(u)!;
 	const edges = PREREQS.map(([from, to]) => ({ key: `${from}>${to}`, from, to, d: edgePath(pos(from), pos(to)) }));
 
@@ -91,7 +97,7 @@
 					</defs>
 					{#each L.bands as band (band.module)}
 						<g class="band">
-							{#if !band.overlaps}<rect x={band.box.x} y={band.box.y} width={band.box.w} height={band.box.h} />{/if}
+							{#if !crossed.has(band.module)}<rect x={band.box.x} y={band.box.y} width={band.box.w} height={band.box.h} />{/if}
 							{#if look !== 'picked'}<text x={band.box.x + 12} y={band.box.y + 22}>{band.module}</text>{/if}
 						</g>
 					{/each}

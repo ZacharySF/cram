@@ -938,7 +938,12 @@ pub enum WidgetKind {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetReply {
     pub answer: String,
+    /// The level `sure` reads as (set by the server from `sure`).
     pub confidence: Option<Confidence>,
+    /// How confident, 1–10 (the chat's slider); 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
     pub thinking: String,
     /// "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far).
     #[serde(default)]

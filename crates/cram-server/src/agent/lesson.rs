@@ -116,6 +116,15 @@ pub fn wants_teaching(r: &LessonResponse) -> bool {
 const TEACH_IT: &str = "They don't know it or forgot: teach it with teach_step (a short explanation and a fully \
                         worked example) before any new question. Never ask the same thing again first.";
 
+/// A widget reply as stored: `sure` (1–10) checked and read as its level, which the client never sets itself.
+pub fn rated(mut reply: WidgetReply) -> Result<WidgetReply, &'static str> {
+    if reply.sure.is_some_and(|n| !(1..=10).contains(&n)) {
+        return Err("How confident is a number from 1 to 10.");
+    }
+    reply.confidence = reply.sure.map(cram_core::priming::confidence);
+    Ok(reply)
+}
+
 /// The `ask_learner` tool result: the reply, whether it matched your answer, and what to do next.
 pub fn widget_result(reply: &WidgetReply, correct: Option<bool>) -> Value {
     let next = match reply.stuck {
@@ -139,6 +148,9 @@ pub fn widget_result(reply: &WidgetReply, correct: Option<bool>) -> Value {
         None => None,
     };
     let mut v = json!({ "answer": reply.answer, "confidence": reply.confidence, "thinking": reply.thinking });
+    if let Some(n) = reply.sure {
+        v["sure"] = json!(n);
+    }
     if let Some(s) = reply.stuck {
         v["stuck"] = json!(s);
     }
@@ -289,7 +301,18 @@ mod tests {
     use super::*;
 
     fn reply(answer: &str, stuck: Option<StuckRung>) -> WidgetReply {
-        WidgetReply { answer: answer.into(), confidence: None, thinking: String::new(), stuck }
+        WidgetReply { answer: answer.into(), confidence: None, sure: None, thinking: String::new(), stuck }
+    }
+
+    #[test]
+    fn a_1_to_10_rating_reads_as_its_level_and_reaches_the_tutor() {
+        let r = rated(WidgetReply { sure: Some(7), confidence: Some(Confidence::Guess), ..reply("3", None) }).unwrap();
+        assert_eq!(r.confidence, Some(Confidence::Sure), "7 / 10 is sure, whatever the client sent");
+        let v = widget_result(&r, None);
+        assert_eq!((v["sure"].as_u64(), v["confidence"].as_str()), (Some(7), Some("sure")));
+        assert_eq!(rated(reply("3", None)).unwrap().confidence, None, "not rated: no level");
+        assert!(rated(WidgetReply { sure: Some(11), ..reply("3", None) }).is_err());
+        assert!(rated(WidgetReply { sure: Some(0), ..reply("3", None) }).is_err());
     }
 
     #[test]

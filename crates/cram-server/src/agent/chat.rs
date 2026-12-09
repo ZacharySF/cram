@@ -289,7 +289,7 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
         let (result, call, owe) = match &pending {
             Pending::Widget { call, kind, answer } => {
                 let reply =
-                    WidgetReply { answer: text.to_owned(), confidence: None, thinking: String::new(), stuck: None };
+                    WidgetReply { answer: text.to_owned(), confidence: None, sure: None, thinking: String::new(), stuck: None };
                 let correct = lesson::known_correct(*kind, answer, text);
                 let owe = lesson::needs_teaching(&reply, correct);
                 let key = id.clone();
@@ -999,6 +999,7 @@ pub fn close_course(app: &AppRef, course_id: &str) {
 }
 
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
+    let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
     let r = reply.clone();
     let m = app
         .db
@@ -1049,8 +1050,8 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
             if reply.stuck.is_some() && !reply.answer.trim().is_empty() {
                 text.push_str(&format!("\nMy work so far: {}", reply.answer.trim()));
             }
-            if let Some(c) = reply.confidence {
-                text.push_str(&format!("\nHow sure I was: {}", crate::db::enc(&c)));
+            if let (Some(n), Some(c)) = (reply.sure, reply.confidence) {
+                text.push_str(&format!("\nHow sure I was: {n} / 10 ({})", crate::db::enc(&c)));
             }
             if !reply.thinking.trim().is_empty() {
                 text.push_str(&format!("\nMy thinking: {}", reply.thinking.trim()));

@@ -4,14 +4,15 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureSlider from '#lib/components/study/SureSlider.svelte';
 	import Thinking from '#lib/components/study/Thinking.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
-	import type { Confidence, StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
+	import type { StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**
 	 * An agent's inline question (`ask_learner`). Choice: pick one (1–9 while the card has focus). Text, Predict,
-	 * ExplainBack: write it. Then how sure, and optionally the thinking. Answered, it becomes a quiet answered card;
+	 * ExplainBack: write it. Then how sure (1–10), and optionally the thinking. Answered, it becomes a quiet answered card;
 	 * these are never graded here, the agent answers in its next message. "I'm stuck" sends no answer but the next
 	 * rung of help (`rung`: hint, then the next step, then the solution), with any work so far.
 	 */
@@ -37,14 +38,14 @@
 	};
 
 	let answer = $state('');
-	let confidence = $state<Confidence | null>(null);
+	let sure = $state<number | null>(null);
 	let thinking = $state('');
 	let busy = $state<'answer' | 'stuck' | null>(null);
 	let error = $state<string | null>(null);
 	let sent = $state<Widget['reply']>(null);
 
 	const reply = $derived(widget.reply ?? sent);
-	const ready = $derived(answer.trim().length > 0 && (!widget.askConfidence || confidence !== null));
+	const ready = $derived(answer.trim().length > 0 && (!widget.askConfidence || sure !== null));
 
 	async function send(r: WidgetReply, what: 'answer' | 'stuck') {
 		if (busy) return;
@@ -61,7 +62,7 @@
 	}
 
 	function submit() {
-		if (ready) void send({ answer: answer.trim(), confidence, thinking: thinking.trim() }, 'answer');
+		if (ready) void send({ answer: answer.trim(), confidence: null, sure, thinking: thinking.trim() }, 'answer');
 	}
 
 	function stuck() {
@@ -105,7 +106,8 @@
 		{:else}
 			<div class="given"><Markdown text={reply.answer} /></div>
 		{/if}
-		{#if reply.confidence}<ConfidenceRail value={reply.confidence} readonly label="How sure you were" />{/if}
+		{#if reply.sure}<SureSlider value={reply.sure} disabled label="How sure you were" />
+		{:else if reply.confidence}<ConfidenceRail value={reply.confidence} readonly label="How sure you were" />{/if}
 		{#if reply.thinking}<Thinking value={reply.thinking} readonly />{/if}
 	</div>
 {:else}
@@ -133,13 +135,13 @@
 		{:else}
 			<textarea class="dx-textarea" bind:value={answer} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
 		{/if}
-		{#if widget.askConfidence}<ConfidenceRail bind:value={confidence} keys={false} />{/if}
+		{#if widget.askConfidence}<SureSlider bind:value={sure} label="How sure are you?" />{/if}
 		{#if widget.askThinking}<Thinking bind:value={thinking} />{/if}
 		{#if error}
 			<div class="dx-error" role="alert"><span>Didn’t send: {error}</span><button type="submit" class="dx-link">Try again</button></div>
 		{/if}
 		<div class="actions">
-			<span class="dx-hint">{widget.askConfidence && confidence === null && answer ? 'Say how sure you are, then answer.' : 'Ctrl Enter answers'}</span>
+			<span class="dx-hint">{widget.askConfidence && sure === null && answer ? 'Say how sure you are, then answer.' : 'Ctrl Enter answers'}</span>
 			<span class="buttons">
 				<Button variant="quiet" onclick={stuck} busy={busy === 'stuck'} disabled={busy === 'answer'}>
 					{#snippet icon()}<LifeBuoy aria-hidden="true" />{/snippet}

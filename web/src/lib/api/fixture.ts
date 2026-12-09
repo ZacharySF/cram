@@ -1283,7 +1283,7 @@ function seed(): Db {
 					choices: [],
 					askConfidence: true,
 					askThinking: true,
-					reply: { answer: '$2xy$', confidence: 'unsure', thinking: 'Treat y like a number, so sin y disappears?' }
+					reply: { answer: '$2xy$', confidence: 'unsure', sure: 5, thinking: 'Treat y like a number, so sin y disappears?' }
 				}
 			}
 		),

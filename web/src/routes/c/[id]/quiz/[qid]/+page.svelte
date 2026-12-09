@@ -58,12 +58,14 @@
 	const askSure = $derived(!!cfg?.askConfidence && cfg.feedback === 'immediate');
 	const feedback = $derived(feedbackFor ? answers.get(feedbackFor) : undefined);
 
-	// resume at the first unanswered question
+	// resume at the first unanswered question; with every one answered (left before "See results"), past the last,
+	// where the page offers to finish instead of starting over at question 1
 	$effect(() => {
 		if (quiz?.status === 'inProgress' && feedbackFor === null) {
 			const first = quiz.questions.findIndex((x) => !quiz.answers.some((a) => a.questionId === x.id));
-			if (first >= 0 && first !== idx) {
-				idx = first;
+			const at = first >= 0 ? first : quiz.questions.length;
+			if (at !== idx) {
+				idx = at;
 				clear();
 			}
 		}

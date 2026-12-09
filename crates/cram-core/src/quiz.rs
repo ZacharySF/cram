@@ -486,8 +486,14 @@ mod tests {
             .collect();
         let prereqs = [edge("a", "c"), edge("b", "c"), edge("c", "e"), edge("d", "e")];
         let checkpoints = [CheckpointResult { unit_id: "c".into(), score: 1.0, passed: true, at: NOW }];
-        let view =
-            CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &[], checkpoints: &checkpoints };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &prereqs,
+            cards: &[],
+            checkpoints: &checkpoints,
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let total = |v: &[(Id, u8)]| v.iter().map(|(_, n)| u32::from(*n)).sum::<u32>();
         let get = |v: &[(Id, u8)], id: &str| v.iter().find(|(u, _)| u == id).map_or(0, |(_, n)| *n);
 

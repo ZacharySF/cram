@@ -10,9 +10,10 @@ mod db;
 mod error;
 mod ops;
 mod priming;
-mod sheet;
+mod scheduler;
 mod share;
 mod share_client;
+mod sheet;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -23,8 +24,8 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 pub use tokio_util::sync::CancellationToken;
 
-pub use crate::agent::find_omp;
 use crate::agent::Agents;
+pub use crate::agent::find_omp;
 use crate::app::App;
 use crate::db::Db;
 use crate::share::Imports;
@@ -110,6 +111,11 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     })
     .await
     .map_err(|e| anyhow::anyhow!(e.message))?;
+    // Card memories the FSRS-6 scheduler saved are rebuilt from their review logs before anything reads them.
+    let rebuilt = db.call(scheduler::rebuild_stale).await.map_err(|e| anyhow::anyhow!(e.message))?;
+    if rebuilt > 0 {
+        tracing::info!("FSRS-7: rebuilt {rebuilt} card memories from their review logs");
+    }
 
     let (events, _) = broadcast::channel(1024);
     let app = Arc::new(App {
@@ -120,6 +126,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         shutdown,
         share: ShareClient::from_env(),
         imports: Imports::default(),
+        fitting: Default::default(),
     });
 
     // Detect omp in the background; `/api/agent` waits for the answer.

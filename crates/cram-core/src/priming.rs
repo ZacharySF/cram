@@ -390,6 +390,7 @@ mod tests {
                 prereqs: &self.prereqs,
                 cards: &[],
                 checkpoints: &[],
+                weights: &crate::fsrs::DEFAULT_WEIGHTS,
             }
         }
 

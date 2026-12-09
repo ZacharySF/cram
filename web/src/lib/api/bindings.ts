@@ -478,7 +478,7 @@ export type LessonStep = {
 /**  FSRS memory state of one card. */
 export type Memory = {
 	phase: Phase,
-	/**  Days until recall probability falls to 90%. 0 for new cards. */
+	/**  Stability in days: FSRS-7's slow trace (FSRS-6: days until recall falls to 90%). 0 for new cards. */
 	stability: number,
 	/**  1 (easy) – 10 (hard). 0 for new cards. */
 	difficulty: number,

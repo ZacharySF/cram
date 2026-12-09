@@ -40,6 +40,8 @@ pub struct CourseView<'a> {
     pub cards: &'a [Card],
     /// Finished checkpoint/placement quizzes per unit: (unit_id, score 0–1, passed, finished_at).
     pub checkpoints: &'a [CheckpointResult],
+    /// The learner's scheduler weights (fitted across courses, else the defaults); see [`CourseView::params`].
+    pub weights: &'a fsrs::Weights,
 }
 
 /// One finished checkpoint or placement quiz for a unit.

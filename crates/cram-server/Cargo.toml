@@ -18,6 +18,8 @@ anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
+# The FSRS-7 optimizer (fitting the learner's weights). Scheduling itself is cram-core's port, checked against it.
+fsrs = "=7.0.0"
 futures-util = "0.3"
 mime_guess = "2"
 # Share service client: rustls (ring, bundled webpki roots), no native-tls.

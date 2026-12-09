@@ -81,7 +81,8 @@ pub fn new_card(id: &str, unit_id: &str) -> Card {
     }
 }
 
-/// A Review-phase card last reviewed `days_ago` with the given stability; due when recall hits 0.9.
+/// A Review-phase card last reviewed `days_ago` with the given stability (fast trace 0.8× it), due `stability` days
+/// after that review.
 pub fn reviewed_card(id: &str, unit_id: &str, stability: f64, days_ago: f64) -> Card {
     let last = NOW - (days_ago * DAY as f64) as Ms;
     Card {
@@ -93,6 +94,8 @@ pub fn reviewed_card(id: &str, unit_id: &str, stability: f64, days_ago: f64) -> 
             last_review: Some(last),
             reps: 3,
             lapses: 0,
+            stability_fast: 0.8 * stability,
+            model: crate::fsrs::MODEL,
         },
         ..new_card(id, unit_id)
     }

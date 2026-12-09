@@ -11,7 +11,7 @@
   <img alt="Rust core" src="https://img.shields.io/badge/Rust-core%20%C2%B7%20axum%20%C2%B7%20SQLite-f3f4f0?style=flat-square&labelColor=141414&logo=rust&logoColor=f3f4f0">
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5%20%C2%B7%20SvelteKit%203-f3f4f0?style=flat-square&labelColor=141414&logo=svelte&logoColor=f3f4f0">
   <img alt="Agents: oh-my-pi" src="https://img.shields.io/badge/agents-oh--my--pi%20RPC-e98066?style=flat-square&labelColor=141414">
-  <img alt="Scheduler: FSRS-6" src="https://img.shields.io/badge/scheduler-FSRS--6%2C%20exam--aware-e98066?style=flat-square&labelColor=141414">
+  <img alt="Scheduler: FSRS-7" src="https://img.shields.io/badge/scheduler-FSRS--7%2C%20exam--aware-e98066?style=flat-square&labelColor=141414">
 </p>
 
 <p align="center">
@@ -56,7 +56,7 @@ CRAM is built around what actually works instead. It reads your course material 
   <tr>
     <td width="33%" valign="top">
       <b>Keep</b><br>
-      <sub>FSRS-6 spaced repetition. A card shows up when you're about to forget it, never earlier, and every card gets one last review in the 36 hours before the exam.</sub>
+      <sub>FSRS-7 spaced repetition. A card shows up when you're about to forget it, never earlier, and every card gets one last review in the 36 hours before the exam.</sub>
     </td>
     <td width="33%" valign="top">
       <b>Plan</b><br>
@@ -166,7 +166,7 @@ Most of these come from decades of memory research. Dunlosky et al. (2013) is a 
 | What the research says | What CRAM does |
 | --- | --- |
 | Testing yourself beats rereading (Roediger & Karpicke, 2006) | Reviews and quizzes are recall first; you can require typed answers. |
-| Spacing beats massing, and the best gap depends on how long you need to remember (Cepeda et al., 2006) | FSRS-6 schedules each card at your target recall, with intervals capped by the exam date. |
+| Spacing beats massing, and the best gap depends on how long you need to remember (Cepeda et al., 2006) | FSRS-7 schedules each card at your target recall, with intervals capped by the exam date. |
 | Relearning a missed item until you get it, across sessions, makes it last (Rawson, Dunlosky & Sciartelli, 2013) | A missed card comes back in the same session; a card you keep missing is flagged as a leech for the tutor to rewrite or split. |
 | Mixing problem types beats blocking them (Rohrer & Taylor, 2007) | Sessions interleave units; quizzes pull from prerequisites; mock exams mix everything. |
 | Don't move on until the basics are solid (Bloom, 1968) | Prerequisite gating, and a pass mark before a unit counts as mastered. |
@@ -176,7 +176,7 @@ Most of these come from decades of memory research. Dunlosky et al. (2013) is a 
 | Worked examples, then faded ones, then problems alone (Renkl & Atkinson, 2003) | How the tutor teaches procedures; problem cards carry full worked solutions. |
 | Seeing a picture and the words together helps (dual coding) | Agents draw small diagrams; math renders properly everywhere. |
 
-The scheduler is a straight implementation of [FSRS-6](https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm) with the default weights, checked against the reference py-fsrs code: on a fixed sequence of grades, stability and difficulty match to within 1e-5 at every step.
+The scheduler is [FSRS-7](https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-7), checked against the reference [fsrs-rs 7.0.0](https://github.com/open-spaced-repetition/fsrs-rs): on a fixed sequence of grades with fractional gaps, same-day reviews included, recall, stability, difficulty and intervals match to within 1e-4 at every step. It starts from the published default weights; once you have 1000 reviews across your courses it fits them to you, and keeps the fit only if it predicts your latest reviews better than the defaults.
 
 <br>
 
@@ -247,7 +247,7 @@ cargo build --release -p cram-server
 | Path | What |
 | --- | --- |
 | [`crates/contract`](crates/contract/src/lib.rs) | Every type that crosses the wire. TypeScript bindings are generated from it into `web/src/lib/api/bindings.ts`. |
-| [`crates/cram-core`](crates/cram-core/src) | Pure logic, no IO and no clock: FSRS-6, unit states and gating, review sessions, quiz grading and allocation, the planner, insights. |
+| [`crates/cram-core`](crates/cram-core/src) | Pure logic, no IO and no clock: FSRS-7, unit states and gating, review sessions, quiz grading and allocation, the planner, insights. |
 | [`crates/cram-server`](crates/cram-server/src) | The `cram` binary: SQLite storage, the HTTP API and event stream, the omp driver, host tools, quiz and grading workers, the embedded UI. |
 | [`web`](web/src) | SvelteKit static SPA. The dither look is ported from Puppy's lab into `src/lib/dx/`. |
 | [`docs/architecture.md`](docs/architecture.md) | The design: core API, planner rules, every HTTP route, the agent protocol and host tools. |

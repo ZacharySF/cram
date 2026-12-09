@@ -285,7 +285,7 @@ pub enum Origin {
 #[serde(rename_all = "camelCase")]
 pub struct Memory {
     pub phase: Phase,
-    /// Days until recall probability falls to 90%. 0 for new cards.
+    /// Stability in days: FSRS-7's slow trace (FSRS-6: days until recall falls to 90%). 0 for new cards.
     #[specta(type = Num)]
     pub stability: f64,
     /// 1 (easy) – 10 (hard). 0 for new cards.

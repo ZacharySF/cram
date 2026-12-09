@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use contract::*;
+use cram_core::fsrs::{self, Weights};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
@@ -20,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_priming_hash.sql"),
     include_str!("../migrations/005_lessons.sql"),
     include_str!("../migrations/006_crunch.sql"),
+    include_str!("../migrations/007_fsrs7.sql"),
 ];
 
 #[derive(Clone)]
@@ -641,6 +643,64 @@ pub fn insert_log(c: &Connection, course_id: &str, l: &ReviewLog) -> ApiResult<(
             l.confident_error
         ],
     )?;
+    Ok(())
+}
+
+/// Every course's review logs, oldest first: the learner's pooled history for fitting the scheduler.
+pub fn all_logs(c: &Connection) -> ApiResult<Vec<ReviewLog>> {
+    all(c, "SELECT * FROM review_logs ORDER BY at, rowid", [], log_row)
+}
+
+pub fn review_count(c: &Connection) -> ApiResult<u32> {
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM review_logs", [], |r| r.get(0))?;
+    Ok(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+// ───────────────────────────── scheduler (app_settings) ─────────────────────────────
+
+/// The learner's scheduler as stored: fitted weights (None = defaults), when and how much better they predict, and
+/// the review count at the last fit.
+#[derive(Debug, Clone)]
+pub struct SchedulerRow {
+    pub weights: Option<Weights>,
+    pub fitted_at: Option<Ms>,
+    pub improvement: Option<f64>,
+    pub fit_reviews: u32,
+}
+
+pub fn scheduler(c: &Connection) -> ApiResult<SchedulerRow> {
+    let (params, fitted_at, improvement, fit_reviews): (Option<String>, Option<Ms>, Option<f64>, i64) = c.query_row(
+        "SELECT scheduler_params, fitted_at, improvement, fit_reviews FROM app_settings WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let weights = match params {
+        None => None,
+        Some(json) => {
+            let w: Vec<f64> = serde_json::from_str(&json)
+                .map_err(|e| ApiErr::internal(format!("Stored scheduler parameters are unreadable: {e}")))?;
+            Some(Weights::try_from(w).map_err(|w| {
+                ApiErr::internal(format!("Stored scheduler parameters have {} weights, not 34", w.len()))
+            })?)
+        }
+    };
+    Ok(SchedulerRow { weights, fitted_at, improvement, fit_reviews: u32::try_from(fit_reviews).unwrap_or(0) })
+}
+
+/// The learner's scheduler weights: fitted, else the FSRS-7 defaults.
+pub fn weights(c: &Connection) -> ApiResult<Weights> {
+    Ok(scheduler(c)?.weights.unwrap_or(fsrs::DEFAULT_WEIGHTS))
+}
+
+/// Records a fit: the review count it ran at, and the adopted weights if they beat the defaults.
+pub fn record_fit(c: &Connection, fit_reviews: u32, adopted: Option<(&Weights, Ms, f64)>) -> ApiResult<()> {
+    c.execute("UPDATE app_settings SET fit_reviews = ?1 WHERE id = 1", [fit_reviews])?;
+    if let Some((w, at, improvement)) = adopted {
+        c.execute(
+            "UPDATE app_settings SET scheduler_params = ?1, fitted_at = ?2, improvement = ?3 WHERE id = 1",
+            params![to_json(&w.to_vec()), at, improvement],
+        )?;
+    }
     Ok(())
 }
 

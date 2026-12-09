@@ -5,7 +5,7 @@ use crate::{Gating, HOUR, Prereq, UnitStatus};
 use contract::{Prior, PriorSource};
 
 fn view<'a>(course: &'a Course, units: &'a [Unit], prereqs: &'a [Prereq]) -> CourseView<'a> {
-    CourseView { course, units, prereqs, cards: &[], checkpoints: &[] }
+    CourseView { course, units, prereqs, cards: &[], checkpoints: &[], weights: &crate::fsrs::DEFAULT_WEIGHTS }
 }
 
 fn at(now: Ms) -> Clock {
@@ -285,7 +285,14 @@ fn after_the_exam_plans_reviews_only() {
     let course = primed(course(Some(NOW - HOUR)));
     let us = units(3);
     let cards = [reviewed_card("k", "u00", 2.0, 3.0)];
-    let v = CourseView { course: &course, units: &us, prereqs: &[], cards: &cards, checkpoints: &[] };
+    let v = CourseView {
+        course: &course,
+        units: &us,
+        prereqs: &[],
+        cards: &cards,
+        checkpoints: &[],
+        weights: &crate::fsrs::DEFAULT_WEIGHTS,
+    };
     let p = plan::build(&v, &[], &[], clock());
     assert_eq!(p.mode, PlanMode::After);
     assert_eq!(p.days.len(), 1);

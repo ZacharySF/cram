@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use chrono::{Local, Offset};
 use contract::*;
+use cram_core::fsrs::Weights;
 use cram_core::{CheckpointResult, Clock, CourseView};
 use rusqlite::Connection;
 use tokio::sync::broadcast;
@@ -13,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agents;
 use crate::db::{self, Db};
 use crate::error::ApiResult;
+use crate::scheduler::Fitting;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
 
@@ -26,6 +28,8 @@ pub struct App {
     pub share: ShareClient,
     /// Import previews waiting for confirmation.
     pub imports: Imports,
+    /// The scheduler fit in progress, if any, and the last fit's error.
+    pub fitting: Fitting,
 }
 
 pub type AppRef = Arc<App>;
@@ -78,6 +82,8 @@ pub struct Snapshot {
     pub cards: Vec<Card>,
     pub quizzes: Vec<Quiz>,
     pub checkpoints: Vec<CheckpointResult>,
+    /// The learner's scheduler weights (app-wide).
+    pub weights: Weights,
 }
 
 impl Snapshot {
@@ -91,6 +97,7 @@ impl Snapshot {
             cards: db::cards(c, course_id)?,
             quizzes,
             course,
+            weights: db::weights(c)?,
         })
     }
 
@@ -101,6 +108,7 @@ impl Snapshot {
             prereqs: &self.prereqs,
             cards: &self.cards,
             checkpoints: &self.checkpoints,
+            weights: &self.weights,
         }
     }
 

@@ -31,6 +31,12 @@ pub struct CourseView<'a> {
     pub cards: &'a [Card],
     /// Finished checkpoint/placement quizzes per unit: (unit_id, score 0–1, passed, finished_at).
     pub checkpoints: &'a [CheckpointResult],
+    /// The learner's scheduler weights (fitted across courses, else the FSRS-7 defaults).
+    pub weights: &'a fsrs::Weights,
+}
+impl CourseView<'_> {
+    /// The learner's weights with the course's target retention.
+    pub fn params(&self) -> fsrs::Params;
 }
 pub struct CheckpointResult { pub unit_id: Id, pub score: f64, pub passed: bool, pub at: Ms }
 
@@ -39,14 +45,24 @@ pub struct CheckpointResult { pub unit_id: Id, pub score: f64, pub passed: bool,
 impl Clock { pub fn today(&self) -> Day; pub fn day_of(&self, at: Ms) -> Day; pub fn start_of_day(&self, day: &Day) -> Ms }
 
 pub mod fsrs {
-    pub struct Params { pub w: [f64; 21], pub retention: f64, pub max_interval_days: f64 }
-    impl Params { pub fn new(retention: f64) -> Self }        // FSRS-6 default weights
-    pub fn new_memory(now: Ms) -> Memory;                      // phase New, due = now
-    pub fn recall(mem: &Memory, at: Ms) -> f64;                // 1.0 for New; FSRS-6 power forgetting curve
+    pub type Weights = [f64; 34];
+    pub const DEFAULT_WEIGHTS: Weights;                         // fsrs-rs 7.0.0 defaults
+    pub const MODEL: u8 = 7;                                   // `Memory.model` of every memory written
+    pub struct Params { pub w: Weights, pub retention: f64, pub max_interval_days: f64 }
+    impl Params {
+        pub fn new(retention: f64) -> Self;                    // FSRS-7 default weights
+        pub fn with_weights(w: Weights, retention: f64) -> Self;
+        /// 1.0 for New; FSRS-7's two-trace curve (FSRS-6's single power curve for `model == 6` memories).
+        pub fn recall(&self, mem: &Memory, at: Ms) -> f64;
+    }
+    pub fn new_memory(now: Ms) -> Memory;                      // phase New, due = now, model 7
+    pub fn recall(mem: &Memory, at: Ms) -> f64;                // `Params::recall` with the default weights
     /// `exam`: when Some and in the future, intervals are capped so the card is reviewed at least once in the
     /// 36 h before the exam, and never scheduled so that recall on exam day falls below `retention`.
     pub fn review(mem: &Memory, rating: Rating, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> Memory;
     pub fn preview(mem: &Memory, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> NextDue;
+    /// A never-reviewed card of a Known unit: one Good review at `now`, straight to Review.
+    pub fn seed_known(mem: &Memory, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> Memory;
     pub fn seed(id: &str) -> u64;                              // stable hash for fuzz
 }
 
@@ -68,8 +84,12 @@ pub mod session {
     pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clock) -> ReviewQueue;
     /// Applies a grade: new Memory, the log row, requeue on Again (successive relearning), leech at 6 lapses.
     /// `confident_error`: confidence Sure and rating Again → the card's next due is also capped to 1 day.
-    pub fn grade(card: &Card, unit_weight: u8, input: &GradeInput, course: &Course, clock: Clock, log_id: Id)
-        -> (Card, ReviewLog, GradeResult);
+    /// `weights`: the learner's scheduler weights.
+    pub fn grade(card: &Card, unit_weight: u8, input: &GradeInput, course: &Course, weights: &fsrs::Weights,
+        clock: Clock, log_id: Id) -> (Card, ReviewLog, GradeResult);
+    /// The memory grading the card's logs (oldest first) again in order would leave; without logs New stays New
+    /// and a priming-seeded card is seeded again at its seed time.
+    pub fn rebuild(card: &Card, logs: &[&ReviewLog], params: &fsrs::Params, exam: Option<Ms>, now: Ms) -> Memory;
     pub fn new_seen_on(logs: &[ReviewLog], cards: &[Card], day: &Day, clock: Clock) -> u32;
 }
 
@@ -104,9 +124,30 @@ pub mod insights {
   no cards = checkpoint score.
 
 ### FSRS
-FSRS-6 (21 weights, trainable decay `w[20]`, same-day short-term stability `w[17..19]`), default weights from the
-open-spaced-repetition reference implementation. Learning steps: 1 min, 10 min; relearning: 10 min. Fuzz on
-intervals ≥ 2.5 days, deterministic from `fuzz_seed`. Exam cap as documented on `review`.
+FSRS-7 (34 weights), ported to `f64` from the open-spaced-repetition reference, the `fsrs` crate 7.0.0
+(<https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-7>). Memory is a slow and a fast stability trace
+plus difficulty; the forgetting curve mixes a power curve per trace with weights that depend on the state; elapsed time
+is fractional days, so same-day reviews use the same formulas as long gaps; the interval for the target retention is
+solved numerically on that curve; Again caps the fast trace at 0.8× the slow one; difficulty reverts 1% towards
+`D0(Easy)` per review. `fsrs::tests::matches_fsrs_rs_7_reference_sequence` replays twelve grades (same-day ones
+included) against values generated with `fsrs = "=7.0.0"`: recall, S, D, fast S and the 0.9 and 0.85 intervals agree
+within 1e-4.
+
+Learning steps: 1 min, 10 min; relearning: 10 min; graduating intervals are whole days (at least 1). Fuzz on intervals
+≥ 2.5 days, deterministic from `fuzz_seed`. Exam cap as documented on `review`.
+
+**Weights are the learner's**, one set for every course (`app_settings`, migration 007). Until they are fitted, the
+published defaults. Fitting (cram-server `scheduler`, the `fsrs` crate's optimizer with its recency weighting and
+FSRS-7 scheduling penalties) pools every course's review logs, one training item per review after a card's first.
+It fits on all but the latest 20% of items and compares log loss on those with the defaults'; only if the fit predicts
+them better is it refitted on everything and adopted, and every card's memory rebuilt from its logs
+(`session::rebuild`). It runs from Settings › Scheduler (`POST /scheduler/fit`) once there are 1000 reviews, and on
+its own after every 400 new reviews past that.
+
+**FSRS-6 memories** (`Memory.model` 6, read from rows saved before FSRS-7) keep FSRS-6's power curve in `recall`.
+At startup every such card is rebuilt by replaying its review logs (one transaction per course, idempotent); without
+logs, New cards stay New and priming-seeded Known cards are seeded again at their seed time. Review logs are never
+modified.
 
 ### Planner
 1. Days: today … exam day. Available minutes per day = override or `daily_minutes[weekday]`; exam day = 0, marked.
@@ -148,7 +189,9 @@ intervals ≥ 2.5 days, deterministic from `fuzz_seed`. Exam cap as documented o
 | PATCH `/cards/:id` | `CardPatch` → `Card` |
 | DELETE `/cards/:id` | → 204 |
 | POST `/review/queue` | `ReviewQuery` → `ReviewQueue` |
-| POST `/review/grade` | `GradeInput` → `GradeResult` |
+| POST `/review/grade` | `GradeInput` → `GradeResult` (may start an automatic scheduler fit in the background) |
+| GET `/scheduler` | → `SchedulerInfo` (the app-wide FSRS-7 scheduler: defaults or fitted, reviews so far and needed) |
+| POST `/scheduler/fit` | → `SchedulerInfo` once the fit (and any rebuild) is done; 409 below 1000 reviews or while a fit runs |
 | POST `/review/check` | `CheckRequest` → `CheckResult` (agent judges a typed answer; ≤ ~10 s) |
 | GET `/courses/:id/quizzes` | → `Quiz[]` (newest first) |
 | POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions; `QuizChanged` when Ready/Failed) |
@@ -249,7 +292,7 @@ The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, n
 
 | Strategy | Where |
 |---|---|
-| Spaced repetition at the forgetting point | FSRS-6; a card comes back when predicted recall falls to the target retention. |
+| Spaced repetition at the forgetting point | FSRS-7, fitted to the learner's reviews once there are enough; a card comes back when predicted recall falls to the target retention. |
 | Exam-aware spacing | Intervals capped so every card is reviewed in the 36 h before the exam and recall on exam day ≥ target. |
 | Retrieval practice | Reviews are recall-first; optional typed answers; Explain cards graded by an agent. |
 | Successive relearning | A lapsed card returns in the same session until recalled. |

@@ -26,7 +26,7 @@ use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::priming;
 use crate::share;
-use crate::{cram, sheet};
+use crate::{cram, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -51,6 +51,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/review/queue", post(queue))
         .route("/review/grade", post(grade))
         .route("/review/check", post(check))
+        .route("/scheduler", get(scheduler_info))
+        .route("/scheduler/fit", post(fit_scheduler))
         .route("/courses/{id}/quizzes", get(quizzes).post(create_quiz))
         .route("/quizzes/{id}", get(quiz).delete(delete_quiz))
         .route("/quizzes/{id}/start", post(start_quiz))
@@ -354,7 +356,17 @@ async fn queue(State(app): S, Json(q): Json<ReviewQuery>) -> J<ReviewQueue> {
 }
 
 async fn grade(State(app): S, Json(g): Json<GradeInput>) -> J<GradeResult> {
-    Ok(Json(app.grade(g).await?))
+    let result = app.grade(g).await?;
+    scheduler::after_review(&app).await;
+    Ok(Json(result))
+}
+
+async fn scheduler_info(State(app): S) -> J<SchedulerInfo> {
+    Ok(Json(scheduler::info(&app).await?))
+}
+
+async fn fit_scheduler(State(app): S) -> J<SchedulerInfo> {
+    Ok(Json(scheduler::fit(&app).await?))
 }
 
 async fn check(State(app): S, Json(r): Json<CheckRequest>) -> J<CheckResult> {

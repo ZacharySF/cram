@@ -553,6 +553,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let clk = clock();
     let ins = insights::build(&s.view(), &logs, &s.quizzes, clk);
     let state = graph::unit_states(&s.view(), clk).into_iter().find(|x| x.unit_id == unit.id);
+    let params = s.view().params();
     let cards: Vec<Value> = s
         .cards
         .iter()
@@ -561,7 +562,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             json!({
                 "id": c.id, "kind": enc(&c.kind), "front": c.front, "back": c.back,
                 "reps": c.memory.reps, "lapses": c.memory.lapses, "leech": c.leech, "suspended": c.suspended,
-                "recall": (c.memory.phase != Phase::New).then(|| round2(cram_core::fsrs::recall(&c.memory, clk.now))),
+                "recall": (c.memory.phase != Phase::New).then(|| round2(params.recall(&c.memory, clk.now))),
             })
         })
         .collect();

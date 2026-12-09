@@ -9,8 +9,8 @@
 	import { DOT_STYLES, PALETTES, theme, type DotStyle, type PaletteId } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { CourseSettings, Gating } from '#lib/api/bindings.ts';
-	import { WEEKDAYS, ago, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
+	import type { CourseSettings, Gating, SchedulerInfo } from '#lib/api/bindings.ts';
+	import { WEEKDAYS, ago, countdown, fromInputs, pct, shortDate, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { changeWords } from '#lib/share.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -86,6 +86,30 @@
 			ui.say(`${init.title} was deleted.`);
 		} catch (err) {
 			ui.say(`Couldn’t delete it: ${message(err)}`);
+		}
+	}
+
+	// The scheduler is the learner's, shared by every course: not saved with the course settings.
+	let scheduler = $state<SchedulerInfo | null>(null);
+	let schedulerError = $state<string | null>(null);
+	let fitting = $state(false);
+	// a fit that ran but didn't predict better than the defaults
+	let kept = $state(false);
+	api.scheduler().then(
+		(info) => (scheduler = info),
+		(err) => (schedulerError = message(err))
+	);
+	async function fitScheduler() {
+		fitting = true;
+		schedulerError = null;
+		kept = false;
+		try {
+			scheduler = await api.fitScheduler();
+			kept = !scheduler.fitted;
+		} catch (err) {
+			schedulerError = message(err);
+		} finally {
+			fitting = false;
 		}
 	}
 
@@ -254,6 +278,49 @@
 						{g.course.share ? 'Link and updates…' : 'Share…'}
 					</Button>
 				</div>
+			</div>
+		</fieldset>
+
+		<fieldset>
+			<legend class="dx-label">Scheduler</legend>
+			<div class="dx-field">
+				<span class="dx-label">When cards come back</span>
+				{#if scheduler}
+					{@const sc = scheduler}
+					<p class="line">
+						{#if sc.fitted && sc.fittedAt !== null}
+							{sc.model} · fitted to your reviews on {shortDate(sc.fittedAt)}{sc.improvement === null
+								? ''
+								: ` (${sc.improvement >= 0.005 ? `${pct(sc.improvement)} better` : 'a little better'} at predicting what you’ll remember)`}.
+						{:else}
+							{sc.model} · default parameters.
+						{/if}
+					</p>
+					<span class="dx-hint">
+						Shared by all your courses.
+						{#if sc.reviews < sc.needed}
+							{sc.reviews} of {sc.needed} reviews needed to fit it to how you remember.
+						{:else if sc.fitted}
+							It fits itself again as your reviews add up.
+						{:else}
+							You have enough reviews to fit it to how you remember.
+						{/if}
+					</span>
+					{#if sc.reviews >= sc.needed}
+						<div class="save">
+							<Button variant="secondary" busy={fitting || sc.fitting} disabled={fitting || sc.fitting} onclick={fitScheduler}>Fit now</Button>
+							{#if schedulerError}
+								<span class="dx-hint" role="status">Couldn’t fit it: {schedulerError}</span>
+							{:else if kept}
+								<span class="dx-hint" role="status">Your reviews don’t beat the defaults yet, so it keeps them.</span>
+							{:else if sc.error}
+								<span class="dx-hint" role="status">The last fit didn’t finish: {sc.error}</span>
+							{/if}
+						</div>
+					{/if}
+				{:else if schedulerError}
+					<p class="line">Couldn’t load it: {schedulerError}</p>
+				{/if}
 			</div>
 		</fieldset>
 

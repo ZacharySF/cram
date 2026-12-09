@@ -65,7 +65,7 @@ fn classic(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clo
     let last_day = exam_day.unwrap_or(today + OPEN_DAYS - 1);
     let n_days = (last_day - today + 1) as usize;
     let exam = exam_day.and(course.exam_at);
-    let params = Params::new(settings.target_retention);
+    let params = view.params();
     let mut notes = Vec::new();
 
     let available: Vec<u16> = (0..n_days)
@@ -521,7 +521,8 @@ mod tests {
     use crate::{CheckpointResult, Course, DAY, Prereq};
 
     fn plan(course: &Course, units: &[Unit], prereqs: &[Prereq], cards: &[crate::Card]) -> Plan {
-        let view = CourseView { course, units, prereqs, cards, checkpoints: &[] };
+        let view =
+            CourseView { course, units, prereqs, cards, checkpoints: &[], weights: &crate::fsrs::DEFAULT_WEIGHTS };
         build(&view, &[], &[], clock())
     }
 
@@ -626,7 +627,14 @@ mod tests {
             .collect();
         assert_eq!(topo_order(&units, &[])[..2], ["w1a", "w1b"]);
         // The classic packer reports Over, which makes the plan time-aware (Full, over).
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &[], checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         assert_eq!(build(&view, &[], &[], clock()).mode, PlanMode::FullOver);
         let p = classic(&view, &[], &[], clock());
         let PlanFit::Over { short_minutes } = p.fit else { panic!("expected Over, got {:?}", p.fit) };
@@ -645,7 +653,14 @@ mod tests {
         let mut course = course(None);
         course.settings.daily_minutes = [60, 60, 60, 60, 60, 0, 0];
         // No units: weekends are rest days.
-        let empty = CourseView { course: &course, units: &[], prereqs: &[], cards: &[], checkpoints: &[] };
+        let empty = CourseView {
+            course: &course,
+            units: &[],
+            prereqs: &[],
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let overrides = [DayOverride { day: "2026-12-08".into(), minutes: 15 }];
         let p = build(&empty, &overrides, &[], clock());
         assert_eq!(p.fit, PlanFit::Open);
@@ -685,8 +700,14 @@ mod tests {
         units[0].mastered_at = Some(NOW - 5 * DAY);
         let cards: Vec<_> = (0..40).map(|i| reviewed_card(&format!("c{i}"), "a", 2.0, 3.0)).collect();
         let checkpoints = [CheckpointResult { unit_id: "a".into(), score: 0.9, passed: true, at: NOW - 5 * DAY }];
-        let view =
-            CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &checkpoints };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &checkpoints,
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let p = build(&view, &[], &[], clock());
         // All 40 are overdue: reviewed today at 15 s → 10 minutes; not done since they are due.
         let today = &p.days[0].items[0];
@@ -731,6 +752,7 @@ mod tests {
             prereqs: &[edge("a", "b")],
             cards: &[],
             checkpoints: &checkpoints,
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
         };
         let p = build(&view, &[], &[], clock());
         let today = &p.days[0];
@@ -750,7 +772,14 @@ mod tests {
     fn exam_too_close_is_over() {
         let course = course(Some(NOW + DAY));
         let units = vec![unit("a", "M", 2, NOW)];
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &[], checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         assert_eq!(build(&view, &[], &[], clock()).mode, PlanMode::OneNight);
         let p = classic(&view, &[], &[], clock());
         assert_eq!(p.days.len(), 2);
@@ -817,12 +846,19 @@ mod tests {
     }
 
     /// Snapshot taken with the planner as it was before priming existed: every prior `None` and priming Skipped
-    /// must plan exactly the same.
+    /// must plan exactly the same. Review counts re-recorded for the FSRS-7 scheduler (the learning items are
+    /// unchanged except where review minutes moved them).
     #[test]
     fn unprimed_plan_is_unchanged() {
         let (course, units, prereqs, cards, checkpoints) = compat_fixture();
-        let view =
-            CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &cards, checkpoints: &checkpoints };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &prereqs,
+            cards: &cards,
+            checkpoints: &checkpoints,
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let overrides = [DayOverride { day: "2026-12-10".into(), minutes: 20 }];
         let p = build(&view, &overrides, &[], clock());
         assert_eq!(
@@ -834,33 +870,34 @@ mod tests {
                 "2026-12-07 Learn derivative Learn: Unit derivative (1/2) 17",
                 "2026-12-08 Review - Review 11 cards 3",
                 "2026-12-08 Learn derivative Learn: Unit derivative (2/2) 58",
-                "2026-12-09 Review - Review 21 cards 6",
+                "2026-12-09 Review - Review 17 cards 5",
                 "2026-12-09 Checkpoint derivative Checkpoint: Unit derivative 10",
                 "2026-12-09 Learn chain Learn: Unit chain 45",
-                "2026-12-10 Review - Review 6 cards 2",
+                "2026-12-10 Review - Review 1 card 1",
                 "2026-12-10 Checkpoint chain Checkpoint: Unit chain 10",
-                "2026-12-11 Review - Review 9 cards 3",
-                "2026-12-11 Learn implicit Learn: Unit implicit (1/2) 42",
+                "2026-12-11 Review - Review 1 card 1",
+                "2026-12-11 Learn implicit Learn: Unit implicit (1/2) 44",
                 "2026-12-12 Review - Review 1 card 1",
-                "2026-12-13 Review - Review 34 cards 9",
-                "2026-12-13 Learn implicit Learn: Unit implicit (2/2) 3",
+                "2026-12-13 Review - Review 50 cards 13",
+                "2026-12-13 Learn implicit Learn: Unit implicit (2/2) 1",
                 "2026-12-13 Checkpoint implicit Checkpoint: Unit implicit 10",
                 "2026-12-13 Learn extrema Learn: Unit extrema 40",
                 "2026-12-13 Checkpoint extrema Checkpoint: Unit extrema 10",
-                "2026-12-13 Learn related Learn: Unit related (1/2) 48",
-                "2026-12-14 Review - Review 32 cards 8",
-                "2026-12-14 Learn related Learn: Unit related (2/2) 2",
+                "2026-12-13 Learn related Learn: Unit related 50",
+                "2026-12-14 Review - Review 16 cards 4",
                 "2026-12-14 Checkpoint related Checkpoint: Unit related 10",
                 "2026-12-14 Learn lhopital Learn: Unit lhopital 35",
                 "2026-12-14 Checkpoint lhopital Checkpoint: Unit lhopital 10",
-                "2026-12-15 Review - Review 16 cards 4",
-                "2026-12-16 Review - Review 16 cards 4",
-                "2026-12-19 Review - Review 1 card 1",
+                "2026-12-15 Review - Review 1 card 1",
+                "2026-12-16 Review - Review 1 card 1",
+                "2026-12-17 Review - Review 3 cards 1",
+                "2026-12-18 Review - Review 2 cards 1",
+                "2026-12-19 Review - Review 5 cards 2",
                 "2026-12-20 Review - Review 5 cards 2",
-                "2026-12-21 Review - Review 3 cards 1",
-                "2026-12-22 Review - Review 5 cards 2",
+                "2026-12-21 Review - Review 5 cards 2",
+                "2026-12-22 Review - Review 9 cards 3",
                 "2026-12-22 Mock - Mock exam 45",
-                "2026-12-23 Review - Review 59 cards 15",
+                "2026-12-23 Review - Review 65 cards 17",
                 "2026-12-24 Consolidate - Consolidate: Unit derivative, Unit continuity, Unit limits 30",
             ]
         );
@@ -975,7 +1012,14 @@ mod tests {
         );
         assert!(p.notes.iter().any(|n| n == "Prove it on 2026-12-07 checks the 1 unit you already know."));
         // Planned minutes agree with the priming estimate.
-        let view = CourseView { course: &course, units: &units, prereqs: &prereqs, cards: &[], checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &prereqs,
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         assert_eq!(crate::priming::learning_minutes(&view, &[]), 10 + 28 + 55 + 55);
 
         // Proven: no more Prove it, and it counts as mastered.
@@ -1062,7 +1106,8 @@ mod tests {
     }
 
     /// A course that fits with 4+ days left gets exactly the classic plan (days, fit, notes), recorded before
-    /// time-aware planning existed. `CRAM_UPDATE_SNAPSHOT=1` rewrites the snapshot.
+    /// time-aware planning existed (review counts re-recorded for FSRS-7). `CRAM_UPDATE_SNAPSHOT=1` rewrites the
+    /// snapshot.
     #[test]
     fn full_mode_plan_matches_the_classic_snapshot() {
         let mut course = course(Some(NOW + 12 * DAY + 4 * HOUR));

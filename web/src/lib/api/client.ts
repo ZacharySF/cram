@@ -44,6 +44,7 @@ import type {
 	QuizConfig,
 	ReviewQuery,
 	ReviewQueue,
+	SchedulerInfo,
 	SendMessage,
 	SelfRating,
 	ShareOptions,
@@ -152,6 +153,10 @@ export interface Api {
 	regenerateSheet(courseId: string): Promise<CramSheet>;
 	/** Must cover / Not on my exam (or neither, with `flag: null`). */
 	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
+	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
+	scheduler(): Promise<SchedulerInfo>;
+	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
+	fitScheduler(): Promise<SchedulerInfo>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
@@ -335,6 +340,8 @@ export const http: Api = {
 	sheet: (courseId) => call('GET', `/courses/${enc(courseId)}/sheet`),
 	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
+	scheduler: () => call('GET', '/scheduler'),
+	fitScheduler: () => call('POST', '/scheduler/fit'),
 	subscribe: sse
 };
 

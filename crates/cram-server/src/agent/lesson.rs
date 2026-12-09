@@ -485,7 +485,7 @@ mod tests {
             })
             .await
             .expect("read");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         assert_eq!(
             (old.len(), old[0].text.as_str(), &old[0].lesson, &old[0].outline),
             (1, "Before lessons.", &None, &None)
@@ -510,6 +510,7 @@ mod tests {
             shutdown: CancellationToken::new(),
             share: ShareClient::new("http://127.0.0.1:9"),
             imports: Imports::default(),
+            fitting: Default::default(),
         });
         let course = app
             .create_course(NewCourse {

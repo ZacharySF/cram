@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::{Clock, CourseView, Gating, Id, Phase, Prereq, Unit, UnitState, UnitStatus, fsrs, mean};
+use crate::{Clock, CourseView, Gating, Id, Phase, Prereq, Unit, UnitState, UnitStatus, mean};
 use contract::Familiarity;
 
 /// Whether adding the edge `from → to` would create a cycle (including a self-loop).
@@ -124,6 +124,7 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
 pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
     let target = view.course.settings.target_retention;
     let exam = view.course.exam_at;
+    let p = view.params();
     let mastered = |u: &Unit| u.mastered_at.is_some() || u.tested_out;
     let units_by_id: HashMap<&str, &Unit> = view.units.iter().map(|u| (u.id.as_str(), u)).collect();
 
@@ -132,8 +133,8 @@ pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
         .map(|unit| {
             let cards: Vec<_> = view.cards.iter().filter(|c| c.unit_id == unit.id && !c.suspended).collect();
             let reviewed: Vec<_> = cards.iter().filter(|c| c.memory.phase != Phase::New).collect();
-            let recall = mean(reviewed.iter().map(|c| fsrs::recall(&c.memory, clock.now)));
-            let recall_at_exam = exam.and_then(|at| mean(reviewed.iter().map(|c| fsrs::recall(&c.memory, at))));
+            let recall = mean(reviewed.iter().map(|c| p.recall(&c.memory, clock.now)));
+            let recall_at_exam = exam.and_then(|at| mean(reviewed.iter().map(|c| p.recall(&c.memory, at))));
             let best_checkpoint = view
                 .checkpoints
                 .iter()
@@ -274,6 +275,7 @@ mod tests {
                     prereqs: &prereqs,
                     cards: &cards,
                     checkpoints: &checkpoints,
+                    weights: &crate::fsrs::DEFAULT_WEIGHTS,
                 }
             };
         }
@@ -341,7 +343,14 @@ mod tests {
         let mut units = vec![unit("a", "M", 2, NOW)];
         units[0].started_at = Some(NOW - DAY);
         let cards = vec![reviewed_card("a1", "a", 5.0, 1.0)];
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let s = &unit_states(&view, clock())[0];
         assert_eq!(s.status, UnitStatus::Learning);
         assert!(s.recall_at_exam.unwrap() < s.recall.unwrap());
@@ -361,7 +370,14 @@ mod tests {
         let cards = vec![reviewed_card("a1", "a", 2.3, 0.0)];
         let prereqs = [edge("a", "b")];
         let with = |units: &[Unit]| {
-            states(&CourseView { course: &course, units, prereqs: &prereqs, cards: &cards, checkpoints: &[] })
+            states(&CourseView {
+                course: &course,
+                units,
+                prereqs: &prereqs,
+                cards: &cards,
+                checkpoints: &[],
+                weights: &crate::fsrs::DEFAULT_WEIGHTS,
+            })
         };
         units[0].prior = prior(Familiarity::Known);
         let s = with(&units);

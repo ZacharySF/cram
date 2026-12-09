@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::fsrs::{self, Params};
+use crate::fsrs::{self, Params, Weights};
 use crate::graph::{count, topo_order, unit_states};
 use crate::{
-    Card, CardKind, Clock, Confidence, Course, CourseView, DAY, Day, GradeInput, GradeResult, Id, Phase, Rating,
-    ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit, UnitStatus,
+    Card, CardKind, Clock, Confidence, Course, CourseView, DAY, Day, GradeInput, GradeResult, Id, Memory, Ms, Phase,
+    Rating, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit, UnitStatus,
 };
 
 /// Lapses at which a card becomes a leech.
@@ -28,7 +28,7 @@ const LONG_CARD_SECONDS: u32 = 60;
 pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clock) -> ReviewQueue {
     let course = view.course;
     let settings = &course.settings;
-    let params = Params::new(settings.target_retention);
+    let params = view.params();
     let now = clock.now;
     let scope: HashSet<&str> = q.unit_ids.iter().map(String::as_str).collect();
     let units: HashMap<&str, &Unit> = view
@@ -45,7 +45,7 @@ pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clo
         .iter()
         .filter(|c| c.memory.phase != Phase::New && c.memory.due <= now)
         .map(|&c| {
-            let recall = fsrs::recall(&c.memory, now);
+            let recall = params.recall(&c.memory, now);
             let reason = match c.memory.phase {
                 Phase::Relearning => ReviewReason::Relearn,
                 Phase::Learning => ReviewReason::New,
@@ -83,7 +83,7 @@ pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clo
         extra = cards
             .iter()
             .filter(|c| c.memory.phase != Phase::New)
-            .map(|&c| (c, ReviewReason::Extra, fsrs::recall(&c.memory, now)))
+            .map(|&c| (c, ReviewReason::Extra, params.recall(&c.memory, now)))
             .collect();
         extra.sort_by(|a, b| a.2.total_cmp(&b.2).then(weight(b.0).total_cmp(&weight(a.0))).then(a.0.id.cmp(&b.0.id)));
     }
@@ -147,6 +147,7 @@ fn interleave<T>(items: Vec<(&Card, ReviewReason, T)>, mut last: Option<Id>) -> 
 
 /// Applies a grade: new Memory, the log row, requeue on Again (successive relearning), leech at 6 lapses.
 /// `confident_error`: confidence Sure and rating Again → the card's next due is also capped to 1 day.
+/// `weights`: the learner's scheduler weights.
 ///
 /// `unit_weight` does not change scheduling: FSRS memory depends only on the card's own history.
 pub fn grade(
@@ -154,17 +155,15 @@ pub fn grade(
     _unit_weight: u8,
     input: &GradeInput,
     course: &Course,
+    weights: &Weights,
     clock: Clock,
     log_id: Id,
 ) -> (Card, ReviewLog, GradeResult) {
     let now = clock.now;
-    let params = Params::new(course.settings.target_retention);
-    let predicted = fsrs::recall(&card.memory, now);
-    let mut memory = fsrs::review(&card.memory, input.rating, now, &params, course.exam_at, fsrs::seed(&card.id));
+    let params = Params::with_weights(*weights, course.settings.target_retention);
+    let predicted = params.recall(&card.memory, now);
     let confident_error = input.confidence == Some(Confidence::Sure) && input.rating == Rating::Again;
-    if confident_error {
-        memory.due = memory.due.min(now + DAY);
-    }
+    let memory = apply(&card.memory, input.rating, confident_error, now, &params, course.exam_at, &card.id);
     let became_leech = !card.leech && memory.lapses >= LEECH_LAPSES;
     let updated = Card { memory, leech: card.leech || became_leech, ..card.clone() };
     let log = ReviewLog {
@@ -181,6 +180,40 @@ pub fn grade(
     };
     let result = GradeResult { card: updated.clone(), requeue: input.rating == Rating::Again, became_leech };
     (updated, log, result)
+}
+
+/// One graded review of a card: the FSRS update, and the 1-day cap after a confident error.
+fn apply(
+    memory: &Memory,
+    rating: Rating,
+    confident_error: bool,
+    at: Ms,
+    params: &Params,
+    exam: Option<Ms>,
+    card_id: &str,
+) -> Memory {
+    let mut next = fsrs::review(memory, rating, at, params, exam, fsrs::seed(card_id));
+    if confident_error {
+        next.due = next.due.min(at + DAY);
+    }
+    next
+}
+
+/// The card's memory recomputed with `params` from its review logs (`logs`: this card's, oldest first), as grading
+/// them again in order would leave it. Without logs a New card stays New, and a card priming seeded as Known is
+/// seeded again at its seed time (`last_review`, else `now`).
+pub fn rebuild(card: &Card, logs: &[&ReviewLog], params: &Params, exam: Option<Ms>, now: Ms) -> Memory {
+    let Some(first) = logs.first() else {
+        return if card.memory.reps == 0 {
+            Memory { model: fsrs::MODEL, ..card.memory }
+        } else {
+            let at = card.memory.last_review.unwrap_or(now);
+            fsrs::seed_known(&fsrs::new_memory(at), at, params, exam, fsrs::seed(&card.id))
+        };
+    };
+    logs.iter().fold(fsrs::new_memory(first.at), |memory, log| {
+        apply(&memory, log.rating, log.confident_error, log.at, params, exam, &card.id)
+    })
 }
 
 /// How many of `cards` were seen for the first time on `day`.
@@ -226,7 +259,14 @@ mod tests {
             cards.push(new_card(&format!("bn{i}"), "b"));
         }
         cards.push(new_card("cn0", "c"));
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
 
         let q = queue(&view, &query(Some(60), false), 17, clock());
         let ids: Vec<&str> = q.items.iter().map(|i| i.card.id.as_str()).collect();
@@ -269,7 +309,14 @@ mod tests {
         let units = vec![Unit { weight: 3, ..started("heavy", NOW) }, Unit { weight: 1, ..started("light", NOW + 1) }];
         // Same recall, different weights: the heavier unit comes first.
         let cards = vec![reviewed_card("l", "light", 1.0, 3.0), reviewed_card("h", "heavy", 1.0, 3.0)];
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let q = queue(&view, &query(None, false), 0, clock());
         assert_eq!(q.items.iter().map(|i| i.card.id.as_str()).collect::<Vec<_>>(), ["h", "l"]);
 
@@ -294,7 +341,14 @@ mod tests {
         let mut early = reviewed_card("e", "a", 30.0, 3.0);
         early.memory.due = NOW - HOUR;
         let cards = vec![relearn, early];
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let q = queue(&view, &query(None, false), 0, clock());
         let reason = |id: &str| q.items.iter().find(|i| i.card.id == id).unwrap().reason;
         assert_eq!(reason("r"), ReviewReason::Relearn);
@@ -311,7 +365,7 @@ mod tests {
         let mut card = reviewed_card("a1", "a", 3.0, 3.0);
         card.memory.lapses = 5;
         let (updated, log, result) =
-            grade(&card, 2, &input(Rating::Again, Some(Confidence::Sure)), &course, clock(), "L1".into());
+            grade(&card, 2, &input(Rating::Again, Some(Confidence::Sure)), &course, W, clock(), "L1".into());
         assert_eq!(updated.memory.phase, Phase::Relearning);
         assert_eq!(updated.memory.lapses, 6);
         assert!(updated.leech && result.became_leech && result.requeue);
@@ -322,11 +376,11 @@ mod tests {
         assert_eq!(result.card, updated);
 
         // Already a leech: not "became" again.
-        let (_, _, again) = grade(&updated, 2, &input(Rating::Again, None), &course, clock(), "L2".into());
+        let (_, _, again) = grade(&updated, 2, &input(Rating::Again, None), &course, W, clock(), "L2".into());
         assert!(!again.became_leech);
 
         let (good, log, result) =
-            grade(&card, 2, &input(Rating::Good, Some(Confidence::Sure)), &course, clock(), "L3".into());
+            grade(&card, 2, &input(Rating::Good, Some(Confidence::Sure)), &course, W, clock(), "L3".into());
         assert!(!log.confident_error && !result.requeue && !result.became_leech);
         assert_eq!(good.memory.phase, Phase::Review);
         assert!(good.memory.due > NOW + DAY);
@@ -339,36 +393,82 @@ mod tests {
         let course = course(None);
         for card in [new_card("a1", "a"), reviewed_card("a1", "a", 200.0, 100.0)] {
             let (updated, log, _) =
-                grade(&card, 1, &input(Rating::Again, Some(Confidence::Sure)), &course, clock(), "L".into());
+                grade(&card, 1, &input(Rating::Again, Some(Confidence::Sure)), &course, W, clock(), "L".into());
             assert!(log.confident_error);
             assert!(updated.memory.due <= NOW + DAY);
+        }
+    }
+
+    fn log(card: &str, at: Ms, rating: Rating) -> ReviewLog {
+        ReviewLog {
+            id: format!("{card}{at}"),
+            card_id: card.into(),
+            unit_id: "a".into(),
+            at,
+            rating,
+            confidence: None,
+            response: String::new(),
+            predicted: 1.0,
+            elapsed_ms: 1000,
+            confident_error: false,
         }
     }
 
     #[test]
     fn new_seen_counts_first_reviews_only() {
         let cards = vec![new_card("x", "a"), new_card("y", "a"), new_card("z", "a")];
-        let log = |card: &str, at: i64| ReviewLog {
-            id: format!("{card}{at}"),
-            card_id: card.into(),
-            unit_id: "a".into(),
-            at,
-            rating: Rating::Good,
-            confidence: None,
-            response: String::new(),
-            predicted: 1.0,
-            elapsed_ms: 1000,
-            confident_error: false,
-        };
         let logs = vec![
-            log("x", NOW - HOUR),
-            log("x", NOW - 2 * HOUR),
-            log("y", NOW - DAY),
-            log("y", NOW),
-            log("z", NOW - 3 * HOUR),
-            log("other", NOW),
+            log("x", NOW - HOUR, Rating::Good),
+            log("x", NOW - 2 * HOUR, Rating::Good),
+            log("y", NOW - DAY, Rating::Good),
+            log("y", NOW, Rating::Good),
+            log("z", NOW - 3 * HOUR, Rating::Good),
+            log("other", NOW, Rating::Good),
         ];
         assert_eq!(new_seen_on(&logs, &cards, &clock().today(), clock()), 2);
         assert_eq!(new_seen_on(&logs, &cards, &clock().day_of(NOW - DAY), clock()), 1);
     }
+
+    #[test]
+    fn rebuild_replays_logs_like_grading_them() {
+        let course = course(Some(NOW + 20 * DAY));
+        let p = Params::new(course.settings.target_retention);
+        let ratings = [
+            (NOW - 9 * DAY, Rating::Good, None),
+            (NOW - 9 * DAY + 10 * MINUTE, Rating::Good, None),
+            (NOW - 4 * DAY, Rating::Again, Some(Confidence::Sure)),
+            (NOW - 4 * DAY + 10 * MINUTE, Rating::Hard, None),
+            (NOW - 4 * DAY + 25 * MINUTE, Rating::Good, None),
+            (NOW - HOUR, Rating::Easy, None),
+        ];
+        let mut card = new_card("a1", "a");
+        let mut logs = Vec::new();
+        for (at, rating, confidence) in ratings {
+            let clk = Clock { now: at, ..clock() };
+            let (updated, log, _) =
+                grade(&card, 2, &GradeInput { confidence, ..input(rating, None) }, &course, W, clk, "L".into());
+            card = updated;
+            logs.push(log);
+        }
+        let logs: Vec<&ReviewLog> = logs.iter().collect();
+        // An FSRS-6 memory rebuilds to exactly what grading under FSRS-7 produced.
+        let old = Card { memory: Memory { model: 6, stability_fast: 0.0, ..card.memory }, ..card.clone() };
+        assert_eq!(rebuild(&old, &logs, &p, course.exam_at, NOW), card.memory);
+        assert_eq!((card.memory.reps, card.memory.lapses, card.memory.model), (6, 1, fsrs::MODEL));
+
+        // No logs: New stays New (and due), priming-seeded cards are seeded again at their seed time.
+        let new = Card { memory: Memory { model: 6, ..fsrs::new_memory(NOW - DAY) }, ..new_card("n", "a") };
+        assert_eq!(rebuild(&new, &[], &p, course.exam_at, NOW), fsrs::new_memory(NOW - DAY));
+        let seeded_at = NOW - 2 * DAY;
+        let seed_old = Card {
+            memory: Memory { model: 6, stability: 2.3065, last_review: Some(seeded_at), reps: 1, ..new.memory },
+            ..new
+        };
+        let reseeded = rebuild(&seed_old, &[], &p, course.exam_at, NOW);
+        let expected = fsrs::seed_known(&fsrs::new_memory(seeded_at), seeded_at, &p, course.exam_at, fsrs::seed("n"));
+        assert_eq!(reseeded, expected);
+        assert_eq!((reseeded.phase, reseeded.last_review, reseeded.model), (Phase::Review, Some(seeded_at), 7));
+    }
+
+    const W: &fsrs::Weights = &fsrs::DEFAULT_WEIGHTS;
 }

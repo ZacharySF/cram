@@ -26,6 +26,7 @@ fn app(tag: &str) -> Arc<App> {
         shutdown: CancellationToken::new(),
         share: ShareClient::new("http://127.0.0.1:9"),
         imports: Imports::default(),
+        fitting: Default::default(),
     })
 }
 
@@ -151,7 +152,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);

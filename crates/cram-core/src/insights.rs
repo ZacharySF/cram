@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     ActivityPoint, CalibrationBin, Card, Clock, Confidence, CourseView, ForecastPoint, HOUR, Insights, Mistake, Phase,
-    Question, QuestionKind, Quiz, Rating, ReviewLog, WeakObjective, day_string, fsrs, mean,
+    Question, QuestionKind, Quiz, Rating, ReviewLog, WeakObjective, day_string, mean,
 };
 
 const FORECAST_DAYS_WITHOUT_EXAM: i64 = 30;
@@ -37,6 +37,7 @@ fn forecast(view: &CourseView, clock: Clock) -> Vec<ForecastPoint> {
     let today = clock.day_number(clock.now);
     let exam = view.course.exam_at.filter(|&at| clock.day_number(at) >= today);
     let last = exam.map_or(today + FORECAST_DAYS_WITHOUT_EXAM - 1, |at| clock.day_number(at));
+    let p = view.params();
     (today..=last)
         .map(|n| {
             let at = match exam {
@@ -44,7 +45,7 @@ fn forecast(view: &CourseView, clock: Clock) -> Vec<ForecastPoint> {
                 Some(at) if n == last => at,
                 _ => clock.start_of_day_number(n) + 12 * HOUR,
             };
-            let recall = mean(reviewed.iter().map(|c| fsrs::recall(&c.memory, at))).unwrap_or(0.0);
+            let recall = mean(reviewed.iter().map(|c| p.recall(&c.memory, at))).unwrap_or(0.0);
             ForecastPoint { day: day_string(n), recall }
         })
         .collect()
@@ -241,7 +242,14 @@ mod tests {
         let course = course(Some(NOW + 5 * DAY));
         let units = vec![unit("a", "M", 2, NOW)];
         let cards = vec![reviewed_card("c1", "a", 3.0, 1.0), reviewed_card("c2", "a", 10.0, 2.0), new_card("c3", "a")];
-        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         let logs = vec![
             log("c1", NOW - 2 * HOUR, Rating::Again, Some(Confidence::Sure), "wrong but sure"),
             log("c1", NOW - HOUR, Rating::Good, Some(Confidence::Sure), ""),
@@ -283,7 +291,7 @@ mod tests {
         assert_eq!(ins.forecast.len(), 6);
         assert_eq!(ins.forecast[0].day, "2026-12-07");
         assert!(ins.forecast.windows(2).all(|w| w[1].recall < w[0].recall));
-        let now_mean = (fsrs::recall(&cards[0].memory, NOW) + fsrs::recall(&cards[1].memory, NOW)) / 2.0;
+        let now_mean = (crate::fsrs::recall(&cards[0].memory, NOW) + crate::fsrs::recall(&cards[1].memory, NOW)) / 2.0;
         assert!((ins.forecast[0].recall - now_mean).abs() < 1e-12, "new cards excluded");
 
         // Calibration: Sure 2 (1 right), Guess 1 (0 right), Unsure 1 (1 right); other units ignored.
@@ -319,12 +327,20 @@ mod tests {
     fn forecast_without_reviews_or_exam() {
         let course = course(None);
         let cards = vec![new_card("n", "a")];
-        let view = CourseView { course: &course, units: &[], prereqs: &[], cards: &cards, checkpoints: &[] };
+        let view = CourseView {
+            course: &course,
+            units: &[],
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
         assert!(build(&view, &[], &[], clock()).forecast.is_empty());
         let cards = vec![reviewed_card("r", "a", 5.0, 0.0)];
         let view = CourseView { cards: &cards, ..view };
         let ins = build(&view, &[], &[], clock());
         assert_eq!(ins.forecast.len(), 30);
-        assert_eq!(ins.forecast[0].recall, 1.0);
+        // Just reviewed: FSRS-7 keeps every prediction inside [1e-5, 1 − 1e-5].
+        assert!((ins.forecast[0].recall - 1.0).abs() < 1e-4);
     }
 }

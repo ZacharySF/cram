@@ -91,7 +91,7 @@
           "done": false,
           "kind": "review",
           "minutes": 9,
-          "title": "Review 34 cards",
+          "title": "Review 33 cards",
           "unitId": null
         },
         {
@@ -133,32 +133,14 @@
       "bedtime": null,
       "day": "2026-12-10",
       "isExamDay": false,
-      "items": [
-        {
-          "depth": null,
-          "done": false,
-          "kind": "review",
-          "minutes": 2,
-          "title": "Review 8 cards",
-          "unitId": null
-        }
-      ]
+      "items": []
     },
     {
       "available": 60,
       "bedtime": null,
       "day": "2026-12-11",
       "isExamDay": false,
-      "items": [
-        {
-          "depth": null,
-          "done": false,
-          "kind": "review",
-          "minutes": 4,
-          "title": "Review 16 cards",
-          "unitId": null
-        }
-      ]
+      "items": []
     },
     {
       "available": 60,
@@ -186,7 +168,16 @@
       "bedtime": null,
       "day": "2026-12-15",
       "isExamDay": false,
-      "items": []
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 1,
+          "title": "Review 1 card",
+          "unitId": null
+        }
+      ]
     },
     {
       "available": 60,
@@ -199,7 +190,7 @@
           "done": false,
           "kind": "review",
           "minutes": 1,
-          "title": "Review 1 card",
+          "title": "Review 4 cards",
           "unitId": null
         },
         {
@@ -217,7 +208,16 @@
       "bedtime": null,
       "day": "2026-12-17",
       "isExamDay": false,
-      "items": []
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 2,
+          "title": "Review 8 cards",
+          "unitId": null
+        }
+      ]
     },
     {
       "available": 60,

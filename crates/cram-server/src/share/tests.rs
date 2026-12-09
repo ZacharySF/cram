@@ -137,6 +137,7 @@ fn app(base: &str, tag: &str) -> Arc<App> {
         shutdown: CancellationToken::new(),
         share: ShareClient::new(base),
         imports: Imports::default(),
+        fitting: Default::default(),
     })
 }
 

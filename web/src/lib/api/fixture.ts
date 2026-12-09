@@ -61,6 +61,7 @@ import type {
 	Unit,
 	UnitCoverage,
 	UnitState,
+	SchedulerInfo,
 	UnitStatus,
 	Widget
 } from './bindings.ts';
@@ -1510,6 +1511,19 @@ export function createFixture(): Api {
 		return c;
 	};
 	const unitsOf = (cid: string) => db.units.filter((u) => u.courseId === cid);
+	/** The app-wide scheduler: the demo library is short of a fit, so it runs on the defaults until one is made. */
+	const SCHEDULER_NEEDED = 1000;
+	let fit: { at: number; improvement: number } | null = null;
+	const schedulerInfo = (): SchedulerInfo => ({
+		model: 'FSRS-7',
+		fitted: fit !== null,
+		reviews: db.logs.length,
+		needed: SCHEDULER_NEEDED,
+		fittedAt: fit?.at ?? null,
+		improvement: fit?.improvement ?? null,
+		fitting: false,
+		error: ''
+	});
 	const prereqsOf = (cid: string) => {
 		const ids = new Set(unitsOf(cid).map((u) => u.id));
 		return db.prereqs.filter((p) => ids.has(p.from) && ids.has(p.to));
@@ -3536,6 +3550,17 @@ export function createFixture(): Api {
 			emit({ type: 'planChanged', courseId: u.courseId });
 			emit({ type: 'sheetChanged', courseId: u.courseId });
 			return clone(u);
+		},
+		async scheduler() {
+			await tick();
+			return schedulerInfo();
+		},
+		async fitScheduler() {
+			await tick();
+			if (db.logs.length < SCHEDULER_NEEDED) throw new Error(`Fitting needs ${SCHEDULER_NEEDED} reviews; there are ${db.logs.length} so far.`);
+			await wait(1200);
+			fit = { at: now(), improvement: 0.031 };
+			return schedulerInfo();
 		},
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {
 			listeners.add(onEvent);

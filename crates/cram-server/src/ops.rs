@@ -403,7 +403,8 @@ impl App {
                 let card = db::card(c, &input.card_id)?;
                 let mut unit = db::unit(c, &card.unit_id)?;
                 let clk = clock();
-                let (card, log, result) = session::grade(&card, unit.weight, &input, &course, clk, new_id());
+                let weights = db::weights(c)?;
+                let (card, log, result) = session::grade(&card, unit.weight, &input, &course, &weights, clk, new_id());
                 let tx = c.transaction()?;
                 db::update_card(&tx, &card)?;
                 db::insert_log(&tx, &course_id, &log)?;

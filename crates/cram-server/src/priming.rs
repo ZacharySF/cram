@@ -499,11 +499,8 @@ fn plan_of(c: &Connection, s: &Snapshot) -> ApiResult<Plan> {
 }
 
 /// For a card of a unit that just became Known: the memory of one Good review now, if it was never reviewed.
-fn seeded(card: &Card, course: &Course, now: Ms) -> Option<Memory> {
-    (card.memory.reps == 0).then(|| {
-        let p = Params::new(course.settings.target_retention);
-        fsrs::seed_known(&card.memory, now, &p, course.exam_at, fsrs::seed(&card.id))
-    })
+fn seeded(card: &Card, course: &Course, p: &Params, now: Ms) -> Option<Memory> {
+    (card.memory.reps == 0).then(|| fsrs::seed_known(&card.memory, now, p, course.exam_at, fsrs::seed(&card.id)))
 }
 
 /// Sets a unit's prior and keeps its cards in step: becoming Known seeds its never-reviewed cards; leaving Known
@@ -515,8 +512,9 @@ fn set_prior(c: &Connection, course: &Course, unit: &mut Unit, prior: Option<Pri
     db::update_unit(c, unit)?;
     let mut cards_changed = false;
     if is_known && !was_known {
+        let p = Params::with_weights(db::weights(c)?, course.settings.target_retention);
         for mut card in db::unit_cards(c, &unit.id)? {
-            if let Some(memory) = seeded(&card, course, now) {
+            if let Some(memory) = seeded(&card, course, &p, now) {
                 card.memory = memory;
                 db::update_card(c, &card)?;
                 cards_changed = true;

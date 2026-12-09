@@ -49,7 +49,13 @@
 	const step = $derived(nextStep(store));
 	const sub = $derived(
 		[
-			g.course.examAt === null ? 'Open-ended' : when.days !== null && when.days >= 0 ? `${g.course.examLabel || 'Exam'} ${when.days === 0 ? 'today' : `in ${when.days} ${when.days === 1 ? 'day' : 'days'}`}` : when.words,
+			g.course.quick && g.course.examAt === null
+				? 'Quick cram'
+				: g.course.examAt === null
+					? 'Open-ended'
+					: when.days !== null && when.days >= 0
+						? `${g.course.examLabel || 'Exam'} ${when.days === 0 ? 'today' : `in ${when.days} ${when.days === 1 ? 'day' : 'days'}`}`
+						: when.words,
 			todayMin === undefined ? '' : todayMin === 0 ? 'today done' : `${minutes(todayMin)} today`
 		]
 			.filter(Boolean)
@@ -542,7 +548,9 @@
 	}
 
 	@media (max-width: 760px) {
-		.shell {
+		/* `.strip` (the folded rail) is on at this width too; the phone layout overrides it */
+		.shell,
+		.shell.strip {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto minmax(0, 1fr) auto;
 			grid-template-areas:
@@ -577,7 +585,8 @@
 		.rail {
 			display: none;
 		}
-		.main {
+		.main,
+		.shell.strip .main {
 			padding: 6px;
 		}
 		.shell.tutor .main {

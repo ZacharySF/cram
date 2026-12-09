@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
+	import Zap from '@lucide/svelte/icons/zap';
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
 	import UsersRound from '@lucide/svelte/icons/users-round';
@@ -31,14 +32,19 @@
 		return (!a.signedIn && (!chose || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
 	});
 
+	// courses by exam (soonest first), then quick crams, newest first
 	const courses = $derived(
-		[...(live.courses.value ?? [])].sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
+		[...(live.courses.value ?? [])].sort(
+			(a, b) =>
+				Number(!!a.quick) - Number(!!b.quick) ||
+				(a.quick ? b.createdAt - a.createdAt : (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
+		)
 	);
 
 	// a .cram dropped anywhere on Home opens the import preview; drops a zone already took (sources) are left alone
 	let dragging = $state(false);
 	let depth = 0;
-	const sheetOpen = () => ui.importing !== null || ui.newCourse;
+	const sheetOpen = () => ui.importing !== null || ui.newCourse || ui.quickCram;
 	function enter(e: DragEvent) {
 		if (!dragsFiles(e) || sheetOpen() || gate !== 'home') return;
 		depth++;
@@ -88,6 +94,12 @@
 			{#snippet icon()}<Import />{/snippet}
 			<span class="wide">Import</span>
 		</Button>
+		<span class="qbtn">
+			<Button onclick={() => (ui.quickCram = true)} title="Go over one thing with the tutor, no course to set up">
+				{#snippet icon()}<Zap />{/snippet}
+				Quick cram
+			</Button>
+		</span>
 		{#if courses.length}
 			<Button variant="primary" onclick={() => (ui.newCourse = true)}>
 				{#snippet icon()}<Plus />{/snippet}
@@ -122,10 +134,19 @@
 				<p class="dx-soft">
 					Drop in the syllabus and the textbook, set the exam date, and CRAM builds a map of units, teaches each one, and only asks about something when you’re about to forget it.
 				</p>
+				<button type="button" class="quick dx-pane" onclick={() => (ui.quickCram = true)}>
+					<span class="zap" aria-hidden="true"><Zap /></span>
+					<span class="qt"><span class="qh">Just one thing to go over?</span><span class="dx-faint">Quick cram: say what it is, add notes if you like, and the tutor starts.</span></span>
+				</button>
 			</div>
 			<div class="dx-pane form"><NewCourse embedded /></div>
 		</section>
 	{:else}
+		<!-- on a phone the header has no room for Quick cram: it sits over the courses -->
+		<button type="button" class="quick dx-pane narrow" onclick={() => (ui.quickCram = true)}>
+			<span class="zap" aria-hidden="true"><Zap /></span>
+			<span class="qt"><span class="qh">Quick cram</span><span class="dx-faint">Go over one thing with the tutor, no course to set up.</span></span>
+		</button>
 		<section class="widgets" aria-label="Your courses">
 			{#each courses as c (c.id)}
 				<CoursePane course={c} />
@@ -238,6 +259,53 @@
 		block-size: 70px;
 		pointer-events: none;
 	}
+	/* the other way in: one thing to go over, straight to the tutor */
+	.quick {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		max-inline-size: 44ch;
+		margin-block-start: 6px;
+		padding: 12px 14px;
+		border-radius: 12px;
+		color: var(--dx-ink);
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+		transition: border-color 140ms var(--dx-ease);
+	}
+	.quick:hover {
+		border-color: var(--dx-accent);
+	}
+	.zap {
+		display: grid;
+		place-items: center;
+		flex: none;
+		inline-size: 34px;
+		block-size: 34px;
+		border-radius: 999px;
+		background: color-mix(in oklch, var(--dx-accent) 22%, transparent);
+		color: var(--dx-accent-ink);
+	}
+	.zap :global(svg) {
+		inline-size: 16px;
+		block-size: 16px;
+	}
+	.qt {
+		display: grid;
+		gap: 2px;
+		font-size: 13px;
+	}
+	.qh {
+		font-size: 14.5px;
+		font-weight: 600;
+	}
+	.qbtn {
+		display: contents;
+	}
+	.quick.narrow {
+		display: none;
+	}
 	.form {
 		padding: 22px;
 	}
@@ -272,8 +340,14 @@
 		.mark .dx-word {
 			font-size: 28px;
 		}
-		.wide {
+		.wide,
+		.qbtn {
 			display: none;
+		}
+		.quick.narrow {
+			display: flex;
+			max-inline-size: none;
+			margin: 0;
 		}
 	}
 </style>

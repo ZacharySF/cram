@@ -180,9 +180,10 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
+    assert!(!course.quick, "courses from before quick crams are ordinary courses");
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);
 }
@@ -523,6 +524,7 @@ fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
         share: None,
         priming: PrimingStatus::Done,
         visibility: Visibility::Private,
+        quick: false,
     };
     Quiz {
         id: id.into(),

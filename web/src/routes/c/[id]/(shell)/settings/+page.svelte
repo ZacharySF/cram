@@ -292,7 +292,13 @@
 	</form>
 
 	<div class="col delete">
-		{#if deleting}
+		{#if deleting && init.quick}
+			<p class="dx-hint">Its cards, review history, quizzes, chats and files all go.</p>
+			<div class="row">
+				<Button variant="quiet" onclick={() => (deleting = false)}>Keep it</Button>
+				<Button variant="secondary" onclick={remove}>Delete this quick cram</Button>
+			</div>
+		{:else if deleting}
 			<p class="dx-hint">Units, cards, review history, quizzes, chats and files all go. Type the course name to confirm.</p>
 			<input class="dx-input" bind:value={confirmText} placeholder={init.title} aria-label="Course name" />
 			<div class="row">
@@ -300,7 +306,7 @@
 				<Button variant="secondary" disabled={confirmText.trim() !== init.title} onclick={remove}>Delete {init.title}</Button>
 			</div>
 		{:else}
-			<button type="button" class="quiet-link" onclick={() => (deleting = true)}>Delete this course…</button>
+			<button type="button" class="quiet-link" onclick={() => (deleting = true)}>{init.quick ? 'Delete this quick cram…' : 'Delete this course…'}</button>
 		{/if}
 	</div>
 </section>

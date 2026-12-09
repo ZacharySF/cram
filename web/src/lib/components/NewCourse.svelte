@@ -97,21 +97,7 @@
 			}
 			const course = made;
 			busy = 'material';
-			let failed = 0;
-			for (const it of draft.items) {
-				if (it.status === 'sent' || (it.status !== 'failed' && it.error)) continue;
-				it.error = '';
-				it.status = 'sending';
-				try {
-					if (it.kind === 'file') await api.uploadSources(course.id, [{ file: it.file, kind: it.source }]);
-					else await api.addLink(course.id, { url: it.url, title: it.title });
-					it.status = 'sent';
-				} catch (err) {
-					it.status = 'failed';
-					it.error = message(err);
-					failed++;
-				}
-			}
+			const failed = await draft.send(course.id);
 			if (failed) {
 				error = `${failed === 1 ? 'One thing' : `${failed} things`} didn’t go. Remove ${failed === 1 ? 'it' : 'them'} on the material step, or try again.`;
 				busy = '';

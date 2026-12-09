@@ -1,7 +1,7 @@
 /**
- * App-wide UI state that crosses screens: the command palette, sheets (new course, new quiz, new chat, share,
- * import), the Tutor section's open chats, the map selection and the one transient notice. Screens open sheets by
- * setting these; the shells render them.
+ * App-wide UI state that crosses screens: the command palette, sheets (new course, quick cram, new quiz, new chat,
+ * share, import), the Tutor section's open chats, the map selection and the one transient notice. Screens open sheets
+ * by setting these; the shells render them.
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -35,6 +35,8 @@ function savedTutor(): Record<string, TutorPane[]> {
 class Ui {
 	palette = $state(false);
 	newCourse = $state(false);
+	/** The Quick cram sheet: one topic straight into a tutor chat. */
+	quickCram = $state(false);
 	/** The New quiz sheet, prefilled. */
 	quizSheet = $state<{ courseId: string; config: QuizConfig } | null>(null);
 	/** The New chat sheet, attached to these units. */

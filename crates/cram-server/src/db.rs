@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_priming_note.sql"),
     include_str!("../migrations/011_local_profile.sql"),
     include_str!("../migrations/012_profile_photo.sql"),
+    include_str!("../migrations/013_quick_cram.sql"),
 ];
 
 #[derive(Clone)]
@@ -121,6 +122,7 @@ fn course_row(r: &Row) -> rusqlite::Result<Course> {
         share: opt_json(r.get("share_json")?)?,
         priming: dec(r.get("priming")?)?,
         visibility: dec(r.get("visibility")?)?,
+        quick: r.get("quick")?,
     })
 }
 
@@ -287,7 +289,7 @@ pub fn course(c: &Connection, id: &str) -> ApiResult<Course> {
 pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
         "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at, origin_json, share_json, \
-         priming, visibility) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+         priming, visibility, quick) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             x.id,
             x.title,
@@ -299,7 +301,8 @@ pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
             x.origin.as_ref().map(to_json),
             x.share.as_ref().map(to_json),
             enc(&x.priming),
-            enc(&x.visibility)
+            enc(&x.visibility),
+            x.quick
         ],
     )?;
     Ok(())

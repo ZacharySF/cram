@@ -92,6 +92,7 @@ impl App {
             share: None,
             priming: PrimingStatus::NotStarted,
             visibility: input.visibility.unwrap_or_default(),
+            quick: false,
         };
         for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
             tokio::fs::create_dir_all(dir).await?;

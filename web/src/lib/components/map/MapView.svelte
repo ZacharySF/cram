@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
@@ -16,10 +17,11 @@
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
 
 	/**
-	 * The unit map: a layered DAG (prerequisites point right), modules as faint labelled bands, chats as small round
-	 * nodes tethered to their units. Pan by dragging the ground, zoom with Ctrl+wheel, pinch, or the buttons; Fit
-	 * frames everything. Click a unit to open it, Shift-click to select several, drag to pin it, double-click to
-	 * unpin, Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one.
+	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
+	 * modules as faint labelled bands, chats as small round nodes tethered under their units. Scroll or drag the ground
+	 * to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open it, Shift-click to
+	 * select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a
+	 * prerequisite. Edges are focusable: Delete removes one.
 	 */
 	let { store, open, onopen }: { store: CourseStore; open: string | null; onopen: (id: string) => void } = $props();
 
@@ -27,6 +29,17 @@
 	let moved = $state(new Map<string, { x: number; y: number }>());
 	const L = $derived(computeLayout(g, moved));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
+
+	// Pins saved before the map turned vertical were placed in the old left→right layout and land in nonsense spots
+	// now, so the first time this browser shows a course's vertical map it unpins that course's units once.
+	$effect.pre(() => {
+		const key = `cram.map.vertical.${store.id}`;
+		if (typeof localStorage === 'undefined' || localStorage.getItem(key)) return;
+		localStorage.setItem(key, '1');
+		untrack(() => {
+			for (const u of g.units) if (u.pos) void unpin(u.id);
+		});
+	});
 
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
@@ -52,32 +65,38 @@
 	});
 
 	/**
-	 * Frames the whole map when it fits at a readable scale (≥ 0.85, labels ≥ 12 px); otherwise centres the unit
-	 * being learned (or the first ready one) at that scale and leaves the rest a pan away.
+	 * Frames the whole map when it fits at a readable scale (≥ 0.85, labels ≥ 12 px). Otherwise fits the width (never
+	 * below that scale) and starts at the top of the flow: the open unit, else the first unit being learned or ready,
+	 * sits near the top of the view with what it unlocks below it, a scroll away.
 	 */
 	function fit(smooth = true) {
 		if (!vw || !vh) return;
 		const b = L.bounds;
 		const pad = 32;
-		const whole = Math.min(1.15, Math.min((vw - pad * 2) / Math.max(1, b.w), (vh - pad * 2) / Math.max(1, b.h)));
+		const readable = 0.85;
+		const kw = Math.min(1.15, (vw - pad * 2) / Math.max(1, b.w));
+		const whole = Math.min(kw, (vh - pad * 2) / Math.max(1, b.h));
 		animate = smooth && !reducedMotion();
-		if (whole >= 0.85) {
+		if (whole >= readable) {
 			k = whole;
 			tx = (vw - b.w * whole) / 2 - b.x * whole;
 			ty = (vh - b.h * whole) / 2 - b.y * whole;
 			return;
 		}
-		k = 0.85;
-		const focus =
-			g.states.find((s) => s.status === 'learning') ?? g.states.find((s) => s.status === 'ready') ?? g.states.find((s) => s.status === 'fading') ?? g.states[0];
-		const p = (open ? L.units.get(open) : undefined) ?? (focus ? L.units.get(focus.unitId) : undefined) ?? { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-		// the focus sits left of centre so what it unlocks is in view; never leave empty ground before the map's edge
+		k = Math.max(readable, kw);
+		const first = g.states
+			.filter((s) => s.status === 'learning' || s.status === 'ready')
+			.map((s) => L.units.get(s.unitId))
+			.filter((p) => p !== undefined)
+			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
+		const p = (open ? L.units.get(open) : undefined) ?? first ?? { x: b.x + b.w / 2, y: b.y + NODE_H / 2 };
+		// centre what fits; otherwise put the focus there without leaving empty ground past the map's edges
 		const minTx = vw - pad - (b.x + b.w) * k;
 		const maxTx = pad - b.x * k;
-		tx = Math.min(maxTx, Math.max(minTx, 64 - (p.x - NODE_W / 2) * k));
+		tx = minTx >= maxTx ? (vw - b.w * k) / 2 - b.x * k : Math.min(maxTx, Math.max(minTx, vw / 2 - p.x * k));
 		const minTy = vh - pad - (b.y + b.h) * k;
 		const maxTy = pad - b.y * k;
-		ty = minTy > maxTy ? (vh - b.h * k) / 2 - b.y * k : Math.min(maxTy, Math.max(minTy, vh / 2 - p.y * k));
+		ty = minTy >= maxTy ? (vh - b.h * k) / 2 - b.y * k : Math.min(maxTy, Math.max(minTy, pad + 40 - (p.y - NODE_H / 2) * k));
 	}
 	// frame the map when it first appears and as it grows, until the learner moves it
 	$effect(() => {
@@ -250,13 +269,26 @@
 			else onopen(id);
 		}
 	}
+	/** Arrow keys nudge, Page Up/Down scroll most of a screen, Home/End jump to the map's top/bottom. */
+	const PAN: Record<string, [number, number]> = { ArrowUp: [0, 80], ArrowDown: [0, -80], ArrowLeft: [80, 0], ArrowRight: [-80, 0] };
 	function viewKey(e: KeyboardEvent) {
 		const t = e.target as HTMLElement;
 		if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 		if (e.key === '+' || e.key === '=') zoomAt(1.2);
 		else if (e.key === '-') zoomAt(1 / 1.2);
 		else if (e.key === '0') fit();
-		else if (e.key === 'Escape') {
+		else if (e.key in PAN || e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'Home' || e.key === 'End') {
+			e.preventDefault();
+			touched = true;
+			animate = !(e.key in PAN) && !reducedMotion();
+			const b = L.bounds;
+			if (e.key in PAN) {
+				tx += PAN[e.key][0];
+				ty += PAN[e.key][1];
+			} else if (e.key === 'Home') ty = 32 - b.y * k;
+			else if (e.key === 'End') ty = vh - 32 - (b.y + b.h) * k;
+			else ty += (e.key === 'PageUp' ? 1 : -1) * vh * 0.8;
+		} else if (e.key === 'Escape') {
 			ui.selected = [];
 			edgeSel = null;
 		} else if ((e.key === 'Delete' || e.key === 'Backspace') && edgeSel) {
@@ -286,7 +318,7 @@
 	onpointercancel={groundUp}
 	onkeydown={viewKey}
 	role="application"
-	aria-label="Unit map. Tab through units; Enter opens one, Shift+Enter selects it. Plus and minus zoom, 0 fits."
+	aria-label="Unit map, prerequisites above what they unlock. Tab through units; Enter opens one, Shift+Enter selects it. Arrow keys and Page Up/Down scroll, plus and minus zoom, 0 fits."
 	tabindex="0"
 >
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
@@ -307,11 +339,11 @@
 				{#if a && b}
 					{@const key = `${p.from}>${p.to}`}
 					{@const hot = edgeSel === key || open === p.from || open === p.to}
-					<path class="edge" class:hot d={edgePath(a, b)} marker-end={hot ? 'url(#arrow-on)' : 'url(#arrow)'} />
+					<path class="edge" class:hot d={edgePath(a, b, L.ports.get(key))} marker-end={hot ? 'url(#arrow-on)' : 'url(#arrow)'} />
 					<path
 						class="hit"
 						data-edge={key}
-						d={edgePath(a, b)}
+						d={edgePath(a, b, L.ports.get(key))}
 						role="button"
 						tabindex="0"
 						aria-label={`${title(p.from)} comes before ${title(p.to)}. Delete removes this link.`}
@@ -336,7 +368,7 @@
 			{/each}
 			{#if link}
 				{@const a = L.units.get(link.from)}
-				{#if a}<line class="linking" x1={a.x + NODE_W / 2} y1={a.y} x2={link.x} y2={link.y} />{/if}
+				{#if a}<line class="linking" x1={a.x} y1={a.y + NODE_H / 2} x2={link.x} y2={link.y} />{/if}
 			{/if}
 		</svg>
 

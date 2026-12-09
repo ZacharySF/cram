@@ -278,12 +278,12 @@
 		font-weight: 600;
 	}
 	.verdict.right {
-		border-color: var(--dx-accent-ink);
-		color: var(--dx-accent-ink);
+		border-color: oklch(0.78 0.15 300);
+		color: oklch(0.78 0.15 300);
 	}
 	.verdict.wrong {
-		border-color: var(--dx-a2);
-		color: var(--dx-a2);
+		border-color: oklch(0.78 0.15 55);
+		color: oklch(0.78 0.15 55);
 	}
 	.why {
 		padding: 8px 10px;

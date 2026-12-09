@@ -217,13 +217,13 @@
 							<p class="kind dx-label"><Icon aria-hidden="true" /> {PLAN_KIND_LABEL[active.kind]}{active.depth && active.kind !== 'onceOver' ? ` · ${DEPTH_LABEL[active.depth]}` : ''}</p>
 							{#if active.kind === 'break'}
 								<h2 class="dx-title">{breakLeft > 0 ? 'Break' : 'Break’s over'}</h2>
-								<p class="countdown dx-pixel num" role="timer" aria-live="off">{clockText(breakLeft)}</p>
+								<p class="countdown dx-figure num" role="timer" aria-live="off">{clockText(breakLeft)}</p>
 								<p class="dx-soft">{breakLeft > 0 ? WHAT.break : upcoming ? `Next: ${upcoming.title}.` : 'That was the last block.'}</p>
 							{:else}
 								<h2 class="dx-title">{active.title}</h2>
 								<p class="dx-soft about">{active.depth ? DEPTH_ABOUT[active.depth] : (WHAT[active.kind] ?? '')}</p>
 								<div class="timer">
-									<span class="clock dx-pixel num" role="timer" aria-live="off">{clockText(elapsed)}</span>
+									<span class="clock dx-figure num" role="timer" aria-live="off">{clockText(elapsed)}</span>
 									<span class="dx-label num">{over ? `${minutes(Math.max(1, Math.round((elapsed - budget) / MIN)))} past the ${minutes(active.minutes)} planned. Done when you’re ready.` : `of ${minutes(active.minutes)}`}</span>
 								</div>
 								<Meter value={budget ? elapsed / budget : 0} color={over ? ink.a3 : undefined} label="Time in this block" />

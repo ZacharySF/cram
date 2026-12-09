@@ -47,6 +47,8 @@ pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32;
 pub fn finish(beliefs: &[UnitBelief], now: Ms) -> Vec<(Id, Prior)>;
 /// Plan learning minutes for a set of priors (used for plan_minutes_before/now).
 pub fn learning_minutes(view: &CourseView, priors: &[(Id, Option<Familiarity>)]) -> u32;
+/// "How confident were you?" (1–10) read as the three levels the rules use: 1–3 Guess, 4–6 Unsure, 7–10 Sure.
+pub fn confidence(sure: u8) -> Confidence;
 ```
 
 Rules (per unit, tiers asked in the order Core → Recall or Stretch):
@@ -79,14 +81,17 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 
 ## Server
 
-Migration 003 as above. Endpoints (`/api`):
+Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not given) and
+`priming_questions.flagged`. Endpoints (`/api`):
 
 | Method & path | Body → Response |
 |---|---|
 | POST `/courses/:id/priming` | `StartPriming` → `PrimingSession` (Preparing while the bank is written, then Ready with `current`) |
 | GET `/courses/:id/priming` | → `PrimingSession \| null` (the open session, for resuming after reload) |
 | GET `/priming/:id` | → `PrimingSession` |
-| POST `/priming/:id/answer` | `PrimingAnswer` → `PrimingSession` (next `current`; answers aren't revealed) |
+| POST `/priming/:id/answer` | `PrimingAnswer` → `PrimingSession` with `feedback` (right or wrong, the answer key, the explanation); not counted yet, and no other answer is taken until its confidence |
+| POST `/priming/:id/confidence` | `PrimingConfidence` (`sure` 1–10 or null) → `PrimingSession` (the answer counts with that confidence; next `current`) |
+| POST `/priming/:id/flag` | `FlagPrimingQuestion` → `PrimingSession` (the question is withdrawn and never asked again; an answer to it still waiting is dropped) |
 | POST `/priming/:id/rate` | `SelfRating` → `PrimingSession` (self-sort, or correcting a unit before finishing) |
 | POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done) |
 | POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
@@ -101,6 +106,13 @@ Migration 003 as above. Endpoints (`/api`):
   batches arrive while the learner answers (`PrimingChanged`). Validation + one retry, like the quiz writer.
 - **New courses**: when a Builder chat finishes its turn and the course is NotStarted, prefetch the bank in the
   background (the "your map's ready" card then starts instantly). Existing courses: written on Start.
+- **Confidence after the feedback**: an answer is stored at once (graded, `sure` NULL) but moves no belief until
+  `confidence` arrives; until then it is the session's `feedback` (a reload shows it again). **Good enough** while it
+  shows counts it with no confidence. Stored `confidence` is `cram_core::priming::confidence(sure)`, so confident
+  misses and the rules above read Sure as 7–10.
+- **Flags**: a flagged question stays in the bank (`flagged = 1`) but is never fresh, so no session asks it again.
+  When it was its unit's last fresh question and the session still needs the unit, the unit is rewritten at once,
+  and every writer sees the unit's flagged prompts as "don't repeat these".
 - **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
 - **Finish**: write priors for units in scope (skipping mastered/tested-out ones), seed Known units' never-reviewed
   cards, create a `Placement`-kind quiz titled "Prove it" over the Known units (2 questions per unit, Mcq/Numeric/Short,
@@ -126,10 +138,14 @@ Migration 003 as above. Endpoints (`/api`):
   priming is Done, **Check what I still know**, next to Add unit. Key `F` on any course screen; the palette lists it
   with the key.
 - **Session**: the map stays visible and colors as beliefs change (Known / Some of it / New / asking now / not yet;
-  inferred states shown dashed); a right panel with one question, Guess / Unsure / Sure, and a large
-  **I haven't learned this yet** (key 0). Keys 1–4 choose, Enter answers. "About N more", and **Good enough, plan with
+  inferred states shown dashed); a right panel with one question on two slides. Slide 1: the question alone, **Flag**
+  top right, keys 1–4 choose, Enter answers, and a large **I haven't learned this yet** (key 0); no confidence yet.
+  Slide 2: right or wrong, the answer and why, and in the same section "How confident were you?" on a 1–10 slider
+  (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 / 10"), then **Next** (Enter). Flag on
+  either slide marks it Flagged and holds it on screen until Next. "About N more", and **Good enough, plan with
   this** at any time. A live line: "Plan: 14 h → 8 h 40 min so far". Preparing: the map with a Loader and "Writing
-  questions for 26 units…", first question as soon as ready. Reload resumes the open session.
+  questions for 26 units…", first question as soon as ready. Reload resumes the open session (on slide 2 if an
+  answer waits for its confidence).
 - **Self-sort**: each unit with its objectives and Know it / Some / New buttons, in topo order, with the same live line.
 - **Result**: the colored map (click a unit to change its level), the plan change in one line (+ ready-by dates when
   there's an exam), "You were sure about these and they were off" with answer + explanation, **Go to my plan** and,

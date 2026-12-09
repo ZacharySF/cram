@@ -1,14 +1,14 @@
 <script lang="ts">
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import { untrack } from 'svelte';
 	import Loader from '#lib/dx/Loader.svelte';
-	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { Course } from '#lib/api/bindings.ts';
-	import { countdown, minutes, pct, recallWords } from '#lib/format.ts';
+	import { daysUntil, minutes, pct, shortDate, time } from '#lib/format.ts';
 
 	/**
-	 * A course on Home: what it is, where it came from or whether it's shared, how far the exam is, today's time, and
-	 * recall as a dithered bar.
+	 * A course on Home as a hairline widget: under a top hairline, the code and name with the exam line on the right,
+	 * the cards due now as a big light figure, and one quiet line (recall, minutes left today). Marks where it came
+	 * from, whether it's shared, and whether its share has an update waiting. The whole widget opens the course.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -17,131 +17,165 @@
 		store.graph.ensure();
 		store.plan.ensure();
 	});
+	// an imported course asks its share whether there's a newer revision (at most every ten minutes, like the map)
+	$effect(() => {
+		if (course.origin?.shareId && store.graph.value) untrack(() => store.checkForUpdate());
+	});
 
-	const when = $derived(countdown(course.examAt));
-	const today = $derived(store.plan.value?.days[0]);
-	const todayMin = $derived(today ? today.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0) : null);
+	const exam = $derived.by(() => {
+		const label = course.examLabel || 'Exam';
+		if (course.examAt === null) return 'No exam date';
+		const days = daysUntil(course.examAt);
+		if (days < 0) return `${label} was ${shortDate(course.examAt)}`;
+		if (days === 0) return `${label} today at ${time(course.examAt)}`;
+		if (days === 1) return `${label} tomorrow at ${time(course.examAt)}`;
+		return `${label} · ${shortDate(course.examAt)} · ${days} days`;
+	});
+
+	const states = $derived(store.graph.value?.states);
+	const due = $derived(states ? states.reduce((s, x) => s + x.cardsDue, 0) : null);
 	const recall = $derived.by(() => {
-		const st = store.graph.value?.states.filter((s) => s.recall !== null) ?? [];
+		const st = states?.filter((s) => s.recall !== null) ?? [];
 		return st.length ? st.reduce((s, x) => s + (x.recall ?? 0), 0) / st.length : null;
 	});
 	const units = $derived(store.graph.value?.units.length ?? 0);
-	const mastered = $derived(store.graph.value?.states.filter((s) => s.status === 'mastered' || s.status === 'fading').length ?? 0);
+	const mastered = $derived(states?.filter((s) => s.status === 'mastered' || s.status === 'fading').length ?? 0);
+	const today = $derived(store.plan.value?.days[0]);
+	const todayMin = $derived(today ? today.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0) : null);
+
+	const quiet = $derived.by(() => {
+		const parts: string[] = [];
+		if (recall !== null) parts.push(`Recall ${pct(recall)}`);
+		else if (store.graph.value) parts.push(units ? `${mastered} of ${units} units mastered` : 'No units yet');
+		if (todayMin !== null) parts.push(todayMin === 0 ? 'done for today' : `${minutes(todayMin)} today`);
+		return parts.join(' · ');
+	});
+
+	const update = $derived(store.update.value?.available ? store.update.value : null);
 </script>
 
-<a class="pane dx-pane" href={`/c/${course.id}`}>
+<a class="widget" href={`/c/${course.id}`}>
 	<header>
-		<h2 class="title dx-pixel">{course.title}</h2>
-		{#if course.origin || course.share}
-			<span class="marks">
-				{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
-				{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
-			</span>
-		{/if}
-		<ArrowRight size={16} aria-hidden="true" />
+		<span class="exam num">{exam}</span>
+		<h2><span class="code">{course.title}</span>{#if course.subject}{' '}<span class="name">{course.subject}</span>{/if}</h2>
 	</header>
-	<p class="subject dx-soft">{course.subject || 'No subject yet'}</p>
 
-	<dl>
-		<div>
-			<dt class="dx-label">{course.examLabel || 'Exam'}</dt>
-			<dd>
-				{when.words}
-			</dd>
-		</div>
-		<div>
-			<dt class="dx-label">Today</dt>
-			<dd class="num">
-				{#if todayMin === null}{#if store.plan.error}—{:else}<Loader kind="breathe" size={12} label="Planning" />{/if}{:else if todayMin === 0}Done for today{:else}{minutes(todayMin)}{/if}
-			</dd>
-		</div>
-	</dl>
+	<p class="figure">
+		{#if due !== null}
+			<span class="dx-figure num">{due}</span><span class="unit">{due === 1 ? 'card due' : 'cards due'}</span>
+		{:else if store.graph.error}
+			<span class="dx-figure">—</span><span class="unit">Couldn’t load this course</span>
+		{:else}
+			<span class="dx-figure wait" aria-hidden="true">0</span><Loader kind="breathe" size={14} label="Loading" />
+		{/if}
+	</p>
 
-	<div class="recall">
-		<div class="line">
-			<span class="dx-label">Recall</span>
-			<span class="dx-label">
-				{#if recall === null}{units ? `${mastered} of ${units} units mastered` : store.graph.loading ? 'Loading' : 'No units yet'}{:else}{recallWords(recall)} · {pct(recall)}{/if}
-			</span>
-		</div>
-		<Meter value={recall ?? 0} mark={course.settings.targetRetention} label={`Recall ${recall === null ? 'not measured yet' : pct(recall)}; target ${pct(course.settings.targetRetention)}`} />
-	</div>
+	<p class="quiet num">
+		{#if quiet}{quiet}{:else if store.plan.error && store.graph.error}Open it to try again{:else}&nbsp;{/if}
+	</p>
+
+	{#if course.origin || course.share || update}
+		<p class="marks">
+			{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
+			{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
+			{#if update}<span class="dx-chip" style:--tone="var(--dx-accent)" title={`${course.origin?.author || 'The sharer'} published revision ${update.latest}. Open the course to apply it.`}><span class="dx-dot" aria-hidden="true"></span>update waiting</span>{/if}
+		</p>
+	{/if}
 </a>
 
 <style>
-	.pane {
+	.widget {
 		display: grid;
-		gap: 12px;
-		padding: 18px 18px 16px;
+		align-content: start;
+		gap: 18px;
+		padding-block: 16px 4px;
+		border-block-start: 1px solid var(--dx-line-2);
 		color: inherit;
 		text-decoration: none;
 		transition: border-color 160ms var(--dx-ease);
 	}
-	.pane:hover {
-		border-color: var(--dx-line-3);
+	.widget:hover {
+		border-color: var(--dx-accent);
 		text-decoration: none;
 	}
-	.pane:hover :global(.lucide-arrow-right) {
+	.widget:hover .code {
 		color: var(--dx-accent-ink);
-		translate: 2px 0;
+	}
+	/* the exam line floats on the right of the heading's first line; a long name wraps under it to the full width */
+	header::after {
+		content: '';
+		display: block;
+		clear: both;
+	}
+	h2 {
+		font-size: 22px;
+		line-height: 1.2;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--dx-ink);
+		text-wrap: pretty;
+	}
+	.code {
+		white-space: nowrap;
+		transition: color 160ms var(--dx-ease);
+	}
+	.name {
+		font-weight: 400;
+		color: var(--dx-ink-3);
+	}
+	.exam {
+		float: inline-end;
+		margin-inline-start: 16px;
+		padding-block-start: 6px;
+		white-space: nowrap;
+		font-size: 13.5px;
+		line-height: 1.3;
+		font-weight: 600;
+		color: var(--dx-ink-2);
+	}
+	.figure {
+		display: flex;
+		align-items: baseline;
+		gap: 12px;
+		margin-block-start: 6px;
+	}
+	.dx-figure {
+		font-size: 76px;
+		color: var(--dx-ink);
+	}
+	.dx-figure.wait {
+		visibility: hidden;
+		inline-size: 0;
+	}
+	.unit {
+		font-size: 15px;
+		color: var(--dx-ink-3);
+	}
+	.quiet {
+		font-size: 14px;
+		color: var(--dx-ink-3);
 	}
 	.marks {
 		display: flex;
-		gap: 4px;
-		margin-inline-start: auto;
-		min-inline-size: 0;
-	}
-	.marks .dx-chip {
-		display: inline-block;
-		line-height: 18px;
-		min-block-size: 20px;
-		font-size: 10.5px;
-		color: var(--dx-ink-3);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		max-inline-size: 18ch;
-	}
-	header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
-	}
-	header :global(svg) {
-		color: var(--dx-ink-3);
-		transition: translate 160ms var(--dx-ease);
-	}
-	.title {
-		font-size: 24px;
-		line-height: 1.1;
-		color: var(--dx-ink);
-	}
-	.subject {
-		font-size: 13.5px;
-		margin-block-start: -6px;
-	}
-	dl {
-		margin: 4px 0 0;
-		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-		gap: 12px;
-	}
-	dl div {
-		display: grid;
-		gap: 2px;
-	}
-	dd {
-		margin: 0;
-		font-size: 13.5px;
-		color: var(--dx-ink);
-	}
-	.recall {
-		display: grid;
+		flex-wrap: wrap;
 		gap: 6px;
 	}
-	.line {
-		display: flex;
-		justify-content: space-between;
-		gap: 8px;
+	.marks .dx-chip {
+		max-inline-size: 22ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	@media (max-width: 760px) {
+		/* on a phone the exam line sits above the heading as its eyebrow */
+		.exam {
+			float: none;
+			display: block;
+			margin: 0 0 4px;
+			padding: 0;
+			white-space: normal;
+		}
+		.dx-figure {
+			font-size: 60px;
+		}
 	}
 </style>

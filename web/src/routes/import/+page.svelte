@@ -41,7 +41,7 @@
 
 <main class="import">
 	<header class="top">
-		<a class="mark dx-pixel" href="/">CRAM</a>
+		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
 	</header>
 
 	<section class="stage" aria-live="polite">

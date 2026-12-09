@@ -360,6 +360,7 @@ mod tests {
                 kind: contract::SourceKind::Notes,
                 bytes: 5,
                 included: true,
+                url: String::new(),
             }],
             chats: vec![],
         }

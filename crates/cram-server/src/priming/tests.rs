@@ -121,6 +121,26 @@ fn level(units: &[Unit], id: &str) -> Option<Familiarity> {
     units.iter().find(|u| u.id == id).and_then(|u| u.prior.as_ref()).map(|p| p.level)
 }
 
+fn reply(question_id: &str, response: &str) -> PrimingAnswer {
+    PrimingAnswer { question_id: question_id.into(), response: response.into(), dont_know: false, elapsed_ms: 1000 }
+}
+
+fn sure(question_id: &str, sure: Option<u8>) -> PrimingConfidence {
+    PrimingConfidence { question_id: question_id.into(), sure }
+}
+
+/// Answers, then says how confident: the two steps that make an answer count.
+async fn answer_sure(app: &Arc<App>, session_id: &str, question_id: &str, response: &str, n: u8) -> PrimingSession {
+    let s = answer(app, session_id.to_owned(), reply(question_id, response)).await.expect("answer");
+    assert_eq!(s.feedback.as_ref().map(|f| f.question.id.as_str()), Some(question_id), "feedback first");
+    confidence(app, session_id.to_owned(), sure(question_id, Some(n))).await.expect("confidence")
+}
+
+async fn answers_of(app: &Arc<App>, session_id: &str) -> Vec<PrimingAnswerRow> {
+    let id = session_id.to_owned();
+    app.db.call(move |c| db::session_answers(c, &id)).await.expect("answers")
+}
+
 #[tokio::test]
 async fn pre_priming_database_migrates_additively() {
     let dir = std::env::temp_dir().join(format!("cram-priming-migrate-{}", new_id()));
@@ -152,7 +172,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);
@@ -219,53 +239,40 @@ async fn question_session_over_a_stored_bank() {
     let q = s.current.clone().expect("a question");
     assert!(s.remaining_estimate > 0);
 
-    // A confident miss first, then right and sure until nothing is left to ask.
-    let mut s = answer(
-        &app,
-        s.id.clone(),
-        PrimingAnswer {
-            question_id: q.id.clone(),
-            response: "1".into(),
-            confidence: Some(Confidence::Sure),
-            dont_know: false,
-            elapsed_ms: 1000,
-        },
-    )
-    .await
-    .expect("answer");
+    // A confident miss first. The answer is graded and shown back, and counts only once the learner says how
+    // confident they were.
+    let s = answer(&app, s.id.clone(), reply(&q.id, "1")).await.expect("answer");
+    let fb = s.feedback.clone().expect("feedback");
+    assert_eq!(fb.question.id, q.id);
+    assert_eq!((fb.correct, fb.dont_know), (false, false));
+    assert_eq!((fb.response.as_str(), fb.answer.as_str(), fb.explanation.as_str()), ("1", "0", "Because."));
+    assert_eq!(s.answered, 0, "not counted yet");
+    assert!(s.beliefs.iter().all(|b| b.asked == 0));
+    // Sent twice: still the first answer waiting.
+    let again = answer(&app, s.id.clone(), reply(&q.id, "0")).await.expect("repeat");
+    assert_eq!(again.feedback.map(|f| f.response), Some("1".to_owned()));
+    // A reload shows the same feedback.
+    assert_eq!(get(&app, s.id.clone()).await.expect("get").feedback, Some(fb));
+    // How confident is 1–10, and only for the answer waiting.
+    assert!(confidence(&app, s.id.clone(), sure(&q.id, Some(11))).await.is_err());
+    assert!(confidence(&app, s.id.clone(), sure(&q.id, Some(0))).await.is_err());
+    assert!(confidence(&app, s.id.clone(), sure("not-this-one", Some(5))).await.is_err());
+    let mut s = confidence(&app, s.id.clone(), sure(&q.id, Some(9))).await.expect("confidence");
     assert_eq!(s.answered, 1);
+    assert!(s.feedback.is_none());
+    assert_ne!(s.current.as_ref().map(|c| c.id.clone()), Some(q.id.clone()));
     // Sent twice: counted once.
-    let again = answer(
-        &app,
-        s.id.clone(),
-        PrimingAnswer {
-            question_id: q.id.clone(),
-            response: "1".into(),
-            confidence: Some(Confidence::Sure),
-            dont_know: false,
-            elapsed_ms: 1000,
-        },
-    )
-    .await
-    .expect("repeat");
+    let again = confidence(&app, s.id.clone(), sure(&q.id, Some(9))).await.expect("repeat");
     assert_eq!(again.answered, 1);
+    let stored = answers_of(&app, &s.id).await;
+    assert_eq!((stored[0].sure, stored[0].confidence), (Some(9), Some(Confidence::Sure)), "9 / 10 reads as sure");
+
+    // Then right and sure until nothing is left to ask.
     let mut guard = 0;
     while let Some(q) = s.current.clone() {
         guard += 1;
         assert!(guard < 20, "the session must end");
-        s = answer(
-            &app,
-            s.id.clone(),
-            PrimingAnswer {
-                question_id: q.id,
-                response: "0".into(),
-                confidence: Some(Confidence::Sure),
-                dont_know: false,
-                elapsed_ms: 1000,
-            },
-        )
-        .await
-        .expect("answer");
+        s = answer_sure(&app, &s.id, &q.id, "0", 10).await;
     }
     assert!(s.beliefs.iter().all(|b| b.settled));
 
@@ -638,19 +645,7 @@ async fn a_session_waits_for_pending_questions_instead_of_ending() {
     assert_eq!(s.status, PrimingSessionStatus::Ready);
     let q = s.current.clone().expect("a Limits question");
     assert_eq!(q.unit_id, units[0].id);
-    let s = answer(
-        &app,
-        s.id.clone(),
-        PrimingAnswer {
-            question_id: q.id,
-            response: "0".into(),
-            confidence: Some(Confidence::Sure),
-            dont_know: false,
-            elapsed_ms: 1000,
-        },
-    )
-    .await
-    .expect("answer");
+    let s = answer_sure(&app, &s.id, &q.id, "0", 8).await;
     // Limits is settled; the rest have no questions yet but are coming: wait, don't end.
     assert!(s.current.is_none());
     assert_eq!(s.status, PrimingSessionStatus::Preparing, "never Ready with nothing to ask while writers work");
@@ -679,19 +674,7 @@ async fn an_edited_unit_never_gets_a_stale_question_and_is_rewritten() {
     let q = s.current.clone().expect("question");
     let unit_id = q.unit_id.clone();
     // Core wrong: the unit stays unsettled and its Recall question is asked next.
-    let s = answer(
-        &app,
-        s.id.clone(),
-        PrimingAnswer {
-            question_id: q.id.clone(),
-            response: "1".into(),
-            confidence: Some(Confidence::Unsure),
-            dont_know: false,
-            elapsed_ms: 1000,
-        },
-    )
-    .await
-    .expect("answer");
+    let s = answer_sure(&app, &s.id, &q.id, "1", 5).await;
     let asking = s.current.clone().expect("next question");
     assert_eq!(asking.unit_id, unit_id);
 
@@ -741,7 +724,7 @@ async fn get_without_refresh(app: &Arc<App>, id: &str) -> PrimingSession {
         .call(move |c| {
             let (mut row, s, bank) = load(c, &id)?;
             advance(&mut row, &s, &bank, false);
-            Ok(session_out(&s, &row, &bank))
+            session_out(c, &s, &row, &bank)
         })
         .await
         .expect("session")
@@ -809,4 +792,134 @@ async fn questions_from_before_hashes_heal_on_load() {
     assert_eq!(rows.len(), 1, "both stale questions dropped");
     assert_eq!(rows[0].question.unit_id, units[0].id);
     assert_eq!(rows[0].unit_hash, content_hash(&units[0]), "the fresh one is stamped");
+}
+
+/// A session over just Limits, the bank complete: no agent needed.
+async fn limits_session(tag: &str) -> (Arc<App>, Vec<Unit>, PrimingSession) {
+    let app = app(tag);
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    let s = start(&app, course.id.clone(), StartPriming { unit_ids: vec![units[0].id.clone()], mode: None })
+        .await
+        .expect("start");
+    (app, units, s)
+}
+
+#[tokio::test]
+async fn how_confident_decides_between_known_and_a_stretch_question() {
+    let (app, units, s) = limits_session("sure").await;
+    let core = s.current.clone().expect("core");
+    assert_eq!(core.tier, PrimingTier::Core);
+    // Right at 6 / 10 (unsure): a Stretch question decides.
+    let s = answer_sure(&app, &s.id, &core.id, "0", 6).await;
+    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
+    assert_eq!((b.level, b.settled), (Some(Familiarity::Partial), false));
+    assert_eq!(s.current.as_ref().map(|q| q.tier), Some(PrimingTier::Stretch));
+
+    // Right at 7 / 10 (sure) on another session's Core: Known at once.
+    let (app, units, s) = limits_session("sure7").await;
+    let core = s.current.clone().expect("core");
+    let s = answer_sure(&app, &s.id, &core.id, "0", 7).await;
+    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
+    assert_eq!((b.level, b.settled), (Some(Familiarity::Known), true));
+    assert!(s.current.is_none());
+}
+
+#[tokio::test]
+async fn not_learned_yet_shows_the_answer_and_takes_no_confidence() {
+    let (app, units, s) = limits_session("notyet").await;
+    let core = s.current.clone().expect("core");
+    let s = answer(
+        &app,
+        s.id.clone(),
+        PrimingAnswer { question_id: core.id.clone(), response: String::new(), dont_know: true, elapsed_ms: 500 },
+    )
+    .await
+    .expect("not yet");
+    let fb = s.feedback.clone().expect("feedback");
+    assert_eq!((fb.dont_know, fb.correct, fb.answer.as_str()), (true, false, "0"));
+    let s = confidence(&app, s.id.clone(), sure(&core.id, Some(9))).await.expect("next");
+    assert_eq!(s.answered, 1);
+    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
+    assert_eq!((b.level, b.settled), (Some(Familiarity::New), true));
+    let stored = answers_of(&app, &s.id).await;
+    assert_eq!((stored[0].sure, stored[0].confidence), (None, None), "no confidence after not learned yet");
+}
+
+#[tokio::test]
+async fn good_enough_while_the_feedback_shows_counts_that_answer() {
+    let (app, units, s) = limits_session("enough").await;
+    let core = s.current.clone().expect("core");
+    let s = answer(&app, s.id.clone(), reply(&core.id, "0")).await.expect("answer");
+    assert!(s.feedback.is_some());
+    let r = finish(&app, s.id.clone()).await.expect("finish");
+    // Right on Core with no confidence given: Partial, as a tentative right answer always is.
+    assert_eq!((r.known, r.partial, r.new), (0, 1, 0));
+    assert!(r.session.feedback.is_none());
+    assert_eq!(level(&units_of(&app, &units[0].course_id).await, &units[0].id), Some(Familiarity::Partial));
+    assert_eq!(answers_of(&app, &s.id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_flagged_question_never_counts_and_its_unit_is_rewritten_once_it_runs_out() {
+    let (app, units, s) = limits_session("flag").await;
+    let course_id = units[0].course_id.clone();
+    let core = s.current.clone().expect("core");
+    // Answered, then flagged from its feedback: the answer is dropped and the question withdrawn.
+    let s = answer(&app, s.id.clone(), reply(&core.id, "1")).await.expect("answer");
+    assert!(s.feedback.is_some());
+    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: core.id.clone() }, Some(fake_writer))
+        .await
+        .expect("flag");
+    assert!(s.feedback.is_none());
+    assert_eq!(s.answered, 0);
+    assert!(answers_of(&app, &s.id).await.is_empty(), "a flagged question's answer never counts");
+    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
+    assert_eq!((b.level, b.asked), (None, 0));
+    let next = s.current.clone().expect("another question on the same unit");
+    assert_ne!(next.id, core.id);
+    let rows = bank_rows_of(&app, &course_id).await;
+    assert!(rows.iter().any(|r| r.question.id == core.id && r.flagged), "kept, flagged");
+    // A question not in this session can't be flagged from it.
+    assert!(flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: "nope".into() }, None).await.is_err());
+
+    // Flagging the unit's other two leaves it without questions: they are written again.
+    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: next.id.clone() }, Some(fake_writer))
+        .await
+        .expect("flag");
+    let last = s.current.clone().expect("the last one");
+    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: last.id.clone() }, Some(fake_writer))
+        .await
+        .expect("flag");
+    assert!(s.current.is_none());
+    assert_eq!(s.status, PrimingSessionStatus::Preparing, "waiting for the rewrite");
+    for _ in 0..100 {
+        if !writing(&course_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let s = get(&app, s.id).await.expect("get");
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    let fresh = s.current.expect("asking again");
+    assert!(![core.id, next.id, last.id].contains(&fresh.id), "a flagged question is never asked again");
+
+    // Nothing that may still be asked, in this session or a later one, is flagged.
+    let rows = bank_rows_of(&app, &course_id).await;
+    let flagged: HashSet<Id> = rows.iter().filter(|r| r.flagged).map(|r| r.question.id.clone()).collect();
+    assert_eq!(flagged.len(), 3);
+    let bank = app.db.call(move |c| fresh_bank(c, &Snapshot::load(c, &course_id)?)).await.expect("bank");
+    assert!(!bank.is_empty() && bank.iter().all(|q| !flagged.contains(&q.id)));
+}
+
+#[tokio::test]
+async fn the_writer_is_told_which_questions_were_flagged() {
+    let app = app("flagwriter");
+    let (_, units) = course(&app).await;
+    let flagged =
+        BankQuestion { prompt: "What is lim 1/x at 0?".into(), ..fake_question(&units[0].id, PrimingTier::Core, "") };
+    let message = writer_message(&units[..1], &[], &[flagged]);
+    assert!(message.contains("What is lim 1/x at 0?"), "{message}");
+    let plain = writer_message(&units[..1], &[], &[]);
+    assert!(plain.contains("Compute Limits") && !plain.contains("flagged"), "{plain}");
 }

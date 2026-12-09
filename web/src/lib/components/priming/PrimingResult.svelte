@@ -113,9 +113,8 @@
 		border-color: var(--dx-a3);
 	}
 	.n {
-		font-family: var(--dx-pixel);
-		font-size: 30px;
-		line-height: 1;
+		font: 300 30px / 1 var(--dx-sans);
+		font-variant-numeric: tabular-nums;
 	}
 	.known .n {
 		color: var(--dx-accent-ink);

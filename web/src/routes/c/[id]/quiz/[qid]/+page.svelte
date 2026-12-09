@@ -269,7 +269,7 @@
 		<span class="dx-label">{quiz ? `${quizKindLabel(quiz.config.kind)} · ${quiz.title}` : 'Quiz'}</span>
 		<span class="grow"></span>
 		{#if left !== null && quiz?.status === 'inProgress'}
-			<span class="timer dx-mono num" class:low={left < 60_000} role="timer" aria-label="Time left"><Timer size={13} aria-hidden="true" /> {clock(left)}</span>
+			<span class="timer num" class:low={left < 60_000} role="timer" aria-label="Time left"><Timer size={13} aria-hidden="true" /> {clock(left)}</span>
 		{/if}
 	</header>
 
@@ -384,7 +384,7 @@
 			<section class="results" in:dissolve={{ duration: 260 }}>
 				<header class="score dx-pane">
 					<div class="big">
-						<span class="dx-pixel num">{quiz.score === null ? '—' : pct(quiz.score)}</span>
+						<span class="dx-figure num">{quiz.score === null ? '—' : pct(quiz.score)}</span>
 						<span class="dx-label">pass mark {pct(cfg.passMark)}</span>
 					</div>
 					<Meter value={quiz.score ?? 0} mark={cfg.passMark} height={10} label={`Score ${quiz.score === null ? 'pending' : pct(quiz.score)} against a pass mark of ${pct(cfg.passMark)}`} />
@@ -629,7 +629,7 @@
 		align-items: baseline;
 		gap: 14px;
 	}
-	.score .big .dx-pixel {
+	.score .big .dx-figure {
 		font-size: 56px;
 		line-height: 1;
 	}
@@ -655,7 +655,7 @@
 		color: var(--dx-accent-ink);
 	}
 	.back {
-		font-family: var(--dx-mono);
+		font-family: var(--dx-sans);
 		font-size: 12px;
 	}
 	.objs {

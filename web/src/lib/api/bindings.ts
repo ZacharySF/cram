@@ -55,6 +55,10 @@ export type BranchChat = {
 export type BuildRequest = {
 	/**  Extra steer for the map builder ("only chapters 10–16 are on the final"). */
 	instructions?: string,
+	/**  Whether the builder finds YouTube videos for each unit and adds them as Link sources. */
+	videos?: Videos,
+	/**  The card kinds the builder seeds; empty = its own mix of all four. */
+	cardKinds?: CardKind[],
 };
 
 export type CalibrationBin = {
@@ -364,6 +368,14 @@ export type FeedbackTiming =
 /**  Only at the end (exam conditions). */
 "end";
 
+/**
+ *  Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
+ *  when the session still needs them.
+ */
+export type FlagPrimingQuestion = {
+	questionId: string,
+};
+
 export type ForecastPoint = {
 	day: string,
 	recall: number,
@@ -393,6 +405,30 @@ export type GradeResult = {
 };
 
 export type GradedBy = "auto" | "agent" | "pending";
+
+/**  Spoken or typed words about a new course (`POST /hear`). */
+export type HearRequest = {
+	text?: string,
+};
+
+/**  What `POST /hear` picked out of the words; empty / `None` where nothing was said about it. */
+export type Heard = {
+	/**  Course code, as "MATH 251". */
+	code: string,
+	/**  The course's name: "Calc III". */
+	title: string,
+	/**  "Exam 2", "Midterm", "Final exam". */
+	examLabel: string,
+	/**  Local exam day, `YYYY-MM-DD`, never in the past. */
+	examDay: string | null,
+	/**  Exam time, `HH:MM`. */
+	examTime: string | null,
+	topics: string[],
+	/**  What the learner is worried about. */
+	worries: string[],
+	/**  Minutes a day they can study. */
+	minutes: number | null,
+};
 
 export type ImportFromUrl = {
 	/**  A share page URL, a bare share id, or a direct `.cram` URL. */
@@ -542,6 +578,14 @@ export type NewCourse = {
 	settings: CourseSettings | null,
 };
 
+/**  A web page or video added as a source (`POST /courses/{id}/links`). */
+export type NewLink = {
+	/**  `http(s)://` address. */
+	url?: string,
+	/**  What to call it; empty = the address without its scheme. */
+	title?: string,
+};
+
 export type NextDue = {
 	again: number,
 	hard: number,
@@ -662,13 +706,40 @@ export type Prereq = {
 	to: string,
 };
 
+/**  An answer to the current question. How confident the learner was comes after the feedback (`PrimingConfidence`). */
 export type PrimingAnswer = {
 	questionId: string,
 	response: string,
-	confidence: Confidence | null,
 	/**  "I haven't learned this yet". */
 	dontKnow: boolean,
 	elapsedMs: number,
+};
+
+/**  "How confident were you?", after the feedback: makes the answer count and moves on. */
+export type PrimingConfidence = {
+	questionId: string,
+	/**
+	 *  1–10; `None` when not given (and after "I haven't learned this yet"). 1–3 counts as a guess, 4–6 unsure,
+	 *  7–10 sure (`cram_core::priming::confidence`).
+	 */
+	sure: number | null,
+};
+
+/**
+ *  An answer graded and shown back: right or wrong, the answer and why. It counts once the learner says how confident
+ *  they were.
+ */
+export type PrimingFeedback = {
+	/**  The question answered (it may no longer be `current`: a question can go stale while its feedback shows). */
+	question: PrimingQuestion,
+	/**  As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet". */
+	response: string,
+	correct: boolean,
+	dontKnow: boolean,
+	/**  The answer key, like `response`: the choice index for mcq/true-false, else the number. */
+	answer: string,
+	/**  Why, when the question has one. */
+	explanation: string,
 };
 
 export type PrimingMode = 
@@ -712,6 +783,11 @@ export type PrimingSession = {
 	beliefs: UnitBelief[],
 	/**  The question to answer now; `None` when Preparing, Done, or every unit is settled. */
 	current: PrimingQuestion | null,
+	/**
+	 *  The answer just given, waiting for "How confident were you?" before it counts (`PrimingConfidence`). While
+	 *  it is here no other question can be answered.
+	 */
+	feedback: PrimingFeedback | null,
 	answered: number,
 	/**  Rough number of questions left, for "about 6 more". */
 	remainingEstimate: number,
@@ -986,7 +1062,9 @@ export type Source = {
 	addedAt: number,
 };
 
-export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other";
+export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other" | 
+/**  A web page or video: `path` holds its `http(s)` address and `bytes` is 0. Agents read it with `read`. */
+"link";
 
 export type SourceRef = {
 	sourceId: string,
@@ -1156,6 +1234,15 @@ export type UpdateCheck = {
 };
 
 export type Verdict = "correct" | "partial" | "incorrect";
+
+/**  Videos the map builder adds to each unit. */
+export type Videos = 
+/**  None. */
+"off" | 
+/**  A few short ones (under about ten minutes). */
+"short" | 
+/**  A few of any length. */
+"any";
 
 export type WeakObjective = {
 	unitId: string,

@@ -140,6 +140,8 @@
 	}
 
 	function key(e: KeyboardEvent) {
+		// already handled where it was typed (the palette's Enter, Esc and Ctrl digits)
+		if (e.defaultPrevented) return;
 		const t = e.target as HTMLElement;
 		const typing = /^(TEXTAREA|INPUT)$/.test(t.tagName);
 		if (e.key === 'Escape') {
@@ -154,10 +156,10 @@
 			}
 			return;
 		}
-		if (!card || done) return;
+		if (!card || done || e.ctrlKey || e.metaKey || e.altKey) return;
 		if (!revealed) {
 			const c = CONFIDENCES.find((x) => x.key === e.key);
-			if (askSure && c && !e.ctrlKey) {
+			if (askSure && c) {
 				e.preventDefault();
 				confidence = c.value;
 				if (typed) queueMicrotask(() => answer?.focus());
@@ -212,7 +214,6 @@
 			});
 			store.upsertChat(chat);
 			ui.openChat(id, chat.id);
-			await goto(`/c/${id}`);
 		} catch (e) {
 			ui.say(`Couldn’t start the chat: ${message(e)}`);
 		} finally {
@@ -231,13 +232,15 @@
 	<header class="top">
 		<a class="dx-icon" href={leave} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
 		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
+		<span class="grow"></span>
+		{#if queue && items.length}<span class="count dx-label" aria-hidden="true">{Math.min(at, items.length)} / {items.length}</span>{/if}
 	</header>
 
 	<main class="stage">
 		{#if loadError}
-			<div class="dx-error" role="alert"><span>Couldn’t build the session: {loadError}</span><button type="button" class="dx-link" onclick={() => load(extra)}>Try again</button></div>
+			<div class="note dx-error" role="alert"><span>Couldn’t build the session: {loadError}</span><button type="button" class="dx-link" onclick={() => load(extra)}>Try again</button></div>
 		{:else if !queue || loading}
-			<Loader kind="breathe" size={22} label="Choosing what to review" />
+			<div class="note"><Loader kind="breathe" size={22} label="Choosing what to review" /></div>
 		{:else if done}
 			<section class="end" in:dissolve={{ duration: 260 }}>
 				{#if seen === 0}
@@ -267,68 +270,81 @@
 			</section>
 		{:else if item && card}
 			{#key `${at}-${card.id}`}
-				<article class="card dx-pane" in:dissolve={{ duration: 200 }}>
-					<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
-					<div class="front"><Markdown text={card.kind === 'cloze' ? (revealed ? clozeShow(card.front) : clozeHide(card.front)) : card.front} /></div>
+				<div class="deck" in:dissolve={{ duration: 200 }}>
+					<article class="card dx-pane">
+						<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
+						<div class="front"><Markdown text={card.kind === 'cloze' ? (revealed ? clozeShow(card.front) : clozeHide(card.front)) : card.front} /></div>
 
-					{#if !revealed && askSure}
-						<ConfidenceRail bind:value={confidence} onchange={() => typed && queueMicrotask(() => answer?.focus())} label="How sure are you, before you look?" />
-					{/if}
+						{#if !revealed && askSure}
+							<ConfidenceRail size="large" bind:value={confidence} onchange={() => typed && queueMicrotask(() => answer?.focus())} label="How sure are you, before you look?" />
+						{/if}
 
-					{#if typed && !revealed}
-						<div class="answer">
-							<textarea
-								bind:this={answer}
-								class="dx-textarea"
-								bind:value={response}
-								rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
-								placeholder={needSure ? 'First, how sure are you?' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
-								disabled={needSure}
-								aria-label="Your answer"
-							></textarea>
-							<div class="row">
-								<Button variant="secondary" disabled={!response.trim() || needSure} busy={checking} onclick={runCheck}>Check</Button>
-								<button type="button" class="dx-link" disabled={needSure} onclick={reveal}>Just show me</button>
+						{#if typed && !revealed}
+							<div class="answer">
+								<textarea
+									bind:this={answer}
+									class="dx-textarea"
+									bind:value={response}
+									rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
+									placeholder={needSure ? 'First, how sure are you?' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
+									disabled={needSure}
+									aria-label="Your answer"
+								></textarea>
+								{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
 							</div>
-							{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
-						</div>
-					{:else if !revealed}
-						<div class="row">
-							<Button variant="secondary" disabled={needSure} onclick={reveal}>Show the answer</Button>
-							<span class="dx-label">{needSure ? 'press 1, 2 or 3 first' : 'or press space'}</span>
-						</div>
-					{/if}
+						{/if}
+
+						{#if revealed}
+							<div class="back" in:dissolve={{ duration: 220 }}>
+								{#if check}
+									<p class="verdict {check.verdict}">
+										<strong>{check.verdict === 'correct' ? 'Right' : check.verdict === 'partial' ? 'Partly' : 'Not quite'}.</strong>
+										{check.feedback}
+									</p>
+								{/if}
+								{#if response.trim() && typed}
+									<div class="yours"><span class="dx-label">You wrote</span><Markdown text={response} /></div>
+								{/if}
+								{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
+								{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
+								{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
+							</div>
+						{/if}
+					</article>
 
 					{#if revealed}
-						<div class="back" in:dissolve={{ duration: 220 }}>
-							{#if check}
-								<p class="verdict {check.verdict}">
-									<strong>{check.verdict === 'correct' ? 'Right' : check.verdict === 'partial' ? 'Partly' : 'Not quite'}.</strong>
-									{check.feedback}
-								</p>
-							{/if}
-							{#if response.trim() && typed}
-								<div class="yours"><span class="dx-label">You wrote</span><Markdown text={response} /></div>
-							{/if}
-							{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
-							{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
-							{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
+						<div class="keys rate" role="group" aria-label="How well did you remember?">
+							{#each KEYS as k (k.rating)}
+								<button type="button" class="key" class:minor={k.minor} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
+									<span class="name">{RATING_LABEL[k.rating]}</span>
+									<kbd>{k.key}</kbd>
+									<span class="when dx-label">{k.rating === 'again' ? 'again soon' : `back ${until(item.next[k.rating])}`}</span>
+								</button>
+							{/each}
+						</div>
+						{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
+					{:else if typed}
+						<div class="keys two">
+							<button type="button" class="key" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
+								<span class="name">{checking ? 'Checking…' : 'Check'}</span>
+								<kbd>enter</kbd>
+								<span class="when dx-label">{needSure ? 'first, how sure? 1, 2 or 3' : 'compare with the answer'}</span>
+							</button>
+							<button type="button" class="key minor" disabled={needSure} onclick={reveal}>
+								<span class="name">Just show me</span>
+								<span class="when dx-label">and grade it yourself</span>
+							</button>
+						</div>
+					{:else}
+						<div class="keys">
+							<button type="button" class="key" disabled={needSure} onclick={reveal}>
+								<span class="name">Show the answer</span>
+								<kbd>space</kbd>
+								<span class="when dx-label">{needSure ? 'first, how sure? press 1, 2 or 3' : 'then say how well you knew it'}</span>
+							</button>
 						</div>
 					{/if}
-				</article>
-
-				{#if revealed}
-					<div class="keys" role="group" aria-label="How well did you remember?">
-						{#each KEYS as k (k.rating)}
-							<button type="button" class="key" class:minor={k.minor} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
-								<span class="name">{RATING_LABEL[k.rating]}</span>
-								<kbd>{k.key}</kbd>
-								<span class="when dx-label">{k.rating === 'again' ? 'again soon' : `back ${until(item.next[k.rating])}`}</span>
-							</button>
-						{/each}
-					</div>
-					{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
-				{/if}
+				</div>
 			{/key}
 		{/if}
 	</main>
@@ -342,7 +358,7 @@
 	}
 	.progress {
 		position: relative;
-		block-size: 4px;
+		block-size: 6px;
 		background: var(--dx-line);
 	}
 	.bar {
@@ -355,33 +371,64 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding: 8px 10px;
+		padding: 10px 14px;
 	}
+	.top .dx-label {
+		min-inline-size: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.grow {
+		flex: 1;
+	}
+	.count {
+		flex: none;
+		font-variant-numeric: tabular-nums;
+	}
+	/* the session fills the page: the card spans it up to a reading limit, the keys run its width */
 	.stage {
+		--pad: clamp(12px, 5vw, 96px);
+		display: flex;
+		flex-direction: column;
+		inline-size: 100%;
+		max-inline-size: calc(1250px + 2 * var(--pad));
+		margin-inline: auto;
+		padding: 18px var(--pad) 40px;
+	}
+	.note {
+		align-self: center;
+		margin-block-start: 6vh;
+	}
+	.deck {
+		flex: 1;
 		display: grid;
-		justify-items: center;
-		align-content: start;
-		gap: 14px;
-		padding: 6vh 16px 48px;
+		grid-template-rows: 1fr auto;
+		gap: 10px;
 	}
 	.card {
-		inline-size: min(680px, 100%);
 		display: grid;
-		gap: 20px;
-		padding: 26px 28px 28px;
+		align-content: center;
+		gap: 30px;
+		padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 56px);
 		background: var(--dx-pane-solid);
 	}
 	.meta {
-		margin-block-end: -6px;
+		margin-block-end: -14px;
 	}
 	.front {
-		font-size: 21px;
-		line-height: 1.45;
+		font-size: clamp(24px, 2.8vw, 40px);
+		line-height: 1.25;
+		letter-spacing: -0.01em;
 		color: var(--dx-ink);
 	}
 	.answer {
 		display: grid;
 		gap: 10px;
+	}
+	.answer textarea {
+		font-size: clamp(16px, 1.6vw, 20px);
+		line-height: 1.45;
 	}
 	.row {
 		display: flex;
@@ -391,28 +438,30 @@
 	}
 	.back {
 		display: grid;
-		gap: 14px;
-		padding-block-start: 18px;
+		gap: 20px;
+		padding-block-start: 30px;
 		border-block-start: 1px solid var(--dx-line-2);
 	}
 	.answertext {
-		font-size: 18px;
+		font-size: clamp(19px, 2.1vw, 30px);
+		line-height: 1.4;
 		color: var(--dx-ink);
 	}
 	.why,
 	.yours {
 		display: grid;
-		gap: 4px;
-		font-size: 14.5px;
+		gap: 8px;
+		font-size: clamp(16px, 1.4vw, 20px);
+		line-height: 1.5;
 		color: var(--dx-ink-2);
 	}
 	.yours {
-		padding-inline-start: 12px;
+		padding-inline-start: 14px;
 		border-inline-start: 1px solid var(--dx-line-3);
 		font-style: italic;
 	}
 	.verdict {
-		font-size: 14.5px;
+		font-size: clamp(16px, 1.4vw, 20px);
 		color: var(--dx-ink-2);
 	}
 	.verdict strong {
@@ -426,37 +475,46 @@
 	.verdict.incorrect strong {
 		color: var(--dx-a2);
 	}
+	/* the keys: one full-width row under the card, the same row before and after the answer */
 	.keys {
-		inline-size: min(680px, 100%);
 		display: grid;
-		grid-template-columns: 1fr 1fr 0.8fr 0.8fr;
-		gap: 6px;
-		padding: 8px;
+		grid-template-columns: 1fr;
+		gap: 8px;
+		padding: 10px;
 		border: 1px solid var(--dx-line);
 		background: var(--dx-sunk);
+	}
+	.keys.two {
+		grid-template-columns: 1fr 0.6fr;
+	}
+	.keys.rate {
+		grid-template-columns: 1fr 1fr 0.8fr 0.8fr;
 	}
 	.key {
 		display: grid;
 		justify-items: center;
-		gap: 4px;
-		padding: 10px 6px 8px;
-		min-block-size: 64px;
+		align-content: center;
+		gap: 8px;
+		padding: 16px 10px 14px;
+		min-block-size: 116px;
 		background: var(--dx-pane-solid);
 		border: 1px solid var(--dx-line-2);
-		border-block-end-width: 3px;
+		border-block-end-width: 4px;
+		color: inherit;
+		font: inherit;
 		cursor: pointer;
 		transition:
 			translate 80ms var(--dx-ease),
 			border-color 120ms var(--dx-ease);
 	}
-	.key:hover {
+	.key:hover:not(:disabled) {
 		border-color: var(--dx-line-3);
 	}
-	.key:active {
+	.key:active:not(:disabled) {
 		translate: 0 2px;
 	}
 	.key .name {
-		font-size: 15px;
+		font-size: 22px;
 		font-weight: 600;
 		color: var(--dx-ink);
 	}
@@ -464,17 +522,26 @@
 		font-weight: 500;
 		color: var(--dx-ink-2);
 	}
+	.key kbd {
+		font-size: 13px;
+	}
 	.key.suggested {
 		border-color: var(--dx-accent);
 	}
 	.key:disabled {
 		opacity: 0.5;
+		cursor: default;
+	}
+	.key[aria-busy='true'] {
 		cursor: progress;
 	}
 	.when {
-		font-size: 10.5px;
+		font-size: 12.5px;
+		text-align: center;
 	}
 	.end {
+		align-self: center;
+		margin-block-start: 6vh;
 		inline-size: min(620px, 100%);
 		display: grid;
 		gap: 18px;
@@ -494,18 +561,41 @@
 		display: grid;
 		gap: 6px;
 	}
-	@media (max-width: 600px) {
+	@media (max-width: 760px) {
 		.stage {
-			padding-block-start: 2vh;
+			padding-block: 8px 24px;
 		}
 		.card {
-			padding: 18px 16px 20px;
+			gap: 22px;
 		}
-		.front {
-			font-size: 18px;
+		.meta {
+			margin-block-end: -8px;
+		}
+		.back {
+			gap: 14px;
+			padding-block-start: 20px;
 		}
 		.keys {
+			gap: 6px;
+			padding: 6px;
+		}
+		.keys.rate {
 			grid-template-columns: 1fr 1fr;
+		}
+		.key {
+			min-block-size: 72px;
+			gap: 4px;
+			padding: 10px 6px 8px;
+			border-block-end-width: 3px;
+		}
+		.key .name {
+			font-size: 17px;
+		}
+		.key kbd {
+			font-size: 11px;
+		}
+		.when {
+			font-size: 11.5px;
 		}
 	}
 </style>

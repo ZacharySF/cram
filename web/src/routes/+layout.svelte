@@ -1,7 +1,8 @@
 <script lang="ts">
-	import '@fontsource/geist-pixel';
+	import '@fontsource-variable/inter';
+	import '@fontsource-variable/fredoka';
 	import '@fontsource-variable/geist-mono';
-	import '@fontsource-variable/hanken-grotesk';
+	import '@fontsource/geist-pixel';
 	import 'katex/dist/katex.min.css';
 	import '#lib/dx/lab.css';
 	import { untrack, type Snippet } from 'svelte';
@@ -101,7 +102,7 @@
 	{#if ui.palette}<Palette {items} onclose={() => (ui.palette = false)} />{/if}
 	<Notice />
 	{#if ui.newCourse}
-		<Sheet title="New course" about="One screen. The map builds itself while you watch." onclose={() => (ui.newCourse = false)} width={720}>
+		<Sheet title="New course" about="One question at a time." onclose={() => (ui.newCourse = false)} width={720}>
 			<NewCourse onclose={() => (ui.newCourse = false)} />
 		</Sheet>
 	{/if}

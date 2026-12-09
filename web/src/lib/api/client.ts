@@ -10,6 +10,7 @@ import type {
 	AnswerInput,
 	ApiError,
 	BranchChat,
+	BuildRequest,
 	Card,
 	CardInput,
 	CardPatch,
@@ -27,15 +28,20 @@ import type {
 	Event,
 	GradeInput,
 	GradeResult,
+	HearRequest,
+	Heard,
 	ImportPreview,
 	Insights,
 	LessonResponse,
 	MergeReport,
 	NewChat,
 	NewCourse,
+	NewLink,
 	Plan,
 	Prereq,
 	PrimingAnswer,
+	PrimingConfidence,
+	FlagPrimingQuestion,
 	PrimingResult,
 	PrimingSession,
 	PriorPatch,
@@ -75,9 +81,14 @@ export interface Api {
 	deleteCourse(id: string): Promise<void>;
 	graph(courseId: string): Promise<CourseGraph>;
 	uploadSources(courseId: string, files: Upload[]): Promise<Source[]>;
+	/** Adds a web page or video as a Link source. */
+	addLink(courseId: string, body: NewLink): Promise<Source>;
 	sourceUrl(id: string): string;
 	deleteSource(id: string): Promise<void>;
-	build(courseId: string, instructions: string): Promise<Chat>;
+	/** Starts the map builder; `choices` are New course's videos and card kinds. */
+	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
+	/** What a learner's words about a new course say: course, exam, topics, worries, minutes a day. */
+	hear(body: HearRequest): Promise<Heard>;
 	createUnit(courseId: string, body: UnitInput): Promise<Unit>;
 	patchUnit(id: string, body: UnitPatch): Promise<Unit>;
 	deleteUnit(id: string): Promise<void>;
@@ -128,7 +139,12 @@ export interface Api {
 	/** The course's open session, for resuming after a reload; `null` when there is none. */
 	openPriming(courseId: string): Promise<PrimingSession | null>;
 	primingSession(id: string): Promise<PrimingSession>;
+	/** Grades an answer and shows it back (`feedback`); it counts after `confidencePriming`. */
 	answerPriming(id: string, body: PrimingAnswer): Promise<PrimingSession>;
+	/** "How confident were you?" (1–10) after the feedback: the answer counts and the next question comes. */
+	confidencePriming(id: string, body: PrimingConfidence): Promise<PrimingSession>;
+	/** Flags a question as wrong or unclear: it never counts or gets asked again. */
+	flagPriming(id: string, body: FlagPrimingQuestion): Promise<PrimingSession>;
 	/** Self-sort, or correcting a unit's level before finishing. */
 	ratePriming(id: string, body: SelfRating): Promise<PrimingSession>;
 	/** Applies the priors, seeds Known cards and writes the Prove it quiz. */
@@ -274,9 +290,11 @@ export const http: Api = {
 		}
 		return out;
 	},
+	addLink: (courseId, b) => call('POST', `/courses/${enc(courseId)}/links`, b),
 	sourceUrl: (id) => `${BASE}/sources/${enc(id)}/file`,
 	deleteSource: (id) => call('DELETE', `/sources/${enc(id)}`),
-	build: (courseId, instructions) => call('POST', `/courses/${enc(courseId)}/build`, { instructions }),
+	build: (courseId, instructions, choices) => call('POST', `/courses/${enc(courseId)}/build`, { ...choices, instructions }),
+	hear: (b) => call('POST', '/hear', b),
 	createUnit: (courseId, b) => call('POST', `/courses/${enc(courseId)}/units`, b),
 	patchUnit: (id, b) => call('PATCH', `/units/${enc(id)}`, b),
 	deleteUnit: (id) => call('DELETE', `/units/${enc(id)}`),
@@ -326,6 +344,8 @@ export const http: Api = {
 	openPriming: async (courseId) => (await call<PrimingSession | null>('GET', `/courses/${enc(courseId)}/priming`)) ?? null,
 	primingSession: (id) => call('GET', `/priming/${enc(id)}`),
 	answerPriming: (id, b) => call('POST', `/priming/${enc(id)}/answer`, b),
+	confidencePriming: (id, b) => call('POST', `/priming/${enc(id)}/confidence`, b),
+	flagPriming: (id, b) => call('POST', `/priming/${enc(id)}/flag`, b),
 	ratePriming: (id, b) => call('POST', `/priming/${enc(id)}/rate`, b),
 	finishPriming: (id) => call('POST', `/priming/${enc(id)}/finish`),
 	abandonPriming: (id) => call('POST', `/priming/${enc(id)}/abandon`),

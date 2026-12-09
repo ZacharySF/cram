@@ -1,0 +1,166 @@
+//! New course without agents: link sources (stored, refused, shown to the builder, shared), and the builder's
+//! first prompt carrying the learner's video and card choices.
+
+use std::sync::Arc;
+
+use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::agent::Agents;
+use crate::agent::chat::build_prompt;
+use crate::agent::prompts::source_lines;
+use crate::db::Db;
+use crate::share::Imports;
+use crate::share_client::ShareClient;
+
+fn app(tag: &str) -> Arc<App> {
+    let data = std::env::temp_dir().join(format!("cram-ops-{tag}-{}", new_id()));
+    std::fs::create_dir_all(data.join("courses")).expect("data dir");
+    let (events, _) = broadcast::channel(64);
+    Arc::new(App {
+        db: Db::open(&data.join("cram.db")).expect("db"),
+        events,
+        data,
+        agents: Agents::new(None),
+        shutdown: CancellationToken::new(),
+        share: ShareClient::new("http://127.0.0.1:9"),
+        imports: Imports::default(),
+    })
+}
+
+async fn course(app: &Arc<App>) -> Course {
+    app.create_course(NewCourse {
+        title: "MATH 251".into(),
+        subject: "Calc III".into(),
+        exam_at: None,
+        exam_label: String::new(),
+        settings: None,
+    })
+    .await
+    .expect("course")
+}
+
+fn link(url: &str, title: &str) -> NewLink {
+    NewLink { url: url.into(), title: title.into() }
+}
+
+#[tokio::test]
+async fn a_link_is_a_source_with_its_address() {
+    let app = app("link");
+    let c = course(&app).await;
+    let s = app
+        .add_link(c.id.clone(), link("  https://www.khanacademy.org/math/chain-rule  ", "Multivariable chain rule"))
+        .await
+        .expect("link");
+    assert_eq!(
+        (s.kind, s.bytes, s.path.as_str()),
+        (SourceKind::Link, 0, "https://www.khanacademy.org/math/chain-rule")
+    );
+    assert_eq!(s.name, "Multivariable chain rule");
+    // without a title it is called by its address
+    let bare = app.add_link(c.id.clone(), link("http://example.edu/notes/", "")).await.expect("bare");
+    assert_eq!(bare.name, "example.edu/notes");
+    let graph = app.graph(c.id.clone()).await.expect("graph");
+    assert_eq!(graph.sources.len(), 2);
+    for bad in ["", "khanacademy.org", "ftp://files.edu/x", "https://", "https://exa mple.com", "javascript:alert(1)"] {
+        let e = app.add_link(c.id.clone(), link(bad, "x")).await.unwrap_err();
+        assert!(e.message.contains("web address"), "{bad}: {}", e.message);
+    }
+    assert!(app.add_link("nope".into(), link("https://example.com", "")).await.is_err());
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
+async fn the_builder_reads_links_by_their_address() {
+    let app = app("lines");
+    let c = course(&app).await;
+    let s = app.add_link(c.id.clone(), link("https://youtu.be/abc", "Chain rule, 6:12")).await.expect("link");
+    let lines = source_lines(std::slice::from_ref(&s));
+    assert!(lines.contains("· link · Chain rule, 6:12 · https://youtu.be/abc"), "{lines}");
+    assert!(lines.contains("`read` the address"), "{lines}");
+    let (_, prompt) = build_prompt(&c.title, &[s], &BuildRequest::default());
+    assert!(prompt.contains("https://youtu.be/abc"));
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[test]
+fn the_build_prompt_carries_videos_and_card_kinds() {
+    // nothing chosen: the prompt and the message are what they always were
+    let (shown, prompt) = build_prompt("MATH 251", &[], &BuildRequest::default());
+    assert_eq!(shown, "Build the map from my sources.");
+    assert!(!prompt.contains("Videos:") && !prompt.contains("Cards:") && !prompt.contains("My instructions"));
+
+    let short = BuildRequest { videos: Videos::Short, ..BuildRequest::default() };
+    let (shown, prompt) = build_prompt("MATH 251", &[], &short);
+    assert_eq!(shown, "Build the map from my sources.\nVideos: short ones from YouTube.");
+    assert!(prompt.contains("short YouTube videos (under about ten minutes)"));
+    assert!(prompt.contains("`web_search`") && prompt.contains("`add_link`") && prompt.contains("sourceRefs"));
+
+    let any = BuildRequest { videos: Videos::Any, ..BuildRequest::default() };
+    let (_, prompt) = build_prompt("MATH 251", &[], &any);
+    assert!(prompt.contains("YouTube videos of any length"));
+
+    let picked = BuildRequest {
+        instructions: "  Only chapters 12–16. I'm worried about Lagrange multipliers.  ".into(),
+        videos: Videos::Off,
+        card_kinds: vec![CardKind::Problem, CardKind::Basic, CardKind::Problem],
+    };
+    let (shown, prompt) = build_prompt("MATH 251", &[], &picked);
+    assert_eq!(shown, "Only chapters 12–16. I'm worried about Lagrange multipliers.\nCards: basic, problem.");
+    assert!(prompt.contains(
+        "write only these kinds when you seed cards: Basic (question and answer), Problem (a worked problem)."
+    ));
+    assert!(prompt.ends_with(
+        "My instructions (they override the sources): Only chapters 12–16. I'm worried about Lagrange multipliers.\n"
+    ));
+    assert!(!prompt.contains("Videos:"));
+
+    // all four kinds is the builder's own mix: no restriction
+    let all = BuildRequest {
+        card_kinds: vec![CardKind::Basic, CardKind::Cloze, CardKind::Explain, CardKind::Problem],
+        ..BuildRequest::default()
+    };
+    assert!(!build_prompt("MATH 251", &[], &all).1.contains("Cards:"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_link_keeps_its_address() {
+    let alice = app("share-alice");
+    let bob = app("share-bob");
+    let c = course(&alice).await;
+    let s = alice.add_link(c.id.clone(), link("https://youtu.be/abc", "Chain rule, 6:12")).await.expect("link");
+    let unit = UnitInput {
+        title: "Chain rule".into(),
+        summary: String::new(),
+        objectives: vec!["Use the chain rule".into()],
+        est_minutes: 30,
+        weight: 2,
+        module: String::new(),
+        source_refs: vec![SourceRef { source_id: s.id, locator: "video, 6:12".into() }],
+    };
+    alice.create_unit(c.id.clone(), unit).await.expect("unit");
+    for include_sources in [true, false] {
+        let options = ShareOptions {
+            unit_ids: vec![],
+            include_quizzes: false,
+            include_sources,
+            include_chats: false,
+            include_exam_date: false,
+            author: String::new(),
+            note: String::new(),
+        };
+        let (_, bytes) = alice.export_file(c.id.clone(), options).await.expect("export");
+        let preview = bob.preview_file(bytes).await.expect("preview");
+        let got = bob.import(preview.token).await.expect("import");
+        let graph = bob.graph(got.id).await.expect("graph");
+        let s = &graph.sources[0];
+        assert_eq!(
+            (s.kind, s.path.as_str(), s.name.as_str()),
+            (SourceKind::Link, "https://youtu.be/abc", "Chain rule, 6:12")
+        );
+    }
+    for a in [alice, bob] {
+        std::fs::remove_dir_all(&a.data).ok();
+    }
+}

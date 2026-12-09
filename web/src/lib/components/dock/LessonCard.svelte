@@ -89,7 +89,7 @@
 	<header>
 		<span class="kind dx-pixel">Lesson</span>
 		{#if lesson.outlineStep !== null}
-			<span class="dx-label num">step {lesson.outlineStep + 1}{total ? ` of ${total}` : ''}</span>
+			<span class="dx-label num">Step {lesson.outlineStep + 1}{total ? ` of ${total}` : ''}</span>
 		{/if}
 	</header>
 	<h4>{lesson.title}</h4>

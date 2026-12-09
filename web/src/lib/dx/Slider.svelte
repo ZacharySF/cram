@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A range input on a square track; the filled part is the dither. Native input underneath for keys and a11y. */
+	/** A range input on a pill track with a round knob; the filled part is the dither. Native input underneath for keys and a11y. */
 	let {
 		value = $bindable(),
 		min,
@@ -27,7 +27,7 @@
 <div class="slider">
 	<div class="track" aria-hidden="true">
 		<div class="fill" style:inline-size={`${t * 100}%`}><DitherFill ramp="right" from={0.2} to={0.9} cell={2} colors={[ink.accent]} /></div>
-		<span class="knob" style:inset-inline-start={`calc(${t * 100}% - ${t * 12}px)`}></span>
+		<span class="knob" style:inset-inline-start={`calc(${t * 100}% - ${t * 16}px)`}></span>
 	</div>
 	<input
 		type="range"
@@ -39,7 +39,7 @@
 		aria-valuetext={format(value)}
 		onchange={() => onchange?.(value)}
 	/>
-	<output class="dx-mono num">{format(value)}</output>
+	<output class="num">{format(value)}</output>
 </div>
 
 <style>
@@ -58,17 +58,23 @@
 		block-size: 10px;
 		background: var(--dx-sunk);
 		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
 	}
 	.fill {
 		position: absolute;
 		inset-block: 0;
 		inset-inline-start: 0;
+		overflow: hidden;
+		border-radius: 999px;
 	}
 	.knob {
 		position: absolute;
-		inset-block: -5px;
-		inline-size: 12px;
+		inset-block-start: -4px;
+		inline-size: 16px;
+		block-size: 16px;
+		border-radius: 999px;
 		background: var(--dx-ink);
+		box-shadow: 0 0 0 3px var(--dx-ground);
 	}
 	input {
 		grid-column: 1;
@@ -81,11 +87,13 @@
 	}
 	.slider:has(input:focus-visible) .track {
 		outline: 1px solid var(--dx-accent-ink);
-		outline-offset: 3px;
+		outline-offset: 5px;
 	}
 	output {
 		min-inline-size: 7ch;
 		text-align: end;
+		font-size: 13px;
+		font-weight: 500;
 		color: var(--dx-ink-2);
 	}
 </style>

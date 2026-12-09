@@ -1,7 +1,7 @@
 //! System prompts: `common.md` + the role's file, rendered by plain placeholder replacement.
 
 use chrono::{Local, TimeZone};
-use contract::{ChatRole, Course, Source, Unit};
+use contract::{ChatRole, Course, Source, SourceKind, Unit};
 use cram_core::Clock;
 
 use crate::db::enc;
@@ -69,7 +69,8 @@ pub fn source_lines(sources: &[Source]) -> String {
         .map(|s| {
             // Shared without the file: only its name and page references exist here.
             let path = if s.path.is_empty() { "(file not on this machine)" } else { s.path.as_str() };
-            format!("- {} · {} · {} · {}", s.id, enc(&s.kind), s.name, path)
+            let note = if s.kind == SourceKind::Link { " (a web page or video: `read` the address)" } else { "" };
+            format!("- {} · {} · {} · {path}{note}", s.id, enc(&s.kind), s.name)
         })
         .collect::<Vec<_>>()
         .join("\n")

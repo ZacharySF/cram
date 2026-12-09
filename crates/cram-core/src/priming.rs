@@ -87,6 +87,16 @@ pub fn grade(q: &BankQuestion, response: &str) -> bool {
     quiz::auto_grade(&question, response).is_some_and(|score| score >= 1.0)
 }
 
+/// The three-level reading of "How confident were you?" on 1–10, which the adaptive rules use: 1–3 a guess, 4–6
+/// unsure, 7–10 sure (only sure settles a right answer as Known).
+pub fn confidence(sure: u8) -> Confidence {
+    match sure {
+        ..=3 => Confidence::Guess,
+        4..=6 => Confidence::Unsure,
+        _ => Confidence::Sure,
+    }
+}
+
 /// Where an answer spreads through the graph.
 enum Spread {
     Nowhere,
@@ -419,6 +429,16 @@ mod tests {
 
     fn q<'a>(bank: &'a [BankQuestion], id: &str) -> &'a BankQuestion {
         bank.iter().find(|q| q.id == id).unwrap_or_else(|| panic!("no question {id}"))
+    }
+
+    #[test]
+    fn a_one_to_ten_confidence_reads_as_guess_unsure_or_sure() {
+        let levels: Vec<Confidence> = (1..=10).map(confidence).collect();
+        use Confidence::{Guess as G, Sure as S, Unsure as U};
+        assert_eq!(levels, [G, G, G, U, U, U, S, S, S, S]);
+        // Out of range clamps rather than panicking (the server rejects it before this).
+        assert_eq!(confidence(0), G);
+        assert_eq!(confidence(11), S);
     }
 
     fn answer(id: &str, correct: bool, confidence: Option<Confidence>) -> Outcome {

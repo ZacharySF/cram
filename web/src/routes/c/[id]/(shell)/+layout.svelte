@@ -3,30 +3,34 @@
 	import { page } from '$app/state';
 	import MapIcon from '@lucide/svelte/icons/map';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
+	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import Layers from '@lucide/svelte/icons/layers';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import ChartLine from '@lucide/svelte/icons/chart-line';
 	import FileStack from '@lucide/svelte/icons/file-stack';
 	import Settings from '@lucide/svelte/icons/settings';
-	import MessagesSquare from '@lucide/svelte/icons/messages-square';
-	import Command from '@lucide/svelte/icons/command';
+	import Timer from '@lucide/svelte/icons/timer';
+	import Search from '@lucide/svelte/icons/search';
 	import Share2 from '@lucide/svelte/icons/share-2';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Button from '#lib/dx/Button.svelte';
-	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import { dissolve } from '#lib/dx/dither.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CourseSwitcher from '#lib/components/CourseSwitcher.svelte';
-	import Dock from '#lib/components/dock/Dock.svelte';
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
-	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { nextStep, startPriming } from '#lib/actions.ts';
 	import { PRIME_KEY } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	/** The course shell: top bar with the one Begin, the section nav, the screen, and the agent dock. */
+	/**
+	 * The course shell: one top bar (the wordmark and the course on the left, the sections as pills in the middle,
+	 * Begin, Share and the palette on the right) over the screen. On phones the sections move to a tab bar at the
+	 * bottom, the rest of them behind More.
+	 */
 	let { children }: { children: Snippet } = $props();
 
 	const id = $derived(page.params.id ?? '');
@@ -36,17 +40,48 @@
 	const today = $derived(store.plan.value?.days[0]);
 	const todayMin = $derived(today?.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0));
 	const step = $derived(nextStep(store));
+	const sub = $derived(
+		[
+			g.course.examAt === null ? 'Open-ended' : when.days !== null && when.days >= 0 ? `${g.course.examLabel || 'Exam'} ${when.days === 0 ? 'today' : `in ${when.days} ${when.days === 1 ? 'day' : 'days'}`}` : when.words,
+			todayMin === undefined ? '' : todayMin === 0 ? 'today done' : `${minutes(todayMin)} today`
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
 
 	const NAV = [
-		{ href: '', label: 'Map', icon: MapIcon },
-		{ href: '/plan', label: 'Plan', icon: CalendarDays },
-		{ href: '/review', label: 'Review', icon: Layers },
-		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks },
-		{ href: '/insights', label: 'Insights', icon: ChartLine },
-		{ href: '/sources', label: 'Sources', icon: FileStack },
-		{ href: '/settings', label: 'Settings', icon: Settings }
+		{ href: '', label: 'Map', icon: MapIcon, phone: true },
+		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true },
+		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true },
+		{ href: '/cram', label: 'Cram', icon: Timer, phone: false },
+		{ href: '/review', label: 'Review', icon: Layers, phone: true },
+		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false },
+		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false },
+		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false },
+		{ href: '/settings', label: 'Settings', icon: Settings, phone: false }
 	] as const;
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
+	const isOn = (href: string) => (href === '' ? here === '' || here === '/' : here.startsWith(href));
+	const tutorHere = $derived(here.startsWith('/tutor'));
+	const rest = NAV.filter((n) => !n.phone);
+	const restOn = $derived(rest.some((n) => isOn(n.href)));
+
+	// phone: the sections that don't fit the tab bar, plus Share and the palette
+	let more = $state(false);
+	let moreEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!more) return;
+		const away = (e: PointerEvent) => {
+			const t = e.target as HTMLElement;
+			if (!moreEl?.contains(t) && !t.closest('.more-btn')) more = false;
+		};
+		addEventListener('pointerdown', away);
+		return () => removeEventListener('pointerdown', away);
+	});
+	$effect(() => {
+		void page.url.pathname;
+		more = false;
+	});
 
 	function key(e: KeyboardEvent) {
 		const t = e.target as HTMLElement | null;
@@ -54,9 +89,10 @@
 		if (typing || e.ctrlKey || e.metaKey) return;
 		if (e.key === '/') {
 			e.preventDefault();
-			ui.dockOpen = true;
-			ui.dockLayer = true;
 			ui.focusComposer++;
+			ui.goTutor(id);
+		} else if (e.key === 'Escape' && more) {
+			more = false;
 		} else if (e.key.toUpperCase() === PRIME_KEY && !e.shiftKey && !e.altKey && !e.defaultPrevented && g.units.length && !document.querySelector('[aria-modal="true"]')) {
 			// find what you know (or resume it, or check again) from any screen of the course, unless a sheet is open
 			e.preventDefault();
@@ -67,69 +103,83 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="shell" class:docked={ui.dockOpen} style:--dock={`${ui.dockWidth}px`}>
+<div class="shell" class:tutor={tutorHere}>
 	<header class="top dx-pane">
-		<CourseSwitcher current={g.course} />
-		<div class="exam">
-			<span class="dx-label">{g.course.examAt === null ? 'Open-ended' : g.course.examLabel}</span>
-			<span class="when">
-				<span class="words">{g.course.examAt === null ? 'keeping it fresh' : when.words}</span>
-				{#if when.days !== null && when.days >= 0}<strong class="phone num">{when.days === 0 ? 'Today' : `${when.days} ${when.days === 1 ? 'day' : 'days'}`}</strong>{/if}
-			</span>
+		<div class="start">
+			<a href="/" class="brand dx-word" aria-label="cram! All courses" title="All courses">cram<span class="bang">!</span></a>
+			<CourseSwitcher current={g.course} {sub} />
 		</div>
-		<div class="today">
-			<span class="dx-label">Today</span>
-			<span class="num">{todayMin === undefined ? '…' : todayMin === 0 ? 'done' : minutes(todayMin)}</span>
-		</div>
-		<span class="grow"></span>
-		<button type="button" class="dx-icon wide-only" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
-		<button
-			type="button"
-			class="dx-icon share wide-only"
-			title={g.course.share ? (g.course.share.stale ? 'Share: changed since the last publish' : 'Share: published') : 'Share this course'}
-			aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
-			onclick={() => (ui.share = id)}
-			><Share2 />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
-		>
-		{#if step}
-			<Button variant="primary" onclick={step.run} title={`${step.label}: ${step.detail}`}>
-				<span class="begin">Begin</span><span class="step">{step.label}<span class="detail">&nbsp;·&nbsp;{step.detail}</span></span>
-			</Button>
-		{/if}
-		<button
-			type="button"
-			class="dx-icon"
-			aria-label={ui.dockOpen ? 'Hide the agent dock' : 'Show the agent dock'}
-			aria-pressed={ui.dockOpen}
-			title="Agent dock (/ to type)"
-			onclick={() => {
-				const phone = matchMedia('(max-width: 760px)').matches;
-				if (phone) {
-					ui.dockOpen = true;
-					ui.dockLayer = true;
-				} else ui.dockOpen = !ui.dockOpen;
-				ui.saveDock();
-			}}><MessagesSquare /></button
-		>
-	</header>
 
-	<nav class="nav dx-pane" aria-label="Course">
-		{#each NAV as n (n.label)}
-			{@const on = n.href === '' ? here === '' || here === '/' : here.startsWith(n.href)}
-			<a href={`/c/${id}${n.href}`} class:on aria-current={on ? 'page' : undefined} title={n.label}>
-				{#if on}<DitherFill ramp="left" from={-0.3} to={0.45} cell={2} colors={[ink.accent]} />{/if}
-				<n.icon aria-hidden="true" />
-				<span>{n.label}</span>
-			</a>
-		{/each}
-	</nav>
+		<nav class="sections" aria-label="Course">
+			{#each NAV as n (n.label)}
+				{@const on = isOn(n.href)}
+				<a href={`/c/${id}${n.href}`} class="sec" class:on aria-current={on ? 'page' : undefined} title={n.label}>
+					<n.icon aria-hidden="true" />
+					<span class="label">{n.label}</span>
+				</a>
+			{/each}
+		</nav>
+
+		<div class="end">
+			<button type="button" class="dx-icon wide-only" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Search /></button>
+			<button
+				type="button"
+				class="share wide-only"
+				title={g.course.share ? (g.course.share.stale ? 'Share: changed since the last publish' : 'Share: published') : 'Share this course'}
+				aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
+				onclick={() => (ui.share = id)}
+				><Share2 aria-hidden="true" /><span class="share-label">Share</span>{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
+			>
+			{#if step}
+				<Button variant="primary" onclick={step.run} title={`${step.label}: ${step.detail}`}>
+					<span class="begin">Begin</span><span class="step">{step.label}<span class="detail">&nbsp;·&nbsp;{step.detail}</span></span>
+				</Button>
+			{/if}
+		</div>
+	</header>
 
 	<main class="main">
 		<div class="banner"><AgentBanner /></div>
 		<div class="screen">{@render children()}</div>
 	</main>
 
-	<Dock {store} />
+	<nav class="tabbar dx-pane" aria-label="Course">
+		{#each NAV.filter((n) => n.phone) as n (n.label)}
+			{@const on = isOn(n.href)}
+			<a href={`/c/${id}${n.href}`} class:on aria-current={on ? 'page' : undefined}>
+				<n.icon aria-hidden="true" />
+				<span>{n.label}</span>
+			</a>
+		{/each}
+		<button type="button" class="more-btn" class:on={restOn} aria-haspopup="menu" aria-expanded={more} onclick={() => (more = !more)}>
+			<Ellipsis aria-hidden="true" />
+			<span>More</span>
+		</button>
+		{#if more}
+			<div class="more dx-pane dx-raised" role="menu" aria-label="More" bind:this={moreEl} transition:dissolve={{ duration: 120 }}>
+				{#each rest as n (n.label)}
+					<a role="menuitem" href={`/c/${id}${n.href}`} class:on={isOn(n.href)} aria-current={isOn(n.href) ? 'page' : undefined}><n.icon aria-hidden="true" />{n.label}</a>
+				{/each}
+				<hr />
+				<button
+					type="button"
+					role="menuitem"
+					onclick={() => {
+						more = false;
+						ui.share = id;
+					}}><Share2 aria-hidden="true" />Share{#if g.course.share?.stale}<span class="dx-hint">changed since the last publish</span>{/if}</button
+				>
+				<button
+					type="button"
+					role="menuitem"
+					onclick={() => {
+						more = false;
+						ui.palette = true;
+					}}><Search aria-hidden="true" />Go to or do</button
+				>
+			</div>
+		{/if}
+	</nav>
 </div>
 
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
@@ -138,68 +188,113 @@
 
 <style>
 	.shell {
-		--nav: 168px;
 		block-size: 100dvh;
 		display: grid;
-		grid-template-columns: var(--nav) minmax(0, 1fr) 0;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-areas:
-			'top top top'
-			'nav main dock';
+			'top'
+			'main';
 		gap: var(--dx-gap);
 		padding: var(--dx-gap);
 	}
-	.shell.docked {
-		grid-template-columns: var(--nav) minmax(0, 1fr) var(--dock);
-	}
 	.top {
 		grid-area: top;
+		display: grid;
+		/* the sections sit in the true middle, whatever the two sides hold */
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		align-items: center;
+		gap: 12px;
+		min-block-size: 56px;
+		padding: 0 8px 0 16px;
+		min-inline-size: 0;
+	}
+	.start,
+	.end {
 		display: flex;
 		align-items: center;
-		gap: 18px;
-		min-block-size: 52px;
-		padding: 0 8px 0 6px;
+		gap: 6px;
 		min-inline-size: 0;
 	}
-	.exam,
-	.today {
-		display: grid;
-		line-height: 1.25;
-		min-inline-size: 0;
+	.end {
+		justify-content: flex-end;
 	}
-	.when {
+	.brand {
+		flex: none;
+		font-size: 22px;
+		color: var(--dx-ink);
+		text-decoration: none;
+		padding-block-end: 2px;
+		margin-inline-end: 4px;
+	}
+	.brand:hover {
+		text-decoration: none;
+	}
+	.sections {
 		display: flex;
-		align-items: baseline;
-		gap: 8px;
+		align-items: center;
+		gap: 2px;
+	}
+	.sec {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-block-size: 34px;
+		padding: 0 13px;
+		border-radius: 999px;
+		color: var(--dx-ink-2);
 		font-size: 13.5px;
+		text-decoration: none;
 		white-space: nowrap;
-		overflow: hidden;
 	}
-	.phone {
+	.sec :global(svg) {
 		display: none;
+		inline-size: 16px;
+		block-size: 16px;
+		flex: none;
+	}
+	.sec:hover {
+		color: var(--dx-ink);
+		background: var(--dx-line);
+		text-decoration: none;
+	}
+	.sec.on {
+		color: var(--dx-ground);
+		background: var(--dx-ink);
 		font-weight: 600;
-		color: var(--dx-accent-ink);
-	}
-	.words {
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.today .num {
-		font-size: 13.5px;
 	}
 	.share {
 		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		min-block-size: var(--dx-tap);
+		padding: 0 14px 0 12px;
+		background: none;
+		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
+		font: inherit;
+		font-size: 13.5px;
+		color: var(--dx-ink-2);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+	.share:hover {
+		color: var(--dx-ink);
+		background: var(--dx-line);
+	}
+	.share :global(svg) {
+		inline-size: 15px;
+		block-size: 15px;
 	}
 	.pending {
 		position: absolute;
-		inset-block-start: 8px;
-		inset-inline-end: 8px;
-		inline-size: 5px;
-		block-size: 5px;
+		inset-block-start: 4px;
+		inset-inline-end: 4px;
+		inline-size: 7px;
+		block-size: 7px;
+		border-radius: 999px;
 		background: var(--dx-accent-ink);
-	}
-	.grow {
-		flex: 1;
 	}
 	.begin {
 		font-weight: 700;
@@ -208,41 +303,6 @@
 		font-weight: 400;
 		opacity: 0.72;
 		margin-inline-start: 4px;
-	}
-	.nav {
-		grid-area: nav;
-		display: flex;
-		flex-direction: column;
-		padding: 6px;
-		gap: 2px;
-	}
-	.nav a {
-		position: relative;
-		isolation: isolate;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-block-size: 36px;
-		padding: 0 10px;
-		color: var(--dx-ink-2);
-		font-size: 13.5px;
-		text-decoration: none;
-	}
-	.nav a > :not(:global(canvas)) {
-		position: relative;
-	}
-	.nav a:hover {
-		color: var(--dx-ink);
-		background: var(--dx-line);
-		text-decoration: none;
-	}
-	.nav a.on {
-		color: var(--dx-ink);
-	}
-	.nav :global(svg) {
-		inline-size: 16px;
-		block-size: 16px;
-		flex: none;
 	}
 	.main {
 		grid-area: main;
@@ -260,45 +320,55 @@
 		min-block-size: 0;
 		position: relative;
 	}
-	@media (max-width: 1280px) {
-		.shell {
-			--nav: 52px;
+	.tabbar {
+		display: none;
+	}
+	@media (max-width: 1440px) {
+		.detail {
+			display: none;
 		}
-		.nav a span {
+	}
+	@media (max-width: 1280px) {
+		.share {
+			padding: 0;
+			inline-size: var(--dx-tap);
+			justify-content: center;
+		}
+		.share-label {
+			display: none;
+		}
+		.sec {
+			padding: 0 10px;
+		}
+	}
+	@media (max-width: 1140px) {
+		/* the sections fold to icons; the current one keeps its name */
+		.sec :global(svg) {
+			display: block;
+		}
+		.sec:not(.on) .label {
 			position: absolute;
 			inline-size: 1px;
 			block-size: 1px;
 			overflow: hidden;
 			clip: rect(0 0 0 0);
 		}
-		.nav a {
-			justify-content: center;
+		.sec:not(.on) {
 			padding: 0;
+			inline-size: 34px;
+			justify-content: center;
 		}
-		.detail {
+		.brand {
 			display: none;
 		}
 	}
-	@media (max-width: 430px) {
-		/* a long step ("Find what you know") must not push the course name into the countdown */
+	@media (max-width: 900px) {
 		.step {
-			display: inline-block;
-			max-inline-size: 11ch;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-			vertical-align: bottom;
-		}
-	}
-	@media (max-width: 1000px) {
-		.today {
 			display: none;
 		}
 	}
 	@media (max-width: 760px) {
-		.shell,
-		.shell.docked {
-			grid-template-columns: minmax(0, 1fr);
+		.shell {
 			grid-template-rows: auto minmax(0, 1fr) auto;
 			grid-template-areas:
 				'top'
@@ -308,33 +378,134 @@
 			gap: 0;
 		}
 		.top {
-			gap: 10px;
+			display: flex;
+			gap: 6px;
 			border-inline: 0;
 			border-block-start: 0;
-			padding: 0 4px 0 2px;
+			padding: 0 6px 0 10px;
 			min-block-size: 52px;
 		}
-		.exam .dx-label,
-		.words,
+		.start {
+			flex: 1;
+		}
+		.brand {
+			display: inline;
+			font-size: 20px;
+		}
+		.sections,
 		.wide-only {
 			display: none;
 		}
-		.phone {
+		.step {
 			display: inline;
 		}
-		.nav {
-			flex-direction: row;
-			justify-content: space-between;
+		.main {
+			padding: 6px;
+		}
+		.shell.tutor .main {
+			padding: 0;
+		}
+		.tabbar {
+			grid-area: nav;
+			position: relative;
+			display: flex;
 			padding: 0 2px env(safe-area-inset-bottom);
 			border-inline: 0;
 			border-block-end: 0;
 		}
-		.nav a {
+		.tabbar > a,
+		.more-btn {
 			flex: 1;
-			min-block-size: 52px;
+			display: grid;
+			justify-items: center;
+			align-content: center;
+			gap: 3px;
+			min-block-size: 56px;
+			padding: 0;
+			background: none;
+			border: 0;
+			font: inherit;
+			font-size: 11px;
+			color: var(--dx-ink-3);
+			text-decoration: none;
+			cursor: pointer;
 		}
-		.main {
+		.tabbar > a :global(svg),
+		.more-btn :global(svg) {
+			inline-size: 20px;
+			block-size: 20px;
+			padding: 2px 12px;
+			box-sizing: content-box;
+			border-radius: 999px;
+		}
+		.tabbar > a.on,
+		.more-btn.on {
+			color: var(--dx-ink);
+			font-weight: 600;
+		}
+		.tabbar > a.on :global(svg),
+		.more-btn.on :global(svg) {
+			background: var(--dx-ink);
+			color: var(--dx-ground);
+		}
+		.more {
+			position: absolute;
+			z-index: 40;
+			inset-block-end: calc(100% + 6px);
+			inset-inline-end: 6px;
+			min-inline-size: 220px;
 			padding: 6px;
+			display: grid;
+			gap: 2px;
+			border-radius: 12px;
+		}
+		.more a,
+		.more button {
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			min-block-size: 44px;
+			padding: 0 12px;
+			background: none;
+			border: 0;
+			border-radius: 8px;
+			font: inherit;
+			font-size: 14px;
+			color: var(--dx-ink-2);
+			text-decoration: none;
+			text-align: start;
+			cursor: pointer;
+		}
+		.more a.on {
+			color: var(--dx-ink);
+			background: var(--dx-line);
+		}
+		.more :global(svg) {
+			inline-size: 18px;
+			block-size: 18px;
+			flex: none;
+		}
+		.more .dx-hint {
+			margin-inline-start: auto;
+		}
+		.more hr {
+			border: 0;
+			border-block-start: 1px solid var(--dx-line);
+			margin: 4px 0;
+		}
+	}
+	@media (max-width: 430px) {
+		/* a long step ("Find what you know") must not push the course name off */
+		.step {
+			display: inline-block;
+			max-inline-size: 9ch;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			vertical-align: bottom;
+		}
+		.brand {
+			display: none;
 		}
 	}
 </style>

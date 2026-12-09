@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A square checkbox: checked fills with the dither; the done line goes quiet, never struck red. */
+	/** A checkbox with soft corners: checked fills with the dither; the done line goes quiet, never struck red. */
 	let {
 		checked = $bindable(false),
 		label,
@@ -43,10 +43,11 @@
 	.box {
 		position: relative;
 		flex: none;
-		inline-size: 14px;
-		block-size: 14px;
-		margin-block-start: 0.32em;
+		inline-size: 16px;
+		block-size: 16px;
+		margin-block-start: 0.2em;
 		border: 1px solid var(--dx-line-2);
+		border-radius: 5px;
 		background: var(--dx-sunk);
 		overflow: hidden;
 	}

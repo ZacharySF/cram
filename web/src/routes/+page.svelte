@@ -58,15 +58,15 @@
 
 <main class="home">
 	<header class="top">
-		<h1 class="mark dx-pixel">CRAM</h1>
+		<h1 class="mark"><span class="dx-word">cram<span class="bang">!</span></span></h1>
 		<span class="grow"></span>
 		<button type="button" class="dx-icon" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
-		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link">
+		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link" aria-label="Import a course">
 			{#snippet icon()}<Import />{/snippet}
-			Import
+			<span class="wide">Import</span>
 		</Button>
 		{#if courses.length}
-			<Button variant="secondary" onclick={() => (ui.newCourse = true)}>
+			<Button variant="primary" onclick={() => (ui.newCourse = true)}>
 				{#snippet icon()}<Plus />{/snippet}
 				New course
 			</Button>
@@ -94,7 +94,7 @@
 			<div class="dx-pane form"><NewCourse embedded /></div>
 		</section>
 	{:else}
-		<section class="grid" aria-label="Your courses">
+		<section class="widgets" aria-label="Your courses">
 			{#each courses as c (c.id)}
 				<CoursePane course={c} />
 			{/each}
@@ -129,22 +129,21 @@
 		font-size: 13px;
 	}
 	.home {
-		max-inline-size: 1200px;
+		max-inline-size: 1280px;
 		margin-inline: auto;
-		padding: 18px 24px 64px;
+		padding: 18px 48px 64px;
 		display: grid;
-		gap: 22px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 32px;
 	}
 	.top {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-block-size: 44px;
+		min-block-size: 48px;
 	}
-	.mark {
-		font-size: 30px;
-		line-height: 1;
-		letter-spacing: 0.02em;
+	.mark .dx-word {
+		font-size: 34px;
 	}
 	.grow {
 		flex: 1;
@@ -155,10 +154,11 @@
 		gap: 10px;
 		padding: 40px 0;
 	}
-	.grid {
+	.widgets {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-		gap: var(--dx-gap);
+		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+		gap: 48px 44px;
+		padding-block-start: 16px;
 	}
 	.first {
 		display: grid;
@@ -199,15 +199,29 @@
 			font-size: 26px;
 		}
 	}
-	@media (max-width: 600px) {
+	@media (max-width: 760px) {
 		.home {
-			padding: 10px 12px 48px;
+			padding: 10px 16px 48px;
+			gap: 22px;
 		}
-		.grid {
-			grid-template-columns: 1fr;
+		.widgets {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 36px;
+			padding-block-start: 4px;
 		}
 		.form {
 			padding: 16px;
+		}
+	}
+	@media (max-width: 480px) {
+		.top {
+			gap: 6px;
+		}
+		.mark .dx-word {
+			font-size: 28px;
+		}
+		.wide {
+			display: none;
 		}
 	}
 </style>

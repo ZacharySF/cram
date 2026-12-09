@@ -163,7 +163,7 @@ export async function beginCram(store: CourseStore, minutes: number): Promise<vo
 	}
 }
 
-/** Makes a block the active one; a block that teaches opens its tutor chat in the dock right away. */
+/** Makes a block the active one; a block that teaches opens its tutor chat in the Tutor section right away. */
 export async function startBlock(store: CourseStore, s: CramSession, i: number): Promise<void> {
 	try {
 		const next = await api.startBlock(s.id, i);

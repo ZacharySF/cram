@@ -22,9 +22,9 @@
 	<button type="button" class="bar" aria-expanded={open} onclick={() => (open = !open)}>
 		<ListChecks size={14} aria-hidden="true" />
 		{#if here}
-			<span class="dx-label num">step {outline.current + 1} of {total}</span>
+			<span class="dx-label num">Step {outline.current + 1} of {total}</span>
 			<span class="now"><Markdown text={here.title} inline /></span>
-			<span class="dx-label num left">about {left} min left</span>
+			<span class="dx-label num left">About {left} min left</span>
 		{:else}
 			<span class="now">Every step done</span>
 			<span class="dx-label num left">{total} of {total}</span>
@@ -102,7 +102,7 @@
 		color: var(--dx-ink-3);
 	}
 	.mark {
-		font-family: var(--dx-mono);
+		font-variant-numeric: tabular-nums;
 		font-size: 11px;
 		text-align: center;
 	}

@@ -213,6 +213,9 @@ pub struct SharedSource {
     pub bytes: u64,
     /// The file itself is in the bundle under `sources/<key>/<name>`.
     pub included: bool,
+    /// A Link source's web address (links have no file); empty for files.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
 }
 
 /// `chats/<key>.json`.
@@ -293,7 +296,12 @@ pub fn quiz_hash(q: &SharedQuiz) -> String {
 }
 
 pub fn source_hash(s: &SharedSource) -> String {
-    hash_json(&(&s.name, s.kind, s.bytes))
+    // files hash as they always did; a link also by its address
+    if s.url.is_empty() {
+        hash_json(&(&s.name, s.kind, s.bytes))
+    } else {
+        hash_json(&(&s.name, s.kind, s.bytes, &s.url))
+    }
 }
 
 pub fn chat_hash(c: &SharedChat) -> String {
@@ -393,7 +401,9 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
             name: s.name.clone(),
             kind: s.kind,
             bytes: s.bytes,
-            included: options.include_sources,
+            // a link is its address, so it travels with or without files
+            included: options.include_sources && s.kind != SourceKind::Link,
+            url: if s.kind == SourceKind::Link { s.path.clone() } else { String::new() },
         })
         .collect();
     let known_sources: HashSet<&str> =

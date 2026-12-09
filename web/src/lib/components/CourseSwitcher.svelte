@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Plus from '@lucide/svelte/icons/plus';
 	import House from '@lucide/svelte/icons/house';
 	import { goto } from '$app/navigation';
@@ -8,8 +8,8 @@
 	import type { Course } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	/** The course name in the top bar; opens a menu of the other courses. */
-	let { current }: { current: Course } = $props();
+	/** The course name in the top bar, with a quiet line under it (`sub`: the exam countdown); opens a menu of the other courses. */
+	let { current, sub = '' }: { current: Course; sub?: string } = $props();
 
 	let open = $state(false);
 	let menu = $state<HTMLElement>();
@@ -48,16 +48,19 @@
 </script>
 
 <div class="switch">
-	<button bind:this={button} type="button" class="trigger" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
-		<span class="dx-pixel title">{current.title}</span>
-		<ChevronsUpDown size={14} aria-hidden="true" />
+	<button bind:this={button} type="button" class="trigger" aria-haspopup="menu" aria-expanded={open} title={sub ? `${current.title} · ${sub}` : current.title} onclick={() => (open = !open)}>
+		<span class="name">
+			<span class="title">{current.title}</span>
+			{#if sub}<span class="sub">{sub}</span>{/if}
+		</span>
+		<ChevronDown size={14} aria-hidden="true" />
 	</button>
 	{#if open}
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
 		<div bind:this={menu} class="menu dx-pane dx-raised" role="menu" aria-label="Courses" tabindex="-1" onkeydown={key} transition:dissolve={{ duration: 140 }}>
 			{#each courses as c (c.id)}
 				<button type="button" role="menuitem" class:on={c.id === current.id} onclick={() => go(`/c/${c.id}`)}>
-					<span class="dx-pixel">{c.title}</span>
+					<span class="course">{c.title}</span>
 					<span class="dx-label">{c.subject}</span>
 				</button>
 			{/each}
@@ -86,25 +89,46 @@
 		align-items: center;
 		gap: 8px;
 		min-block-size: 40px;
-		padding: 0 10px;
+		padding: 0 10px 0 12px;
 		background: none;
 		border: 1px solid transparent;
+		border-radius: 999px;
 		color: var(--dx-ink);
+		font: inherit;
+		text-align: start;
 		cursor: pointer;
-		max-inline-size: 40vw;
+		max-inline-size: min(280px, 40vw);
 	}
-	.trigger:hover {
+	.trigger:hover,
+	.trigger[aria-expanded='true'] {
 		background: var(--dx-line);
 	}
 	.trigger :global(svg) {
 		color: var(--dx-ink-3);
 		flex: none;
 	}
-	.title {
-		font-size: 20px;
+	.name {
+		display: grid;
+		min-inline-size: 0;
+		line-height: 1.25;
+	}
+	.title,
+	.sub {
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.title {
+		font-size: 14.5px;
+		font-weight: 600;
+	}
+	.sub {
+		font-size: 12px;
+		color: var(--dx-ink-3);
+	}
+	.course {
+		font-weight: 600;
+		color: var(--dx-ink);
 	}
 	.menu {
 		position: absolute;
@@ -112,8 +136,10 @@
 		inset-block-start: calc(100% + 6px);
 		inset-inline-start: 0;
 		min-inline-size: 280px;
-		padding: 4px;
+		padding: 6px;
 		display: grid;
+		gap: 2px;
+		border-radius: 12px;
 	}
 	.menu button {
 		display: grid;
@@ -123,6 +149,8 @@
 		min-block-size: var(--dx-tap);
 		background: none;
 		border: 0;
+		border-radius: 8px;
+		font: inherit;
 		cursor: pointer;
 		color: var(--dx-ink-2);
 	}
@@ -132,8 +160,7 @@
 		color: var(--dx-ink);
 	}
 	.menu button.on {
-		color: var(--dx-ink);
-		box-shadow: inset 1px 0 0 var(--dx-accent);
+		background: var(--dx-line);
 	}
 	.menu .cmd {
 		display: flex;
@@ -147,8 +174,9 @@
 		margin: 4px 0;
 	}
 	@media (max-width: 760px) {
-		.title {
-			font-size: 17px;
+		.trigger {
+			max-inline-size: 46vw;
+			padding-inline-start: 8px;
 		}
 	}
 </style>

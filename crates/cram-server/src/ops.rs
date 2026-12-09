@@ -152,6 +152,39 @@ impl App {
             .await
     }
 
+    // ───────────────────────────── sources ─────────────────────────────
+
+    /// Adds a web page or video as a Link source: no file, its address in `path`; agents read it with `read`.
+    pub async fn add_link(&self, course_id: String, input: NewLink) -> ApiResult<Source> {
+        let url = input.url.trim();
+        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+        let host = rest.and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("");
+        let named = host.contains('.') || host.starts_with("localhost");
+        if !named || url.chars().any(char::is_whitespace) {
+            return Err(ApiErr::bad("That isn't a web address. Paste a link that starts with https://."));
+        }
+        let title = input.title.trim();
+        let name = if title.is_empty() { rest.unwrap_or(url).trim_end_matches('/') } else { title };
+        let source = Source {
+            id: new_id(),
+            course_id,
+            name: name.chars().take(200).collect(),
+            kind: SourceKind::Link,
+            path: url.to_owned(),
+            bytes: 0,
+            added_at: now_ms(),
+        };
+        let s = source.clone();
+        self.db
+            .call(move |c| {
+                db::course(c, &s.course_id)?;
+                db::insert_source(c, &s)
+            })
+            .await?;
+        self.emit(Event::GraphChanged { course_id: source.course_id.clone() });
+        Ok(source)
+    }
+
     // ───────────────────────────── units ─────────────────────────────
 
     pub async fn create_unit(&self, course_id: String, input: UnitInput) -> ApiResult<Unit> {
@@ -626,3 +659,6 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
     tx.commit()?;
     Ok(q)
 }
+
+#[cfg(test)]
+mod tests;

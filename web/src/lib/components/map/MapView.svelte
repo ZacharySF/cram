@@ -588,7 +588,8 @@
 		stroke-dasharray: 2 4;
 	}
 	.band text {
-		font-family: var(--dx-mono);
+		font-family: var(--dx-sans);
+		font-weight: 600;
 		font-size: 13px;
 		fill: var(--dx-ink-3);
 	}

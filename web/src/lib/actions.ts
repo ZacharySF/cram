@@ -70,14 +70,14 @@ export function newQuiz(store: CourseStore, kind: QuizKind, unitIds: string[]): 
 }
 
 /**
- * "Find what you know" over the whole course (no `unitIds`) or a unit and its branch, on the map. An open session is
- * resumed instead of starting a second one.
+ * "Find what you know" over the whole course (no `unitIds`) or a unit and its branch, full screen at
+ * `/c/[id]/prime`. An open session is resumed instead of starting a second one.
  */
 export async function startPriming(store: CourseStore, unitIds: string[] = [], mode: PrimingMode | null = null): Promise<void> {
-	const map = `/c/${store.id}`;
-	const toMap = () => (page.url.pathname === map ? undefined : goto(map));
+	const prime = `/c/${store.id}/prime`;
+	const open = () => (page.url.pathname === prime ? undefined : goto(prime));
 	if (isOpen(store.priming.value)) {
-		await toMap();
+		await open();
 		return;
 	}
 	try {
@@ -86,7 +86,7 @@ export async function startPriming(store: CourseStore, unitIds: string[] = [], m
 		store.setPriming(s);
 		ui.selected = [];
 		void store.graph.load();
-		await toMap();
+		await open();
 	} catch (e) {
 		ui.say(`Couldn’t start finding what you know: ${message(e)}`, { label: 'Retry', run: () => void startPriming(store, unitIds, mode) });
 	}

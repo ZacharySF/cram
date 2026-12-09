@@ -72,8 +72,8 @@
 	function key(e: KeyboardEvent) {
 		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
 		const t = e.target as HTMLElement;
-		// the map's own keys and the level menu on a unit keep theirs
-		if (t.closest('.map, [data-picker], [role="dialog"]')) return;
+		// an open sheet or dialog keeps its own keys
+		if (t.closest('[role="dialog"]')) return;
 		const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
 		if (e.key === 'Enter') {
 			// Enter answers (or goes on) from anywhere in the question: a picked choice, the slider, the number field;
@@ -127,7 +127,7 @@
 				{#each q.choices.slice(0, 4) as c, i (i)}
 					<button type="button" role="radio" aria-checked={pick === i} class:on={pick === i} disabled={!!busy} onclick={() => (pick = i)}>
 						<kbd>{i + 1}</kbd>
-						<Markdown text={c} inline />
+						<span class="text"><Markdown text={c} inline /></span>
 					</button>
 				{/each}
 			</div>
@@ -163,7 +163,7 @@
 						<span>Not learned yet</span>
 					{:else}
 						{#if choice}<kbd>{Number(feedback.response) + 1}</kbd>{/if}
-						<Markdown text={shown(feedback.response)} inline />
+						<span class="text"><Markdown text={shown(feedback.response)} inline /></span>
 					{/if}
 				</div>
 			{/if}
@@ -178,13 +178,13 @@
 			<section class="after" class:wrong={!feedback.correct} class:quiet={feedback.dontKnow} in:dissolve={{ duration: 160 }}>
 				<div class="verdict">
 					{#if feedback.dontKnow}
-						<span class="mark"><CircleDashed size={22} aria-hidden="true" />Not learned yet</span>
+						<span class="mark"><CircleDashed size={26} aria-hidden="true" />Not learned yet</span>
 					{:else if feedback.correct}
-						<span class="mark"><CircleCheck size={22} aria-hidden="true" />Right</span>
+						<span class="mark"><CircleCheck size={26} aria-hidden="true" />Right</span>
 					{:else}
-						<span class="mark"><CircleX size={22} aria-hidden="true" />Not quite</span>
+						<span class="mark"><CircleX size={26} aria-hidden="true" />Not quite</span>
 					{/if}
-					<span class="answer">The answer is <Markdown text={shown(feedback.answer)} inline /></span>
+					<span class="answer">The answer is <span class="text"><Markdown text={shown(feedback.answer)} inline /></span></span>
 				</div>
 				{#if feedback.explanation.trim()}
 					<div class="why"><Markdown text={feedback.explanation} /></div>
@@ -208,7 +208,8 @@
 <style>
 	.q {
 		display: grid;
-		gap: 14px;
+		gap: 22px;
+		min-inline-size: 0;
 	}
 	.top {
 		display: flex;
@@ -230,13 +231,13 @@
 		align-items: center;
 		gap: 6px;
 		flex: none;
-		block-size: 30px;
-		padding: 0 12px 0 10px;
+		block-size: 34px;
+		padding: 0 14px 0 12px;
 		border: 1px solid var(--dx-line-2);
 		border-radius: 999px;
 		background: var(--dx-sunk);
 		color: var(--dx-ink-2);
-		font: 500 13px / 1 var(--dx-sans);
+		font: 500 14px / 1 var(--dx-sans);
 		white-space: nowrap;
 		cursor: pointer;
 		transition:
@@ -255,27 +256,64 @@
 		background: color-mix(in oklch, var(--dx-accent) 16%, var(--dx-sunk));
 		color: var(--dx-accent-ink);
 	}
+	/* long prompts and maths wrap, or scroll inside their own box; nothing is clipped at the column's edge */
+	.prompt,
+	.small,
+	.why,
+	.text {
+		min-inline-size: 0;
+		max-inline-size: 100%;
+		overflow-wrap: anywhere;
+	}
+	.prompt,
+	.small,
+	.why {
+		overflow-x: auto;
+		overflow-y: hidden;
+	}
+	.prompt :global(.katex-display),
+	.small :global(.katex-display),
+	.why :global(.katex-display) {
+		overflow-x: auto;
+		overflow-y: hidden;
+	}
 	.prompt {
-		font-size: 19px;
-		line-height: 1.5;
+		font-size: clamp(26px, 2.8vw, 38px);
+		line-height: 1.3;
+		letter-spacing: -0.01em;
 		color: var(--dx-ink);
+	}
+	.prompt :global(p) {
+		margin: 0;
+	}
+	.prompt :global(p + p) {
+		margin-block-start: 0.5em;
 	}
 	.choices {
 		display: grid;
-		gap: 6px;
+		gap: 8px;
 	}
 	.choices button {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		min-block-size: 48px;
-		padding: 8px 14px;
+		gap: 16px;
+		min-inline-size: 0;
+		min-block-size: 68px;
+		padding: 12px 20px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 8px;
+		border-radius: 10px;
 		background: var(--dx-sunk);
 		text-align: start;
-		font-size: 15px;
+		font-size: clamp(18px, 1.7vw, 22px);
+		line-height: 1.35;
+		color: var(--dx-ink);
 		cursor: pointer;
+		transition: border-color 140ms var(--dx-ease);
+	}
+	.choices button > .text {
+		flex: 1;
+		overflow-x: auto;
+		overflow-y: hidden;
 	}
 	.choices button:hover:not(:disabled) {
 		border-color: var(--dx-line-3);
@@ -287,16 +325,27 @@
 	.choices button:disabled {
 		cursor: default;
 	}
+	.choices kbd {
+		flex: none;
+		font-size: 13px;
+	}
+	/* a number: one big field across the column */
 	.big {
-		font-size: 18px;
-		min-block-size: 46px;
-		max-inline-size: 260px;
+		inline-size: 100%;
+		min-block-size: 76px;
+		padding-inline: 22px;
+		font-size: clamp(26px, 2.6vw, 34px);
+		text-align: center;
+		border-radius: 10px;
 	}
 	.row {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px 14px;
+		gap: 10px 16px;
+	}
+	.keys {
+		font-size: 14px;
 	}
 	.k {
 		margin-inline-start: 6px;
@@ -308,15 +357,16 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 12px;
-		min-block-size: 54px;
-		margin-block-start: 4px;
-		padding: 10px 16px;
+		gap: 14px;
+		min-inline-size: 0;
+		min-block-size: 64px;
+		padding: 12px 20px;
 		border: 1px solid var(--dx-line-2);
 		border-radius: 999px;
 		background: var(--dx-pane-solid);
-		font: 500 15.5px / 1.2 var(--dx-sans);
+		font: 500 clamp(17px, 1.5vw, 19px) / 1.25 var(--dx-sans);
 		color: var(--dx-ink);
+		text-align: center;
 		cursor: pointer;
 		transition: border-color 140ms var(--dx-ease);
 	}
@@ -329,10 +379,11 @@
 	}
 	.yours {
 		display: grid;
-		gap: 8px;
+		gap: 12px;
+		min-inline-size: 0;
 	}
 	.small {
-		font-size: 15px;
+		font-size: clamp(18px, 1.6vw, 21px);
 		line-height: 1.45;
 		color: var(--dx-ink-2);
 	}
@@ -343,17 +394,19 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px;
-		font-size: 15px;
+		gap: 10px;
+		min-inline-size: 0;
+		font-size: 18px;
 	}
 	.after {
 		--tone: var(--dx-accent-ink);
 		display: grid;
-		gap: 12px;
-		padding: 16px 18px;
+		gap: 18px;
+		min-inline-size: 0;
+		padding: clamp(18px, 2.4vw, 28px) clamp(16px, 2.6vw, 30px);
 		border: 1px solid var(--dx-line-2);
 		border-inline-start: 3px solid var(--tone);
-		border-radius: 8px;
+		border-radius: 10px;
 		background: var(--dx-pane-solid);
 	}
 	.after.wrong {
@@ -366,27 +419,30 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px 14px;
+		gap: 10px 18px;
+		min-inline-size: 0;
 	}
 	.mark {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		gap: 10px;
 		color: var(--tone);
-		font: 600 20px / 1 var(--dx-sans);
+		font: 600 clamp(24px, 2.2vw, 28px) / 1 var(--dx-sans);
 	}
 	.answer {
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
+		gap: 8px;
+		min-inline-size: 0;
+		max-inline-size: 100%;
 		color: var(--dx-ink-2);
-		font-size: 14.5px;
+		font-size: clamp(18px, 1.6vw, 21px);
 		line-height: 1.35;
 	}
 	.why {
 		color: var(--dx-ink-2);
-		font-size: 14.5px;
+		font-size: clamp(16px, 1.4vw, 18px);
 		line-height: 1.55;
 	}
 	.why :global(p) {
@@ -404,11 +460,24 @@
 		}
 	}
 	@media (max-width: 760px) {
+		.q {
+			gap: 18px;
+		}
 		.prompt {
+			font-size: 24px;
+		}
+		.choices button {
+			min-block-size: 58px;
+			padding: 10px 14px;
 			font-size: 17px;
 		}
-		.after {
-			padding: 14px 14px;
+		.big {
+			min-block-size: 64px;
+			font-size: 26px;
+		}
+		.notyet {
+			min-block-size: 56px;
+			font-size: 16.5px;
 		}
 	}
 </style>

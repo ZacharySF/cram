@@ -8,8 +8,20 @@
 	import type { Course } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	/** The course name in the top bar, with a quiet line under it (`sub`: the exam countdown); opens a menu of the other courses. */
-	let { current, sub = '' }: { current: Course; sub?: string } = $props();
+	/**
+	 * The course name with a quiet line under it (`sub`: the exam countdown); opens a menu of the other courses. `side`:
+	 * the full-width block at the top of the sidebar (the course code with its subject under it), folding to initials in
+	 * the icon strip (`compact`).
+	 */
+	let { current, sub = '', side = false, compact = false }: { current: Course; sub?: string; side?: boolean; compact?: boolean } = $props();
+	const initials = $derived(
+		current.title
+			.split(/\s+/)
+			.map((w) => (/^\d/.test(w) ? w.slice(0, 3) : w[0]))
+			.join('')
+			.slice(0, 4)
+			.toUpperCase()
+	);
 
 	let open = $state(false);
 	let menu = $state<HTMLElement>();
@@ -47,10 +59,12 @@
 	}
 </script>
 
-<div class="switch">
-	<button bind:this={button} type="button" class="trigger" aria-haspopup="menu" aria-expanded={open} title={sub ? `${current.title} · ${sub}` : current.title} onclick={() => (open = !open)}>
+<div class="switch" class:side class:compact>
+	<button bind:this={button} type="button" class="trigger" aria-haspopup="menu" aria-expanded={open} aria-label={`Course: ${current.title}${sub ? ` · ${sub}` : ''}`} title={sub ? `${current.title} · ${sub}` : current.title} onclick={() => (open = !open)}>
+		{#if side}<span class="avatar" aria-hidden="true">{initials}</span>{/if}
 		<span class="name">
 			<span class="title">{current.title}</span>
+			{#if side && current.subject && current.subject !== current.title}<span class="code">{current.subject}</span>{/if}
 			{#if sub}<span class="sub">{sub}</span>{/if}
 		</span>
 		<ChevronDown size={14} aria-hidden="true" />
@@ -172,6 +186,57 @@
 		border: 0;
 		border-block-start: 1px solid var(--dx-line);
 		margin: 4px 0;
+	}
+	.avatar {
+		display: none;
+	}
+	.side .trigger {
+		inline-size: 100%;
+		max-inline-size: none;
+		border-radius: 0;
+		border: 1px solid var(--dx-line);
+		padding: 8px 8px 8px 10px;
+	}
+	.side .name {
+		flex: 1;
+	}
+	.code {
+		font-size: 12px;
+		color: var(--dx-ink-2);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.side .menu {
+		inset-inline-start: 0;
+		inline-size: max(100%, 280px);
+		min-inline-size: 0;
+		box-sizing: border-box;
+	}
+	.compact .trigger {
+		justify-content: center;
+		padding: 0;
+		min-block-size: 40px;
+		border: 0;
+	}
+	.compact .name,
+	.compact .trigger > :global(svg) {
+		display: none;
+	}
+	.compact .avatar {
+		display: grid;
+		place-items: center;
+		inline-size: 36px;
+		block-size: 36px;
+		border-radius: 999px;
+		background: var(--dx-line);
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.02em;
+		overflow: hidden;
+	}
+	.compact .menu {
+		inline-size: 280px;
 	}
 	@media (max-width: 760px) {
 		.trigger {

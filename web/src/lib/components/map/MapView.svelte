@@ -1,19 +1,16 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import Pin from '@lucide/svelte/icons/pin';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
-	import Loader from '#lib/dx/Loader.svelte';
 	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import type { Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
 	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
-	import { LEVELS, LEVEL_WORD, type PrimeView } from '#lib/priming.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
@@ -23,11 +20,8 @@
 	 * nodes tethered to their units. Pan by dragging the ground, zoom with Ctrl+wheel, pinch, or the buttons; Fit
 	 * frames everything. Click a unit to open it, Shift-click to select several, drag to pin it, double-click to
 	 * unpin, Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one.
-	 *
-	 * With `prime` (finding what you know, and its result), units in scope are coloured by what the learner knows
-	 * (Known, Some of it, New, asking now, not yet; inferred levels dashed) and a click picks a level instead.
 	 */
-	let { store, open, onopen, prime = null }: { store: CourseStore; open: string | null; onopen: (id: string) => void; prime?: PrimeView | null } = $props();
+	let { store, open, onopen }: { store: CourseStore; open: string | null; onopen: (id: string) => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
@@ -85,27 +79,12 @@
 		const maxTy = pad - b.y * k;
 		ty = minTy > maxTy ? (vh - b.h * k) / 2 - b.y * k : Math.min(maxTy, Math.max(minTy, vh / 2 - p.y * k));
 	}
-	const priming = $derived(!!prime);
-	// frame the map when it first appears, as it grows, and when priming starts or ends, until the learner moves it
+	// frame the map when it first appears and as it grows, until the learner moves it
 	$effect(() => {
 		void L.bounds.w;
 		void L.bounds.h;
 		void g.units.length;
-		void priming;
 		if (!touched && vw && vh) fit(g.units.length > 0);
-	});
-	// while finding what you know, the unit being asked about sits in the middle of the visible map (the pane beside the
-	// questions, which is all `vw`/`vh` measure), at a readable scale
-	const askingId = $derived(prime ? ([...prime.cells].find(([, c]) => c.asking)?.[0] ?? null) : null);
-	$effect(() => {
-		const p = askingId ? L.units.get(askingId) : undefined;
-		if (!p || !vw || !vh) return;
-		untrack(() => {
-			animate = !reducedMotion();
-			k = Math.max(0.85, k);
-			tx = vw / 2 - p.x * k;
-			ty = vh / 2 - p.y * k;
-		});
 	});
 
 	function zoomAt(f: number, cx = vw / 2, cy = vh / 2) {
@@ -140,8 +119,7 @@
 	}
 
 	function groundDown(e: PointerEvent) {
-		if ((e.target as HTMLElement).closest('[data-unit], [data-chat], [data-edge], [data-picker], .tools')) return;
-		picking = null;
+		if ((e.target as HTMLElement).closest('[data-unit], [data-chat], [data-edge], .tools')) return;
 		animate = false;
 		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		viewport!.setPointerCapture(e.pointerId);
@@ -199,8 +177,8 @@
 		const d = drag;
 		drag = null;
 		if (!d.moved) {
-			if (d.shift && !prime) toggle(d.id);
-			else activate(d.id);
+			if (d.shift) toggle(d.id);
+			else onopen(d.id);
 			return;
 		}
 		if (d.shift) {
@@ -240,34 +218,6 @@
 		ui.selected = ui.selected.includes(id) ? ui.selected.filter((x) => x !== id) : [...ui.selected, id];
 	}
 
-	// priming: a click on a unit in scope asks for its level, in a small menu by the unit
-	let picking = $state<string | null>(null);
-	let pickerEl = $state<HTMLElement>();
-	$effect(() => {
-		if (picking) pickerEl?.querySelector<HTMLElement>('button[aria-checked="true"], button')?.focus();
-	});
-	$effect(() => {
-		if (!prime) picking = null;
-	});
-	function activate(id: string) {
-		if (prime?.cells.has(id)) picking = picking === id ? null : id;
-		else if (!prime) onopen(id);
-	}
-	function rate(id: string, level: Familiarity) {
-		picking = null;
-		prime?.onrate(id, level);
-		viewport?.querySelector<HTMLElement>(`[data-unit="${CSS.escape(id)}"]`)?.focus();
-	}
-	const pickerAt = $derived.by(() => {
-		const p = picking ? L.units.get(picking) : undefined;
-		if (!p) return null;
-		const w = 220;
-		const x = Math.min(Math.max(8, (p.x - NODE_W / 2) * k + tx), Math.max(8, vw - w - 8));
-		const below = (p.y + NODE_H / 2) * k + ty + 6;
-		const y = below + 150 > vh ? Math.max(8, (p.y - NODE_H / 2) * k + ty - 156) : below;
-		return { x, y, w };
-	});
-
 	async function connect(p: Prereq) {
 		if (g.prereqs.some((x) => x.from === p.from && x.to === p.to)) return;
 		linkError = null;
@@ -296,8 +246,8 @@
 	function unitKey(e: KeyboardEvent, id: string) {
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			if (e.shiftKey && !prime) toggle(id);
-			else activate(id);
+			if (e.shiftKey) toggle(id);
+			else onopen(id);
 		}
 	}
 	function viewKey(e: KeyboardEvent) {
@@ -309,7 +259,6 @@
 		else if (e.key === 'Escape') {
 			ui.selected = [];
 			edgeSel = null;
-			picking = null;
 		} else if ((e.key === 'Delete' || e.key === 'Backspace') && edgeSel) {
 			e.preventDefault();
 			const [from, to] = edgeSel.split('>');
@@ -320,12 +269,10 @@
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? '';
 	const tint = (s: UnitStatus | undefined) => (s === 'fading' ? ink.a2 : s === 'learning' ? ink.a3 : ink.accent);
 	const builderBusy = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
-	/** Outside priming: a unit the learner said they know (not proven yet), or one that only needs a refresher. */
+	/** A unit the learner said they know (not proven yet), or one that only needs a refresher. */
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
 		!u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
 	const marks = $derived(new Set(g.units.map((u) => priorMark(u, stateOf.get(u.id)?.status)).filter(Boolean)));
-	const primeWord = (c: { level: Familiarity | null; inferred: boolean; asking: boolean }) =>
-		c.asking ? 'Asking now' : c.level ? `${LEVEL_WORD[c.level]}${c.inferred ? ' (inferred)' : ''}` : 'Not yet';
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -396,17 +343,14 @@
 		{#each g.units as u (u.id)}
 			{@const p = L.units.get(u.id)}
 			{@const s = stateOf.get(u.id)}
-			{@const c = prime?.cells.get(u.id)}
-			{@const mark = prime ? null : priorMark(u, s?.status)}
+			{@const mark = priorMark(u, s?.status)}
 			{#if p}
 				<div
-					class="unit {c ? `prime ${c.asking ? 'asking' : (c.level ?? 'unknown')}` : (s?.status ?? 'ready')}"
-					class:inferred={c?.inferred && !c.asking}
-					class:outside={!!prime && !c}
+					class="unit {s?.status ?? 'ready'}"
 					class:knew={mark === 'knew'}
 					class:refresh={mark === 'refresh'}
-					class:open={open === u.id && !prime}
-					class:picked={ui.selected.includes(u.id) || picking === u.id}
+					class:open={open === u.id}
+					class:picked={ui.selected.includes(u.id)}
 					class:dragging={moved.has(u.id)}
 					data-unit={u.id}
 					style:left={`${p.x - NODE_W / 2}px`}
@@ -414,13 +358,9 @@
 					style:width={`${NODE_W}px`}
 					style:height={`${NODE_H}px`}
 					role="button"
-					tabindex={prime && !c ? -1 : 0}
-					aria-pressed={prime ? undefined : ui.selected.includes(u.id)}
-					aria-haspopup={c ? 'true' : undefined}
-					aria-expanded={c ? picking === u.id : undefined}
-					aria-label={c
-						? `${u.title}: ${primeWord(c)}. Enter changes it.`
-						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
+					tabindex="0"
+					aria-pressed={ui.selected.includes(u.id)}
+					aria-label={`${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -428,32 +368,19 @@
 					onkeydown={(e) => unitKey(e, u.id)}
 					in:dissolve={{ duration: 420, dot: 3 }}
 				>
-					{#if c}
-						{#if c.level === 'known' || c.level === 'partial'}
-							<div class="level" style:block-size={c.level === 'known' ? '100%' : '50%'}>
-								<DitherFill ramp="up" from={0.06} to={0.62} cell={3} colors={[c.level === 'known' ? ink.accent : ink.a3]} opacity={c.inferred ? 0.26 : 0.42} />
-							</div>
-						{/if}
-					{:else}
-						<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
-							<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
-						</div>
-					{/if}
+					<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
+						<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
+					</div>
 					<div class="body">
 						<span class="status dx-label">
-							{#if c}
-								{#if c.asking}<Loader kind="pulse" size={11} label="Asking about this unit now" />{/if}
-								{primeWord(c)}
-							{:else}
-								{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
-								{s ? STATUS_WORD[s.status] : 'Ready'}
-								{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
-								{#if u.pos}<Pin size={10} aria-label="Pinned" />{/if}
-							{/if}
+							{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
+							{s ? STATUS_WORD[s.status] : 'Ready'}
+							{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+							{#if u.pos}<Pin size={10} aria-label="Pinned" />{/if}
 						</span>
 						<span class="title">{u.title}</span>
 					</div>
-					{#if s?.cardsDue && !prime}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
+					{#if s?.cardsDue}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
 				</div>
 			{/if}
 		{/each}
@@ -481,67 +408,15 @@
 		<button type="button" class="dx-icon" aria-label="Fit the map" title="Fit (0)" onclick={() => ((touched = false), fit())}><Maximize /></button>
 	</div>
 
-	<p class="legend dx-label" class:prime={!!prime} aria-hidden="true">
-		{#if prime}
-			<span><i class="sw p-known"></i>known</span>
-			<span><i class="sw p-partial"></i>some of it</span>
-			<span><i class="sw p-new"></i>new</span>
-			<span><i class="sw p-asking"></i>asking now</span>
-			<span><i class="sw p-unknown"></i>not yet</span>
-			<span><i class="sw p-inferred"></i>inferred</span>
-			<span class="keys">click a unit to change it</span>
-		{:else}
-			<span><i class="sw mastered"></i>mastered</span>
-			<span><i class="sw learning"></i>learning</span>
-			<span><i class="sw fading"></i>fading</span>
-			<span><i class="sw ready"></i>ready</span>
-			{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
-			{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
-			<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
-		{/if}
+	<p class="legend dx-label" aria-hidden="true">
+		<span><i class="sw mastered"></i>mastered</span>
+		<span><i class="sw learning"></i>learning</span>
+		<span><i class="sw fading"></i>fading</span>
+		<span><i class="sw ready"></i>ready</span>
+		{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
+		{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
+		<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
 	</p>
-
-	{#if picking && pickerAt}
-		{@const cell = prime?.cells.get(picking)}
-		{@const id = picking}
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-		<div
-			class="picker dx-pane dx-raised"
-			data-picker
-			bind:this={pickerEl}
-			style:left={`${pickerAt.x}px`}
-			style:top={`${pickerAt.y}px`}
-			style:inline-size={`${pickerAt.w}px`}
-			role="dialog"
-			aria-label={`What you know of ${title(id)}`}
-			tabindex="-1"
-			onkeydown={(e) => {
-				// the session's keys (1–4, 0, Enter) must not answer the question while this menu is open
-				e.stopPropagation();
-				if (e.key === 'Escape') {
-					picking = null;
-					viewport?.querySelector<HTMLElement>(`[data-unit="${CSS.escape(id)}"]`)?.focus();
-				}
-				const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-				if (d) {
-					e.preventDefault();
-					const all = [...(pickerEl?.querySelectorAll<HTMLElement>('button') ?? [])];
-					const at = all.indexOf(document.activeElement as HTMLElement);
-					all[(at + d + all.length) % all.length]?.focus();
-				}
-			}}
-			transition:dissolve={{ duration: 140 }}
-		>
-			<p class="dx-label pick-title">{title(id)}</p>
-			<div role="radiogroup" aria-label="How much of it you know">
-				{#each LEVELS as l (l.value)}
-					<button type="button" role="radio" class="pick {l.value}" aria-checked={cell?.level === l.value} onclick={() => rate(id, l.value)}>
-						<i class="sw p-{l.value}" aria-hidden="true"></i>{l.label}
-					</button>
-				{/each}
-			</div>
-		</div>
-	{/if}
 
 	{#if linkError}
 		<div class="link-error dx-error" role="alert" transition:dissolve={{ duration: 160 }}>
@@ -672,54 +547,7 @@
 		box-shadow: 0 16px 36px -12px oklch(0 0 0 / 0.7);
 		z-index: 2;
 	}
-	/* priming: what the learner knows, on the units in scope */
-	.unit.prime.known {
-		border-color: var(--dx-accent);
-	}
-	.unit.prime.partial {
-		border-color: var(--dx-a3);
-	}
-	.unit.prime.new {
-		border-color: var(--dx-ink-3);
-	}
-	.unit.prime.unknown {
-		border-color: var(--dx-line-2);
-		background: var(--dx-sunk);
-	}
-	.unit.prime.unknown .title {
-		color: var(--dx-ink-2);
-	}
-	.unit.prime.asking {
-		border-color: var(--dx-ink);
-		outline: 1px solid var(--dx-ink);
-		outline-offset: 3px;
-		animation: asking 1.6s var(--dx-ease) infinite alternate;
-		z-index: 1;
-	}
-	@keyframes asking {
-		to {
-			outline-offset: 6px;
-			outline-color: color-mix(in oklch, var(--dx-ink) 35%, transparent);
-		}
-	}
-	.unit.inferred {
-		border-style: dashed;
-	}
-	.unit.outside {
-		opacity: 0.32;
-		cursor: default;
-	}
-	.prime.known .status {
-		color: var(--dx-accent-ink);
-	}
-	.prime.partial .status {
-		color: var(--dx-a3);
-	}
-	.prime.new .status,
-	.prime.asking .status {
-		color: var(--dx-ink-2);
-	}
-	/* outside priming: a prior the plan acts on */
+	/* a prior the plan acts on */
 	.unit.knew {
 		border-style: dashed;
 		border-color: var(--dx-accent);
@@ -840,65 +668,9 @@
 	.sw.knew {
 		border: 1px dashed var(--dx-accent);
 	}
-	.sw.refresh,
-	.sw.p-partial {
+	.sw.refresh {
 		border-color: var(--dx-a3);
 		background: linear-gradient(to top, var(--dx-a3) 50%, transparent 50%);
-	}
-	.sw.p-known {
-		background: var(--dx-accent);
-		border-color: var(--dx-accent);
-	}
-	.sw.p-new {
-		border-color: var(--dx-ink-2);
-	}
-	.sw.p-asking {
-		border-color: var(--dx-ink);
-		outline: 1px solid var(--dx-ink);
-		outline-offset: 1px;
-	}
-	.sw.p-unknown {
-		border-color: var(--dx-line-2);
-		background: var(--dx-sunk);
-	}
-	.sw.p-inferred {
-		border: 1px dashed var(--dx-ink-2);
-	}
-	.picker {
-		position: absolute;
-		z-index: 6;
-		display: grid;
-		gap: 6px;
-		padding: 8px;
-	}
-	.picker [role='radiogroup'] {
-		display: grid;
-		gap: 4px;
-	}
-	.pick-title {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		padding-inline: 2px;
-	}
-	.pick {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-block-size: var(--dx-tap);
-		padding: 0 10px;
-		border: 1px solid var(--dx-line-2);
-		background: var(--dx-sunk);
-		font-size: 13.5px;
-		text-align: start;
-		cursor: pointer;
-	}
-	.pick:hover {
-		border-color: var(--dx-line-3);
-	}
-	.pick[aria-checked='true'] {
-		border-color: var(--dx-ink);
-		background: color-mix(in oklch, var(--dx-ink) 8%, var(--dx-sunk));
 	}
 	.link-error {
 		position: absolute;
@@ -919,10 +691,6 @@
 		}
 		.legend {
 			inset-block-end: 58px;
-		}
-		/* while priming on a phone the map is a short strip: the unit labels carry the levels */
-		.legend.prime {
-			display: none;
 		}
 	}
 </style>

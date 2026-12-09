@@ -1,6 +1,6 @@
 # Priming: "Find what you know"
 
-A short adaptive session, run on the map, that finds what the learner already knows so teaching and the plan are
+A short adaptive session, run full screen from the map, that finds what the learner already knows so teaching and the plan are
 sized to them. Contract types: `Familiarity`, `Prior`, `PriorSource`, `PrimingStatus`, `PrimingSession`, … in
 `crates/contract/src/lib.rs` (§ priming); `Unit.prior`, `Course.priming`, `PlanItemKind::{Prime, ProveIt}`,
 `Event::PrimingChanged`.
@@ -137,19 +137,23 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
 - **Always there**: the map's top-right actions hold **Find what you know** (resumes an open session) or, once
   priming is Done, **Check what I still know**, next to Add unit. Key `F` on any course screen; the palette lists it
   with the key.
-- **Session**: the map stays visible and colors as beliefs change (Known / Some of it / New / asking now / not yet;
-  inferred states shown dashed); a right panel with one question on two slides. Slide 1: the question alone, **Flag**
-  top right, keys 1–4 choose, Enter answers, and a large **I haven't learned this yet** (key 0); no confidence yet.
-  Slide 2: right or wrong, the answer and why, and in the same section "How confident were you?" on a 1–10 slider
-  (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 / 10"), then **Next** (Enter). Flag on
-  either slide marks it Flagged and holds it on screen until Next. "About N more", and **Good enough, plan with
-  this** at any time. A live line: "Plan: 14 h → 8 h 40 min so far". Preparing: the map with a Loader and "Writing
-  questions for 26 units…", first question as soon as ready. Reload resumes the open session (on slide 2 if an
-  answer waits for its confidence).
-- **Self-sort**: each unit with its objectives and Know it / Some / New buttons, in topo order, with the same live line.
-- **Result**: the colored map (click a unit to change its level), the plan change in one line (+ ready-by dates when
-  there's an exam), "You were sure about these and they were off" with answer + explanation, **Go to my plan** and,
-  if any Known, "Prove it is on your plan for today/tomorrow".
+- **Session**: full screen at `/c/[id]/prime`, a focus mode like Review: no course chrome, a thin progress line
+  with the count, **×** or Esc back to the map (an open session keeps going and resumes there from any way in). One
+  centred column with the question large, on two slides. Slide 1: the question alone, **Flag** top right, keys 1–4
+  choose (choices as large rows; a number answer is one big field), Enter answers, and a large **I haven't learned
+  this yet** (key 0); no confidence yet. Slide 2: right or wrong, the answer and why, and in the same section "How
+  confident were you?" on a 1–10 slider (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 /
+  10"), then **Next** (Enter). Flag on either slide marks it Flagged and holds it on screen until Next. The foot:
+  "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any time, and
+  **Stop** (drops the session). Preparing: a Loader and "Writing questions for 26 units…", first question as soon as
+  ready. Reload resumes the open session (on slide 2 if an answer waits for its confidence). Once nothing is left
+  to ask, the units in scope are listed with their levels to change any before planning.
+- **Self-sort**: the same screen; each unit with its objectives and Know it / Some / New buttons, in topo order,
+  with the same foot.
+- **Result**: the same screen: how the units sorted, the plan change in one line (+ ready-by dates when there's an
+  exam), "You were sure about these and they were off" with answer + explanation, **Change a unit's level** (the
+  list again), **Go to my plan** / **Back to the map**, and, if any Known, "Prove it is on your plan for
+  today/tomorrow". Back on the map, units show their priors (knew it / refresher).
 - **Unit drawer**: shows the prior in words ("You knew most of this; the refresher covers: …") and a control to change
   it; "Check what I still know" on a unit or branch starts a scoped session.
 - Fixture: every route works on `?fixture=1`.

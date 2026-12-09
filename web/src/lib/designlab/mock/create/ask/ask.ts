@@ -1,7 +1,10 @@
 /* q22's content: the "Find what you know" question CRAM shows today (PrimingPanel → PrimingQuestion on the map's
    right side) and the slice of the course's priming map beside it. Math is KaTeX ($…$) for Markdown. */
 
-import { NODE_H, NODE_W, type Band, type Placed } from '#lib/components/map/layout.ts';
+import { NODE_H, NODE_W, type Box, type Placed } from '#lib/components/map/layout.ts';
+
+/** The mock's module band: the map's old dashed rectangle, label only where another band crosses it. */
+type Band = { module: string; box: Box; overlaps: boolean };
 
 export { NODE_H, NODE_W };
 export { edgePath } from '#lib/components/map/layout.ts';

@@ -1,7 +1,7 @@
 /**
  * The map's geometry: units laid out top→bottom by dagre (what unlocks first at the top, prerequisites point down to
- * what they unlock), modules as clusters so each module's units sit together under a faint labelled band, pinned
- * units at their saved positions, and chats as small round nodes under their unit (branches beside their parent chat).
+ * what they unlock), modules as clusters so each module's units sit together inside its own soft glow, pinned units
+ * at their saved positions, and chats as small round nodes under their unit (branches beside their parent chat).
  */
 import { Graph, layout } from '@dagrejs/dagre';
 import type { Chat, CourseGraph } from '../../api/bindings.ts';
@@ -12,8 +12,11 @@ export const CHAT_R = 7;
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type Placed = { id: string; x: number; y: number };
-/** `overlaps`: another module's box intersects this one, so only the label is drawn. */
-export type Band = { module: string; box: Box; overlaps: boolean };
+/**
+ * A module: its extent (`box`, with room for its label on top), the units its glow covers, and where its label's
+ * baseline starts (over the top-left corner of its first unit, so the label rides just above its cards).
+ */
+export type Band = { module: string; box: Box; units: Placed[]; label: { x: number; y: number } };
 export type ChatDot = { chat: Chat; x: number; y: number; tether: { x: number; y: number } | null };
 /** Horizontal offsets (px from the card's centre) where an edge leaves its prerequisite and enters its dependent. */
 export type Port = { out: number; in: number };
@@ -53,10 +56,10 @@ export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: nu
 			const y0 = Math.min(...mine.map((p) => p.y)) - NODE_H / 2 - 34;
 			const x1 = Math.max(...mine.map((p) => p.x)) + NODE_W / 2 + 14;
 			const y1 = Math.max(...mine.map((p) => p.y)) + NODE_H / 2 + 30;
-			bands.push({ module: m, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, overlaps: false });
+			const top = mine.reduce((a, p) => (p.y < a.y || (p.y === a.y && p.x < a.x) ? p : a));
+			const label = { x: top.x - NODE_W / 2 + 2, y: top.y - NODE_H / 2 - 10 };
+			bands.push({ module: m, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, units: mine, label });
 		}
-	const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-	for (const a of bands) for (const b of bands) if (a !== b && hit(a.box, b.box)) a.overlaps = b.overlaps = true;
 
 	// chats: roots in a row under their first unit; branches beside their parent; unattached ones in a row top-left
 	const chats: ChatDot[] = [];

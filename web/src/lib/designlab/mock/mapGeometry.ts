@@ -1,9 +1,12 @@
 /* The unit map's geometry for the mocks: UNITS placed on their col/row grid at CRAM's node size and spacing
-   (layout.ts: dagre LR, ranksep 74, nodesep 26, module clusters padded 34/14), module bands with layout.ts's
+   (layout.ts: dagre LR, ranksep 74, nodesep 26, module clusters padded 34/14), module bands with the map's former
    overlap rule, and the chat dots tethered under their units. Shared by TodayMap and RkMap. */
 
-import { CHAT_R, NODE_H, NODE_W, type Band, type Box, type Placed } from '#lib/components/map/layout.ts';
+import { CHAT_R, NODE_H, NODE_W, type Box, type Placed } from '#lib/components/map/layout.ts';
 import { CHATS, EDGES, UNITS, type UnitStatus } from './data.ts';
+
+/** The mock's module band: the map's old dashed rectangle, label only where another band crosses it. */
+type Band = { module: string; box: Box; overlaps: boolean };
 
 export { CHAT_R, NODE_H, NODE_W };
 export { edgePath } from '#lib/components/map/layout.ts';

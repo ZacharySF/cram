@@ -15,12 +15,13 @@
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
+	import { moduleHues } from './hues.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules as faint labelled bands, chats as small round nodes tethered under their units. Scroll or drag the ground
-	 * to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open it, Shift-click to
-	 * select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a
+	 * modules as soft glows in the palette's hues, chats as small round nodes tethered under their units. Scroll or drag
+	 * the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open it, Shift-click
+	 * to select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a
 	 * prerequisite. Edges are focusable: Delete removes one.
 	 */
 	let { store, open, onopen }: { store: CourseStore; open: string | null; onopen: (id: string) => void } = $props();
@@ -29,6 +30,8 @@
 	let moved = $state(new Map<string, { x: number; y: number }>());
 	const L = $derived(computeLayout(g, moved));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
+	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them. */
+	const hues = $derived(moduleHues(L.bands.length, ink.sweep));
 
 	// Pins saved before the map turned vertical were placed in the old left→right layout and land in nonsense spots
 	// now, so the first time this browser shows a course's vertical map it unpins that course's units once.
@@ -326,12 +329,28 @@
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
+				<!-- one blur per module group melts its ellipses into a single cloud -->
+				<filter id="glow-blur" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+					<feGaussianBlur stdDeviation="36" />
+				</filter>
+				{#each L.bands as b, i (b.module)}
+					<radialGradient id={`glow-${i}`}>
+						<stop offset="0" style:stop-color={hues[i].glow} />
+						<stop offset="0.45" style:stop-color={hues[i].glow} stop-opacity="0.8" />
+						<stop offset="0.75" style:stop-color={hues[i].glow} stop-opacity="0.35" />
+						<stop offset="1" style:stop-color={hues[i].glow} stop-opacity="0" />
+					</radialGradient>
+				{/each}
 			</defs>
-			{#each L.bands as b (b.module)}
-				<g class="band">
-					{#if !b.overlaps}<rect x={b.box.x} y={b.box.y} width={b.box.w} height={b.box.h} />{/if}
-					<text x={b.box.x + 12} y={b.box.y + 22}>{b.module}</text>
+			<!-- one gradient ellipse per unit so irregular modules keep their shape; the group's opacity caps a module at its
+			     centre strength however many of its ellipses overlap, and screen blending mixes neighbouring modules -->
+			{#each L.bands as b, i (b.module)}
+				<g class="glow" fill={`url(#glow-${i})`} filter="url(#glow-blur)">
+					{#each b.units as p (p.id)}<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} />{/each}
 				</g>
+			{/each}
+			{#each L.bands as b, i (b.module)}
+				<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{b.module}</text>
 			{/each}
 			{#each g.prereqs as p (`${p.from}>${p.to}`)}
 				{@const a = L.units.get(p.from)}
@@ -489,16 +508,15 @@
 		position: absolute;
 		overflow: visible;
 	}
-	.band rect {
-		fill: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.025);
-		stroke: var(--dx-line);
-		stroke-dasharray: 2 4;
+	.glow {
+		opacity: 0.22;
+		mix-blend-mode: screen;
 	}
-	.band text {
+	.module {
 		font-family: var(--dx-sans);
-		font-weight: 600;
+		font-weight: 500;
 		font-size: 13px;
-		fill: var(--dx-ink-3);
+		opacity: 0.85;
 	}
 	.edge {
 		fill: none;

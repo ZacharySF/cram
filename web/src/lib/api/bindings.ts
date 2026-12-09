@@ -1421,6 +1421,16 @@ export type Widget = {
 	reply: WidgetReply | null,
 };
 
+/**  An answer to check before it's sent (`POST /widgets/{id}/check`). */
+export type WidgetCheck = {
+	answer: string,
+};
+
+/**  The feedback before "how sure were you": right or wrong when matching can tell, else `None` (the tutor judges). */
+export type WidgetChecked = {
+	correct: boolean | null,
+};
+
 export type WidgetKind = 
 /**  Pick one of `choices`. */
 "choice" | 

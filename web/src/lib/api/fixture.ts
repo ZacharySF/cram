@@ -3512,6 +3512,11 @@ export function createFixture(): Api {
 			void reply(c, cannedReply(c, b.message || 'why'));
 			return clone(c);
 		},
+		async checkWidget(wid, b) {
+			await tick();
+			const w = db.messages.find((x) => x.widget?.id === wid)?.widget;
+			return { correct: w?.kind === 'choice' ? b.answer === w.choices[1] : null };
+		},
 		async replyWidget(wid, b) {
 			await tick();
 			const m = db.messages.find((x) => x.widget?.id === wid);

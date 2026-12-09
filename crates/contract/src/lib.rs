@@ -921,6 +921,20 @@ pub struct Widget {
     pub reply: Option<WidgetReply>,
 }
 
+/// An answer to check before it's sent (`POST /widgets/{id}/check`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetCheck {
+    pub answer: String,
+}
+
+/// The feedback before "how sure were you": right or wrong when matching can tell, else `None` (the tutor judges).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetChecked {
+    pub correct: Option<bool>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
@@ -1622,7 +1636,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
         AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
-        ToolNote, Widget, WidgetKind, WidgetReply, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
+        ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
         UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
         ApiError, AgentInfo, ShareOptions,

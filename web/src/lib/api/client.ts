@@ -74,6 +74,8 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	UpdateCheck,
+	WidgetCheck,
+	WidgetChecked,
 	WidgetReply
 } from './bindings.ts';
 
@@ -131,6 +133,8 @@ export interface Api {
 	send(chatId: string, body: SendMessage): Promise<void>;
 	stop(chatId: string): Promise<void>;
 	branch(chatId: string, body: BranchChat): Promise<Chat>;
+	/** Right or wrong when matching can tell, before the answer is sent (the feedback beside "how sure"). */
+	checkWidget(widgetId: string, body: WidgetCheck): Promise<WidgetChecked>;
 	replyWidget(widgetId: string, body: WidgetReply): Promise<void>;
 	/** Answers a lesson step's controls (`teach_step`). */
 	replyLesson(lessonId: string, body: LessonResponse): Promise<void>;
@@ -395,6 +399,7 @@ export const http: Api = {
 	send: (chatId, b) => call('POST', `/chats/${enc(chatId)}/messages`, b),
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
+	checkWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/check`, b),
 	replyWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/reply`, b),
 	replyLesson: (lessonId, b) => call('POST', `/lessons/${enc(lessonId)}/reply`, b),
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),

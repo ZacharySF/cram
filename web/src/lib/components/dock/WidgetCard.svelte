@@ -43,9 +43,12 @@
 	let busy = $state<'answer' | 'stuck' | null>(null);
 	let error = $state<string | null>(null);
 	let sent = $state<Widget['reply']>(null);
+	/** After Answer, when the card asks how sure: the feedback (right / wrong / for the tutor) and the 1–10 slider. */
+	let checked = $state<{ correct: boolean | null } | null>(null);
 
 	const reply = $derived(widget.reply ?? sent);
-	const ready = $derived(answer.trim().length > 0 && (!widget.askConfidence || sure !== null));
+	const answered = $derived(answer.trim().length > 0);
+	const ready = $derived(answered && (!checked || sure !== null));
 
 	async function send(r: WidgetReply, what: 'answer' | 'stuck') {
 		if (busy) return;
@@ -61,8 +64,21 @@
 		}
 	}
 
-	function submit() {
-		if (ready) void send({ answer: answer.trim(), confidence: null, sure, thinking: thinking.trim() }, 'answer');
+	async function submit() {
+		if (!ready || busy) return;
+		if (widget.askConfidence && !checked) {
+			busy = 'answer';
+			error = null;
+			try {
+				checked = await api.checkWidget(widget.id, { answer: answer.trim() });
+			} catch (e) {
+				error = message(e);
+			} finally {
+				busy = null;
+			}
+			return;
+		}
+		void send({ answer: answer.trim(), confidence: null, sure: checked ? sure : null, thinking: thinking.trim() }, 'answer');
 	}
 
 	function stuck() {
@@ -79,6 +95,7 @@
 			return;
 		}
 		const n = Number(e.key);
+		if (checked) return;
 		if (widget.kind === 'choice' && n >= 1 && n <= Math.min(9, widget.choices.length) && !e.ctrlKey && !e.altKey) {
 			e.preventDefault();
 			answer = widget.choices[n - 1];
@@ -126,28 +143,33 @@
 		{#if widget.kind === 'choice'}
 			<div class="choices" role="radiogroup" aria-label="Choices">
 				{#each widget.choices as c, i (i)}
-					<button type="button" role="radio" aria-checked={answer === c} class:picked={answer === c} onclick={() => (answer = c)}>
+					<button type="button" role="radio" aria-checked={answer === c} class:picked={answer === c} disabled={!!checked} onclick={() => (answer = c)}>
 						<kbd>{i + 1}</kbd>
 						<Markdown text={c} inline />
 					</button>
 				{/each}
 			</div>
 		{:else}
-			<textarea class="dx-textarea" bind:value={answer} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
+			<textarea class="dx-textarea" bind:value={answer} readonly={!!checked} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
 		{/if}
-		{#if widget.askConfidence}<SureSlider bind:value={sure} label="How sure are you?" />{/if}
 		{#if widget.askThinking}<Thinking bind:value={thinking} />{/if}
+		{#if checked}
+			<p class="verdict" class:right={checked.correct === true} class:wrong={checked.correct === false} role="status">
+				{checked.correct === true ? 'Right.' : checked.correct === false ? 'Not quite. The tutor walks through it next.' : 'The tutor checks this one next.'}
+			</p>
+			<SureSlider bind:value={sure} label="How sure were you?" />
+		{/if}
 		{#if error}
 			<div class="dx-error" role="alert"><span>Didn’t send: {error}</span><button type="submit" class="dx-link">Try again</button></div>
 		{/if}
 		<div class="actions">
-			<span class="dx-hint">{widget.askConfidence && sure === null && answer ? 'Say how sure you are, then answer.' : 'Ctrl Enter answers'}</span>
+			<span class="dx-hint">{checked && sure === null ? 'Say how sure you were, then send.' : 'Ctrl Enter answers'}</span>
 			<span class="buttons">
 				<Button variant="quiet" onclick={stuck} busy={busy === 'stuck'} disabled={busy === 'answer'}>
 					{#snippet icon()}<LifeBuoy aria-hidden="true" />{/snippet}
 					{RUNG[rung].button}
 				</Button>
-				<Button variant="secondary" type="submit" disabled={!ready || busy === 'stuck'} busy={busy === 'answer'}>Answer</Button>
+				<Button variant="secondary" type="submit" disabled={!ready || busy === 'stuck'} busy={busy === 'answer'}>{checked ? 'Send' : 'Answer'}</Button>
 			</span>
 		</div>
 	</form>
@@ -222,6 +244,21 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
+	}
+	.verdict {
+		margin: 0;
+		padding-inline-start: 10px;
+		border-inline-start: 3px solid var(--dx-ink-3);
+		color: var(--dx-ink-2);
+		font-weight: 600;
+	}
+	.verdict.right {
+		border-color: var(--dx-accent-ink);
+		color: var(--dx-accent-ink);
+	}
+	.verdict.wrong {
+		border-color: var(--dx-a2);
+		color: var(--dx-a2);
 	}
 	.buttons {
 		display: flex;

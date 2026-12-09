@@ -1011,6 +1011,7 @@ mod tests {
                     question_id: (*id).into(),
                     response: "-1".into(),
                     confidence: None,
+                    sure: None,
                     score: Some(1.0),
                     feedback: String::new(),
                     graded_by: GradedBy::Agent,

@@ -925,6 +925,7 @@ mod tests {
             question_id: "s".into(),
             response: "-1".into(),
             confidence: None,
+            sure: None,
             score: Some(1.0),
             feedback: String::new(),
             graded_by: GradedBy::Agent,
@@ -1127,6 +1128,7 @@ mod results_tests {
             graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },
             elapsed_ms: 1000,
             note: note.into(),
+            pass: None,
         }
     }
 

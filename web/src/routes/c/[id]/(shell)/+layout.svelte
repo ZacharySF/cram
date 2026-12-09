@@ -27,9 +27,9 @@
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * The course shell: one top bar (the wordmark and the course on the left, the sections as pills in the middle,
-	 * Begin, Share and the palette on the right) over the screen. On phones the sections move to a tab bar at the
-	 * bottom, the rest of them behind More.
+	 * The course shell: a slim top bar (the wordmark and the course on the left; the palette, Share and Begin on the
+	 * right), the sections as a grouped rail down the left with counts, and the screen beside it. The rail folds to
+	 * icons on narrower screens; on phones the sections move to a tab bar at the bottom, the rest of them behind More.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -50,16 +50,24 @@
 	);
 
 	const NAV = [
-		{ href: '', label: 'Map', icon: MapIcon, phone: true },
-		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true },
-		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true },
-		{ href: '/cram', label: 'Cram', icon: Timer, phone: false },
-		{ href: '/review', label: 'Review', icon: Layers, phone: true },
-		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false },
-		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false },
-		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false },
-		{ href: '/settings', label: 'Settings', icon: Settings, phone: false }
+		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
+		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true, group: 'Study' },
+		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
+		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
+		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
+		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
+		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false, group: 'Course' },
+		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false, group: 'Course' },
+		{ href: '/settings', label: 'Settings', icon: Settings, phone: false, group: 'Course' }
 	] as const;
+	const GROUPS = ['Study', 'Course'] as const;
+	/** The number beside a section in the rail: units, cards due, quizzes, sources; nothing where a count means nothing. */
+	const counts = $derived<Record<string, number | undefined>>({
+		'': g.units.length,
+		'/review': g.states.reduce((s, x) => s + x.cardsDue, 0),
+		'/quizzes': store.quizzes.value?.length,
+		'/sources': g.sources.length
+	});
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
 	const isOn = (href: string) => (href === '' ? here === '' || here === '/' : here.startsWith(href));
 	const tutorHere = $derived(here.startsWith('/tutor'));
@@ -109,17 +117,6 @@
 			<a href="/" class="brand dx-word" aria-label="cram! All courses" title="All courses">cram<span class="bang">!</span></a>
 			<CourseSwitcher current={g.course} {sub} />
 		</div>
-
-		<nav class="sections" aria-label="Course">
-			{#each NAV as n (n.label)}
-				{@const on = isOn(n.href)}
-				<a href={`/c/${id}${n.href}`} class="sec" class:on aria-current={on ? 'page' : undefined} title={n.label}>
-					<n.icon aria-hidden="true" />
-					<span class="label">{n.label}</span>
-				</a>
-			{/each}
-		</nav>
-
 		<div class="end">
 			<button type="button" class="dx-icon wide-only" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Search /></button>
 			<button
@@ -137,6 +134,23 @@
 			{/if}
 		</div>
 	</header>
+
+	<nav class="rail dx-pane" aria-label="Course">
+		{#each GROUPS as group (group)}
+			<div class="group">
+				<span class="group-label dx-label">{group}</span>
+				{#each NAV.filter((n) => n.group === group) as n (n.label)}
+					{@const on = isOn(n.href)}
+					{@const count = counts[n.href]}
+					<a href={`/c/${id}${n.href}`} class="place" class:on aria-current={on ? 'page' : undefined} title={n.label}>
+						<n.icon aria-hidden="true" />
+						<span class="label">{n.label}</span>
+						{#if count}<span class="count num">{count}</span>{/if}
+					</a>
+				{/each}
+			</div>
+		{/each}
+	</nav>
 
 	<main class="main">
 		<div class="banner"><AgentBanner /></div>
@@ -190,22 +204,22 @@
 	.shell {
 		block-size: 100dvh;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		--rail: 200px;
+		grid-template-columns: var(--rail) minmax(0, 1fr);
 		grid-template-rows: auto minmax(0, 1fr);
 		grid-template-areas:
-			'top'
-			'main';
+			'top top'
+			'rail main';
 		gap: var(--dx-gap);
 		padding: var(--dx-gap);
 	}
 	.top {
 		grid-area: top;
-		display: grid;
-		/* the sections sit in the true middle, whatever the two sides hold */
-		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		display: flex;
 		align-items: center;
+		justify-content: space-between;
 		gap: 12px;
-		min-block-size: 56px;
+		min-block-size: 52px;
 		padding: 0 8px 0 16px;
 		min-inline-size: 0;
 	}
@@ -230,38 +244,54 @@
 	.brand:hover {
 		text-decoration: none;
 	}
-	.sections {
+	.rail {
+		grid-area: rail;
 		display: flex;
-		align-items: center;
+		flex-direction: column;
+		gap: 14px;
+		padding: 10px 8px;
+		overflow-y: auto;
+	}
+	.group {
+		display: grid;
 		gap: 2px;
 	}
-	.sec {
-		display: inline-flex;
+	.group-label {
+		padding: 0 10px 4px;
+	}
+	.place {
+		display: flex;
 		align-items: center;
-		gap: 6px;
-		min-block-size: 34px;
-		padding: 0 13px;
-		border-radius: 999px;
+		gap: 10px;
+		min-block-size: 36px;
+		padding: 0 10px;
+		border-radius: 8px;
 		color: var(--dx-ink-2);
-		font-size: 13.5px;
+		font-size: 14px;
 		text-decoration: none;
 		white-space: nowrap;
 	}
-	.sec :global(svg) {
-		display: none;
+	.place :global(svg) {
 		inline-size: 16px;
 		block-size: 16px;
 		flex: none;
 	}
-	.sec:hover {
+	.place:hover {
 		color: var(--dx-ink);
 		background: var(--dx-line);
 		text-decoration: none;
 	}
-	.sec.on {
-		color: var(--dx-ground);
-		background: var(--dx-ink);
+	.place.on {
+		color: var(--dx-ink);
+		background: color-mix(in oklch, var(--dx-accent) 12%, var(--dx-pane-solid));
+		box-shadow: inset 2px 0 var(--dx-accent);
 		font-weight: 600;
+	}
+	.count {
+		margin-inline-start: auto;
+		color: var(--dx-ink-3);
+		font-size: 12px;
+		font-weight: 500;
 	}
 	.share {
 		position: relative;
@@ -337,29 +367,32 @@
 		.share-label {
 			display: none;
 		}
-		.sec {
-			padding: 0 10px;
+		.detail {
+			display: none;
 		}
 	}
 	@media (max-width: 1140px) {
-		/* the sections fold to icons; the current one keeps its name */
-		.sec :global(svg) {
-			display: block;
+		/* the rail folds to an icon strip; names stay as tooltips */
+		.shell {
+			--rail: 52px;
 		}
-		.sec:not(.on) .label {
+		.rail {
+			padding: 8px 6px;
+		}
+		.group-label,
+		.count {
+			display: none;
+		}
+		.place {
+			justify-content: center;
+			padding: 0;
+		}
+		.place .label {
 			position: absolute;
 			inline-size: 1px;
 			block-size: 1px;
 			overflow: hidden;
 			clip: rect(0 0 0 0);
-		}
-		.sec:not(.on) {
-			padding: 0;
-			inline-size: 34px;
-			justify-content: center;
-		}
-		.brand {
-			display: none;
 		}
 	}
 	@media (max-width: 900px) {
@@ -369,6 +402,7 @@
 	}
 	@media (max-width: 760px) {
 		.shell {
+			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto minmax(0, 1fr) auto;
 			grid-template-areas:
 				'top'
@@ -392,7 +426,7 @@
 			display: inline;
 			font-size: 20px;
 		}
-		.sections,
+		.rail,
 		.wide-only {
 			display: none;
 		}

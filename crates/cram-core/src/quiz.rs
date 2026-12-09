@@ -8,6 +8,14 @@ use crate::{
     QuizKind,
 };
 
+/// "How sure were you?" (1–10), said on the feedback after an answer: sets that answer's confidence level.
+pub fn rate<'a>(answers: &'a mut [crate::Answer], question_id: &str, sure: u8) -> Result<&'a crate::Answer, &'static str> {
+    let level = crate::priming::sure_level(Some(sure))?;
+    let a = answers.iter_mut().find(|a| a.question_id == question_id).ok_or("Answer the question first.")?;
+    a.confidence = level;
+    Ok(a)
+}
+
 /// Auto-gradable kinds (Mcq, MultiSelect, TrueFalse, Numeric, Cloze, Short when normalized text matches)
 /// → Some(score 0–1). Explain/Problem and non-matching Short → None (agent grades).
 ///
@@ -550,5 +558,28 @@ mod tests {
         assert_eq!((pr.count, pr.difficulty), (10, Difficulty::Adaptive));
         let m = default_config(QuizKind::Mock, vec![], &course);
         assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 1));
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use contract::*;
+
+    #[test]
+    fn how_sure_is_said_after_the_answer_and_only_for_answered_questions() {
+        let mut answers = vec![Answer {
+            question_id: "q0".into(),
+            response: "r".into(),
+            confidence: None,
+            score: Some(0.0),
+            feedback: String::new(),
+            graded_by: GradedBy::Auto,
+            elapsed_ms: 1,
+        }];
+        assert_eq!(rate(&mut answers, "q0", 8).map(|a| a.confidence), Ok(Some(Confidence::Sure)));
+        assert_eq!(answers[0].score, Some(0.0), "the grade stays");
+        assert!(rate(&mut answers, "q1", 5).is_err(), "not answered yet");
+        assert!(rate(&mut answers, "q0", 11).is_err());
     }
 }

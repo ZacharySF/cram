@@ -108,8 +108,8 @@
 
 <style>
 	.sure {
-		--h: 14px;
-		--th: 32px;
+		--h: 10px;
+		--th: 24px;
 		display: grid;
 		gap: 12px;
 	}
@@ -120,7 +120,7 @@
 		gap: 12px;
 	}
 	.label {
-		font: 600 15px / 1.3 var(--dx-sans);
+		font: 600 14px / 1.3 var(--dx-sans);
 		color: var(--dx-ink);
 	}
 	.readout {
@@ -131,7 +131,7 @@
 	}
 	.readout b {
 		font-weight: 600;
-		font-size: 18px;
+		font-size: 16px;
 		color: var(--dx-ink-2);
 	}
 	.rail {
@@ -176,7 +176,7 @@
 		margin-inline-start: calc(var(--th) / -2);
 		border-radius: 999px;
 		background: var(--c);
-		border: 3px solid var(--dx-pane-2);
+		border: 2px solid var(--dx-pane-2);
 		box-shadow:
 			0 0 0 1.5px var(--dx-ink),
 			0 6px 16px -4px oklch(0 0 0 / 0.6);
@@ -184,7 +184,7 @@
 	}
 	.ticks {
 		position: relative;
-		block-size: 34px;
+		block-size: 28px;
 		margin-block-start: calc((var(--th) - var(--h)) / 2 + 4px);
 	}
 	.tick {
@@ -195,7 +195,7 @@
 		gap: 4px;
 		translate: -50% 0;
 		color: var(--dx-ink-3);
-		font: 500 13px / 1 var(--dx-sans);
+		font: 500 12px / 1 var(--dx-sans);
 	}
 	.tick i {
 		inline-size: 1px;
@@ -218,7 +218,7 @@
 	}
 	@media (pointer: coarse) {
 		.sure {
-			--th: 36px;
+			--th: 30px;
 		}
 		.keys .n {
 			display: block;

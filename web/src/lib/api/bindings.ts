@@ -46,10 +46,6 @@ export type Answer = {
 export type AnswerInput = {
 	questionId: string,
 	response: string,
-	/**  The level `sure` reads as (set by the server from `sure`). */
-	confidence: Confidence | null,
-	/**  How confident, 1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
-	sure?: number | null,
 	elapsedMs: number,
 };
 
@@ -1082,6 +1078,13 @@ export type QuizStatus =
 "writing" | "ready" | "inProgress" | 
 /**  Submitted; agent-graded answers may still be pending. */
 "grading" | "done" | "failed";
+
+/**  "How sure were you?" on the feedback after an answer (`POST /quizzes/{id}/sure`). */
+export type QuizSure = {
+	questionId: string,
+	/**  1–10; 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
+	sure: number,
+};
 
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";

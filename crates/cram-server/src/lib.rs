@@ -5,10 +5,12 @@ mod agent;
 mod api;
 mod app;
 mod bundle;
+mod cram;
 mod db;
 mod error;
 mod ops;
 mod priming;
+mod sheet;
 mod share;
 mod share_client;
 

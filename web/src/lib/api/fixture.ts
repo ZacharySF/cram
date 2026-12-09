@@ -23,6 +23,10 @@ import type {
 	Course,
 	CourseGraph,
 	CourseSettings,
+	CramBlock,
+	CramSession,
+	CramSheet,
+	Depth,
 	Event,
 	Familiarity,
 	ImportPreview,
@@ -34,6 +38,8 @@ import type {
 	Plan,
 	PlanDay,
 	PlanItem,
+	PlanItemKind,
+	PlanMode,
 	Prereq,
 	PrimingAnswer,
 	PrimingMode,
@@ -53,6 +59,7 @@ import type {
 	Source,
 	StuckRung,
 	Unit,
+	UnitCoverage,
 	UnitState,
 	UnitStatus,
 	Widget
@@ -566,6 +573,61 @@ const CHEM_EDGES: [string, string][] = [
 	['gases', 'equilibrium']
 ];
 
+/**
+ * MATH 151 with the final tomorrow at 8:00: the crunch demo (docs/crunch.md). Fourteen units; the derivative's
+ * definition is mastered, continuity is known, related rates is pinned and hyperbolic functions are marked not on
+ * the exam, so every list of the plan view has something in it.
+ */
+const CALC_UNITS: SharedSeed[] = [
+	{ key: 'vectors', title: 'Vectors in the plane', module: 'Before calculus', summary: 'Components, magnitude, dot product and projections.', objectives: ['Compute dot products and angles', 'Project one vector on another'], est: 40, weight: 2, cards: [['basic', 'Dot product in components?', '$\\vec a\\cdot\\vec b = a_1b_1 + a_2b_2$', ''], ['basic', 'Angle between vectors?', '$\\cos\\theta = \\dfrac{\\vec a\\cdot\\vec b}{|\\vec a||\\vec b|}$', '']] },
+	{ key: 'limits', title: 'Limits', module: 'Limits', summary: 'Limit laws, one-sided limits, and the limits you evaluate by algebra or squeezing.', objectives: ['Evaluate limits algebraically', 'Use the squeeze theorem'], est: 45, weight: 2, cards: [['basic', '$\\lim_{x\\to0} \\frac{\\sin x}{x}$?', '$1$', ''], ['basic', 'When does a two-sided limit exist?', 'When both one-sided limits exist and agree.', '']] },
+	{ key: 'continuity', title: 'Continuity', module: 'Limits', summary: 'What continuous means, and the intermediate value theorem.', objectives: ['Check continuity at a point', 'Apply the IVT'], est: 30, weight: 1, cards: [['basic', 'Three conditions for continuity at $a$?', '$f(a)$ defined, $\\lim_{x\\to a}f(x)$ exists, and they are equal.', '']] },
+	{ key: 'defn', title: 'The derivative as a limit', module: 'Derivatives', summary: 'The difference quotient and the tangent line.', objectives: ['Differentiate from the definition'], est: 35, weight: 2, cards: [['basic', 'Definition of $f\'(x)$?', '$\\lim_{h\\to0}\\dfrac{f(x+h)-f(x)}{h}$', '']] },
+	{ key: 'rules', title: 'Product and quotient rules', module: 'Derivatives', summary: 'Differentiating products and quotients.', objectives: ['Apply the product rule', 'Apply the quotient rule'], est: 35, weight: 3, cards: [['basic', 'Quotient rule?', '$\\left(\\dfrac fg\\right)\' = \\dfrac{f\'g - fg\'}{g^2}$', '']] },
+	{ key: 'chain', title: 'Chain rule', module: 'Derivatives', summary: 'Derivatives of compositions, outside then inside.', objectives: ['Differentiate nested functions'], est: 40, weight: 3, cards: [['basic', 'Chain rule?', '$(f\\circ g)\'(x) = f\'(g(x))\\,g\'(x)$', '']] },
+	{ key: 'implicit', title: 'Implicit differentiation', module: 'Derivatives', summary: 'Differentiating both sides when $y$ is not solved for.', objectives: ['Find $dy/dx$ implicitly'], est: 35, weight: 3, cards: [['basic', 'Derivative of $y^2$ with respect to $x$?', '$2y\\,\\dfrac{dy}{dx}$', '']] },
+	{ key: 'hyperbolic', title: 'Hyperbolic functions', module: 'Derivatives', summary: '$\\sinh$, $\\cosh$ and their derivatives.', objectives: ['Differentiate hyperbolic functions'], est: 25, weight: 1, cards: [['basic', '$\\frac{d}{dx}\\cosh x$?', '$\\sinh x$', '']] },
+	{ key: 'related', title: 'Related rates', module: 'Applications', summary: 'Rates of change tied together by one equation.', objectives: ['Set up and solve related rates problems'], est: 45, weight: 3, cards: [['basic', 'First step of a related rates problem?', 'Write the equation linking the quantities, then differentiate in $t$.', '']] },
+	{ key: 'extrema', title: 'Extreme values', module: 'Applications', summary: 'Critical points and the closed interval method.', objectives: ['Find absolute extrema on a closed interval'], est: 35, weight: 3, cards: [['basic', 'Closed interval method?', 'Check $f$ at critical points and at both endpoints; largest and smallest win.', '']] },
+	{ key: 'shape', title: 'Increasing, decreasing and concavity', module: 'Applications', summary: 'What $f\'$ and $f\'\'$ say about the graph.', objectives: ['Use the first and second derivative tests'], est: 40, weight: 3, cards: [['basic', '$f\'\'>0$ means…', 'Concave up.', '']] },
+	{ key: 'optimization', title: 'Optimization', module: 'Applications', summary: 'Word problems that ask for the best value.', objectives: ['Model and optimize a quantity'], est: 50, weight: 3, cards: [['basic', 'After finding a critical point in optimization, what is left?', 'Show it is the max or min (endpoints or a derivative test).', '']] },
+	{ key: 'antider', title: 'Antiderivatives', module: 'Integrals', summary: 'Reversing differentiation; the $+C$.', objectives: ['Find general antiderivatives'], est: 30, weight: 3, cards: [['basic', '$\\int x^n\\,dx$ for $n\\ne-1$?', '$\\dfrac{x^{n+1}}{n+1} + C$', '']] },
+	{ key: 'ftc', title: 'Fundamental Theorem of Calculus', module: 'Integrals', summary: 'Both parts, and evaluating definite integrals.', objectives: ['Use FTC part 1 and part 2'], est: 45, weight: 3, cards: [['basic', 'FTC part 1?', '$\\dfrac{d}{dx}\\int_a^x f(t)\\,dt = f(x)$', '']] },
+	{ key: 'usub', title: 'u-substitution', module: 'Integrals', summary: 'Undoing the chain rule in integrals.', objectives: ['Choose $u$ and change the bounds'], est: 40, weight: 3, cards: [['basic', 'With a definite integral, what happens to the bounds under $u = g(x)$?', 'They become $g(a)$ and $g(b)$.', '']] }
+];
+const CALC_EDGES: [string, string][] = [
+	['limits', 'continuity'],
+	['limits', 'defn'],
+	['defn', 'rules'],
+	['rules', 'chain'],
+	['chain', 'implicit'],
+	['defn', 'hyperbolic'],
+	['implicit', 'related'],
+	['rules', 'extrema'],
+	['extrema', 'shape'],
+	['shape', 'optimization'],
+	['rules', 'antider'],
+	['antider', 'ftc'],
+	['ftc', 'usub'],
+	['chain', 'usub']
+];
+/** What the sheet writer would have written for MATH 151, and the learner's confident misses. */
+const CALC_SHEET: Record<string, { body: string; misses: string[] }> = {
+	vectors: { body: '- $\\vec a\\cdot\\vec b = a_1b_1+a_2b_2 = |\\vec a||\\vec b|\\cos\\theta$\n- Projection: $\\operatorname{proj}_{\\vec b}\\vec a = \\dfrac{\\vec a\\cdot\\vec b}{|\\vec b|^2}\\vec b$\n- **Trap:** the scalar projection has no $\\vec b$ at the end.', misses: [] },
+	limits: { body: '- Plug in first. $\\frac00$: factor, rationalize, or use $\\lim_{x\\to0}\\frac{\\sin x}{x}=1$.\n- Squeeze: $g\\le f\\le h$ and $g,h\\to L$ means $f\\to L$.\n- **Trap:** $\\frac{k}{0}$ with $k\\ne0$ is $\\pm\\infty$ or does not exist; check both sides.', misses: ['$\\lim_{x\\to 0} \\frac{|x|}{x}$ does not exist (you said 1).'] },
+	rules: { body: '- $(fg)\' = f\'g + fg\'$\n- $\\left(\\frac fg\\right)\' = \\dfrac{f\'g - fg\'}{g^2}$ (low d-high minus high d-low)\n- **Trap:** the minus sign order in the quotient rule.', misses: ['Quotient rule numerator order: $f\'g - fg\'$, not $fg\' - f\'g$.'] },
+	chain: { body: '$$\\frac{d}{dx}f(g(x)) = f\'(g(x))\\,g\'(x)$$\n- Outside first, keep the inside, times the inside’s derivative.\n- $\\frac{d}{dx}\\sin(x^2) = \\cos(x^2)\\cdot 2x$', misses: [] },
+	implicit: { body: '- Differentiate both sides in $x$; every $y$ term gets a $\\frac{dy}{dx}$.\n- Collect $\\frac{dy}{dx}$ terms on one side, factor, divide.\n- **Trap:** $\\frac{d}{dx}(xy) = y + x\\frac{dy}{dx}$ (product rule).', misses: ['Forgot the product rule on $xy$.'] },
+	related: { body: '1. Draw it, name the variables, write what is given and what is asked.\n2. One equation linking them (Pythagoras, similar triangles, volume).\n3. Differentiate in $t$, **then** plug in numbers.\n- **Trap:** substituting values before differentiating.', misses: [] },
+	extrema: { body: '- Critical points: $f\'(c)=0$ or $f\'(c)$ undefined.\n- Closed interval $[a,b]$: compare $f$ at critical points and at $a$, $b$.', misses: [] },
+	shape: { body: '- $f\'>0$ increasing, $f\'<0$ decreasing.\n- $f\'\'>0$ concave up, $f\'\'<0$ concave down; inflection where concavity changes.\n- Second derivative test: $f\'(c)=0$, $f\'\'(c)>0$ is a local min.', misses: ['$f\'\'(c)=0$ alone does not make an inflection point.'] },
+	optimization: { body: '1. Quantity to optimize as one function of one variable (use the constraint).\n2. Domain, critical points, check endpoints or a derivative test.\n- **Trap:** answering with $x$ when the question asks for the area.', misses: [] },
+	antider: { body: '- $\\int x^n dx = \\frac{x^{n+1}}{n+1}+C$, $\\int \\frac1x dx = \\ln|x| + C$\n- $\\int \\cos x\\,dx = \\sin x + C$, $\\int e^x dx = e^x + C$', misses: [] },
+	ftc: { body: '- Part 1: $\\frac{d}{dx}\\int_a^{g(x)} f(t)\\,dt = f(g(x))\\,g\'(x)$\n- Part 2: $\\int_a^b f(x)\\,dx = F(b) - F(a)$', misses: ['With $g(x)$ as the upper bound, multiply by $g\'(x)$.'] },
+	usub: { body: '- Pick $u$ = the inside whose derivative is also there.\n- Definite: change the bounds to $u(a)$, $u(b)$, or switch back to $x$ before evaluating.', misses: [] },
+	continuity: { body: '- Continuous at $a$: $\\lim_{x\\to a} f(x) = f(a)$.\n- IVT: continuous on $[a,b]$ and $N$ between $f(a)$, $f(b)$ means some $c$ has $f(c)=N$.', misses: [] }
+};
+
 const SHARE_BASE = 'https://cram.songseeker.cc';
 const ECEN_SHARE = 'k3x9m2q7td';
 const MATH_SHARE = 'h7q2w9xk3m';
@@ -894,6 +956,28 @@ function seed(): Db {
 		priming: 'notStarted'
 	};
 	const freshParts = plant(fresh.id, UNITS, EDGES, t - 2 * DAY);
+	// MATH 151: the final is tomorrow at 8:00, so its plan is a crunch (docs/crunch.md)
+	const calc: Course = {
+		id: 'math151',
+		title: 'MATH 151',
+		subject: 'Engineering Mathematics I',
+		examAt: today + DAY + 8 * HOUR,
+		examLabel: 'Final exam',
+		// an early riser: two hours before the exam leave room for a warm-up and a few deeper lessons
+		settings: { ...clone(SETTINGS), gating: 'auto', bedtime: '23:30', wake: '05:30' },
+		createdAt: t - 40 * DAY,
+		origin: null,
+		share: null,
+		priming: 'done'
+	};
+	const calcParts = plant(calc.id, CALC_UNITS, CALC_EDGES, t - 40 * DAY);
+	const calcUnit = (k: string) => calcParts.units.find((u) => u.id === `u_${calc.id}_${k}`)!;
+	calcUnit('defn').startedAt = t - 25 * DAY;
+	calcUnit('defn').masteredAt = t - 20 * DAY;
+	calcUnit('continuity').prior = { level: 'known', source: 'asked', missedObjectives: [], at: t - 9 * DAY };
+	calcUnit('limits').prior = { level: 'partial', source: 'asked', missedObjectives: ['One-sided limits'], at: t - 9 * DAY };
+	calcUnit('related').flag = 'pinned';
+	calcUnit('hyperbolic').flag = 'excluded';
 	const sources: Source[] = [
 		['MATH251-Fall26-syllabus.pdf', 'syllabus', 182_000],
 		['Stewart-Calculus-9e-ch12-16.pdf', 'textbook', 24_800_000],
@@ -1393,11 +1477,11 @@ function seed(): Db {
 
 	return {
 		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6'], running: 1, error: '' },
-		courses: [course, other, ecen, fresh],
+		courses: [course, other, ecen, fresh, calc],
 		sources,
-		units: [...units, ...ecenParts.units, ...freshParts.units],
-		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs],
-		cards: [...cards, ...ecenParts.cards, ...freshParts.cards],
+		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
+		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs, ...calcParts.prereqs],
+		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
 		chats: [builder, tutor, branch, lessonChat],
 		messages,
 		quizzes: [proveIt, ready, passed, done],
@@ -1499,6 +1583,8 @@ export function createFixture(): Api {
 	function plan(cid: string, levels?: Map<string, Familiarity | null>): Plan {
 		const c = course(cid);
 		const t = now();
+		// short on time: the plan is shaped by the minutes left (cram-core::crunch, docs/crunch.md)
+		if (c.examAt !== null && c.examAt > t && startOfToday(c.examAt) - startOfToday(t) < 4 * DAY) return crunchPlan(cid);
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
@@ -1589,6 +1675,221 @@ export function createFixture(): Api {
 		const [y, m, d] = day.split('-').map(Number);
 		return new Date(y, m - 1, d).getTime();
 	};
+
+	// ── time-aware planning (docs/crunch.md): the same rules as cram-core::crunch, small enough to read ──
+	const hm = (s: string | undefined, fallback: string) => {
+		const [h, m] = (s || fallback).split(':').map(Number);
+		return h * 60 + m;
+	};
+	/** Lessons a cram session finished (`unitId:kind`), so the plan shows them done. */
+	const crammed = new Set<string>();
+	type Work = { kind: PlanItemKind; unitId: string | null; title: string; minutes: number; depth: Depth | null };
+
+	function crunchPlan(cid: string): Plan {
+		const c = course(cid);
+		const t = now();
+		const exam = c.examAt!;
+		const bedtime = c.settings.bedtime || '23:30';
+		const bed = hm(bedtime, '23:30');
+		const wake = hm(c.settings.wake, '07:30');
+		const st = states(cid);
+		const us = unitsOf(cid);
+		const pre = prereqsOf(cid);
+		// study windows from now to 15 minutes before the exam, sleep removed
+		const windows: { day: string; minutes: number; isExam: boolean }[] = [];
+		for (let d = startOfToday(t); d <= startOfToday(exam); d += DAY) {
+			const isExam = d === startOfToday(exam);
+			const start = Math.max(t, d + wake * MIN);
+			const end = isExam ? exam - 15 * MIN : d + bed * MIN;
+			windows.push({ day: dayKey(d), minutes: Math.max(0, Math.floor((end - start) / MIN)), isExam });
+		}
+		const usable = windows.reduce((s, w) => s + w.minutes, 0);
+		const nights = windows.length - 1;
+		const mode: PlanMode = usable < 60 || exam - t < 90 * MIN ? 'lastLook' : nights === 0 ? 'sprint' : nights === 1 ? 'oneNight' : 'short';
+		// what's left on the exam: not mastered, not known, not marked Not on my exam
+		const status = (id: string) => st.find((s) => s.unitId === id)!.status;
+		const left = topoOrder(us, pre)
+			.map((id) => us.find((u) => u.id === id)!)
+			.filter((u) => !['mastered', 'fading'].includes(status(u.id)) && u.prior?.level !== 'known' && u.flag !== 'excluded');
+		const gap = (u: Unit) => (u.prior?.level === 'partial' ? 0.5 : 1);
+		const value = (u: Unit) => u.weight * gap(u);
+		const once = (u: Unit) => (u.weight >= 3 ? 8 : 6);
+		const condensed = (u: Unit) => Math.max(15, Math.round(u.estMinutes * 0.45 * gap(u)));
+		const full = (u: Unit) => Math.max(20, Math.round(u.estMinutes * gap(u)));
+		const minutesOf = (u: Unit, d: Depth | null) => (d === 'onceOver' ? once(u) : d === 'condensed' ? condensed(u) : d === 'full' ? full(u) : 0);
+		// rituals first: a recap each night, the last look, a 5-minute break per 50 minutes
+		let budget = Math.max(0, usable - (10 * nights + 15 + Math.floor(usable / 55) * 5));
+		const byDensity = [...left].sort((a, b) => Number(b.flag === 'pinned') - Number(a.flag === 'pinned') || value(b) / condensed(b) - value(a) / condensed(a));
+		const depth = new Map<string, Depth | null>();
+		// floor: a once-over of every unit; only when even that doesn't fit do the lowest-density ones wait
+		for (const u of byDensity) {
+			const fits = once(u) <= budget;
+			depth.set(u.id, fits ? 'onceOver' : null);
+			if (fits) budget -= once(u);
+		}
+		// deepen: condensed, then full, in density order (pins first)
+		let upgrade: string | null = null;
+		for (const [from, to] of [['onceOver', 'condensed'], ['condensed', 'full']] as const)
+			for (const u of byDensity) {
+				if (depth.get(u.id) !== from) continue;
+				const cost = minutesOf(u, to) - minutesOf(u, from);
+				if (cost <= budget) {
+					depth.set(u.id, to);
+					budget -= cost;
+				} else upgrade ??= u.id;
+			}
+		const oneMoreHour = byDensity.find((u) => depth.get(u.id) === null)?.id ?? upgrade;
+		const share = { onceOver: 0.4, condensed: 0.8, full: 1 } as const;
+		const total = left.reduce((s, u) => s + value(u), 0);
+		const covered = left.reduce((s, u) => {
+			const d = depth.get(u.id);
+			return s + (d ? value(u) * share[d] : 0);
+		}, 0);
+		const units: UnitCoverage[] = left.map((u) => {
+			const d = depth.get(u.id) ?? null;
+			const unmet = d && c.settings.gating !== 'strict' ? pre.filter((p) => p.to === u.id && left.some((x) => x.id === p.from) && depth.get(p.from) === null).map((p) => p.from) : [];
+			return { unitId: u.id, depth: d, minutes: minutesOf(u, d), refreshers: unmet, pinned: u.flag === 'pinned' };
+		});
+		// the work: once-overs of everything in learning order, then the deeper lessons by density
+		const work: Work[] = [];
+		for (const u of left) if (depth.get(u.id)) work.push({ kind: 'onceOver', unitId: u.id, title: `Once-over: ${u.title}`, minutes: once(u), depth: 'onceOver' });
+		for (const u of byDensity) {
+			const d = depth.get(u.id);
+			if (d === 'condensed' || d === 'full') work.push({ kind: 'learn', unitId: u.id, title: `Learn: ${u.title}`, minutes: minutesOf(u, d) - once(u), depth: d });
+		}
+		const days: PlanDay[] = windows.map((w, i) => {
+			const items: PlanItem[] = [];
+			const item = (x: Work): PlanItem => ({ kind: x.kind, unitId: x.unitId, title: x.title, minutes: x.minutes, done: !!x.unitId && crammed.has(`${x.unitId}:${x.kind}`), depth: x.depth });
+			const reserve = w.isExam ? Math.min(w.minutes, 15) + (w.minutes >= 120 ? 20 : 0) : 10;
+			let room = w.minutes - reserve;
+			let run = 0;
+			while (work.length && work[0].minutes <= room) {
+				if (run >= 50 && room >= work[0].minutes + 5) {
+					items.push({ kind: 'break', unitId: null, title: 'Break', minutes: 5, done: false, depth: null });
+					room -= 5;
+					run = 0;
+				}
+				const x = work.shift()!;
+				items.push(item(x));
+				room -= x.minutes;
+				run += x.minutes;
+			}
+			const lastEvening = !w.isExam && i === windows.length - 2 && windows.length >= 3;
+			if (lastEvening && room >= 15) items.push({ kind: 'miniMock', unitId: null, title: 'Mini mock: what you’ve covered', minutes: 15, done: false, depth: null });
+			if (w.isExam) {
+				if (w.minutes >= 120) items.unshift({ kind: 'warmup', unitId: null, title: 'Warm-up: recall and the cram sheet', minutes: 20, done: false, depth: null });
+				if (w.minutes >= 10) items.push({ kind: 'lastLook', unitId: null, title: 'Last look: the cram sheet', minutes: Math.min(w.minutes, 15), done: false, depth: null });
+			} else if (items.length) items.push({ kind: 'recap', unitId: null, title: i === 0 && new Date(t).getHours() >= 17 ? 'Recap: tonight’s units' : 'Recap: today’s units', minutes: 10, done: false, depth: null });
+			return { day: w.day, available: w.minutes, items, isExamDay: w.isExam, bedtime: w.isExam ? null : bedtime };
+		});
+		const n = units.filter((u) => u.depth).length;
+		const deeper = units.filter((u) => u.depth === 'condensed' || u.depth === 'full').length;
+		const skip = units.length - n;
+		const hours = usable >= 90 ? `${Math.round(usable / 60)} h` : `${usable} min`;
+		const when = new Date(exam).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+		const headline = skip
+			? `You have about ${hours} before ${when}. Covering these ${n} units gets you the most; the other ${skip} you’ll skip.`
+			: `You have about ${hours} before ${when}. All ${n} units left get at least a once-over${deeper ? `, and the ${deeper} worth the most go deeper` : ''}.`;
+		const short = Math.max(0, left.reduce((s, u) => s + full(u), 0) - usable);
+		const notes: string[] = [];
+		if (c.settings.gating === 'auto') notes.push('Prerequisites now open up when time is short. Change it in Settings.');
+		notes.push(`Nothing is planned after ${bedtime}: sleep is part of the plan.`);
+		return {
+			courseId: cid,
+			generatedAt: t,
+			days,
+			fit: short > 0 ? { kind: 'over', shortMinutes: short } : { kind: 'tight' },
+			notes,
+			mode,
+			usableMinutes: usable,
+			coverage: total ? covered / total : 1,
+			units,
+			headline,
+			oneMoreHour
+		};
+	}
+
+	const crams = new Map<string, CramSession>();
+	const cramOf = (sid: string) => {
+		const s = [...crams.values()].find((x) => x.id === sid);
+		if (!s) throw new Error('That session no longer exists.');
+		return s;
+	};
+	const cramChanged = (s: CramSession) => {
+		emit({ type: 'cramChanged', courseId: s.courseId, sessionId: s.id });
+		emit({ type: 'planChanged', courseId: s.courseId });
+	};
+	const block = (kind: PlanItemKind, unitId: string | null, title: string, minutes: number, depth: Depth | null): CramBlock => ({
+		kind,
+		unitId,
+		title,
+		minutes,
+		depth,
+		status: 'pending',
+		chatId: null,
+		startedAt: null
+	});
+	/** A session that fits `minutes`: the plan's next lessons, recall every ~25 min, a break per 50, a recap at the end. */
+	function cramBlocks(cid: string, minutes: number): CramBlock[] {
+		const p = plan(cid);
+		const todo = p.days.flatMap((d) => d.items).filter((i) => !i.done && (i.kind === 'onceOver' || i.kind === 'learn') && i.unitId);
+		const title = (uid: string) => db.units.find((u) => u.id === uid)?.title ?? 'A unit';
+		const out: CramBlock[] = [];
+		const recap = minutes >= 45 ? 10 : 0;
+		let left = minutes - recap;
+		let run = 0;
+		let sinceRecall = 0;
+		for (const it of todo) {
+			if (left < 5) break;
+			if (run >= 50 && left > 15) {
+				out.push(block('break', null, 'Break', 5, null));
+				left -= 5;
+				run = 0;
+			}
+			const m = Math.min(it.minutes, left);
+			out.push(block(it.kind, it.unitId, title(it.unitId!), m, it.depth ?? null));
+			left -= m;
+			run += m;
+			sinceRecall += m;
+			if (sinceRecall >= 25 && left >= 10) {
+				out.push(block('review', null, 'Recall: what you just did', 5, null));
+				left -= 5;
+				run += 5;
+				sinceRecall = 0;
+			}
+		}
+		if (recap) out.push(block('recap', null, 'Recap: this session', recap, null));
+		if (!out.length) out.push(block('lastLook', null, 'Last look: the cram sheet', minutes, null));
+		return out;
+	}
+	const settleCram = (s: CramSession) => {
+		if (!s.blocks.some((b) => b.status === 'pending' || b.status === 'active')) s.finishedAt = now();
+	};
+
+	const sheets = new Map<string, CramSheet>();
+	/** The sheet for the units the plan covers, worth the most first; written for MATH 151, card backs elsewhere. */
+	function sheetOf(cid: string): CramSheet {
+		const have = sheets.get(cid);
+		if (have) return have;
+		const p = plan(cid);
+		const us = unitsOf(cid).filter((u) => u.flag !== 'excluded');
+		const order = (p.units?.filter((u) => u.depth).map((u) => u.unitId) ?? us.map((u) => u.id)).map((id) => us.find((u) => u.id === id)!).filter(Boolean);
+		order.sort((a, b) => b.weight - a.weight);
+		const written = cid === 'math151';
+		const s: CramSheet = {
+			courseId: cid,
+			sections: order.map((u) => {
+				const w = CALC_SHEET[u.id.replace(`u_${cid}_`, '')];
+				const backs = db.cards.filter((x) => x.unitId === u.id).map((x) => `- ${x.front.replace(/\n/g, ' ')} ${x.back.replace(/\n/g, ' ')}`);
+				return { unitId: u.id, title: u.title, body: written && w ? w.body : backs.join('\n') || u.summary, yourMisses: written && w ? w.misses : [] };
+			}),
+			written,
+			updating: false,
+			updatedAt: now() - 40 * MIN
+		};
+		sheets.set(cid, s);
+		return s;
+	}
 
 	// ── "Find what you know" (docs/priming.md): the same rules as cram-core::priming, small enough to read ──
 	type Run = {
@@ -3149,6 +3450,91 @@ export function createFixture(): Api {
 			u.prior = b.level === null ? null : { level: b.level, source: 'selfRated', missedObjectives: b.level === 'partial' && u.prior?.level === 'partial' ? u.prior.missedObjectives : [], at: now() };
 			emit({ type: 'graphChanged', courseId: u.courseId });
 			emit({ type: 'planChanged', courseId: u.courseId });
+			return clone(u);
+		},
+		async startCram(cid, b) {
+			await tick();
+			const old = crams.get(cid);
+			if (old && old.finishedAt === null) old.finishedAt = now();
+			const s: CramSession = { id: id('cram'), courseId: cid, minutes: b.minutes, blocks: cramBlocks(cid, b.minutes), startedAt: now(), finishedAt: null };
+			crams.set(cid, s);
+			cramChanged(s);
+			return clone(s);
+		},
+		async openCram(cid) {
+			await tick();
+			const s = crams.get(cid);
+			return s && s.finishedAt === null ? clone(s) : null;
+		},
+		async startBlock(sid, i) {
+			await tick();
+			const s = cramOf(sid);
+			const b = s.blocks[i];
+			if (!b || b.status !== 'pending') throw new Error('That block isn’t waiting to start.');
+			for (const x of s.blocks) if (x.status === 'active') x.status = 'done';
+			b.status = 'active';
+			b.startedAt = now();
+			if ((b.kind === 'learn' || b.kind === 'onceOver') && b.unitId && !b.chatId) {
+				// a covered unit's open tutor chat continues; otherwise the tutor starts one at this depth
+				const open = db.chats.filter((c) => c.role === 'tutor' && c.parentId === null && c.unitIds.includes(b.unitId!)).sort((x, y) => y.updatedAt - x.updatedAt)[0];
+				b.chatId = (open ?? (await api.createChat({ courseId: s.courseId, role: 'tutor', unitIds: [b.unitId], message: '' }))).id;
+			}
+			cramChanged(s);
+			return clone(s);
+		},
+		async doneBlock(sid, i) {
+			await tick();
+			const s = cramOf(sid);
+			const b = s.blocks[i];
+			if (!b) throw new Error('That block no longer exists.');
+			b.status = 'done';
+			if (b.unitId) crammed.add(`${b.unitId}:${b.kind}`);
+			settleCram(s);
+			cramChanged(s);
+			return clone(s);
+		},
+		async skipBlock(sid, i) {
+			await tick();
+			const s = cramOf(sid);
+			const b = s.blocks[i];
+			if (!b) throw new Error('That block no longer exists.');
+			b.status = 'skipped';
+			settleCram(s);
+			cramChanged(s);
+			return clone(s);
+		},
+		async stopCram(sid) {
+			await tick();
+			const s = cramOf(sid);
+			s.finishedAt = now();
+			cramChanged(s);
+			return clone(s);
+		},
+		async sheet(cid) {
+			await wait(200);
+			return clone(sheetOf(cid));
+		},
+		async regenerateSheet(cid) {
+			await tick();
+			const s = sheetOf(cid);
+			s.updating = true;
+			setTimeout(() => {
+				sheets.delete(cid);
+				const fresh = sheetOf(cid);
+				fresh.updatedAt = now();
+				emit({ type: 'sheetChanged', courseId: cid });
+			}, 2200);
+			return clone(s);
+		},
+		async setFlag(uid, b) {
+			await tick();
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) throw new Error('That unit no longer exists.');
+			u.flag = b.flag;
+			sheets.delete(u.courseId);
+			emit({ type: 'graphChanged', courseId: u.courseId });
+			emit({ type: 'planChanged', courseId: u.courseId });
+			emit({ type: 'sheetChanged', courseId: u.courseId });
 			return clone(u);
 		},
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {

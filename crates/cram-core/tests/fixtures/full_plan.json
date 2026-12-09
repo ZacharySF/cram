@@ -1,0 +1,262 @@
+{
+  "days": [
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-07",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": true,
+          "kind": "review",
+          "minutes": 1,
+          "title": "Review 2 cards",
+          "unitId": null
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 30,
+          "title": "Learn: Unit a",
+          "unitId": "a"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "checkpoint",
+          "minutes": 10,
+          "title": "Checkpoint: Unit a",
+          "unitId": "a"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 19,
+          "title": "Learn: Unit b (1/2)",
+          "unitId": "b"
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-08",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 4,
+          "title": "Review 16 cards",
+          "unitId": null
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 21,
+          "title": "Learn: Unit b (2/2)",
+          "unitId": "b"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "checkpoint",
+          "minutes": 10,
+          "title": "Checkpoint: Unit b",
+          "unitId": "b"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 25,
+          "title": "Learn: Unit e (1/2)",
+          "unitId": "e"
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-09",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 9,
+          "title": "Review 34 cards",
+          "unitId": null
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 5,
+          "title": "Learn: Unit e (2/2)",
+          "unitId": "e"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "checkpoint",
+          "minutes": 10,
+          "title": "Checkpoint: Unit e",
+          "unitId": "e"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "learn",
+          "minutes": 30,
+          "title": "Learn: Unit c",
+          "unitId": "c"
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "checkpoint",
+          "minutes": 10,
+          "title": "Checkpoint: Unit c",
+          "unitId": "c"
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-10",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 2,
+          "title": "Review 8 cards",
+          "unitId": null
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-11",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 4,
+          "title": "Review 16 cards",
+          "unitId": null
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-12",
+      "isExamDay": false,
+      "items": []
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-13",
+      "isExamDay": false,
+      "items": []
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-14",
+      "isExamDay": false,
+      "items": []
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-15",
+      "isExamDay": false,
+      "items": []
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-16",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 1,
+          "title": "Review 1 card",
+          "unitId": null
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "mock",
+          "minutes": 45,
+          "title": "Mock exam",
+          "unitId": null
+        }
+      ]
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-17",
+      "isExamDay": false,
+      "items": []
+    },
+    {
+      "available": 60,
+      "bedtime": null,
+      "day": "2026-12-18",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 7,
+          "title": "Review 27 cards",
+          "unitId": null
+        },
+        {
+          "depth": null,
+          "done": false,
+          "kind": "consolidate",
+          "minutes": 30,
+          "title": "Consolidate: Unit a, Unit c, Unit d",
+          "unitId": null
+        }
+      ]
+    },
+    {
+      "available": 0,
+      "bedtime": null,
+      "day": "2026-12-19",
+      "isExamDay": true,
+      "items": []
+    }
+  ],
+  "fit": {
+    "kind": "comfortable"
+  },
+  "notes": [
+    "Mock exam on 2026-12-16, 3 days before the exam.",
+    "2026-12-18 is a light consolidation day; no new learning in the last 2 days before the exam.",
+    "All 4 units are learned by 2026-12-09."
+  ]
+}

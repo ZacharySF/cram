@@ -12,6 +12,7 @@
 	import type { CourseSettings, Gating } from '#lib/api/bindings.ts';
 	import { WEEKDAYS, ago, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { changeWords } from '#lib/share.ts';
+	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/** Every course setting with what it does in plain words, the exam, the app's look, and deleting the course. */
@@ -25,7 +26,13 @@
 	let examDay = $state(toDateInput(init.examAt ?? Date.now() + 21 * 86_400_000));
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
-	let s = $state<CourseSettings>(structuredClone($state.snapshot(init.settings)));
+	// courses saved before bedtime and wake existed get the defaults the planner already assumes
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, ...structuredClone($state.snapshot(init.settings)) });
+	const GATING_HINT: Record<Gating, string> = {
+		auto: 'Locked until mastered while the plan fits with 4 or more days left. When time is short, a planned unit always opens, and what it builds on comes as a short refresher inside its lesson.',
+		strict: 'A unit stays locked until everything it needs is mastered.',
+		soft: 'Every unit opens; ones that aren’t ready say what they’re waiting on.'
+	};
 	let saving = $state(false);
 	let error = $state<string | null>(null);
 	let saved = $state(false);
@@ -117,6 +124,19 @@
 			<p class="dx-hint">Minutes you can study each weekday; 0 is a rest day. Change a single day from the Plan.</p>
 			<div class="two">
 				<label class="dx-field">
+					<span class="dx-label">Bedtime</span>
+					<input class="dx-input num" type="time" bind:value={s.bedtime} required />
+				</label>
+				<label class="dx-field">
+					<span class="dx-label">Wake</span>
+					<input class="dx-input num" type="time" bind:value={s.wake} required />
+				</label>
+			</div>
+			<p class="dx-hint">
+				Nothing is planned between {hmWords(s.bedtime || BEDTIME)} and {hmWords(s.wake || WAKE)}, and the night before the exam stays a full night. Begin’s “until bed” counts to your bedtime.
+			</p>
+			<div class="two">
+				<label class="dx-field">
 					<span class="dx-label">One session, minutes</span>
 					<input class="dx-input num" type="number" min="5" max="180" step="5" bind:value={s.sessionMinutes} />
 					<span class="dx-hint">A review ends here with a clear stop, even if more is due.</span>
@@ -156,13 +176,14 @@
 				<span class="dx-label">Prerequisites</span>
 				<Segmented
 					options={[
+						{ value: 'auto' as Gating, label: 'Auto' },
 						{ value: 'strict' as Gating, label: 'Locked until mastered' },
 						{ value: 'soft' as Gating, label: 'Open, with a note' }
 					]}
 					bind:value={s.gating}
 					label="Gating"
 				/>
-				<span class="dx-hint">{s.gating === 'strict' ? 'A unit stays locked until everything it needs is mastered.' : 'Every unit opens; ones that aren’t ready say what they’re waiting on.'}</span>
+				<span class="dx-hint">{GATING_HINT[s.gating]}</span>
 			</div>
 		</fieldset>
 

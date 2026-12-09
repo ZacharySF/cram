@@ -150,6 +150,7 @@ impl Local {
                 mastered_at: None,
                 started_at: None,
                 prior: None,
+                flag: None,
                 created_at: NOW,
             });
             self.track(&id, &u.key, unit_hash(u));

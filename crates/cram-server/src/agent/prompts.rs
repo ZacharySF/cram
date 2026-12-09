@@ -13,6 +13,7 @@ const GUIDE: &str = include_str!("../../prompts/guide.md");
 const QUIZ_WRITER: &str = include_str!("../../prompts/quiz_writer.md");
 const GRADER: &str = include_str!("../../prompts/grader.md");
 const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
+const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
 
 #[derive(Clone, Copy)]
 pub enum Prompt {
@@ -20,6 +21,7 @@ pub enum Prompt {
     QuizWriter,
     Grader,
     PrimingWriter,
+    SheetWriter,
 }
 
 impl Prompt {
@@ -31,6 +33,7 @@ impl Prompt {
             Prompt::QuizWriter => QUIZ_WRITER,
             Prompt::Grader => GRADER,
             Prompt::PrimingWriter => PRIMING_WRITER,
+            Prompt::SheetWriter => SHEET_WRITER,
         }
     }
 }

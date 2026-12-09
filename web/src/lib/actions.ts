@@ -8,8 +8,9 @@ import { page } from '$app/state';
 import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
 import { live, message } from './api/events.svelte.ts';
-import type { ChatRole, PrimingMode, QuizKind } from './api/bindings.ts';
-import { defaultQuizConfig, topoOrder } from './model.ts';
+import type { ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
+import { defaultQuizConfig, isCrunch, topoOrder } from './model.ts';
+import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { minutes } from './format.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
@@ -49,10 +50,15 @@ export async function startChat(store: CourseStore, role: ChatRole, unitIds: str
 	}
 }
 
-export function reviewUnits(courseId: string, unitIds: string[] = [], extra = false): void {
+/** A review session; from a cram session (`back: 'cram'`) it is sized to the block and returns to the runner. */
+export function reviewUnits(courseId: string, unitIds: string[] = [], extra = false, from?: { back: 'cram'; minutes: number }): void {
 	const q = new URLSearchParams();
 	if (unitIds.length) q.set('units', unitIds.join(','));
 	if (extra) q.set('extra', '1');
+	if (from) {
+		q.set('back', from.back);
+		q.set('minutes', String(from.minutes));
+	}
 	const s = q.toString();
 	void goto(`/c/${courseId}/review${s ? `?${s}` : ''}`);
 }
@@ -117,6 +123,108 @@ export async function openProveIt(store: CourseStore): Promise<void> {
 	newQuiz(store, 'placement', known);
 }
 
+/**
+ * Begin's "How long do you have right now?". It lives in the course shell, so from a focus screen (review, quiz,
+ * the cram sheet) it opens over the plan.
+ */
+export async function askHowLong(courseId: string): Promise<void> {
+	const path = page.url.pathname;
+	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}/plan`);
+	ui.howLong = courseId;
+}
+
+/** Must cover, Not on my exam, or neither (`null`). The plan is recomputed by the server. */
+export async function setFlag(store: CourseStore, unitId: string, flag: UnitFlag | null): Promise<void> {
+	const unit = store.graph.value?.units.find((u) => u.id === unitId);
+	const before = unit?.flag ?? null;
+	if (unit) unit.flag = flag;
+	try {
+		const u = await api.setFlag(unitId, { flag });
+		const g = store.graph.value;
+		const i = g?.units.findIndex((x) => x.id === u.id) ?? -1;
+		if (g && i >= 0) g.units[i] = u;
+		void store.plan.load();
+	} catch (e) {
+		if (unit) unit.flag = before;
+		ui.say(`Couldn’t change it: ${message(e)}`, { label: 'Retry', run: () => void setFlag(store, unitId, flag) });
+	}
+}
+
+/** Begin, answered: a cram session of `minutes`, its first block started, on the session runner. */
+export async function beginCram(store: CourseStore, minutes: number): Promise<void> {
+	try {
+		const s = await api.startCram(store.id, { minutes });
+		store.setCram(s);
+		await goto(`/c/${store.id}/cram`);
+		const i = nextIndex(s);
+		if (i >= 0) await startBlock(store, s, i);
+	} catch (e) {
+		ui.say(`Couldn’t start the session: ${message(e)}`, { label: 'Retry', run: () => void beginCram(store, minutes) });
+	}
+}
+
+/** Makes a block the active one; a block that teaches opens its tutor chat in the dock right away. */
+export async function startBlock(store: CourseStore, s: CramSession, i: number): Promise<void> {
+	try {
+		const next = await api.startBlock(s.id, i);
+		store.setCram(next);
+		if (teaches(next.blocks[i])) openBlock(store, next, i);
+	} catch (e) {
+		ui.say(`Couldn’t start it: ${message(e)}`, { label: 'Retry', run: () => void startBlock(store, s, i) });
+	}
+}
+
+/** Units a recall block covers: for a recap, what this session taught so far; otherwise whatever is due. */
+function recallScope(s: CramSession, i: number): string[] {
+	if (s.blocks[i].kind !== 'recap') return [];
+	return [...new Set(s.blocks.slice(0, i).flatMap((b) => (b.status === 'done' && b.unitId ? [b.unitId] : [])))];
+}
+
+/** Opens where a block happens: the tutor chat, a recall review, the cram sheet, or the mini mock. */
+export function openBlock(store: CourseStore, s: CramSession, i: number): void {
+	const b = s.blocks[i];
+	const course = store.graph.value?.course;
+	switch (b.kind) {
+		case 'learn':
+		case 'onceOver':
+			if (b.chatId) {
+				if (!store.hasChat(b.chatId)) void store.graph.load();
+				ui.openChat(store.id, b.chatId);
+			} else if (b.unitId) void learnWithTutor(store, b.unitId);
+			break;
+		case 'review':
+		case 'recap':
+		case 'warmup':
+		case 'consolidate':
+			reviewUnits(store.id, recallScope(s, i), b.kind !== 'review', { back: 'cram', minutes: b.minutes });
+			break;
+		case 'lastLook':
+			void goto(`/c/${store.id}/sheet?back=cram`);
+			break;
+		case 'miniMock':
+			if (course) {
+				const covered = (store.plan.value?.units ?? []).filter((u) => u.depth !== null).map((u) => u.unitId);
+				ui.quizSheet = { courseId: store.id, config: { ...defaultQuizConfig('mock', [], course), unitIds: covered, count: 12, timeLimitMin: Math.max(10, b.minutes) } };
+			}
+			break;
+		case 'mock':
+			newQuiz(store, 'mock', []);
+			break;
+		case 'checkpoint':
+			if (b.unitId) newQuiz(store, 'checkpoint', [b.unitId]);
+			break;
+		case 'proveIt':
+			void openProveIt(store);
+			break;
+		case 'prime':
+			void startPriming(store);
+			break;
+		case 'break':
+		case 'rest':
+			break;
+	}
+}
+
 export type Step = { label: string; detail: string; run: () => void };
 
 /**
@@ -136,6 +244,15 @@ export function nextStep(store: CourseStore): Step | null {
 		const units = hasProgress(g.units) ? unproven(g.units).length : g.units.length;
 		const about = primeMinutes(units, live.agent.value?.available === false);
 		return { label: 'Find what you know', detail: `about ${about} min`, run: () => void startPriming(store) };
+	}
+	// short on time: Begin asks how long there is right now, and an open session picks up where it was
+	if (isCrunch(store.plan.value?.mode)) {
+		const s = store.cram.value;
+		if (isOpenCram(s)) {
+			const b = s.blocks[activeIndex(s)] ?? s.blocks[nextIndex(s)];
+			return { label: 'Back to the session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
+		}
+		return { label: 'Study now', detail: 'you pick how long', run: () => (ui.howLong = store.id) };
 	}
 	const due = g.states.reduce((s, x) => s + x.cardsDue, 0);
 	if (due > 0) {

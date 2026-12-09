@@ -13,6 +13,8 @@
 		store.plan.ensure();
 		// an open "Find what you know" session resumes after a reload
 		store.priming.ensure();
+		// so does an open cram session
+		store.cram.ensure();
 	});
 	const title = $derived(store.graph.value?.course.title);
 </script>

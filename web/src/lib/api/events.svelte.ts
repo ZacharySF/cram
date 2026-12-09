@@ -4,7 +4,23 @@
  * these stores and call `api` for writes; the events keep every open view current.
  */
 import { api, type StreamState } from './client.ts';
-import type { AgentInfo, Card, Chat, ChatMessage, Course, CourseGraph, Event, Insights, Plan, PrimingResult, PrimingSession, Quiz, UpdateCheck } from './bindings.ts';
+import type {
+	AgentInfo,
+	Card,
+	Chat,
+	ChatMessage,
+	Course,
+	CourseGraph,
+	CramSession,
+	CramSheet,
+	Event,
+	Insights,
+	Plan,
+	PrimingResult,
+	PrimingSession,
+	Quiz,
+	UpdateCheck
+} from './bindings.ts';
 
 /** An imported course asks its share for a newer revision at most this often. */
 export const UPDATE_EVERY = 10 * 60_000;
@@ -86,6 +102,10 @@ export class CourseStore {
 	readonly priming: Resource<PrimingSession | null>;
 	/** What the last finished session found, shown on the map until the learner moves on. */
 	primingResult = $state<PrimingResult | null>(null);
+	/** The open cram session (resumed after a reload), or the one just finished, for its recap. */
+	readonly cram: Resource<CramSession | null>;
+	/** The cram sheet, loaded when it is opened. */
+	readonly sheet: Resource<CramSheet>;
 
 	constructor(id: string) {
 		this.id = id;
@@ -95,6 +115,18 @@ export class CourseStore {
 		this.insights = new Resource(() => api.insights(id));
 		this.update = new Resource(() => api.checkUpdate(id));
 		this.priming = new Resource(() => api.openPriming(id));
+		this.cram = new Resource(() => api.openCram(id));
+		this.sheet = new Resource(() => api.sheet(id));
+	}
+
+	/**
+	 * Takes a session the server sent. The open-session route forgets a session once it is finished, so `null` for the
+	 * session already showing keeps it (its last copy, with `finishedAt`, came from the response that finished it).
+	 */
+	setCram(s: CramSession | null, sessionId?: string): void {
+		const cur = this.cram.value;
+		if (s === null && cur && cur.id === sessionId) return;
+		this.cram.value = s;
 	}
 
 	/**
@@ -251,6 +283,18 @@ export class CourseStore {
 					() => void this.priming.load()
 				);
 				break;
+			case 'cramChanged':
+				void api.openCram(this.id).then(
+					(s) => {
+						this.setCram(s, e.sessionId);
+						if (this.plan.value) void this.plan.load();
+					},
+					() => void this.cram.load()
+				);
+				break;
+			case 'sheetChanged':
+				if (this.sheet.value || this.sheet.loading) void this.sheet.load();
+				break;
 		}
 	}
 }
@@ -318,6 +362,8 @@ class Live {
 			if (s.quizzes.value) void s.quizzes.load();
 			for (const r of s.messages.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();
+			if (s.cram.value !== undefined) void s.cram.load();
+			if (s.sheet.value) void s.sheet.load();
 		}
 	}
 }

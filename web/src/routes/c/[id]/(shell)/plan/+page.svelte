@@ -1,25 +1,19 @@
 <script lang="ts">
-	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
-	import Layers from '@lucide/svelte/icons/layers';
-	import Flag from '@lucide/svelte/icons/flag';
-	import FileQuestion from '@lucide/svelte/icons/file-question';
-	import Repeat from '@lucide/svelte/icons/repeat';
-	import Moon from '@lucide/svelte/icons/moon';
 	import Check from '@lucide/svelte/icons/check';
-	import ScanSearch from '@lucide/svelte/icons/scan-search';
-	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
+	import CrunchPlan from '#lib/components/crunch/CrunchPlan.svelte';
+	import { KIND_ICON as ICON } from '#lib/components/crunch/kinds.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { DayOverride, PlanDay, PlanItem, PlanItemKind } from '#lib/api/bindings.ts';
 	import { learnWithTutor, newQuiz, openProveIt, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { dayStart, minutes, shortDate, time, weekday, weekdayIndex } from '#lib/format.ts';
-	import { PLAN_KIND_LABEL } from '#lib/model.ts';
+	import { PLAN_KIND_LABEL, isCrunch } from '#lib/model.ts';
 
 	/**
 	 * The days from today to the exam as columns, today first and emphasised. Each item says what and how long;
@@ -29,17 +23,6 @@
 	const g = $derived(store.graph.value!);
 	const plan = $derived(store.plan);
 	const settings = $derived(g.course.settings);
-
-	const ICON = {
-		learn: GraduationCap,
-		review: Layers,
-		checkpoint: Flag,
-		mock: FileQuestion,
-		consolidate: Repeat,
-		rest: Moon,
-		prime: ScanSearch,
-		proveIt: BadgeCheck
-	} satisfies Record<PlanItemKind, unknown>;
 
 	const fit = $derived.by(() => {
 		const p = plan.value;
@@ -118,16 +101,20 @@
 			item.kind === 'proveIt' ||
 			(item.kind === 'review' && i === 0));
 	const used = (d: PlanDay) => d.items.reduce((s, x) => s + x.minutes, 0);
+	const kinds = $derived(new Set(plan.value?.days.flatMap((d) => d.items.map((i) => i.kind)) ?? []));
 </script>
 
-<section class="page dx-pane">
+<section class="page dx-pane" class:crunch={isCrunch(plan.value?.mode)}>
 	{#if plan.error && !plan.value}
 		<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
 	{:else if !plan.value}
 		<Loader kind="breathe" size={18} label="Planning" />
+	{:else if isCrunch(plan.value.mode)}
+		<CrunchPlan {store} plan={plan.value} />
 	{:else}
 		<header class="head">
 			<h1 class="dx-title">Plan</h1>
+			{#if plan.value.headline}<p class="headline">{plan.value.headline}</p>{/if}
 			{#if fit}
 				<div class="fit {fit.tone}">
 					<p><strong>{fit.head}.</strong> {fit.body}</p>
@@ -202,7 +189,7 @@
 			{/each}
 		</div>
 		<p class="legend dx-label">
-			{#each Object.entries(PLAN_KIND_LABEL) as [k, label] (k)}
+			{#each Object.entries(PLAN_KIND_LABEL).filter(([k]) => kinds.has(k as PlanItemKind)) as [k, label] (k)}
 				{@const Icon = ICON[k as PlanItemKind]}
 				<span><Icon size={12} aria-hidden="true" /> {label}</span>
 			{/each}
@@ -211,6 +198,13 @@
 </section>
 
 <style>
+	.page.crunch {
+		grid-template-rows: minmax(0, 1fr);
+	}
+	.headline {
+		font-size: 16px;
+		max-inline-size: 70ch;
+	}
 	.page {
 		position: absolute;
 		inset: 0;

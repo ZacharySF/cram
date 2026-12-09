@@ -26,6 +26,7 @@ use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::priming;
 use crate::share;
+use crate::{cram, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -66,6 +67,13 @@ pub fn router(app: AppRef) -> Router {
         .route("/priming/{id}/finish", post(finish_priming))
         .route("/priming/{id}/abandon", post(abandon_priming))
         .route("/units/{id}/prior", patch(patch_prior))
+        .route("/units/{id}/flag", axum::routing::put(set_flag))
+        .route("/courses/{id}/cram", get(current_cram).post(start_cram))
+        .route("/cram/{id}/block/{i}/start", post(start_block))
+        .route("/cram/{id}/block/{i}/done", post(block_done))
+        .route("/cram/{id}/block/{i}/skip", post(block_skip))
+        .route("/cram/{id}/stop", post(stop_cram))
+        .route("/courses/{id}/sheet", get(cram_sheet).post(regenerate_sheet))
         .route("/courses/{id}/chats", get(chats))
         .route("/chats", post(create_chat))
         .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
@@ -442,6 +450,44 @@ async fn abandon_priming(State(app): S, Path(id): Path<String>) -> ApiResult<Sta
 
 async fn patch_prior(State(app): S, Path(id): Path<String>, Json(b): Json<PriorPatch>) -> J<Unit> {
     Ok(Json(priming::patch_prior(&app, id, b).await?))
+}
+
+// ───────────────────────────── time-aware planning ─────────────────────────────
+
+async fn set_flag(State(app): S, Path(id): Path<String>, Json(b): Json<UnitFlagPatch>) -> J<Unit> {
+    Ok(Json(app.set_unit_flag(id, b).await?))
+}
+
+async fn start_cram(State(app): S, Path(id): Path<String>, Json(b): Json<StartCram>) -> J<CramSession> {
+    Ok(Json(cram::start(&app, id, b).await?))
+}
+
+async fn current_cram(State(app): S, Path(id): Path<String>) -> J<Option<CramSession>> {
+    Ok(Json(cram::current(&app, id).await?))
+}
+
+async fn start_block(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
+    Ok(Json(cram::start_block(&app, id, i).await?))
+}
+
+async fn block_done(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
+    Ok(Json(cram::finish_block(&app, id, i, CramBlockStatus::Done).await?))
+}
+
+async fn block_skip(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
+    Ok(Json(cram::finish_block(&app, id, i, CramBlockStatus::Skipped).await?))
+}
+
+async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
+    Ok(Json(cram::stop(&app, id).await?))
+}
+
+async fn cram_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {
+    Ok(Json(sheet::get(&app, id).await?))
+}
+
+async fn regenerate_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {
+    Ok(Json(sheet::regenerate(&app, id).await?))
 }
 
 // ───────────────────────────── chats ─────────────────────────────

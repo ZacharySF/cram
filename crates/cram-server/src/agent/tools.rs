@@ -330,6 +330,26 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                 "required": ["questions"]
             }),
         ),
+        "submit_sheet_sections" => (
+            "Deliver the cram sheet sections, one per unit, all in one call.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unitId": { "type": "string" },
+                                "body": { "type": "string", "description": "Markdown with KaTeX: formulas, method, traps." }
+                            },
+                            "required": ["unitId", "body"]
+                        }
+                    }
+                },
+                "required": ["sections"]
+            }),
+        ),
         "submit_grade" => (
             "Deliver the grade for the learner's answer.",
             json!({
@@ -514,7 +534,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
-    let (logs, primed) = ctx
+    let (logs, overrides, primed) = ctx
         .app
         .db
         .call(move |c| {
@@ -526,7 +546,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     primed.push((a, q));
                 }
             }
-            Ok((db::logs(c, &id)?, primed))
+            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed))
         })
         .await
         .map_err(api)?;
@@ -570,6 +590,20 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             json!({ "prompt": q.prompt, "response": priming::shown(q, &a.response), "answer": priming::shown(q, &q.answer), "explanation": q.explanation, "objective": q.objective })
         })
         .collect();
+    // The depth, minute budget and refreshers the plan gives this unit, when it is in the plan.
+    let crunch = plan::build(&s.view(), &overrides, &logs, clk)
+        .units
+        .into_iter()
+        .find(|x| x.unit_id == unit.id && x.depth.is_some())
+        .map(|x| {
+            let refreshers: Vec<Value> = x
+                .refreshers
+                .iter()
+                .filter_map(|r| s.unit(r))
+                .map(|r| json!({ "id": r.id, "title": r.title, "objectives": r.objectives }))
+                .collect();
+            json!({ "depth": x.depth.as_ref().map(enc), "minutes": x.minutes, "refreshers": refreshers, "pinned": x.pinned })
+        });
     let out = json!({
         "unit": {
             "id": unit.id, "title": unit.title, "summary": unit.summary, "objectives": unit.objectives,
@@ -585,6 +619,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "prior": unit.prior.as_ref().map(|p| json!({ "level": enc(&p.level), "source": enc(&p.source), "missedObjectives": p.missed_objectives, "at": day_text(p.at) })),
         "primingAnswers": priming_answers,
         "primingConfidentMisses": confident_misses,
+        "crunch": crunch,
     });
     Ok(Outcome::ok(out, format!("Looked at {}", unit.title)))
 }
@@ -697,6 +732,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     mastered_at: None,
                     started_at: None,
                     prior: None,
+                    flag: None,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };
                 db::insert_unit(&tx, &unit)?;

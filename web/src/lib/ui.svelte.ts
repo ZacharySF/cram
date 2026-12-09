@@ -26,6 +26,8 @@ class Ui {
 	quizSheet = $state<{ courseId: string; config: QuizConfig } | null>(null);
 	/** The New chat sheet, attached to these units. */
 	newChat = $state<{ courseId: string; unitIds: string[]; role: ChatRole } | null>(null);
+	/** Begin's "How long do you have right now?", for this course. */
+	howLong = $state<string | null>(null);
 	/** The Share sheet, for this course. */
 	share = $state<string | null>(null);
 	/** The Import sheet; `file` when a `.cram` was dropped or picked before it opened. */

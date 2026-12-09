@@ -18,7 +18,8 @@
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Card, Familiarity } from '#lib/api/bindings.ts';
 	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { ancestors, dependents, STATUS_ABOUT, STATUS_WORD, clozeHide } from '#lib/model.ts';
+	import { ancestors, dependents, DEPTH_ABOUT, DEPTH_LABEL, STATUS_ABOUT, STATUS_WORD, clozeHide } from '#lib/model.ts';
+	import UnitFlags from '#lib/components/crunch/UnitFlags.svelte';
 	import { minutes, pct, recallWords, until } from '#lib/format.ts';
 	import { LEVELS, priorWords } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -37,6 +38,17 @@
 	const prior = $derived(unit ? priorWords(unit) : null);
 	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
 	const branch = $derived(ancestors(g.prereqs, unitId));
+	// what the plan does with this unit before the exam: its depth, skipped, or left out
+	const planned = $derived.by(() => {
+		const units = store.plan.value?.units;
+		if (!exam || !units || !unit) return null;
+		if (unit.flag === 'excluded') return { head: 'Not on your exam', text: 'Left out of the plan and the cram sheet.' };
+		const c = units.find((u) => u.unitId === unitId);
+		if (!c) return { head: 'Not planned', text: proven ? 'Mastered; its cards keep it fresh.' : 'You already know it; its cards keep it fresh.' };
+		if (!c.depth) return { head: 'Skipped for now', text: 'Not enough time before the exam. Must cover puts it in.' };
+		const refresh = c.refreshers.length ? ` Starts with a short refresher on ${c.refreshers.map(title).join(', ')}.` : '';
+		return { head: `${DEPTH_LABEL[c.depth]}, about ${minutes(c.minutes)}`, text: `${DEPTH_ABOUT[c.depth]}${refresh}` };
+	});
 
 	let priorBusy = $state(false);
 	async function setPrior(level: Familiarity) {
@@ -254,6 +266,14 @@
 				</section>
 			{/if}
 
+			{#if planned}
+				<section class="planned" aria-labelledby="planned-head">
+					<h3 id="planned-head" class="dx-label">Before the exam</h3>
+					<p><strong>{planned.head}.</strong> {planned.text}</p>
+					<UnitFlags {store} {unitId} />
+				</section>
+			{/if}
+
 			{#if st}
 				<section class="stats">
 					<div class="stat">
@@ -459,6 +479,16 @@
 		display: grid;
 		gap: 4px;
 		font-size: 14px;
+	}
+	.planned {
+		padding: 12px;
+		border: 1px solid var(--dx-line-2);
+		font-size: 14px;
+		color: var(--dx-ink-2);
+	}
+	.planned strong {
+		color: var(--dx-ink);
+		font-weight: 600;
 	}
 	.prior {
 		padding: 12px;

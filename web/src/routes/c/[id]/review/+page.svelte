@@ -25,6 +25,10 @@
 	const store = $derived(live.course(id));
 	const g = $derived(store.graph.value!);
 	const units = $derived(page.url.searchParams.get('units')?.split(',').filter(Boolean) ?? []);
+	// from a cram session's recall block: sized to the block, and back to the session runner after
+	const fromCram = $derived(page.url.searchParams.get('back') === 'cram');
+	const budget = $derived(Number(page.url.searchParams.get('minutes')) || null);
+	const leave = $derived(fromCram ? `/c/${id}/cram` : `/c/${id}`);
 	const course = $derived(g.course);
 
 	let queue = $state<ReviewQueue | null>(null);
@@ -52,7 +56,7 @@
 		loading = true;
 		loadError = null;
 		try {
-			const q = await api.reviewQueue({ courseId: id, unitIds: units, minutes: null, extra: more || page.url.searchParams.get('extra') === '1' });
+			const q = await api.reviewQueue({ courseId: id, unitIds: units, minutes: budget, extra: more || page.url.searchParams.get('extra') === '1' });
 			queue = q;
 			items = q.items;
 			at = 0;
@@ -140,7 +144,7 @@
 		const typing = /^(TEXTAREA|INPUT)$/.test(t.tagName);
 		if (e.key === 'Escape') {
 			if (typing) (t as HTMLElement).blur();
-			else void goto(`/c/${id}`);
+			else void goto(leave);
 			return;
 		}
 		if (typing) {
@@ -225,7 +229,7 @@
 		<div class="bar" style:inline-size={`${progress * 100}%`}><DitherFill ramp="right" from={0.3} to={1} cell={2} colors={ink.sweep} /></div>
 	</div>
 	<header class="top">
-		<a class="dx-icon" href={`/c/${id}`} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
+		<a class="dx-icon" href={leave} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
 		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
 	</header>
 
@@ -257,7 +261,7 @@
 					</div>
 				{/if}
 				<div class="row">
-					<Button variant="primary" onclick={() => goto(`/c/${id}`)}>Back to the map</Button>
+					<Button variant="primary" onclick={() => goto(leave)}>{fromCram ? 'Back to the session' : 'Back to the map'}</Button>
 					<Button variant="quiet" onclick={() => load(true)}>A few more</Button>
 				</div>
 			</section>

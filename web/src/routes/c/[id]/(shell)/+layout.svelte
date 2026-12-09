@@ -18,6 +18,7 @@
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
+	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { nextStep, startPriming } from '#lib/actions.ts';
@@ -133,6 +134,7 @@
 
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
 {#if ui.newChat && ui.newChat.courseId === id}<NewChatSheet {store} />{/if}
+{#if ui.howLong === id}<HowLong {store} />{/if}
 
 <style>
 	.shell {

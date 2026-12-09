@@ -804,6 +804,38 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     Ok(chat)
 }
 
+/// The Tutor chat for a cram block: the unit's latest Tutor chat, or a new one. `brief` (depth, minute budget and
+/// refreshers) is the new chat's first prompt; a resumed chat that isn't busy gets it as a note to pick up from there.
+pub async fn for_block(app: &AppRef, course_id: &str, unit_id: &str, brief: String) -> ApiResult<Chat> {
+    require_agent(app).await?;
+    let (cid, uid) = (course_id.to_owned(), unit_id.to_owned());
+    let existing = app.db.call(move |c| Ok(latest_tutor(&db::chats(c, &cid)?, &uid))).await?;
+    if let Some(chat) = existing {
+        if !matches!(chat.status, ChatStatus::Working | ChatStatus::Asking) {
+            set_status(app, &chat.id, ChatStatus::Working, "").await;
+            let text = format!("{brief}\nWe started this unit earlier in this chat: pick up from where we left off.");
+            deliver_later(app, &chat.id, text, None, false);
+        }
+        return Ok(chat);
+    }
+    let uid = unit_id.to_owned();
+    let unit = app.db.call(move |c| db::unit(c, &uid)).await?;
+    let row = new_row(course_id, format!("Learning {}", unit.title), ChatRole::Tutor, vec![unit.id.clone()]);
+    let chat = insert_chat(app, row).await?;
+    set_status(app, &chat.id, ChatStatus::Working, "").await;
+    deliver_later(app, &chat.id, brief, None, false);
+    Ok(chat)
+}
+
+/// The newest Tutor chat on exactly this unit.
+pub fn latest_tutor(chats: &[ChatRow], unit_id: &str) -> Option<Chat> {
+    chats
+        .iter()
+        .rev()
+        .find(|r| r.chat.role == ChatRole::Tutor && r.chat.unit_ids.len() == 1 && r.chat.unit_ids[0] == unit_id)
+        .map(|r| r.chat.clone())
+}
+
 pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiResult<Chat> {
     require_agent(app).await?;
     let cid = course_id.clone();

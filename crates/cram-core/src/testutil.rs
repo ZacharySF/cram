@@ -28,6 +28,8 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             ask_confidence: true,
             typed_answers: false,
             model: String::new(),
+            bedtime: "23:30".into(),
+            wake: "07:30".into(),
         },
         created_at: NOW - 30 * DAY,
         origin: None,
@@ -52,6 +54,7 @@ pub fn unit(id: &str, module: &str, weight: u8, created_at: Ms) -> Unit {
         mastered_at: None,
         started_at: None,
         prior: None,
+        flag: None,
         created_at,
     }
 }

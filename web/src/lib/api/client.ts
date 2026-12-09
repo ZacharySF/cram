@@ -21,6 +21,8 @@ import type {
 	Course,
 	CourseGraph,
 	CoursePatch,
+	CramSession,
+	CramSheet,
 	DayOverride,
 	Event,
 	GradeInput,
@@ -47,10 +49,12 @@ import type {
 	ShareOptions,
 	Source,
 	SourceKind,
+	StartCram,
 	StartPriming,
 	Unit,
 	UnitInput,
 	UnitPatch,
+	UnitFlagPatch,
 	UpdateCheck,
 	WidgetReply
 } from './bindings.ts';
@@ -133,6 +137,21 @@ export interface Api {
 	skipPriming(courseId: string): Promise<Course>;
 	/** Changes (or clears, with `level: null`) what the learner already knew of one unit. */
 	patchPrior(unitId: string, body: PriorPatch): Promise<Unit>;
+	/** "How long do you have right now?": starts a cram session sized to it (docs/crunch.md § 8). */
+	startCram(courseId: string, body: StartCram): Promise<CramSession>;
+	/** The course's open cram session, for resuming after a reload; `null` when there is none. */
+	openCram(courseId: string): Promise<CramSession | null>;
+	/** Makes a block active; Learn and once-over blocks get their tutor chat (`chatId`). */
+	startBlock(sessionId: string, index: number): Promise<CramSession>;
+	doneBlock(sessionId: string, index: number): Promise<CramSession>;
+	skipBlock(sessionId: string, index: number): Promise<CramSession>;
+	stopCram(sessionId: string): Promise<CramSession>;
+	/** The cram sheet (assembled from card backs until an agent has written it). */
+	sheet(courseId: string): Promise<CramSheet>;
+	/** Rewrites the cram sheet; `updating` until it lands (SheetChanged). */
+	regenerateSheet(courseId: string): Promise<CramSheet>;
+	/** Must cover / Not on my exam (or neither, with `flag: null`). */
+	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
@@ -307,6 +326,15 @@ export const http: Api = {
 	abandonPriming: (id) => call('POST', `/priming/${enc(id)}/abandon`),
 	skipPriming: (courseId) => call('POST', `/courses/${enc(courseId)}/priming/skip`),
 	patchPrior: (unitId, b) => call('PATCH', `/units/${enc(unitId)}/prior`, b),
+	startCram: (courseId, b) => call('POST', `/courses/${enc(courseId)}/cram`, b),
+	openCram: async (courseId) => (await call<CramSession | null>('GET', `/courses/${enc(courseId)}/cram`)) ?? null,
+	startBlock: (id, i) => call('POST', `/cram/${enc(id)}/block/${i}/start`),
+	doneBlock: (id, i) => call('POST', `/cram/${enc(id)}/block/${i}/done`),
+	skipBlock: (id, i) => call('POST', `/cram/${enc(id)}/block/${i}/skip`),
+	stopCram: (id) => call('POST', `/cram/${enc(id)}/stop`),
+	sheet: (courseId) => call('GET', `/courses/${enc(courseId)}/sheet`),
+	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
+	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
 	subscribe: sse
 };
 

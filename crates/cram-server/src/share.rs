@@ -618,6 +618,7 @@ fn apply(
             mastered_at: None,
             started_at: None,
             prior: None,
+            flag: None,
             created_at: now,
         };
         db::insert_unit(tx, &unit)?;

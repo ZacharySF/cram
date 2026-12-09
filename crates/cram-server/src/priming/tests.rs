@@ -151,7 +151,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);
@@ -415,6 +415,7 @@ fn bank_validation_needs_every_tier_and_verbatim_objectives() {
         mastered_at: None,
         started_at: None,
         prior: None,
+        flag: None,
         created_at: 0,
     };
     let q = |tier: &str, objective: &str| {

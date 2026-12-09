@@ -1,0 +1,393 @@
+{
+  "examAt": 1796911200000,
+  "dailyMinutes": [
+    180,
+    180,
+    180,
+    180,
+    180,
+    180,
+    180
+  ],
+  "mockExamDaysBefore": 2,
+  "units": [
+    {
+      "id": "01M982F70KPXHNJ7A2J90ZHPHP",
+      "title": "Vectors in the plane, dot product, and projections",
+      "module": "1. Vectors & vector functions",
+      "weight": 2,
+      "estMinutes": 50,
+      "startedAt": 1796717126750,
+      "prior": "partial",
+      "createdAt": 1796641102867
+    },
+    {
+      "id": "01M982F70KJ0B4Q0KMYNBP6T4Y",
+      "title": "Vector and parametric equations of lines in the plane",
+      "module": "1. Vectors & vector functions",
+      "weight": 1,
+      "estMinutes": 30,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102868
+    },
+    {
+      "id": "01M982F70KFJ547YNGYGGQY3G2",
+      "title": "Vector functions: velocity and acceleration",
+      "module": "1. Vectors & vector functions",
+      "weight": 2,
+      "estMinutes": 40,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102869
+    },
+    {
+      "id": "01M982F70KT46GWETTYDNJTD8G",
+      "title": "Computing limits and the Squeeze Theorem",
+      "module": "2. Limits & continuity",
+      "weight": 2,
+      "estMinutes": 60,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102870
+    },
+    {
+      "id": "01M982F70KCKNQR9GF249VK9X5",
+      "title": "Continuity and the Intermediate Value Theorem",
+      "module": "2. Limits & continuity",
+      "weight": 2,
+      "estMinutes": 40,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102871
+    },
+    {
+      "id": "01M982F70K1KMZFEBQ9SRXGHXW",
+      "title": "Limits at infinity and horizontal asymptotes",
+      "module": "2. Limits & continuity",
+      "weight": 1,
+      "estMinutes": 30,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102872
+    },
+    {
+      "id": "01M982F70KZX3HCEZN6KTYVDJ1",
+      "title": "The derivative: definition, tangent lines, differentiability",
+      "module": "2. Limits & continuity",
+      "weight": 2,
+      "estMinutes": 50,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102873
+    },
+    {
+      "id": "01M982F70KSQQJDQVCHA0YNBFW",
+      "title": "Power, exponential, product, and quotient rules",
+      "module": "3. Differentiation rules",
+      "weight": 3,
+      "estMinutes": 45,
+      "startedAt": null,
+      "prior": "partial",
+      "createdAt": 1796641102874
+    },
+    {
+      "id": "01M982F70K0PQXCNVKS7R52FKV",
+      "title": "Derivatives of trigonometric functions",
+      "module": "3. Differentiation rules",
+      "weight": 2,
+      "estMinutes": 30,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102875
+    },
+    {
+      "id": "01M982F70KTQXN49K6WMJZM5QT",
+      "title": "The chain rule",
+      "module": "3. Differentiation rules",
+      "weight": 3,
+      "estMinutes": 45,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102876
+    },
+    {
+      "id": "01M982F70K1FJ4H0KEDPQXXHC5",
+      "title": "Implicit differentiation and inverse trig derivatives",
+      "module": "3. Differentiation rules",
+      "weight": 3,
+      "estMinutes": 45,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102877
+    },
+    {
+      "id": "01M982F70K11BFKX33D667N783",
+      "title": "Logarithmic derivatives and logarithmic differentiation",
+      "module": "3. Differentiation rules",
+      "weight": 2,
+      "estMinutes": 35,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102878
+    },
+    {
+      "id": "01M982F70K8B5XSFCWMGBB4VE4",
+      "title": "Related rates",
+      "module": "3. Differentiation rules",
+      "weight": 3,
+      "estMinutes": 60,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102879
+    },
+    {
+      "id": "01M982F70KZ79A668VQ0NSBX68",
+      "title": "Linear approximation and differentials",
+      "module": "3. Differentiation rules",
+      "weight": 2,
+      "estMinutes": 30,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102880
+    },
+    {
+      "id": "01M982F70K6CBS2FCDAYYQ61NR",
+      "title": "Critical numbers, extreme values, and the Closed Interval Method",
+      "module": "4. Applications of derivatives",
+      "weight": 3,
+      "estMinutes": 40,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102881
+    },
+    {
+      "id": "01M982F70K70JPN59Z581S8AE4",
+      "title": "Rolle's Theorem and the Mean Value Theorem",
+      "module": "4. Applications of derivatives",
+      "weight": 2,
+      "estMinutes": 35,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102882
+    },
+    {
+      "id": "01M982F70K388C1B4JKVGRM9EZ",
+      "title": "Increasing/decreasing, concavity, and derivative tests",
+      "module": "4. Applications of derivatives",
+      "weight": 3,
+      "estMinutes": 50,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102883
+    },
+    {
+      "id": "01M982F70K3H2TM39RK701F4GS",
+      "title": "Indeterminate forms and L'Hôpital's Rule",
+      "module": "4. Applications of derivatives",
+      "weight": 2,
+      "estMinutes": 45,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102884
+    },
+    {
+      "id": "01M982F70KRS0HWDXWFMMZDG6T",
+      "title": "Curve sketching",
+      "module": "4. Applications of derivatives",
+      "weight": 2,
+      "estMinutes": 45,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102885
+    },
+    {
+      "id": "01M982F70KQVA9HPYMZ55S8SC8",
+      "title": "Optimization problems",
+      "module": "4. Applications of derivatives",
+      "weight": 3,
+      "estMinutes": 60,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102886
+    },
+    {
+      "id": "01M982F70KN7EDYPP8YSTN8J7M",
+      "title": "Antiderivatives and initial value problems",
+      "module": "5. Integrals",
+      "weight": 3,
+      "estMinutes": 40,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102887
+    },
+    {
+      "id": "01M982F70KV18TZ48K489C19TS",
+      "title": "Riemann sums and the definite integral",
+      "module": "5. Integrals",
+      "weight": 2,
+      "estMinutes": 50,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102888
+    },
+    {
+      "id": "01M982F70KW9VCY0NH0ZSVRCFR",
+      "title": "The Fundamental Theorem of Calculus",
+      "module": "5. Integrals",
+      "weight": 3,
+      "estMinutes": 50,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102889
+    },
+    {
+      "id": "01M982F70K8VKSY2F9PCX0D8TM",
+      "title": "u-Substitution",
+      "module": "5. Integrals",
+      "weight": 3,
+      "estMinutes": 50,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102890
+    },
+    {
+      "id": "01M982F70K1480J1SRW9MW8BEE",
+      "title": "Net change: displacement vs. total distance",
+      "module": "6. Applications of integration",
+      "weight": 2,
+      "estMinutes": 35,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102891
+    },
+    {
+      "id": "01M982F70K245W356VV0NQ0T72",
+      "title": "Area between curves",
+      "module": "6. Applications of integration",
+      "weight": 2,
+      "estMinutes": 40,
+      "startedAt": null,
+      "prior": "new",
+      "createdAt": 1796641102892
+    }
+  ],
+  "prereqs": [
+    [
+      "01M982F70KPXHNJ7A2J90ZHPHP",
+      "01M982F70KJ0B4Q0KMYNBP6T4Y"
+    ],
+    [
+      "01M982F70KJ0B4Q0KMYNBP6T4Y",
+      "01M982F70KFJ547YNGYGGQY3G2"
+    ],
+    [
+      "01M982F70KTQXN49K6WMJZM5QT",
+      "01M982F70KFJ547YNGYGGQY3G2"
+    ],
+    [
+      "01M982F70KT46GWETTYDNJTD8G",
+      "01M982F70KCKNQR9GF249VK9X5"
+    ],
+    [
+      "01M982F70KT46GWETTYDNJTD8G",
+      "01M982F70K1KMZFEBQ9SRXGHXW"
+    ],
+    [
+      "01M982F70KCKNQR9GF249VK9X5",
+      "01M982F70KZX3HCEZN6KTYVDJ1"
+    ],
+    [
+      "01M982F70KZX3HCEZN6KTYVDJ1",
+      "01M982F70KSQQJDQVCHA0YNBFW"
+    ],
+    [
+      "01M982F70KSQQJDQVCHA0YNBFW",
+      "01M982F70K0PQXCNVKS7R52FKV"
+    ],
+    [
+      "01M982F70K0PQXCNVKS7R52FKV",
+      "01M982F70KTQXN49K6WMJZM5QT"
+    ],
+    [
+      "01M982F70KTQXN49K6WMJZM5QT",
+      "01M982F70K1FJ4H0KEDPQXXHC5"
+    ],
+    [
+      "01M982F70K1FJ4H0KEDPQXXHC5",
+      "01M982F70K11BFKX33D667N783"
+    ],
+    [
+      "01M982F70K1FJ4H0KEDPQXXHC5",
+      "01M982F70K8B5XSFCWMGBB4VE4"
+    ],
+    [
+      "01M982F70KTQXN49K6WMJZM5QT",
+      "01M982F70KZ79A668VQ0NSBX68"
+    ],
+    [
+      "01M982F70KSQQJDQVCHA0YNBFW",
+      "01M982F70K6CBS2FCDAYYQ61NR"
+    ],
+    [
+      "01M982F70K6CBS2FCDAYYQ61NR",
+      "01M982F70K70JPN59Z581S8AE4"
+    ],
+    [
+      "01M982F70K70JPN59Z581S8AE4",
+      "01M982F70K388C1B4JKVGRM9EZ"
+    ],
+    [
+      "01M982F70K388C1B4JKVGRM9EZ",
+      "01M982F70KRS0HWDXWFMMZDG6T"
+    ],
+    [
+      "01M982F70K1KMZFEBQ9SRXGHXW",
+      "01M982F70KRS0HWDXWFMMZDG6T"
+    ],
+    [
+      "01M982F70K388C1B4JKVGRM9EZ",
+      "01M982F70KQVA9HPYMZ55S8SC8"
+    ],
+    [
+      "01M982F70KTQXN49K6WMJZM5QT",
+      "01M982F70KQVA9HPYMZ55S8SC8"
+    ],
+    [
+      "01M982F70K11BFKX33D667N783",
+      "01M982F70K3H2TM39RK701F4GS"
+    ],
+    [
+      "01M982F70K1KMZFEBQ9SRXGHXW",
+      "01M982F70K3H2TM39RK701F4GS"
+    ],
+    [
+      "01M982F70K11BFKX33D667N783",
+      "01M982F70KN7EDYPP8YSTN8J7M"
+    ],
+    [
+      "01M982F70K1KMZFEBQ9SRXGHXW",
+      "01M982F70KV18TZ48K489C19TS"
+    ],
+    [
+      "01M982F70KN7EDYPP8YSTN8J7M",
+      "01M982F70KW9VCY0NH0ZSVRCFR"
+    ],
+    [
+      "01M982F70KV18TZ48K489C19TS",
+      "01M982F70KW9VCY0NH0ZSVRCFR"
+    ],
+    [
+      "01M982F70KW9VCY0NH0ZSVRCFR",
+      "01M982F70K8VKSY2F9PCX0D8TM"
+    ],
+    [
+      "01M982F70KW9VCY0NH0ZSVRCFR",
+      "01M982F70K1480J1SRW9MW8BEE"
+    ],
+    [
+      "01M982F70KW9VCY0NH0ZSVRCFR",
+      "01M982F70K245W356VV0NQ0T72"
+    ]
+  ]
+}

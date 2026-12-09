@@ -17,7 +17,8 @@
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { askHowLong, learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -47,6 +48,15 @@
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
 				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
+				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
+				{
+					id: 'cmd-cram',
+					kind: 'command',
+					label: isOpenCram(s.cram.value) ? 'Back to the session' : 'Study now',
+					hint: isOpenCram(s.cram.value) ? 'the cram session' : 'pick how long you have',
+					keywords: 'cram session begin how long timer',
+					run: () => (isOpenCram(s.cram.value) ? void goto(`/c/${s.id}/cram`) : void askHowLong(s.id))
+				},
 				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);

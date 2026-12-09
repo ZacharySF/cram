@@ -3,21 +3,22 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use crate::crunch;
 use crate::fsrs::{self, Params};
 use crate::graph::{known_unproven, order_by, topo_order, unit_states};
 use crate::{
     Clock, CourseView, DayOverride, HOUR, Memory, Ms, Phase, Plan, PlanDay, PlanFit, PlanItem, PlanItemKind, Rating,
     ReviewLog, Unit, UnitState, UnitStatus, day_string, weekday,
 };
-use contract::{Familiarity, PrimingStatus};
+use contract::{Familiarity, PlanMode, PrimingStatus};
 
 const OPEN_DAYS: i64 = 14;
-const MOCK_MINUTES: u16 = 45;
-const CONSOLIDATE_MINUTES: u16 = 30;
+pub(crate) const MOCK_MINUTES: u16 = 45;
+pub(crate) const CONSOLIDATE_MINUTES: u16 = 30;
 const CHECKPOINT_MINUTES: u16 = 10;
 const DEFAULT_LEARN_MINUTES: u16 = 45;
 /// The "Find what you know" suggestion.
-const PRIME_MINUTES: u16 = 10;
+pub(crate) const PRIME_MINUTES: u16 = 10;
 /// Prove it: this many minutes per Known unit, at least the minimum.
 const PROVE_IT_MINUTES_PER_UNIT: u16 = 5;
 const PROVE_IT_MIN_MINUTES: u16 = 10;
@@ -38,9 +39,24 @@ const MIN_LEARN_CHUNK: i64 = 10;
 /// Simulated reviews per card are bounded (a Good streak quickly outgrows any horizon).
 const MAX_SIMULATED_REVIEWS: usize = 200;
 
-/// Day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
-/// See "Planner" in docs/architecture.md.
+/// The plan from now to the exam. With 4+ nights and a plan that fits (or no exam date), the classic day-by-day
+/// plan; otherwise the time-aware plan of docs/crunch.md. The time-aware fields are filled in every mode.
 pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clock: Clock) -> Plan {
+    let h = crunch::horizon(view.course, overrides, clock);
+    if !matches!(h.mode, PlanMode::Full | PlanMode::Open) {
+        return crunch::build(view, &h, logs, clock);
+    }
+    let mut p = classic(view, overrides, logs, clock);
+    if h.mode == PlanMode::Full && matches!(p.fit, PlanFit::Over { .. }) {
+        return crunch::build(view, &crunch::Horizon { mode: PlanMode::FullOver, ..h }, logs, clock);
+    }
+    crunch::describe_classic(&mut p, view, &h, clock);
+    p
+}
+
+/// Classic day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
+/// See "Planner" in docs/architecture.md.
+fn classic(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clock: Clock) -> Plan {
     let course = view.course;
     let settings = &course.settings;
     let now = clock.now;
@@ -86,9 +102,8 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
                 day_string(e - 1)
             ));
         }
-    } else if course.exam_at.is_some() {
-        notes.push("The exam date has passed: this is a rolling 14-day plan.".into());
     } else {
+        // A passed exam is After mode (crunch), so no exam date here means none was set.
         notes.push("No exam date set: this is a rolling 14-day plan.".into());
     }
 
@@ -196,6 +211,7 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
             available: available[i],
             items: Vec::new(),
             is_exam_day: Some(today + i as i64) == exam_day,
+            bedtime: None,
         })
         .collect();
     for (i, day) in days.iter_mut().enumerate() {
@@ -254,14 +270,26 @@ pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], c
         if used > 0 && f64::from(used) >= 0.85 * f64::from(total) { PlanFit::Tight } else { PlanFit::Comfortable }
     });
 
-    Plan { course_id: course.id.clone(), generated_at: now, days, fit, notes }
+    Plan {
+        course_id: course.id.clone(),
+        generated_at: now,
+        days,
+        fit,
+        notes,
+        mode: PlanMode::Full,
+        usable_minutes: 0,
+        coverage: 0.0,
+        units: Vec::new(),
+        headline: String::new(),
+        one_more_hour: None,
+    }
 }
 
-fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, minutes: u16) -> PlanItem {
-    PlanItem { kind, unit_id, title, minutes, done: false }
+pub(crate) fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, minutes: u16) -> PlanItem {
+    PlanItem { kind, unit_id, title, minutes, done: false, depth: None }
 }
 
-fn plural(n: usize, word: &str) -> String {
+pub(crate) fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
@@ -298,12 +326,12 @@ pub(crate) fn prove_it_minutes(units: usize) -> u16 {
     PROVE_IT_MINUTES_PER_UNIT.saturating_mul(u16::try_from(units).unwrap_or(u16::MAX)).max(PROVE_IT_MIN_MINUTES)
 }
 
-fn review_minutes(count: u32, seconds: f64) -> i64 {
+pub(crate) fn review_minutes(count: u32, seconds: f64) -> i64 {
     (f64::from(count) * seconds / 60.0).ceil() as i64
 }
 
 /// Seconds per review: measured from logs when there are enough, else 15 s.
-fn review_pace(logs: &[ReviewLog], notes: &mut Vec<String>) -> f64 {
+pub(crate) fn review_pace(logs: &[ReviewLog], notes: &mut Vec<String>) -> f64 {
     if logs.len() < MIN_LOGS_FOR_PACE {
         return DEFAULT_REVIEW_SECONDS;
     }
@@ -314,7 +342,7 @@ fn review_pace(logs: &[ReviewLog], notes: &mut Vec<String>) -> f64 {
 }
 
 /// Fading units first, then the weakest by mastery; at most three.
-fn consolidate_title(units: &[Unit], states: &[UnitState]) -> String {
+pub(crate) fn consolidate_title(units: &[Unit], states: &[UnitState]) -> String {
     let title: HashMap<&str, &str> = units.iter().map(|u| (u.id.as_str(), u.title.as_str())).collect();
     let mut weak: Vec<&UnitState> = states.iter().filter(|s| s.status != UnitStatus::Locked).collect();
     weak.sort_by(|a, b| {
@@ -597,7 +625,10 @@ mod tests {
             .map(|(i, &(id, module, w))| unit(id, module, w, NOW + i as i64))
             .collect();
         assert_eq!(topo_order(&units, &[])[..2], ["w1a", "w1b"]);
-        let p = plan(&course, &units, &[], &[]);
+        // The classic packer reports Over, which makes the plan time-aware (Full, over).
+        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &[], checkpoints: &[] };
+        assert_eq!(build(&view, &[], &[], clock()).mode, PlanMode::FullOver);
+        let p = classic(&view, &[], &[], clock());
         let PlanFit::Over { short_minutes } = p.fit else { panic!("expected Over, got {:?}", p.fit) };
         assert!(short_minutes >= 55, "{short_minutes}");
         for heavy in ["w3a", "w3b", "w2"] {
@@ -719,7 +750,9 @@ mod tests {
     fn exam_too_close_is_over() {
         let course = course(Some(NOW + DAY));
         let units = vec![unit("a", "M", 2, NOW)];
-        let p = plan(&course, &units, &[], &[]);
+        let view = CourseView { course: &course, units: &units, prereqs: &[], cards: &[], checkpoints: &[] };
+        assert_eq!(build(&view, &[], &[], clock()).mode, PlanMode::OneNight);
+        let p = classic(&view, &[], &[], clock());
         assert_eq!(p.days.len(), 2);
         assert!(matches!(p.fit, PlanFit::Over { short_minutes: 55 }));
         assert_eq!(day_of_kind(&p, PlanItemKind::Consolidate, None), Some(0));
@@ -1026,5 +1059,31 @@ mod tests {
             let c = Course { priming: status, ..course.clone() };
             assert!(items(&plan(&c, &units, &[], &[]), PlanItemKind::Prime).is_empty(), "{status:?}");
         }
+    }
+
+    /// A course that fits with 4+ days left gets exactly the classic plan (days, fit, notes), recorded before
+    /// time-aware planning existed. `CRAM_UPDATE_SNAPSHOT=1` rewrites the snapshot.
+    #[test]
+    fn full_mode_plan_matches_the_classic_snapshot() {
+        let mut course = course(Some(NOW + 12 * DAY + 4 * HOUR));
+        course.priming = contract::PrimingStatus::Done;
+        let units = vec![
+            Unit { est_minutes: 30, ..unit("a", "M1", 2, NOW) },
+            Unit { est_minutes: 40, ..unit("b", "M1", 3, NOW + 1) },
+            Unit { est_minutes: 30, ..unit("c", "M2", 1, NOW + 2) },
+            Unit { est_minutes: 50, mastered_at: Some(NOW - 3 * DAY), ..unit("d", "M2", 2, NOW + 3) },
+            Unit { est_minutes: 30, ..unit("e", "M2", 3, NOW + 4) },
+        ];
+        let prereqs = [edge("a", "b"), edge("b", "e"), edge("d", "e")];
+        let cards = [reviewed_card("k1", "d", 4.0, 2.0), reviewed_card("k2", "d", 10.0, 1.0), new_card("k3", "a")];
+        let p = plan(&course, &units, &prereqs, &cards);
+        assert_eq!(p.mode, contract::PlanMode::Full);
+        let got = serde_json::to_string_pretty(&serde_json::json!({ "days": p.days, "fit": p.fit, "notes": p.notes }))
+            .unwrap();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/full_plan.json");
+        if std::env::var_os("CRAM_UPDATE_SNAPSHOT").is_some() {
+            std::fs::write(path, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(path).unwrap());
     }
 }

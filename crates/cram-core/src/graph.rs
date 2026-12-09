@@ -103,7 +103,25 @@ fn reachable(prereqs: &[Prereq], start: &str, dir: Direction) -> Vec<Id> {
 ///
 /// A unit whose prior is Known (and not yet proven) satisfies its dependents' gating and stays Ready until the
 /// Prove it check passes; Partial, New and never-primed units follow the usual rules.
+///
+/// Auto gating is Strict while the plan fits with 4+ days left; when time is short every unit the plan covers is
+/// open (its unmet prerequisites become refreshers inside its lesson; `blocked_by` still lists them).
 pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
+    let mut states = raw_states(view, clock);
+    if view.course.settings.gating == Gating::Auto && states.iter().any(|s| s.status == UnitStatus::Locked) {
+        let open = crate::crunch::auto_unlocked(view, clock);
+        for (s, unit) in states.iter_mut().zip(view.units) {
+            if s.status == UnitStatus::Locked && open.contains(&s.unit_id) {
+                let learning = unit.started_at.is_some() || s.cards_total > s.cards_new;
+                s.status = if learning { UnitStatus::Learning } else { UnitStatus::Ready };
+            }
+        }
+    }
+    states
+}
+
+/// [`unit_states`] with Auto gating treated as Strict.
+pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
     let target = view.course.settings.target_retention;
     let exam = view.course.exam_at;
     let mastered = |u: &Unit| u.mastered_at.is_some() || u.tested_out;
@@ -135,7 +153,7 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
                 if recall.is_some_and(|r| r < target - 0.1) { UnitStatus::Fading } else { UnitStatus::Mastered }
             } else if known_unproven(unit) {
                 UnitStatus::Ready
-            } else if !blocked_by.is_empty() && view.course.settings.gating == Gating::Strict {
+            } else if !blocked_by.is_empty() && matches!(view.course.settings.gating, Gating::Strict | Gating::Auto) {
                 UnitStatus::Locked
             } else if unit.started_at.is_some() || !reviewed.is_empty() {
                 UnitStatus::Learning

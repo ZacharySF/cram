@@ -15,6 +15,9 @@ use crate::error::{ApiErr, ApiResult};
 
 pub const DEFAULT_URL: &str = "https://cram.songseeker.cc";
 
+/// What sign-in says when the share service can't sign in with Google: not deployed there, or no Google secrets.
+pub const GOOGLE_NOT_SET_UP: &str = "Google sign-in isn't set up yet. Make a profile on this computer for now.";
+
 pub struct ShareClient {
     http: reqwest::Client,
     base: String,
@@ -164,6 +167,20 @@ impl ShareClient {
         Ok(url.into())
     }
 
+    /// Whether the service can sign in with Google. Asked without a return address, a service set up for it turns
+    /// the request down (400) and stores nothing; one where accounts aren't deployed answers 404, one without its
+    /// Google secrets 503.
+    pub async fn google_ready(&self) -> ApiResult<()> {
+        let req = self.call(Method::GET, &["auth", "google", "start"], None)?;
+        let res = req.send().await.map_err(|e| unreachable_accounts(&e, &self.base))?;
+        match res.status() {
+            StatusCode::NOT_FOUND | StatusCode::NOT_IMPLEMENTED | StatusCode::SERVICE_UNAVAILABLE => {
+                Err(ApiErr::unavailable(GOOGLE_NOT_SET_UP))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn call(&self, method: Method, segments: &[&str], token: Option<&str>) -> ApiResult<reqwest::RequestBuilder> {
         let req = self.http.request(method, self.v1(segments)?);
         Ok(match token {
@@ -310,13 +327,15 @@ async fn send(req: reqwest::RequestBuilder, base: &str) -> ApiResult<reqwest::Re
     Err(ApiErr::new(code, message))
 }
 
+fn unreachable_accounts(e: &reqwest::Error, base: &str) -> ApiErr {
+    tracing::warn!("account service: {e}");
+    let why = if e.is_timeout() { "it took too long to answer" } else { "check your connection" };
+    ApiErr::unavailable(format!("Couldn't reach CRAM accounts at {} ({why}).", host(base)))
+}
+
 /// Sends an account call; the service's own sentence for anything else than an expired sign-in.
 async fn send_account(req: reqwest::RequestBuilder, base: &str) -> ApiResult<reqwest::Response> {
-    let res = req.send().await.map_err(|e| {
-        tracing::warn!("account service: {e}");
-        let why = if e.is_timeout() { "it took too long to answer" } else { "check your connection" };
-        ApiErr::unavailable(format!("Couldn't reach CRAM accounts at {} ({why}).", host(base)))
-    })?;
+    let res = req.send().await.map_err(|e| unreachable_accounts(&e, base))?;
     let status = res.status();
     if status.is_success() {
         return Ok(res);

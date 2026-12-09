@@ -2,6 +2,7 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import CircleDashed from '@lucide/svelte/icons/circle-dashed';
+	import CircleHelp from '@lucide/svelte/icons/circle-help';
 	import Flag from '@lucide/svelte/icons/flag';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
@@ -12,10 +13,13 @@
 
 	/**
 	 * One priming question on two slides. Slide 1: the question alone, Flag at the top right; pick (1–4) or type a
-	 * number, Enter answers; "I haven't learned this yet" (0) is a real answer, as big as the rest. Slide 2 (once the
-	 * session holds its `feedback`): right or wrong, the answer and why, and in the same section "How confident were
-	 * you?" on 1–10 (keys 1–9, 0), then Next (Enter) makes the answer count. Flag works on both slides: the question
-	 * stays on screen marked Flagged (`flagged`) until Next. Keyed by question id, so every question starts fresh.
+	 * number, Enter answers; side by side under it, "Not sure" (N: seen it, can't answer it) and "I haven't learned
+	 * this yet" (0) are real answers, as big as the rest. Slide 2 (once the session holds its `feedback`): right or
+	 * wrong, the answer and why, and in the same section "How confident were you?" on 1–10 (keys 1–9, 0; not after Not
+	 * sure or not learned) and an optional note on what they knew and didn't (the tutor reads it; while typing in it
+	 * digits and Enter are text, Ctrl/Cmd Enter goes on, Esc leaves it), then Next (Enter) makes the answer count. Flag
+	 * works on both slides: the question stays on screen marked Flagged (`flagged`) until Next. Keyed by question id,
+	 * so every question starts fresh.
 	 */
 	let {
 		question: q,
@@ -32,7 +36,7 @@
 		flagged?: boolean;
 		busy: 'answer' | 'confidence' | 'flag' | null;
 		onanswer: (a: PrimingAnswer) => void;
-		onconfidence: (sure: number | null) => void;
+		onconfidence: (sure: number | null, note: string) => void;
 		onflag: (q: PrimingQuestion) => void;
 		/** After flagging: on to whatever the session asks next. */
 		onnext: () => void;
@@ -41,6 +45,8 @@
 	let pick = $state<number | null>(null);
 	let response = $state('');
 	let sure = $state<number | null>(null);
+	let note = $state('');
+	let noting = $state(false);
 	let field = $state<HTMLInputElement>();
 	let root = $state<HTMLElement>();
 	const shownAt = Date.now();
@@ -50,6 +56,15 @@
 	const slide = $derived(flagged ? 'flagged' : feedback ? 'feedback' : 'ask');
 	/** A response or key as the learner saw it: the choice for mcq/true-false, else the number. */
 	const shown = (raw: string) => (choice ? (q.choices[Number(raw)] ?? raw) : raw);
+	/** Slide 2 asks how confident only after a real answer: "Not sure" and "not learned yet" already say it. */
+	const rated = $derived(!!feedback && !feedback.dontKnow && !feedback.notSure);
+	const noteAsk = $derived(
+		feedback?.notSure
+			? { label: 'What part were you unsure about?', holder: 'e.g. I remembered the formula but not which way round it goes' }
+			: feedback?.dontKnow
+				? { label: 'What have you seen of this?', holder: 'e.g. I’ve heard the name but never worked one out' }
+				: { label: 'What did you know, and what didn’t you?', holder: 'e.g. I knew the quotient rule but mixed up the order of the terms' }
+	);
 
 	$effect(() => {
 		if (field && slide === 'ask' && matchMedia('(pointer: fine)').matches) field.focus();
@@ -63,10 +78,25 @@
 		if (busy) return;
 		onanswer({ questionId: q.id, response: '', dontKnow: true, elapsedMs: Date.now() - shownAt });
 	}
+	function notSure() {
+		if (busy) return;
+		onanswer({ questionId: q.id, response: '', dontKnow: false, notSure: true, elapsedMs: Date.now() - shownAt });
+	}
 	function next() {
 		if (busy) return;
 		if (slide === 'flagged') onnext();
-		else if (slide === 'feedback') onconfidence(feedback!.dontKnow ? null : sure);
+		else if (slide === 'feedback') onconfidence(rated ? sure : null, note.trim());
+	}
+
+	/** The note's own keys: Enter is a new line (the window's Enter skips text fields), Ctrl/Cmd Enter goes on. */
+	function noteKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			next();
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			(e.currentTarget as HTMLElement).blur();
+		}
 	}
 
 	function key(e: KeyboardEvent) {
@@ -85,9 +115,14 @@
 			else next();
 			return;
 		}
+		if (!typing && slide === 'ask' && (e.key === 'n' || e.key === 'N')) {
+			e.preventDefault();
+			notSure();
+			return;
+		}
 		if (typing || !/^[0-9]$/.test(e.key)) return;
 		const n = Number(e.key);
-		if (slide === 'feedback' && !feedback!.dontKnow) {
+		if (slide === 'feedback' && rated) {
 			e.preventDefault();
 			sure = n === 0 ? 10 : n;
 		} else if (slide === 'ask' && n === 0) {
@@ -149,10 +184,16 @@
 			<span class="dx-hint keys">{choice ? '1–4 choose · ' : ''}Enter answer</span>
 		</div>
 
-		<button type="button" class="notyet" disabled={!!busy} onclick={notYet}>
-			<kbd>0</kbd>
-			<span>I haven’t learned this yet</span>
-		</button>
+		<div class="skips">
+			<button type="button" class="notyet" disabled={!!busy} onclick={notSure}>
+				<kbd>N</kbd>
+				<span>Not sure</span>
+			</button>
+			<button type="button" class="notyet" disabled={!!busy} onclick={notYet}>
+				<kbd>0</kbd>
+				<span>I haven’t learned this yet</span>
+			</button>
+		</div>
 	{:else}
 		<div class="yours" in:dissolve={{ duration: 160 }}>
 			<div class="small"><Markdown text={q.prompt} /></div>
@@ -161,6 +202,8 @@
 					<span class="dx-label">Your answer</span>
 					{#if feedback.dontKnow}
 						<span>Not learned yet</span>
+					{:else if feedback.notSure}
+						<span>Not sure</span>
 					{:else}
 						{#if choice}<kbd>{Number(feedback.response) + 1}</kbd>{/if}
 						<span class="text"><Markdown text={shown(feedback.response)} inline /></span>
@@ -175,10 +218,12 @@
 				<p class="why">This question won’t count, and it won’t be asked again. If its unit runs out of questions, new ones are written.</p>
 			</section>
 		{:else if feedback}
-			<section class="after" class:wrong={!feedback.correct} class:quiet={feedback.dontKnow} in:dissolve={{ duration: 160 }}>
+			<section class="after" class:wrong={!feedback.correct} class:quiet={!rated} in:dissolve={{ duration: 160 }}>
 				<div class="verdict">
 					{#if feedback.dontKnow}
 						<span class="mark"><CircleDashed size={26} aria-hidden="true" />Not learned yet</span>
+					{:else if feedback.notSure}
+						<span class="mark"><CircleHelp size={26} aria-hidden="true" />Not sure</span>
 					{:else if feedback.correct}
 						<span class="mark"><CircleCheck size={26} aria-hidden="true" />Right</span>
 					{:else}
@@ -189,16 +234,32 @@
 				{#if feedback.explanation.trim()}
 					<div class="why"><Markdown text={feedback.explanation} /></div>
 				{/if}
-				{#if !feedback.dontKnow}
-					<hr />
+				<hr />
+				{#if rated}
 					<SureSlider bind:value={sure} keys disabled={!!busy} />
 				{/if}
+				<label class="note">
+					<span class="dx-label">{noteAsk.label}</span>
+					<textarea
+						class="dx-textarea"
+						bind:value={note}
+						rows="3"
+						maxlength="2000"
+						placeholder={noteAsk.holder}
+						disabled={!!busy}
+						onkeydown={noteKey}
+						onfocus={() => (noting = true)}
+						onblur={() => (noting = false)}
+					></textarea>
+				</label>
 			</section>
 		{/if}
 
 		<div class="row">
-			<Button variant="primary" size="lg" busy={busy === 'confidence'} disabled={!!busy} onclick={next}>Next <kbd class="k">Enter</kbd></Button>
-			{#if slide === 'feedback' && !feedback?.dontKnow}
+			<Button variant="primary" size="lg" busy={busy === 'confidence'} disabled={!!busy} onclick={next}>Next <kbd class="k">{noting ? 'Ctrl Enter' : 'Enter'}</kbd></Button>
+			{#if slide === 'feedback' && noting}
+				<span class="dx-hint keys">Enter new line · Ctrl Enter next · Esc done</span>
+			{:else if slide === 'feedback' && rated}
 				<span class="dx-hint keys">1–0 how confident · Enter next</span>
 			{/if}
 		</div>
@@ -353,6 +414,12 @@
 		color: inherit;
 		opacity: 0.75;
 	}
+	/* "Not sure" and "I haven't learned this yet": side by side, the same size */
+	.skips {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 10px;
+	}
 	.notyet {
 		display: flex;
 		align-items: center;
@@ -452,6 +519,19 @@
 		margin: 2px 0;
 		border: 0;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	.note {
+		display: grid;
+		gap: 8px;
+		min-inline-size: 0;
+	}
+	/* three lines to start, growing with what's written */
+	.note textarea {
+		min-block-size: calc(3lh + 18px);
+		max-block-size: 320px;
+		field-sizing: content;
+		resize: none;
+		font-size: 16px;
 	}
 	@media (pointer: coarse) {
 		.keys,

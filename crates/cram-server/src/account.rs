@@ -1,5 +1,6 @@
 //! Accounts (docs/sharing.md "Accounts"): signing in with Google through the share service, the session token kept
-//! in this computer's database, the account calls proxied with it, and each published course's profile listing.
+//! in this computer's database, the account calls proxied with it, each published course's profile listing, and the
+//! profile kept on this computer for learners without an online account.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -14,7 +15,7 @@ use crate::app::{App, new_id};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::share::course_out;
-use crate::share_client::Listing;
+use crate::share_client::{Listing, Session};
 
 /// How long a sign-in started here can come back.
 const STATE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -93,28 +94,50 @@ impl App {
 
     pub async fn account(&self) -> ApiResult<Account> {
         let row = self.db.call(|c| db::account(c)).await?;
-        let Some(token) = row.token else { return Ok(Account { signed_in: false, me: None, skipped: row.skipped }) };
+        let (skipped, local) = (row.skipped, row.local);
+        let Some(token) = row.token else { return Ok(Account { signed_in: false, me: None, skipped, local }) };
         match self.checked(self.share.me(&token).await).await {
             Ok(me) => {
                 let m = me.clone();
                 self.db.call(move |c| db::set_me(c, &m)).await?;
-                Ok(Account { signed_in: true, me: Some(me), skipped: row.skipped })
+                Ok(Account { signed_in: true, me: Some(me), skipped, local })
             }
             Err(e) if e.status == StatusCode::UNAUTHORIZED => {
-                Ok(Account { signed_in: false, me: None, skipped: row.skipped })
+                Ok(Account { signed_in: false, me: None, skipped, local })
             }
             // Offline: still signed in, as last seen.
             Err(e) => {
                 tracing::warn!("account: {e}");
-                Ok(Account { signed_in: true, me: row.me, skipped: row.skipped })
+                Ok(Account { signed_in: true, me: row.me, skipped, local })
             }
         }
     }
 
-    /// Where to send the browser; `host` is the `Host` the browser reached CRAM at.
-    pub fn auth_start(&self, host: &str) -> ApiResult<AuthStart> {
+    pub async fn local_profile(&self) -> ApiResult<Option<LocalProfile>> {
+        Ok(self.db.call(|c| db::account(c)).await?.local)
+    }
+
+    /// Keeps who the learner is on this computer, trimmed; works signed in or not.
+    pub async fn put_local_profile(&self, p: LocalProfile) -> ApiResult<LocalProfile> {
+        let p = LocalProfile {
+            name: p.name.trim().to_owned(),
+            school: p.school.trim().to_owned(),
+            major: p.major.trim().to_owned(),
+        };
+        if p.name.is_empty() {
+            return Err(ApiErr::bad("Your name can't be empty."));
+        }
+        let saved = p.clone();
+        self.db.call(move |c| db::set_local(c, &saved)).await?;
+        Ok(p)
+    }
+
+    /// Where to send the browser; `host` is the `Host` the browser reached CRAM at. Asks the service first, so a
+    /// service that can't sign in with Google yet answers here in a sentence instead of on a bare error page.
+    pub async fn auth_start(&self, host: &str) -> ApiResult<AuthStart> {
         let host = local_host(host)
             .ok_or_else(|| ApiErr::bad("Open CRAM at http://127.0.0.1 or http://localhost to sign in."))?;
+        self.share.google_ready().await?;
         let state = self.auth.start();
         Ok(AuthStart { url: self.share.auth_start_url(&format!("http://{host}/api/auth/callback"), &state)? })
     }
@@ -138,9 +161,43 @@ impl App {
             Ok(s) => s,
             Err(e) => return failed(&e.message),
         };
-        match self.db.call(move |c| db::sign_in(c, &session.token, &session.user)).await {
-            Ok(()) => "/".to_owned(),
-            Err(e) => failed(&e.message),
+        let (token, user) = (session.token.clone(), session.user.clone());
+        let local = match self
+            .db
+            .call(move |c| {
+                db::sign_in(c, &token, &user)?;
+                Ok(db::account(c)?.local)
+            })
+            .await
+        {
+            Ok(local) => local,
+            Err(e) => return failed(&e.message),
+        };
+        if let Some(local) = local {
+            self.fill_from_local(&session, &local).await;
+        }
+        "/".to_owned()
+    }
+
+    /// Fills the online profile's empty name, school and major from the profile made on this computer; a failure
+    /// only logs (the learner can still edit the online profile).
+    async fn fill_from_local(&self, session: &Session, local: &LocalProfile) {
+        let pick = |online: &str, here: &str| (online.trim().is_empty() && !here.is_empty()).then(|| here.to_owned());
+        let patch = MePatch {
+            name: pick(&session.user.name, &local.name),
+            school: pick(&session.user.school, &local.school),
+            major: pick(&session.user.major, &local.major),
+        };
+        if patch == MePatch::default() {
+            return;
+        }
+        match self.share.patch_me(&session.token, &patch).await {
+            Ok(me) => {
+                if let Err(e) = self.db.call(move |c| db::set_me(c, &me)).await {
+                    tracing::warn!("keeping the filled profile: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("filling the online profile from this computer: {e}"),
         }
     }
 

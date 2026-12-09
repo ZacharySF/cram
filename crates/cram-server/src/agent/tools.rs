@@ -593,9 +593,15 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .map(|(a, q)| {
             json!({
                 "tier": enc(&q.tier), "objective": q.objective, "prompt": q.prompt,
-                "response": if a.dont_know { "(hasn't learned this yet)".to_owned() } else { priming::shown(q, &a.response) },
-                "answer": priming::shown(q, &q.answer), "correct": a.correct,
-                "confidence": a.confidence.as_ref().map(enc), "sure": a.sure, "at": day_text(a.at),
+                "response": if a.dont_know {
+                    "(hasn't learned this yet)".to_owned()
+                } else if a.not_sure {
+                    "(not sure: has seen it but couldn't answer)".to_owned()
+                } else {
+                    priming::shown(q, &a.response)
+                },
+                "answer": priming::shown(q, &q.answer), "correct": a.correct, "notSure": a.not_sure,
+                "confidence": a.confidence.as_ref().map(enc), "sure": a.sure, "note": a.note, "at": day_text(a.at),
             })
         })
         .collect();
@@ -603,7 +609,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .iter()
         .filter(|(a, _)| priming::confident_miss(a))
         .map(|(a, q)| {
-            json!({ "prompt": q.prompt, "response": priming::shown(q, &a.response), "answer": priming::shown(q, &q.answer), "explanation": q.explanation, "objective": q.objective })
+            json!({ "prompt": q.prompt, "response": priming::shown(q, &a.response), "answer": priming::shown(q, &q.answer), "explanation": q.explanation, "objective": q.objective, "note": a.note })
         })
         .collect();
     // The depth, minute budget and refreshers the plan gives this unit, when it is in the plan.

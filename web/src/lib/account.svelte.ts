@@ -1,10 +1,11 @@
 /**
- * The CRAM account on this computer (Google sign-in through the share service): signed in or not, who, and whether
- * the learner chose "Use without an account". Every screen reads it here instead of fetching `/api/account` again;
- * the writes that change it (sign in, sign out, skip, editing yourself) go through it so the views follow.
+ * The CRAM account on this computer (Google sign-in through the share service): signed in or not, who, whether the
+ * learner chose "Use without an account", and the profile kept on this computer without an online account. Every
+ * screen reads it here instead of fetching `/api/account` again; the writes that change it (sign in, sign out, skip,
+ * editing yourself) go through it so the views follow.
  */
 import { api } from './api/client.ts';
-import type { Account, Me, MePatch } from './api/bindings.ts';
+import type { Account, LocalProfile, Me, MePatch } from './api/bindings.ts';
 
 /** Remembers, per account, that the learner closed the first-sign-in "Your school" step. */
 const SCHOOL_KEY = 'cram.schoolAsked';
@@ -23,6 +24,12 @@ class AccountStore {
 	/** Why the account couldn't be read; screens then carry on as if there were no accounts. */
 	error = $state('');
 	me = $derived<Me | null>(this.current?.me ?? null);
+	/** The profile made on this computer; kept when signing in or out of Google. */
+	local = $derived<LocalProfile | null>(this.current?.local ?? null);
+	/** Who the headers show: the online account, else the profile on this computer (its face is initials). */
+	who = $derived<{ name: string; picture: string; school: string; major: string } | null>(
+		this.me ? { name: this.me.name, picture: this.me.picture ?? '', school: this.me.school ?? '', major: this.me.major ?? '' } : this.local ? { ...this.local, picture: '' } : null
+	);
 	#schoolAsked = $state(readSchoolAsked());
 	/**
 	 * The first sign-in's one question: signed in, no school yet, and not closed before on this computer.
@@ -52,7 +59,10 @@ class AccountStore {
 		return this.#loading;
 	}
 
-	/** Sends the browser to Google; it comes back to `/` (or `/?signinError=…`). */
+	/**
+	 * Sends the browser to Google; it comes back to `/` (or `/?signinError=…`). Rejects with the server's sentence,
+	 * e.g. that Google sign-in isn't set up yet.
+	 */
 	async signIn(): Promise<void> {
 		const { url } = await api.startSignIn();
 		location.href = url;
@@ -60,18 +70,25 @@ class AccountStore {
 
 	async signOut(): Promise<void> {
 		await api.signOut();
-		this.current = { signedIn: false, me: null, skipped: false };
+		this.current = { signedIn: false, me: null, skipped: false, local: this.local };
 	}
 
 	/** "Use without an account": remembered on this computer, so the sign-in page stops showing. */
 	async skip(): Promise<void> {
 		await api.skipAccount();
-		this.current = { signedIn: false, me: null, skipped: true };
+		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
+	}
+
+	/** Makes or edits the profile on this computer; home and the sidebar show it from then on. */
+	async saveLocal(body: LocalProfile): Promise<LocalProfile> {
+		const local = await api.putLocalProfile(body);
+		this.current = { signedIn: false, me: null, skipped: false, ...this.current, local };
+		return local;
 	}
 
 	async patchMe(body: MePatch): Promise<Me> {
 		const me = await api.patchMe(body);
-		this.current = { signedIn: true, me, skipped: false };
+		this.current = { signedIn: true, me, skipped: false, local: this.local };
 		return me;
 	}
 

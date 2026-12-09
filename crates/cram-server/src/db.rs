@@ -24,6 +24,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/007_fsrs7.sql"),
     include_str!("../migrations/008_priming_flag.sql"),
     include_str!("../migrations/009_accounts.sql"),
+    include_str!("../migrations/010_priming_note.sql"),
+    include_str!("../migrations/011_local_profile.sql"),
 ];
 
 #[derive(Clone)]
@@ -380,12 +382,18 @@ pub struct AccountRow {
     pub token: Option<String>,
     pub me: Option<Me>,
     pub skipped: bool,
+    pub local: Option<LocalProfile>,
 }
 
 pub fn account(c: &Connection) -> ApiResult<AccountRow> {
-    Ok(c.query_row("SELECT token, me_json, skipped FROM account WHERE id = 1", [], |r| {
-        Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)? })
+    Ok(c.query_row("SELECT token, me_json, skipped, local_json FROM account WHERE id = 1", [], |r| {
+        Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)?, local: opt_json(r.get(3)?)? })
     })?)
+}
+
+pub fn set_local(c: &Connection, local: &LocalProfile) -> ApiResult<()> {
+    c.execute("UPDATE account SET local_json = ?1 WHERE id = 1", [to_json(local)])?;
+    Ok(())
 }
 
 /// Signed in as `me` with `token` (skipping no longer applies).
@@ -1188,7 +1196,11 @@ pub struct PrimingAnswerRow {
     pub confidence: Option<Confidence>,
     /// "How confident were you?", 1–10; `confidence` is its three-level reading.
     pub sure: Option<u8>,
+    /// What they knew and what they didn't, in their words; '' when not given.
+    pub note: String,
     pub dont_know: bool,
+    /// "Not sure": seen it, can't answer it.
+    pub not_sure: bool,
     pub elapsed_ms: u32,
     pub at: Ms,
 }
@@ -1202,7 +1214,9 @@ fn priming_answer_row(r: &Row) -> rusqlite::Result<PrimingAnswerRow> {
         correct: r.get("correct")?,
         confidence: r.get::<_, Option<String>>("confidence")?.map(dec).transpose()?,
         sure: r.get("sure")?,
+        note: r.get("note")?,
         dont_know: r.get("dont_know")?,
+        not_sure: r.get("not_sure")?,
         elapsed_ms: r.get("elapsed_ms")?,
         at: r.get("at")?,
     })
@@ -1211,7 +1225,7 @@ fn priming_answer_row(r: &Row) -> rusqlite::Result<PrimingAnswerRow> {
 pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<()> {
     c.execute(
         "INSERT OR REPLACE INTO priming_answers (session_id, question_id, unit_id, response, correct, confidence, \
-         dont_know, elapsed_ms, at, sure) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         dont_know, elapsed_ms, at, sure, note, not_sure) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             a.session_id,
             a.question_id,
@@ -1222,7 +1236,9 @@ pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<
             a.dont_know,
             a.elapsed_ms,
             a.at,
-            a.sure
+            a.sure,
+            a.note,
+            a.not_sure
         ],
     )?;
     Ok(())

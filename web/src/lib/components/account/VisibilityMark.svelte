@@ -1,8 +1,8 @@
 <script lang="ts" module>
 	import type { Visibility } from '#lib/api/bindings.ts';
 
-	/** Who sees a course, in words. */
-	export const VISIBILITY_WORDS: Record<Visibility, string> = { private: 'Only you', friends: 'Friends', public: 'Everyone' };
+	/** Who sees a course, in words (as the privacy choice says them; a private one only ever shows to its owner). */
+	export const VISIBILITY_WORDS: Record<Visibility, string> = { private: 'Only me', friends: 'Friends', public: 'Everyone' };
 </script>
 
 <script lang="ts">

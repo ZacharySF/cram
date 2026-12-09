@@ -31,6 +31,8 @@ const BATCH: usize = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 /// Map edits that change which units are Known refresh the Prove it quiz once they settle.
 const PROVE_IT_DEBOUNCE: Duration = Duration::from_secs(3);
+/// Longest note on what the learner knew, in characters.
+pub(crate) const NOTE_MAX: usize = 2000;
 
 /// At most two bank writers at once, whatever the number of courses or sessions (agents share a small pool).
 static WRITERS: Semaphore = Semaphore::const_new(2);
@@ -151,6 +153,7 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
                 response: a.response,
                 correct: a.correct,
                 dont_know: a.dont_know,
+                not_sure: a.not_sure,
                 answer: q.answer,
                 explanation: q.explanation,
             })
@@ -177,19 +180,27 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
 }
 
 /// Makes a graded answer count, with how confident the learner was (1–10, read as guess/unsure/sure; none after "I
-/// haven't learned this yet"): moves the beliefs and records the question as asked.
+/// haven't learned this yet" or "Not sure") and their note on what they knew: moves the beliefs and records the
+/// question as asked.
 fn count_answer(
     c: &Connection,
     row: &mut SessionRow,
     s: &Snapshot,
     mut a: PrimingAnswerRow,
     sure: Option<u8>,
+    note: String,
 ) -> ApiResult<()> {
     let q = db::bank_question(c, &a.question_id)?;
-    a.sure = if a.dont_know { None } else { sure };
+    a.sure = if a.dont_know || a.not_sure { None } else { sure };
     a.confidence = a.sure.map(core::confidence);
-    let outcome =
-        Outcome { question_id: q.id.clone(), correct: a.correct, confidence: a.confidence, dont_know: a.dont_know };
+    a.note = note;
+    let outcome = Outcome {
+        question_id: q.id.clone(),
+        correct: a.correct,
+        confidence: a.confidence,
+        dont_know: a.dont_know,
+        not_sure: a.not_sure,
+    };
     core::update(&mut row.beliefs, &s.view(), &q, &outcome);
     db::insert_priming_answer(c, &a)?;
     row.asked.push(q.id.clone());
@@ -440,6 +451,9 @@ pub async fn get(app: &AppRef, session_id: String) -> ApiResult<PrimingSession> 
 /// Grades an answer and shows it back (`feedback`); it counts once the learner says how confident they were
 /// (`confidence`).
 pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> ApiResult<PrimingSession> {
+    if input.dont_know && input.not_sure {
+        return Err(ApiErr::bad("Answer either \"I haven't learned this yet\" or \"Not sure\", not both."));
+    }
     let out = app
         .db
         .call(move |c| {
@@ -475,11 +489,13 @@ pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> A
                     session_id: row.id.clone(),
                     question_id: q.id.clone(),
                     unit_id: q.unit_id.clone(),
-                    correct: !input.dont_know && core::grade(q, &input.response),
-                    response: if input.dont_know { String::new() } else { input.response },
+                    correct: !input.dont_know && !input.not_sure && core::grade(q, &input.response),
+                    response: if input.dont_know || input.not_sure { String::new() } else { input.response },
                     confidence: None,
                     sure: None,
+                    note: String::new(),
                     dont_know: input.dont_know,
+                    not_sure: input.not_sure,
                     elapsed_ms: input.elapsed_ms,
                     at: now_ms(),
                 },
@@ -491,10 +507,15 @@ pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> A
     Ok(out)
 }
 
-/// "How confident were you?" for the answer waiting after its feedback: it counts, and the next question comes.
-pub async fn confidence(app: &AppRef, session_id: String, input: PrimingConfidence) -> ApiResult<PrimingSession> {
+/// "How confident were you?" (and what they knew, in their words) for the answer waiting after its feedback: it
+/// counts, and the next question comes.
+pub async fn confidence(app: &AppRef, session_id: String, mut input: PrimingConfidence) -> ApiResult<PrimingSession> {
     if input.sure.is_some_and(|n| !(1..=10).contains(&n)) {
         return Err(ApiErr::bad("How confident is a number from 1 to 10."));
+    }
+    input.note = input.note.trim().to_owned();
+    if input.note.chars().count() > NOTE_MAX {
+        return Err(ApiErr::bad(format!("Keep the note under {NOTE_MAX} characters.")));
     }
     let out = app
         .db
@@ -511,7 +532,7 @@ pub async fn confidence(app: &AppRef, session_id: String, input: PrimingConfiden
             let a = waiting_answer(&tx, &row)?.filter(|a| a.question_id == input.question_id).ok_or_else(|| {
                 ApiErr::conflict("That answer isn't waiting for how confident you were. Reload to see where you are.")
             })?;
-            count_answer(&tx, &mut row, &s, a, input.sure)?;
+            count_answer(&tx, &mut row, &s, a, input.sure, input.note)?;
             let pending = writing(&row.course_id);
             advance(&mut row, &s, &bank, pending);
             db::update_session(&tx, &row)?;
@@ -683,7 +704,7 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
             }
             // "Good enough" while an answer's feedback shows: it counts, without a confidence.
             if let Some(a) = waiting_answer(&tx, &row)? {
-                count_answer(&tx, &mut row, &s, a, None)?;
+                count_answer(&tx, &mut row, &s, a, None, String::new())?;
             }
             let ready_before = ready_day(&plan_of(&tx, &s)?, &s.course);
             let now = now_ms();
@@ -721,6 +742,7 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
                         response: shown(q, &a.response),
                         answer: shown(q, &q.answer),
                         explanation: q.explanation.clone(),
+                        note: a.note.clone(),
                     })
                 })
                 .collect();

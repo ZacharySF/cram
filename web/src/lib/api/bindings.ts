@@ -6,6 +6,8 @@ export type Account = {
 	me?: Me | null,
 	/**  The learner chose "Use without an account" on this computer. */
 	skipped?: boolean,
+	/**  The profile kept on this computer only, signed in or not. */
+	local?: LocalProfile | null,
 };
 
 export type ActivityPoint = {
@@ -222,6 +224,8 @@ export type ConfidentMiss = {
 	response: string,
 	answer: string,
 	explanation: string,
+	/**  What they said they knew and didn't (`PrimingConfidence::note`); '' when they wrote nothing. */
+	note?: string,
 };
 
 export type Course = {
@@ -561,6 +565,16 @@ export type LessonStep = {
 	response: LessonResponse | null,
 };
 
+/**
+ *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account (the face is
+ *  the name's initials). Signing in with Google later fills the online profile's empty fields from it.
+ */
+export type LocalProfile = {
+	name: string,
+	school: string,
+	major: string,
+};
+
 /**  The signed-in account (`GET /v1/me` on the share service). */
 export type Me = {
 	id: string,
@@ -791,6 +805,8 @@ export type PrimingAnswer = {
 	response: string,
 	/**  "I haven't learned this yet". */
 	dontKnow: boolean,
+	/**  "Not sure": seen it but can't answer it (the unit leans Partial). Never with `dont_know`. */
+	notSure?: boolean,
 	elapsedMs: number,
 };
 
@@ -798,10 +814,15 @@ export type PrimingAnswer = {
 export type PrimingConfidence = {
 	questionId: string,
 	/**
-	 *  1–10; `None` when not given (and after "I haven't learned this yet"). 1–3 counts as a guess, 4–6 unsure,
-	 *  7–10 sure (`cram_core::priming::confidence`).
+	 *  1–10; `None` when not given (and after "I haven't learned this yet" or "Not sure"). 1–3 counts as a guess,
+	 *  4–6 unsure, 7–10 sure (`cram_core::priming::confidence`).
 	 */
 	sure: number | null,
+	/**
+	 *  What they knew and what they didn't, in their words (optional, up to 2000 characters; trimmed). The tutor
+	 *  reads it.
+	 */
+	note?: string,
 };
 
 /**
@@ -811,10 +832,14 @@ export type PrimingConfidence = {
 export type PrimingFeedback = {
 	/**  The question answered (it may no longer be `current`: a question can go stale while its feedback shows). */
 	question: PrimingQuestion,
-	/**  As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet". */
+	/**
+	 *  As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet" and
+	 *  "Not sure".
+	 */
 	response: string,
 	correct: boolean,
 	dontKnow: boolean,
+	notSure?: boolean,
 	/**  The answer key, like `response`: the choice index for mcq/true-false, else the number. */
 	answer: string,
 	/**  Why, when the question has one. */

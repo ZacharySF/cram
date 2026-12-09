@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::share::tests::{Mock, app, options, sharer_course, spawn_mock_with};
+use crate::share_client::GOOGLE_NOT_SET_UP;
 
 const SESSION: &str = "sess-1";
 
@@ -32,6 +33,8 @@ struct Worker {
     /// The session was revoked on the service.
     expired: Arc<Mutex<bool>>,
     inbox: Arc<Mutex<Vec<Value>>>,
+    /// What `GET /v1/auth/google/start` answers instead of starting: 404 not deployed, 503 no Google secrets.
+    google: Arc<Mutex<Option<StatusCode>>>,
 }
 
 impl Worker {
@@ -75,6 +78,16 @@ async fn worker(State(w): State<Worker>, method: Method, uri: Uri, headers: Head
         return match body["code"].as_str() {
             Some("good") => axum::Json(json!({ "token": SESSION, "user": *w.me.lock().expect("me") })).into_response(),
             _ => message(StatusCode::BAD_REQUEST, "That sign-in code was already used."),
+        };
+    }
+    if path == "/v1/auth/google/start" {
+        if let Some(status) = *w.google.lock().expect("google") {
+            return message(status, "Google sign-in isn't set up on this share service yet.");
+        }
+        return match uri.query().filter(|q| q.contains("state=")) {
+            Some(_) => (StatusCode::FOUND, [(header::LOCATION, "https://accounts.google.com/o/oauth2/v2/auth")])
+                .into_response(),
+            None => message(StatusCode::BAD_REQUEST, "Sign-in only returns to the CRAM app on this computer."),
         };
     }
     if bearer != SESSION || *w.expired.lock().expect("expired") {
@@ -129,7 +142,7 @@ async fn spawn_worker() -> (Worker, Mock, String) {
 
 /// Starts a sign-in and comes back from Google with `code`: where the browser lands.
 async fn come_back(app: &Arc<App>, code: &str) -> String {
-    let start = app.auth_start("127.0.0.1:5176").expect("start");
+    let start = app.auth_start("127.0.0.1:5176").await.expect("start");
     let url = Url::parse(&start.url).expect("url");
     let state = url.query_pairs().find(|(k, _)| k == "state").expect("state").1.into_owned();
     app.auth_callback(Callback { code: code.into(), state, error: String::new() }).await
@@ -172,14 +185,14 @@ async fn signing_in_keeps_the_session_and_signing_out_revokes_it() {
     app.skip_account().await.expect("skip");
     assert!(app.account().await.expect("account").skipped);
 
-    let start = app.auth_start("127.0.0.1:5176").expect("start");
+    let start = app.auth_start("127.0.0.1:5176").await.expect("start");
     let url = Url::parse(&start.url).expect("url");
     assert_eq!(url.path(), "/v1/auth/google/start");
     assert!(start.url.starts_with(&base));
     let q: HashMap<String, String> = url.query_pairs().into_owned().collect();
     assert_eq!(q["return"], "http://127.0.0.1:5176/api/auth/callback");
     assert!(q["state"].len() >= 40, "{}", q["state"]);
-    assert!(app.auth_start("cram.example.com").is_err(), "only a local callback");
+    assert!(app.auth_start("cram.example.com").await.is_err(), "only a local callback");
 
     // A state that didn't start here, then a used code, then Google's cancel.
     let forged = app.auth_callback(Callback { code: "good".into(), state: "x".into(), error: String::new() }).await;
@@ -240,6 +253,83 @@ async fn offline_keeps_the_last_account_seen() {
     let account = offline.account().await.expect("account");
     assert!(account.signed_in);
     assert_eq!(account.me.expect("cached").email, "zach@example.com");
+    cleanup(&app);
+}
+
+fn local(name: &str, school: &str, major: &str) -> LocalProfile {
+    LocalProfile { name: name.into(), school: school.into(), major: major.into() }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_on_this_computer_needs_no_account() {
+    let (w, _, base) = spawn_worker().await;
+    let app = app(&base, "local");
+    assert_eq!(app.local_profile().await.expect("get"), None);
+    assert_eq!(app.account().await.expect("account").local, None);
+
+    let saved = app.put_local_profile(local("  Zach Stubbs ", " TAMUG ", " Marine Biology")).await.expect("put");
+    assert_eq!(saved, local("Zach Stubbs", "TAMUG", "Marine Biology"), "kept trimmed");
+    assert_eq!(app.local_profile().await.expect("get"), Some(saved.clone()));
+    let e = app.put_local_profile(local(" ", "TAMUG", "")).await.unwrap_err();
+    assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_REQUEST, "Your name can't be empty."));
+
+    let account = app.account().await.expect("account");
+    assert_eq!((account.signed_in, account.me, account.local), (false, None, Some(saved.clone())));
+    app.skip_account().await.expect("skip");
+    assert_eq!(app.account().await.expect("account").local, Some(saved.clone()), "skipping keeps it");
+    assert!(w.calls.lock().expect("calls").is_empty(), "nothing goes online");
+
+    // Signing in and out of Google leaves it on this computer.
+    signed_in(&app).await;
+    assert_eq!(app.account().await.expect("account").local, Some(saved.clone()));
+    app.sign_out().await.expect("sign out");
+    assert_eq!(app.account().await.expect("account").local, Some(saved));
+    cleanup(&app);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_not_set_up_on_the_service_says_so_calmly() {
+    let (w, _, base) = spawn_worker().await;
+    let app = app(&base, "nogoogle");
+    for status in [StatusCode::NOT_FOUND, StatusCode::SERVICE_UNAVAILABLE] {
+        *w.google.lock().expect("google") = Some(status);
+        let e = app.auth_start("127.0.0.1:5176").await.unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (StatusCode::SERVICE_UNAVAILABLE, GOOGLE_NOT_SET_UP), "{status}");
+    }
+    // Each try asks the service first and stops there.
+    let probes = w.calls(Method::GET, "/v1/auth/google/start");
+    assert_eq!(probes.len(), 2);
+    *w.google.lock().expect("google") = None;
+    assert!(app.auth_start("127.0.0.1:5176").await.is_ok());
+
+    // Nobody at the address at all.
+    let gone = App { share: crate::share_client::ShareClient::new("http://127.0.0.1:9"), ..clone_app(&app) };
+    let e = gone.auth_start("127.0.0.1:5176").await.unwrap_err();
+    assert_eq!(e.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(e.message.starts_with("Couldn't reach CRAM accounts"), "{}", e.message);
+    cleanup(&app);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signing_in_fills_the_empty_online_fields_from_this_computer() {
+    let (w, _, base) = spawn_worker().await;
+    let app = app(&base, "prefill");
+    app.put_local_profile(local("Zach", "Texas A&M University Galveston", "Marine Biology")).await.expect("put");
+    signed_in(&app).await;
+    let patches = w.calls(Method::PATCH, "/v1/me");
+    assert_eq!(patches.len(), 1);
+    assert_eq!(
+        patches[0].body,
+        json!({ "school": "Texas A&M University Galveston", "major": "Marine Biology" }),
+        "Google's name stays; only the empty fields"
+    );
+    let me = app.account().await.expect("account").me.expect("me");
+    assert_eq!((me.name.as_str(), me.school.as_str()), ("Zachary Stubbs", "Texas A&M University Galveston"));
+
+    // Filled online already: nothing to send.
+    app.sign_out().await.expect("sign out");
+    signed_in(&app).await;
+    assert_eq!(w.calls(Method::PATCH, "/v1/me").len(), 1);
     cleanup(&app);
 }
 
@@ -458,5 +548,25 @@ async fn the_browser_signs_in_through_the_local_routes() {
     assert!(!account.signed_in && account.skipped);
     let friends = http.get(format!("{local}/api/friends")).send().await.expect("friends");
     assert_eq!(friends.status(), StatusCode::UNAUTHORIZED);
+
+    let none: Option<LocalProfile> =
+        http.get(format!("{local}/api/profile/local")).send().await.expect("get").json().await.expect("json");
+    assert_eq!(none, None);
+    let put = http
+        .put(format!("{local}/api/profile/local"))
+        .json(&json!({ "name": " Zach ", "school": "TAMUG", "major": "Biology" }))
+        .send()
+        .await
+        .expect("put");
+    assert_eq!(put.status(), StatusCode::OK);
+    let saved: Option<LocalProfile> =
+        http.get(format!("{local}/api/profile/local")).send().await.expect("get").json().await.expect("json");
+    assert_eq!(saved.as_ref().map(|p| p.name.as_str()), Some("Zach"));
+    let account: Account =
+        http.get(format!("{local}/api/account")).send().await.expect("get").json().await.expect("json");
+    assert_eq!(account.local, saved);
+    let blank = json!({ "name": "", "school": "", "major": "" });
+    let empty = http.put(format!("{local}/api/profile/local")).json(&blank).send().await.expect("put");
+    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
     cleanup(&app);
 }

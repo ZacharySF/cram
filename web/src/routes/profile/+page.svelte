@@ -5,16 +5,23 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
+	import GoogleSignIn from '#lib/components/account/GoogleSignIn.svelte';
+	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
-	import { message } from '#lib/api/events.svelte.ts';
-	import type { Profile } from '#lib/api/bindings.ts';
+	import { live, message } from '#lib/api/events.svelte.ts';
+	import type { Profile, Visibility } from '#lib/api/bindings.ts';
 
-	/** Your profile: the header (edit name, school and major in place), your listed courses and who sees each, sign out. */
-	const me = $derived(account.current?.me ?? null);
+	/**
+	 * Your profile: the header (edit name, school and major in place), your courses and who sees each, sign out.
+	 * Signed in with Google, the courses are the ones listed online. With only the profile made on this computer, every
+	 * course here shows with who can see it (changeable), and a quiet line says what an online account adds.
+	 */
+	const me = $derived(account.current?.signedIn ? (account.current.me ?? null) : null);
 	const meId = $derived(me?.id);
+	const local = $derived(me ? null : account.local);
 
 	let profile = $state<Profile | null>(null);
 	let error = $state<string | null>(null);
@@ -39,14 +46,35 @@
 		};
 	});
 
+	// on this computer only: the courses here, read from the live list
+	$effect(() => {
+		if (local) live.courses.ensure();
+	});
+	const here = $derived(
+		[...(live.courses.value ?? [])].sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
+	);
+	/** Per course: the pick being saved (shown meanwhile) and why it failed (the old choice shows again). */
+	let privacy = $state<Record<string, { want?: Visibility; error: string | null }>>({});
+	async function setVisibility(id: string, v: Visibility) {
+		privacy[id] = { want: v, error: null };
+		try {
+			await api.patchCourse(id, { visibility: v });
+			await live.courses.load();
+			privacy[id] = { error: null };
+		} catch (err) {
+			privacy[id] = { error: message(err) };
+		}
+	}
+
 	let editing = $state(false);
 	let draft = $state({ name: '', school: '', major: '' });
 	let saving = $state(false);
 	let saveError = $state<string | null>(null);
 
 	function edit() {
-		if (!me) return;
-		draft = { name: me.name, school: me.school ?? '', major: me.major ?? '' };
+		const who = me ?? local;
+		if (!who) return;
+		draft = { name: who.name, school: who.school ?? '', major: who.major ?? '' };
 		saveError = null;
 		editing = true;
 	}
@@ -60,8 +88,10 @@
 		}
 		saving = true;
 		saveError = null;
+		const body = { name, school: draft.school.trim(), major: draft.major.trim() };
 		try {
-			await account.patchMe({ name, school: draft.school.trim(), major: draft.major.trim() });
+			if (me) await account.patchMe(body);
+			else await account.saveLocal(body);
 			editing = false;
 		} catch (err) {
 			saveError = message(err);
@@ -83,14 +113,15 @@
 		}
 	}
 
-	// the header reads the account (fresh after an edit), the courses come from the profile
-	const head = $derived(me ? { ...me, friends: me.friends ?? profile?.friends } : null);
+	// the header reads the account (fresh after an edit), the courses come from the profile; on this computer only,
+	// no friends count
+	const head = $derived(me ? { ...me, friends: me.friends ?? profile?.friends } : local ? { ...local, friends: null } : null);
 	const courses = $derived(profile?.courses ?? []);
 </script>
 
-<svelte:head><title>{me ? `${me.name} · CRAM` : 'Profile · CRAM'}</title></svelte:head>
+<svelte:head><title>{head ? `${head.name} · CRAM` : 'Profile · CRAM'}</title></svelte:head>
 
-<AccountPage>
+<AccountPage local>
 	{#if head}
 		{#if editing}
 			<ProfileHeader person={head}>
@@ -117,19 +148,25 @@
 				</form>
 			</ProfileHeader>
 		{:else}
-			<ProfileHeader person={head} linkFriends>
+			<ProfileHeader person={head} linkFriends={!!me}>
 				{#snippet actions()}
 					<Button onclick={edit}>
 						{#snippet icon()}<Pencil aria-hidden="true" />{/snippet}
 						Edit profile
 					</Button>
-					<Button variant="quiet" busy={leaving} onclick={signOut}>
-						{#snippet icon()}<LogOut aria-hidden="true" />{/snippet}
-						Sign out
-					</Button>
+					{#if me}
+						<Button variant="quiet" busy={leaving} onclick={signOut}>
+							{#snippet icon()}<LogOut aria-hidden="true" />{/snippet}
+							Sign out
+						</Button>
+					{/if}
 				{/snippet}
 			</ProfileHeader>
 			{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
+		{/if}
+
+		{#if !me}
+			<div class="online dx-soft"><span>Friends and sharing to friends need an online account —</span> <GoogleSignIn quiet /></div>
 		{/if}
 
 		<section class="block">
@@ -137,18 +174,41 @@
 				<h2 class="h2">Your courses</h2>
 				<span class="dx-faint hint">Courses with a lock are private: only you see them.</span>
 			</div>
-			{#if error}
+			{#if me}
+				{#if error}
+					<p class="dx-error" role="alert">
+						{error}
+						<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+					</p>
+				{:else if !profile}
+					<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
+				{:else if !courses.length}
+					<p class="dx-soft empty">No courses on your profile yet. Choose who can see a course in its settings.</p>
+				{:else}
+					<div class="grid">
+						{#each courses as c (c.shareId)}<ProfileCourseTile course={c} />{/each}
+					</div>
+				{/if}
+			{:else if live.courses.error && !live.courses.value}
 				<p class="dx-error" role="alert">
-					{error}
-					<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+					Couldn’t load your courses: {live.courses.error}
+					<button type="button" class="dx-link" onclick={() => live.courses.load()}>Try again</button>
 				</p>
-			{:else if !profile}
+			{:else if !live.courses.value}
 				<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
-			{:else if !courses.length}
-				<p class="dx-soft empty">No courses on your profile yet. Choose who can see a course in its settings.</p>
+			{:else if !here.length}
+				<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
 			{:else}
-				<div class="grid">
-					{#each courses as c (c.shareId)}<ProfileCourseTile course={c} />{/each}
+				<div class="grid here">
+					{#each here as c (c.id)}
+						{@const p = privacy[c.id]}
+						{@const subject = c.subject.trim()}
+						<!-- as on home: the course's name big, its subject beneath -->
+						<ProfileCourseTile course={{ code: subject ? c.title : '', title: subject || c.title, visibility: c.visibility ?? 'private' }} href={`/c/${c.id}`}>
+							<PrivacyChoice value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} onchange={(v) => setVisibility(c.id, v)} />
+							{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it: {p.error}</p>{/if}
+						</ProfileCourseTile>
+					{/each}
 				</div>
 			{/if}
 		</section>
@@ -173,6 +233,14 @@
 	.dx-error {
 		margin: 0;
 	}
+	.online {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 6px;
+		margin-block-start: -12px;
+		font-size: 15px;
+	}
 	.block {
 		display: grid;
 		gap: 16px;
@@ -195,6 +263,10 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
 		gap: var(--dx-gap);
+	}
+	/* room for the three "who can see it" pills on one line */
+	.grid.here {
+		grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
 	}
 	.wait {
 		padding-block: 24px;

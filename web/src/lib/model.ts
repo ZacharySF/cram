@@ -1,6 +1,6 @@
 /**
  * Plain-language labels for the contract's enums, small graph helpers the screens need (ancestors for "review this
- * branch", dependents for "now unlocked"), quiz defaults for the New quiz sheet, and cloze text helpers.
+ * branch"), quiz defaults for the New quiz sheet, and cloze text helpers.
  */
 import type {
 	CardKind,
@@ -166,11 +166,6 @@ export function ancestors(prereqs: readonly Prereq[], id: string): string[] {
 		frontier = next;
 	}
 	return out;
-}
-
-/** Units that list `id` directly as a prerequisite. */
-export function dependents(prereqs: readonly Prereq[], id: string): string[] {
-	return prereqs.filter((p) => p.from === id).map((p) => p.to);
 }
 
 /** Learning order: topological, ties by module order of first appearance, then weight, then age. */

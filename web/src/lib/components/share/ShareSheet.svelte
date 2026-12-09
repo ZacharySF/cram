@@ -6,21 +6,25 @@
 	import Download from '@lucide/svelte/icons/download';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import Send from '@lucide/svelte/icons/send';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { ShareOptions } from '#lib/api/bindings.ts';
+	import type { Person, ShareOptions } from '#lib/api/bindings.ts';
+	import { account } from '#lib/account.svelte.ts';
+	import Face from '#lib/components/account/Face.svelte';
 	import { ancestors } from '#lib/model.ts';
 	import { ago, bytes, date } from '#lib/format.ts';
 	import { saveAuthor, saveFile, savedAuthor } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * Share a course: pick what goes in, then download a `.cram` or publish a link. Once published: the link, its
-	 * revision, "Publish update" when the course has changed since, and stopping the share. Progress never leaves.
+	 * Share a course: send it to friends (when signed in), or pick what goes in, then download a `.cram` or publish a
+	 * link. Once published: the link, its revision, "Publish update" when the course has changed since, and stopping
+	 * the share. Progress never leaves.
 	 */
 	let { store }: { store: CourseStore } = $props();
 
@@ -160,11 +164,109 @@
 		}
 	}
 
+	// friends on top, when signed in and there are any; the note is the form's note
+	void account.load();
+	const signedIn = $derived(!!account.current?.signedIn);
+	let friends = $state<Person[]>([]);
+	let ticked = $state<string[]>([]);
+	let sending = $state(false);
+	let sendError = $state<string | null>(null);
+	let sentTo = $state('');
+	$effect(() => {
+		if (!signedIn) {
+			friends = [];
+			return;
+		}
+		let alive = true;
+		api.friends().then(
+			(f) => {
+				if (alive) friends = f.friends;
+			},
+			() => {
+				// no friends row when they can't be loaded; the link and file still work
+				if (alive) friends = [];
+			}
+		);
+		return () => {
+			alive = false;
+		};
+	});
+	const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+	const names = (ps: Person[]) => {
+		const n = ps.map((p) => firstName(p.name));
+		return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+	};
+	function toggle(id: string) {
+		ticked = ticked.includes(id) ? ticked.filter((t) => t !== id) : [...ticked, id];
+		sentTo = '';
+	}
+	async function send() {
+		const to = friends.filter((f) => ticked.includes(f.id));
+		if (!to.length || sending) return;
+		sending = true;
+		sendError = null;
+		sentTo = '';
+		try {
+			const r = await api.sendCourse(store.id, { to: to.map((f) => f.id), note: note.trim() });
+			const published = !share && r.course.share;
+			g.course.share = r.course.share;
+			// sending published it: the form now shows what went out, as after Get a link
+			if (published) {
+				const o = published.options;
+				scope = o.unitIds.length ? 'units' : 'all';
+				picked = [...o.unitIds];
+				includeQuizzes = o.includeQuizzes;
+				includeChats = o.includeChats;
+				includeExamDate = o.includeExamDate;
+				includeSources = o.includeSources;
+				author = o.author;
+				note = o.note;
+				showOptions = false;
+			}
+			ticked = [];
+			sentTo = `Sent to ${names(to)}`;
+			void live.courses.load();
+		} catch (e) {
+			sendError = `Couldn’t send it: ${message(e)}`;
+		} finally {
+			sending = false;
+		}
+	}
+
 	const close = () => (ui.share = null);
 </script>
 
 <Sheet title={`Share ${course.title}`} about="Others get the map and the cards and start with fresh progress. Your progress, reviews and quiz answers stay here." onclose={close} width={640}>
 	<div class="body" bind:this={body}>
+		{#if signedIn && friends.length}
+			<section class="friends" aria-label="Send to friends">
+				<span class="dx-label">Send to friends</span>
+				<div class="faces">
+					{#each friends as f (f.id)}
+						{@const on = ticked.includes(f.id)}
+						<button type="button" class="pill" class:on aria-pressed={on} onclick={() => toggle(f.id)}>
+							<Face person={f} size={30} />
+							<span class="name">{firstName(f.name)}</span>
+							<span class="tick" aria-hidden="true">{#if on}<Check />{/if}</span>
+						</button>
+					{/each}
+				</div>
+				<div class="send">
+					{#if sendError}
+						<span class="line dx-error" role="alert">{sendError}</span>
+					{:else if sentTo}
+						<span class="line dx-hint sent" role="status"><Check size={14} aria-hidden="true" />{sentTo}</span>
+					{:else if ticked.length && note.trim() && showOptions}
+						<span class="line dx-hint">Your note below goes with it.</span>
+					{/if}
+					<Button variant="secondary" busy={sending} disabled={!ticked.length || sending} onclick={send}>
+						{#snippet icon()}<Send />{/snippet}
+						{ticked.length ? `Send to ${ticked.length} friend${ticked.length === 1 ? '' : 's'}` : 'Send to friends'}
+					</Button>
+				</div>
+			</section>
+		{/if}
+
 		{#if share}
 			<section class="link" aria-label="Share link">
 				<span class="dx-label">Share link</span>
@@ -308,6 +410,74 @@
 	.body {
 		display: grid;
 		gap: 20px;
+	}
+	.friends {
+		display: grid;
+		gap: 10px;
+		padding-block-end: 18px;
+		border-block-end: 1px solid var(--dx-line);
+	}
+	.faces {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 4px 8px 4px 4px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: 999px;
+		background: var(--dx-sunk);
+		color: var(--dx-ink);
+		font: 500 13.5px / 1.2 var(--dx-sans);
+		cursor: pointer;
+	}
+	.pill:hover {
+		border-color: var(--dx-line-3);
+	}
+	.pill.on {
+		border-color: var(--dx-accent);
+		background: color-mix(in oklch, var(--dx-accent) 14%, var(--dx-sunk));
+	}
+	.tick {
+		display: inline-grid;
+		place-items: center;
+		inline-size: 18px;
+		block-size: 18px;
+		border: 1.5px solid var(--dx-line-3);
+		border-radius: 999px;
+	}
+	.on .tick {
+		border-color: var(--dx-accent);
+		background: var(--dx-accent);
+		color: var(--dx-ground);
+	}
+	.tick :global(svg) {
+		inline-size: 11px;
+		block-size: 11px;
+		stroke-width: 3;
+	}
+	.send {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
+	.sent {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--dx-ink-2);
+	}
+	.sent :global(svg) {
+		color: var(--dx-accent-ink);
+	}
+	.send .line {
+		flex: 1;
+		min-inline-size: 0;
 	}
 	.link {
 		display: grid;

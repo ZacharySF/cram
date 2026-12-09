@@ -457,3 +457,8 @@ export function notFoundPage(origin: string, path: string): Response {
 		404,
 	);
 }
+
+/** Google came back to a sign-in this service can't finish (expired or reused), so there's nowhere to redirect. */
+export function signInFailedPage(origin: string, text: string): Response {
+	return message(origin, '/v1/auth/google/callback', 'Sign-in didn\'t finish', `<p>${esc(text)}</p>`, 400);
+}

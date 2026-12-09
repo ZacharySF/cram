@@ -27,6 +27,7 @@ fn app(tag: &str) -> Arc<App> {
         share: ShareClient::new("http://127.0.0.1:9"),
         imports: Imports::default(),
         fitting: Default::default(),
+        auth: Default::default(),
     })
 }
 
@@ -39,6 +40,7 @@ async fn course(app: &Arc<App>) -> (Course, Vec<Unit>) {
             exam_at: Some(now_ms() + 30 * 86_400_000),
             exam_label: "Final exam".into(),
             settings: None,
+            visibility: None,
         })
         .await
         .expect("course");
@@ -172,8 +174,9 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
+    assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].prior, None);
 }
@@ -457,6 +460,7 @@ fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
         origin: None,
         share: None,
         priming: PrimingStatus::Done,
+        visibility: Visibility::Private,
     };
     Quiz {
         id: id.into(),
@@ -585,6 +589,7 @@ async fn the_first_batch_to_land_is_a_full_one_and_failed_batches_retry() {
             exam_at: None,
             exam_label: String::new(),
             settings: None,
+            visibility: None,
         })
         .await
         .expect("course");

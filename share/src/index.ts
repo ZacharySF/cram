@@ -1,9 +1,12 @@
-// CRAM share service: course bundles behind unlisted links (docs/sharing.md § Share service).
+// CRAM share service: course bundles behind unlisted links, and the accounts around them (docs/sharing.md § Share
+// service).
 
+import { accounts } from './accounts';
 import { MAX_BUNDLE_BYTES, readBundle } from './bundle';
-import { CORS_READ, HttpError, json } from './http';
+import { bearerToken, CORS_READ, HttpError, json, limitWrites, methodNotAllowed, noContent } from './http';
 import { hashToken, newId, newToken, normalizeId, tokenMatches } from './ids';
 import { aboutPage, notFoundPage, removedPage, sharePage } from './pages';
+import { unlistShare } from './profiles';
 import {
 	bundleKey,
 	deleteRevisions,
@@ -51,20 +54,12 @@ async function readBody(request: Request): Promise<Uint8Array> {
 	return body;
 }
 
-async function limitWrites(request: Request, env: Env): Promise<void> {
-	const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-	const { success } = await env.WRITE_LIMIT.limit({ key: ip });
-	if (!success) throw new HttpError(429, 'Too many uploads from this address. Wait a minute and try again.', { 'Retry-After': '60' });
-}
-
-function bearer(request: Request): string {
-	const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('Authorization') ?? '');
-	if (!m) throw new HttpError(401, 'This needs the share\'s edit token (Authorization: Bearer <token>).');
-	return m[1];
-}
+const TOO_MANY_UPLOADS = 'Too many uploads from this address. Wait a minute and try again.';
 
 async function requireToken(request: Request, tokenHash: string): Promise<void> {
-	if (!(await tokenMatches(bearer(request), tokenHash))) throw new HttpError(401, 'That edit token doesn\'t match this share.');
+	const token = bearerToken(request);
+	if (!token) throw new HttpError(401, 'This needs the share\'s edit token (Authorization: Bearer <token>).');
+	if (!(await tokenMatches(token, tokenHash))) throw new HttpError(401, 'That edit token doesn\'t match this share.');
 }
 
 /** A share that exists and wasn't removed. */
@@ -76,7 +71,7 @@ async function liveShare(env: Env, id: string): Promise<Stored & { meta: LiveMet
 }
 
 async function create(request: Request, env: Env, origin: string): Promise<Response> {
-	await limitWrites(request, env);
+	await limitWrites(request, env, TOO_MANY_UPLOADS);
 	const body = await readBody(request);
 	const { manifest, exam } = readBundle(body);
 	let id = newId();
@@ -89,7 +84,7 @@ async function create(request: Request, env: Env, origin: string): Promise<Respo
 }
 
 async function update(request: Request, env: Env, id: string, origin: string): Promise<Response> {
-	await limitWrites(request, env);
+	await limitWrites(request, env, TOO_MANY_UPLOADS);
 	const { meta, etag } = await liveShare(env, id);
 	await requireToken(request, meta.tokenHash);
 	const body = await readBody(request);
@@ -116,7 +111,8 @@ async function remove(request: Request, env: Env, id: string): Promise<Response>
 		await putMeta(env.SHARES, id, { removedAt: Date.now(), tokenHash: stored.meta.tokenHash }, stored.etag);
 		await deleteRevisions(env.SHARES, id);
 	}
-	return new Response(null, { status: 204, headers: CORS_READ });
+	await unlistShare(env.SHARES, id);
+	return noContent();
 }
 
 async function info(env: Env, id: string): Promise<Response> {
@@ -164,21 +160,21 @@ async function page(env: Env, rawId: string, origin: string): Promise<Response> 
 	return sharePage(origin, id, stored.meta);
 }
 
-function methodNotAllowed(allow: string): never {
-	throw new HttpError(405, `This address accepts ${allow}.`, { Allow: allow });
-}
-
 async function api(request: Request, env: Env, url: URL): Promise<Response> {
 	const path = url.pathname.replace(/\/+$/, '');
 	const { method } = request;
-	if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_READ });
+	if (method === 'OPTIONS') return noContent();
 	if (path === '/v1/shares') {
 		if (method !== 'POST') methodNotAllowed('POST');
 		return create(request, env, url.origin);
 	}
 	const m = /^\/v1\/shares\/([^/]+)(\/bundle)?$/.exec(path);
-	const id = m ? normalizeId(m[1]) : null;
-	if (!m) throw new HttpError(404, 'Nothing here. The API lives under /v1/shares.');
+	if (!m) {
+		const answer = await accounts(request, env, url, path);
+		if (answer) return answer;
+		throw new HttpError(404, 'Nothing here. The API lives under /v1/shares, /v1/auth, /v1/me, /v1/users, /v1/friends and /v1/inbox.');
+	}
+	const id = normalizeId(m[1]);
 	if (!id) throw new HttpError(404, NOT_FOUND);
 	if (m[2]) {
 		if (method !== 'GET' && method !== 'HEAD') methodNotAllowed('GET');

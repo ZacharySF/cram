@@ -8,10 +8,11 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
+	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import { DOT_STYLES, PALETTES, theme, type DotStyle, type PaletteId } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { CourseSettings, Gating } from '#lib/api/bindings.ts';
+	import type { CourseSettings, Gating, Visibility } from '#lib/api/bindings.ts';
 	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -87,6 +88,22 @@
 		}
 	}
 
+	// who can see it saves on its own, right away, like the palette
+	let visibility = $state<Visibility>(init.visibility ?? 'private');
+	let privacy = $state<{ busy: boolean; error: string | null; saved: boolean }>({ busy: false, error: null, saved: false });
+	async function savePrivacy(v: Visibility) {
+		const was = g.course.visibility ?? 'private';
+		privacy = { busy: true, error: null, saved: false };
+		try {
+			g.course = await api.patchCourse(store.id, { visibility: v });
+			privacy = { busy: false, error: null, saved: true };
+			void live.courses.load();
+		} catch (err) {
+			visibility = was;
+			privacy = { busy: false, error: message(err), saved: false };
+		}
+	}
+
 	let deleting = $state(false);
 	let confirmText = $state('');
 	async function remove() {
@@ -113,6 +130,17 @@
 			<label class="dx-field"><span class="dx-label">Name</span><input class="dx-input" bind:value={title} /></label>
 			<label class="dx-field"><span class="dx-label">Subject</span><input class="dx-input" bind:value={subject} /></label>
 		</div>
+
+		<fieldset>
+			<legend class="dx-label">Sharing</legend>
+			<PrivacyChoice bind:value={visibility} disabled={privacy.busy} onchange={savePrivacy} />
+			{#if !g.course.share}<p class="dx-hint">Friends and Everyone see it on your profile once it’s shared.</p>{/if}
+			{#if privacy.error}
+				<div class="dx-error" role="alert"><span>Couldn’t change who can see it: {privacy.error}</span></div>
+			{:else if privacy.saved}
+				<p class="dx-hint" role="status">Saved.</p>
+			{/if}
+		</fieldset>
 
 		<fieldset>
 			<legend class="dx-label">Exam</legend>

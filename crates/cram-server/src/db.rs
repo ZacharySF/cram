@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/006_crunch.sql"),
     include_str!("../migrations/007_fsrs7.sql"),
     include_str!("../migrations/008_priming_flag.sql"),
+    include_str!("../migrations/009_accounts.sql"),
 ];
 
 #[derive(Clone)]
@@ -116,6 +117,7 @@ fn course_row(r: &Row) -> rusqlite::Result<Course> {
         // `stale` is computed by `share::course_out` where a course leaves the server.
         share: opt_json(r.get("share_json")?)?,
         priming: dec(r.get("priming")?)?,
+        visibility: dec(r.get("visibility")?)?,
     })
 }
 
@@ -282,7 +284,7 @@ pub fn course(c: &Connection, id: &str) -> ApiResult<Course> {
 pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
         "INSERT INTO courses (id, title, subject, exam_at, exam_label, settings, created_at, origin_json, share_json, \
-         priming) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+         priming, visibility) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             x.id,
             x.title,
@@ -293,7 +295,8 @@ pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
             x.created_at,
             x.origin.as_ref().map(to_json),
             x.share.as_ref().map(to_json),
-            enc(&x.priming)
+            enc(&x.priming),
+            enc(&x.visibility)
         ],
     )?;
     Ok(())
@@ -301,8 +304,18 @@ pub fn insert_course(c: &Connection, x: &Course) -> ApiResult<()> {
 
 pub fn update_course(c: &Connection, x: &Course) -> ApiResult<()> {
     c.execute(
-        "UPDATE courses SET title=?2, subject=?3, exam_at=?4, exam_label=?5, settings=?6, priming=?7 WHERE id=?1",
-        params![x.id, x.title, x.subject, x.exam_at, x.exam_label, to_json(&x.settings), enc(&x.priming)],
+        "UPDATE courses SET title=?2, subject=?3, exam_at=?4, exam_label=?5, settings=?6, priming=?7, visibility=?8 \
+         WHERE id=?1",
+        params![
+            x.id,
+            x.title,
+            x.subject,
+            x.exam_at,
+            x.exam_label,
+            to_json(&x.settings),
+            enc(&x.priming),
+            enc(&x.visibility)
+        ],
     )?;
     Ok(())
 }
@@ -357,6 +370,43 @@ pub fn share_secret(c: &Connection, id: &str) -> ApiResult<Option<(String, Strin
         Some((Some(token), Some(hash))) => Ok(Some((token, hash))),
         Some(_) => Ok(None),
     }
+}
+
+// ───────────────────────────── account ─────────────────────────────
+
+/// This computer's sign-in as stored.
+#[derive(Debug, Clone, Default)]
+pub struct AccountRow {
+    pub token: Option<String>,
+    pub me: Option<Me>,
+    pub skipped: bool,
+}
+
+pub fn account(c: &Connection) -> ApiResult<AccountRow> {
+    Ok(c.query_row("SELECT token, me_json, skipped FROM account WHERE id = 1", [], |r| {
+        Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)? })
+    })?)
+}
+
+/// Signed in as `me` with `token` (skipping no longer applies).
+pub fn sign_in(c: &Connection, token: &str, me: &Me) -> ApiResult<()> {
+    c.execute("UPDATE account SET token = ?1, me_json = ?2, skipped = 0 WHERE id = 1", params![token, to_json(me)])?;
+    Ok(())
+}
+
+pub fn set_me(c: &Connection, me: &Me) -> ApiResult<()> {
+    c.execute("UPDATE account SET me_json = ?1 WHERE id = 1 AND token IS NOT NULL", [to_json(me)])?;
+    Ok(())
+}
+
+pub fn sign_out(c: &Connection) -> ApiResult<()> {
+    c.execute("UPDATE account SET token = NULL, me_json = NULL WHERE id = 1", [])?;
+    Ok(())
+}
+
+pub fn skip_account(c: &Connection) -> ApiResult<()> {
+    c.execute("UPDATE account SET skipped = 1 WHERE id = 1", [])?;
+    Ok(())
 }
 
 // ───────────────────────────── origins (sharing) ─────────────────────────────

@@ -88,7 +88,8 @@
 					subject: draft.subject.trim(),
 					examAt,
 					examLabel: draft.examOn ? draft.examLabel.trim() || 'Exam' : 'Study deadline',
-					settings: null
+					settings: null,
+					visibility: draft.visibility
 				});
 				const m = Math.max(0, Math.round(draft.minutes));
 				const daily: [number, number, number, number, number, number, number] = [m, m, m, m, m, m, m];

@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use crate::account::Auth;
 use crate::agent::Agents;
 use crate::db::{self, Db};
 use crate::error::ApiResult;
@@ -30,6 +31,8 @@ pub struct App {
     pub imports: Imports,
     /// The scheduler fit in progress, if any, and the last fit's error.
     pub fitting: Fitting,
+    /// Google sign-ins started here and not back yet.
+    pub auth: Auth,
 }
 
 pub type AppRef = Arc<App>;

@@ -5,13 +5,16 @@
  * with her next revision waiting (priming skipped at import). MATH 251 was primed a week ago (priors on its later
  * units, a Prove it quiz waiting); MATH 253 is the same map made before priming existed, so it offers "Find what you
  * know" and runs a whole session (questions written on Start, adaptive next question, result). Import previews answer
- * the demo share links (k3x9m2q7td, r8vb4n6c1p, h7q2w9xk3m)
+ * the demo share links (k3x9m2q7td, r8vb4n6c1p, h7q2w9xk3m, and Marcus's m4c1v8z2pq, m9rb3t6wkd, m2pc7n5fhs)
  * and any `.cram` file. Writes mutate it in memory and emit the same events the server would, with agent replies streamed
  * word by word, so every screen can be exercised and screenshotted without `cram` running. Loaded only when
  * `?fixture=1` or `VITE_FIXTURE=1` is set in a dev build; the UI labels it "Demo data".
+ * Accounts: signed in as Zachary Stubbs with three friends, a friend request, a course Priya sent and profiles with
+ * listed courses; `?account=out` starts signed out (the sign-in page), `?account=new` as a first sign-in (no school).
  */
 import type { Api, StreamState } from './client.ts';
 import type {
+	Account,
 	AgentInfo,
 	Answer,
 	Card,
@@ -27,17 +30,22 @@ import type {
 	CramSession,
 	CramSheet,
 	Depth,
+	FriendRequest,
+	Friends,
 	Event,
 	Familiarity,
 	ImportPreview,
 	Insights,
+	InboxItem,
 	LessonStep,
 	Memory,
+	Me,
 	MergeReport,
 	NextDue,
 	Plan,
 	PlanDay,
 	PlanItem,
+	Person,
 	PlanItemKind,
 	PlanMode,
 	Prereq,
@@ -49,6 +57,7 @@ import type {
 	PrimingSession,
 	PrimingStatus,
 	PrimingTier,
+	ProfileCourse,
 	Prior,
 	PriorSource,
 	Question,
@@ -57,9 +66,11 @@ import type {
 	Rating,
 	ReviewItem,
 	ReviewLog,
+	SentCourse,
 	ShareOptions,
 	Source,
 	StuckRung,
+	Visibility,
 	Unit,
 	UnitCoverage,
 	UnitState,
@@ -688,6 +699,49 @@ const SHARE_BASE = 'https://cram.songseeker.cc';
 const ECEN_SHARE = 'k3x9m2q7td';
 const MATH_SHARE = 'h7q2w9xk3m';
 const CHEM_SHARE = 'r8vb4n6c1p';
+/** Marcus's published courses, which his profile lists. */
+const MARCUS_CALC = 'm4c1v8z2pq';
+const MARCUS_MARB = 'm9rb3t6wkd';
+const MARCUS_OCNG = 'm2pc7n5fhs';
+
+const MARB_UNITS: SharedSeed[] = [
+	{ key: 'producers', title: 'Primary producers', module: 'Energy', summary: 'Phytoplankton, kelp and seagrass: who fixes the ocean’s carbon and what limits them.', objectives: ['Name the main marine primary producers', 'Explain light and nutrient limitation'], est: 35, weight: 2, cards: [['basic', 'What limits phytoplankton growth in the open ocean?', 'Nutrients (nitrogen, iron), and light below the mixed layer.', ''], ['basic', 'Where do kelp forests grow?', 'Cold, nutrient-rich, shallow rocky coasts.', '']] },
+	{ key: 'webs', title: 'Food webs', module: 'Energy', summary: 'Trophic levels, the microbial loop and why only about 10% passes up each level.', objectives: ['Trace energy through a marine food web', 'Explain the microbial loop'], est: 40, weight: 2, cards: [['basic', 'Roughly how much energy passes to the next trophic level?', 'About 10%.', ''], ['basic', 'What is the microbial loop?', 'Bacteria take up dissolved organic matter and return it to the food web through protists.', '']] },
+	{ key: 'intertidal', title: 'Intertidal zonation', module: 'Communities', summary: 'Why rocky shores form bands: desiccation from above, predation and competition from below.', objectives: ['Explain upper and lower zone limits'], est: 30, weight: 1, cards: [['basic', 'What usually sets the upper limit of an intertidal species?', 'Physical stress: drying out and heat.', '']] },
+	{ key: 'reefs', title: 'Coral reefs', module: 'Communities', summary: 'Coral–zooxanthellae symbiosis, bleaching and reef growth.', objectives: ['Describe the coral symbiosis', 'Explain bleaching'], est: 35, weight: 2, cards: [['basic', 'What is coral bleaching?', 'Corals expel their zooxanthellae under stress (usually heat), losing colour and most of their food.', '']] }
+];
+const MARB_EDGES: [string, string][] = [
+	['producers', 'webs'],
+	['webs', 'reefs']
+];
+const OCNG_UNITS: SharedSeed[] = [
+	{ key: 'water', title: 'Properties of seawater', module: 'Water', summary: 'Salinity, temperature and density, and the layers they make.', objectives: ['Relate temperature and salinity to density'], est: 30, weight: 2, cards: [['basic', 'Average ocean salinity?', 'About 35 g/kg (35 ‰).', ''], ['basic', 'What is a pycnocline?', 'A layer where density changes quickly with depth.', '']] },
+	{ key: 'circulation', title: 'Ocean circulation', module: 'Motion', summary: 'Wind-driven gyres, Ekman transport and the thermohaline conveyor.', objectives: ['Explain Ekman transport', 'Describe thermohaline circulation'], est: 40, weight: 2, cards: [['basic', 'Net Ekman transport in the northern hemisphere is…', '90° to the right of the wind.', '']] },
+	{ key: 'tides', title: 'Tides', module: 'Motion', summary: 'Spring and neap tides from the Moon and Sun.', objectives: ['Explain spring and neap tides'], est: 25, weight: 1, cards: [['basic', 'When do spring tides happen?', 'At new and full moon, when Sun and Moon line up.', '']] }
+];
+const OCNG_EDGES: [string, string][] = [['water', 'circulation']];
+
+type PeerKind = 'calc' | 'marb' | 'ocng';
+type ShareKind = 'ecen' | 'chem' | 'math' | PeerKind;
+/** Courses friends published, which their profiles list and import previews answer. */
+const PEER_COURSES: Record<PeerKind, { shareId: string; title: string; subject: string; author: string; note: string; revision: number; seeds: SharedSeed[]; edges: [string, string][] }> = {
+	calc: { shareId: MARCUS_CALC, title: 'MATH 151', subject: 'Engineering Mathematics I', author: 'Marcus', note: 'Prof. Diaz’s sections. Related rates has extra cards.', revision: 3, seeds: CALC_UNITS, edges: CALC_EDGES },
+	marb: { shareId: MARCUS_MARB, title: 'MARB 310', subject: 'Marine ecology', author: 'Marcus', note: '', revision: 1, seeds: MARB_UNITS, edges: MARB_EDGES },
+	ocng: { shareId: MARCUS_OCNG, title: 'OCNG 251', subject: 'Oceanography', author: 'Marcus', note: 'Midterm 1 material.', revision: 2, seeds: OCNG_UNITS, edges: OCNG_EDGES }
+};
+
+const TAMUG = 'Texas A&M University Galveston';
+/** Someone on CRAM, with what only the share service knows. */
+type Someone = Person & { email: string; major: string };
+const ME_ID = 'u_zachary';
+const PRIYA: Someone = { id: 'u_priya', name: 'Priya Raman', picture: '', school: TAMUG, email: 'priya.raman@tamu.edu', major: 'Electrical Engineering' };
+const MARCUS: Someone = { id: 'u_marcus', name: 'Marcus Lee', picture: '', school: TAMUG, email: 'marcus.lee@tamu.edu', major: 'Ocean Engineering' };
+const ANA: Someone = { id: 'u_ana', name: 'Ana Torres', picture: '', school: TAMUG, email: 'ana.torres@tamu.edu', major: 'Marine Biology' };
+const SAM: Someone = { id: 'u_sam', name: 'Sam Ortiz', picture: '', school: 'Texas A&M University', email: 'sam.ortiz@tamu.edu', major: 'Chemical Engineering' };
+/** On CRAM but not connected yet: adding this email sends a request. */
+const JORDAN: Someone = { id: 'u_jordan', name: 'Jordan Kim', picture: '', school: TAMUG, email: 'jordan.kim@tamu.edu', major: 'Marine Sciences' };
+const PEOPLE = [PRIYA, MARCUS, ANA, SAM, JORDAN];
+const personOf = ({ id, name, picture, school }: Someone): Person => ({ id, name, picture, school });
 
 /** Units and cards of a shared course, fresh: nothing started, every card new. */
 function plant(courseId: string, seeds: SharedSeed[], edges: [string, string][], at: number) {
@@ -963,7 +1017,8 @@ function seed(): Db {
 			stale: true
 		},
 		// primed a week ago; Prove it is waiting for the two units marked known
-		priming: 'done'
+		priming: 'done',
+		visibility: 'friends'
 	};
 	const other: Course = {
 		id: 'phys206',
@@ -974,8 +1029,17 @@ function seed(): Db {
 		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
 		createdAt: t - 30 * DAY,
 		origin: null,
-		share: null,
-		priming: 'notStarted'
+		// published for a study group a while ago and kept to himself since
+		share: {
+			shareId: 'p5hy2d6kvn',
+			url: `${SHARE_BASE}/s/p5hy2d6kvn`,
+			revision: 1,
+			publishedAt: t - 20 * DAY,
+			options: { unitIds: [], includeQuizzes: true, includeSources: false, includeChats: false, includeExamDate: true, author: 'Zachary', note: '' },
+			stale: false
+		},
+		priming: 'notStarted',
+		visibility: 'private'
 	};
 	// imported from Priya's link five days ago; she has since published revision 4
 	const ecen: Course = {
@@ -990,7 +1054,8 @@ function seed(): Db {
 		share: null,
 		// imported before priming existed and studied a little since: never primed, so the map's button, its offer
 		// ("You've started some of this") and Begin all lead to finding what you know for the rest
-		priming: 'notStarted'
+		priming: 'notStarted',
+		visibility: 'private'
 	};
 	const ecenParts = plant(ecen.id, ECEN_UNITS, ECEN_EDGES, t - 5 * DAY);
 	// started "Dependent sources" (so it is kept when the update drops it) and rewrote one KCL card (a kept edit)
@@ -1009,7 +1074,8 @@ function seed(): Db {
 		createdAt: t - 2 * DAY,
 		origin: null,
 		share: null,
-		priming: 'notStarted'
+		priming: 'notStarted',
+		visibility: 'private'
 	};
 	const freshParts = plant(fresh.id, UNITS, EDGES, t - 2 * DAY);
 	// MATH 151: the final is tomorrow at 8:00, so its plan is a crunch (docs/crunch.md)
@@ -1023,8 +1089,16 @@ function seed(): Db {
 		settings: { ...clone(SETTINGS), gating: 'auto', bedtime: '23:30', wake: '05:30' },
 		createdAt: t - 40 * DAY,
 		origin: null,
-		share: null,
-		priming: 'done'
+		share: {
+			shareId: 'c7nk8w3mrt',
+			url: `${SHARE_BASE}/s/c7nk8w3mrt`,
+			revision: 4,
+			publishedAt: t - 12 * DAY,
+			options: { unitIds: [], includeQuizzes: true, includeSources: false, includeChats: false, includeExamDate: true, author: 'Zachary', note: 'Everything through the FTC.' },
+			stale: false
+		},
+		priming: 'done',
+		visibility: 'public'
 	};
 	const calcParts = plant(calc.id, CALC_UNITS, CALC_EDGES, t - 40 * DAY);
 	const calcUnit = (k: string) => calcParts.units.find((u) => u.id === `u_${calc.id}_${k}`)!;
@@ -2704,8 +2778,74 @@ export function createFixture(): Api {
 	/** Imported items the learner edited since; an update keeps their version. Starts with one KCL card. */
 	const localEdits = new Set(['c_ecen214_kcl_1']);
 	/** Previews handed out, by token. */
-	const previews = new Map<string, { kind: 'ecen' | 'chem' | 'math'; preview: ImportPreview; url: string }>();
-	const SHARE_COURSES = { [ECEN_SHARE]: 'ecen', [CHEM_SHARE]: 'chem', [MATH_SHARE]: 'math' } as const;
+	const previews = new Map<string, { kind: ShareKind; preview: ImportPreview; url: string }>();
+	const SHARE_COURSES = { [ECEN_SHARE]: 'ecen', [CHEM_SHARE]: 'chem', [MATH_SHARE]: 'math', [MARCUS_CALC]: 'calc', [MARCUS_MARB]: 'marb', [MARCUS_OCNG]: 'ocng' } as const;
+
+	// accounts (the local server's /api/account, /api/friends, /api/inbox): the demo learner and the people around him
+	const accountParam = new URLSearchParams(location.search).get('account');
+	const me: Me = {
+		id: ME_ID,
+		name: 'Zachary Stubbs',
+		email: 'zachary.stubbs@tamu.edu',
+		picture: '',
+		school: accountParam === 'new' ? '' : TAMUG,
+		major: accountParam === 'new' ? '' : 'Marine Biology',
+		friends: 0
+	};
+	let signedIn = accountParam !== 'out';
+	let skipped = false;
+	let friendIds = [PRIYA.id, MARCUS.id, ANA.id];
+	let incoming: FriendRequest[] = [{ id: 'fr_sam', person: personOf(SAM), at: now() - 2 * HOUR }];
+	let outgoing: FriendRequest[] = [];
+	let inbox: InboxItem[] = [
+		{
+			id: 'in_priya_chem',
+			from: personOf(PRIYA),
+			shareId: CHEM_SHARE,
+			code: 'CHEM 107',
+			title: 'General chemistry for engineers',
+			note: 'Sam’s chem course. The stoichiometry part saved me last week.',
+			at: now() - 3 * HOUR
+		}
+	];
+	/** How many friends the others have (not counting a new friendship with the learner). */
+	const THEIR_FRIENDS: Record<string, number> = { [PRIYA.id]: 14, [MARCUS.id]: 9, [ANA.id]: 6, [SAM.id]: 3, [JORDAN.id]: 2 };
+	const listed = (k: PeerKind, visibility: Visibility, updatedAt: number): ProfileCourse => {
+		const x = PEER_COURSES[k];
+		return { shareId: x.shareId, code: x.title, title: x.subject, units: x.seeds.length, visibility, updatedAt, similarTo: null, overlap: null };
+	};
+	/** What each person lists, before filtering for the viewer. */
+	const LISTINGS: Record<string, ProfileCourse[]> = {
+		[MARCUS.id]: [listed('ocng', 'public', now() - 16 * DAY), listed('marb', 'friends', now() - 9 * DAY), listed('calc', 'public', now() - 4 * DAY)],
+		[PRIYA.id]: [
+			{ shareId: ECEN_SHARE, code: 'ECEN 214', title: 'Electrical circuit theory', units: ECEN_UNITS.length - ECEN_DROPPED.length + ECEN_ADDED.length, visibility: 'public', updatedAt: now() - DAY }
+		],
+		[SAM.id]: [
+			{ shareId: CHEM_SHARE, code: 'CHEM 107', title: 'General chemistry for engineers', units: CHEM_UNITS.length, visibility: 'public', updatedAt: now() - 6 * DAY },
+			{ shareId: 'r2xq9m4kcd', code: 'CHEM 108', title: 'General chemistry II', units: 7, visibility: 'friends', updatedAt: now() - 2 * DAY }
+		]
+	};
+	/** How much of a listed course matches the learner's course with the same code. */
+	const OVERLAP: Record<string, number> = { [MARCUS_CALC]: 0.82 };
+	const meNow = (): Me => ({ ...me, friends: friendIds.length });
+	const friendsNow = (): Friends =>
+		clone({ friends: friendIds.map((uid) => personOf(PEOPLE.find((p) => p.id === uid)!)), incoming, outgoing });
+	const needAccount = () => {
+		if (!signedIn) throw new Error('Sign in to CRAM first.');
+	};
+	/** Someone's listing as the learner may see it: public, friends-only for friends, similar ones first. */
+	function seenListing(uid: string, isFriend: boolean): ProfileCourse[] {
+		const mine = db.courses.filter((c) => c.share && (c.visibility ?? 'private') !== 'private');
+		/** Codes match ignoring case and spaces ("MATH 151" = "math151"). */
+		const code = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+		return (LISTINGS[uid] ?? [])
+			.filter((c) => c.visibility === 'public' || (c.visibility === 'friends' && isFriend))
+			.map((c) => {
+				const m = mine.find((x) => code(x.title) === code(c.code));
+				return m ? { ...c, similarTo: m.title, overlap: OVERLAP[c.shareId] ?? 0.5 } : { ...c };
+			})
+			.sort((a, b) => Number(!!b.similarTo) - Number(!!a.similarTo) || b.updatedAt - a.updatedAt);
+	}
 
 	/** Content changed: a published course is stale until the next publish, and an imported item counts as edited. */
 	function touched(cid: string, itemId?: string) {
@@ -2797,7 +2937,7 @@ export function createFixture(): Api {
 		return r;
 	}
 
-	function previewFor(kind: 'ecen' | 'chem' | 'math', viaLink: boolean, size?: number): ImportPreview {
+	function previewFor(kind: ShareKind, viaLink: boolean, size?: number): ImportPreview {
 		const t = now();
 		const today = startOfToday(t);
 		const existing = (sid: string) => (viaLink ? (db.courses.find((c) => c.origin?.shareId === sid)?.id ?? null) : null);
@@ -2844,6 +2984,27 @@ export function createFixture(): Api {
 				revision: 2,
 				bytes: size ?? 38_912,
 				existingCourseId: existing(CHEM_SHARE)
+			};
+		} else if (kind === 'calc' || kind === 'marb' || kind === 'ocng') {
+			const x = PEER_COURSES[kind];
+			p = {
+				token,
+				title: x.title,
+				subject: x.subject,
+				author: x.author,
+				note: x.note,
+				examLabel: 'Final exam',
+				examAt: today + 15 * DAY + 13 * HOUR,
+				units: x.seeds.length,
+				modules: modulesOf(x.seeds),
+				cards: x.seeds.reduce((n, s) => n + s.cards.length, 0),
+				quizzes: 0,
+				sources: 0,
+				sourcesIncluded: false,
+				chats: 0,
+				revision: x.revision,
+				bytes: size ?? 30_720,
+				existingCourseId: existing(x.shareId)
 			};
 		} else {
 			const c = course('math251');
@@ -2898,7 +3059,8 @@ export function createFixture(): Api {
 				createdAt: now(),
 				origin: null,
 				share: null,
-				priming: 'notStarted'
+				priming: 'notStarted',
+				visibility: b.visibility ?? 'private'
 			};
 			db.courses.push(c);
 			return clone(c);
@@ -2912,6 +3074,7 @@ export function createFixture(): Api {
 			if (b.clearExam) c.examAt = null;
 			if (b.examLabel != null) c.examLabel = b.examLabel;
 			if (b.settings != null) c.settings = clone(b.settings);
+			if (b.visibility != null) c.visibility = b.visibility;
 			emit({ type: 'courseChanged', courseId: cid });
 			emit({ type: 'planChanged', courseId: cid });
 			return clone(c);
@@ -3488,7 +3651,7 @@ export function createFixture(): Api {
 		},
 		async importPreview(from) {
 			await wait(450);
-			let kind: 'ecen' | 'chem' | 'math';
+			let kind: ShareKind;
 			let url = '';
 			if (typeof from === 'string') {
 				const sid = shareIdIn(from);
@@ -3535,10 +3698,13 @@ export function createFixture(): Api {
 				origin: { shareId: p.url ? (shareIdIn(p.url) ?? '') : '', url: p.url, author: pv.author, revision: pv.revision, importedAt: t },
 				share: null,
 				// arrives never primed: the map offers "Find what you know"
-				priming: 'notStarted'
+				priming: 'notStarted',
+				visibility: 'private'
 			};
-			const parts =
-				p.kind === 'ecen'
+			const peer = p.kind === 'calc' || p.kind === 'marb' || p.kind === 'ocng' ? PEER_COURSES[p.kind] : null;
+			const parts = peer
+				? plant(c.id, peer.seeds, peer.edges, t)
+				: p.kind === 'ecen'
 					? plant(c.id, [...ECEN_UNITS.filter((s) => !ECEN_DROPPED.includes(s.key)), ...ECEN_ADDED], [...ECEN_EDGES, ...ECEN_ADDED_EDGES], t)
 					: p.kind === 'math'
 						? plant(c.id, UNITS, EDGES, t)
@@ -3713,6 +3879,140 @@ export function createFixture(): Api {
 			await wait(1200);
 			fit = { at: now(), improvement: 0.031 };
 			return schedulerInfo();
+		},
+		async account(): Promise<Account> {
+			await tick();
+			return signedIn ? { signedIn: true, me: meNow(), skipped: false } : { signedIn: false, me: null, skipped };
+		},
+		async startSignIn() {
+			await tick();
+			// Google comes back with only a name, email and photo: the first sign-in asks for the school
+			signedIn = true;
+			skipped = false;
+			me.school = '';
+			me.major = '';
+			return { url: '/?account=new' };
+		},
+		async signOut() {
+			await tick();
+			signedIn = false;
+			skipped = false;
+		},
+		async skipAccount() {
+			await tick();
+			skipped = true;
+		},
+		async patchMe(b) {
+			await tick();
+			needAccount();
+			if (b.name != null) {
+				const name = b.name.trim();
+				if (!name) throw new Error('Your name can’t be empty.');
+				me.name = name;
+			}
+			if (b.school != null) me.school = b.school.trim();
+			if (b.major != null) me.major = b.major.trim();
+			return meNow();
+		},
+		async user(uid) {
+			await tick();
+			needAccount();
+			if (uid === me.id) {
+				const m = meNow();
+				// his published courses, private ones shown to himself only
+				const courses: ProfileCourse[] = db.courses
+					.filter((c) => c.share)
+					.map((c) => ({ shareId: c.share!.shareId, code: c.title, title: c.subject, units: unitsOf(c.id).length, visibility: c.visibility ?? 'private', updatedAt: c.share!.publishedAt }))
+					.sort((a, b) => b.updatedAt - a.updatedAt);
+				return { id: m.id, name: m.name, picture: m.picture, school: m.school, major: m.major, friends: m.friends, isFriend: false, isMe: true, courses };
+			}
+			const s = PEOPLE.find((p) => p.id === uid);
+			if (!s) throw new Error('That person isn’t on CRAM.');
+			const isFriend = friendIds.includes(uid);
+			return {
+				...personOf(s),
+				major: s.major,
+				friends: (THEIR_FRIENDS[uid] ?? 0) + Number(isFriend),
+				isFriend,
+				isMe: false,
+				courses: seenListing(uid, isFriend)
+			};
+		},
+		async friends() {
+			await tick();
+			needAccount();
+			return friendsNow();
+		},
+		async addFriend(b) {
+			await wait(300);
+			needAccount();
+			const email = (b.email ?? '').trim().toLowerCase();
+			if (!email) throw new Error('Type their email first.');
+			if (email === me.email) throw new Error('That’s your own email.');
+			const s = PEOPLE.find((p) => p.email === email);
+			if (!s) throw new Error('No one with that email uses CRAM yet');
+			if (friendIds.includes(s.id) || outgoing.some((r) => r.person.id === s.id)) return friendsNow();
+			// they already asked: asking back makes you friends
+			const theirs = incoming.find((r) => r.person.id === s.id);
+			if (theirs) {
+				incoming = incoming.filter((r) => r !== theirs);
+				friendIds = [...friendIds, s.id];
+			} else outgoing = [...outgoing, { id: id('fr'), person: personOf(s), at: now() }];
+			return friendsNow();
+		},
+		async acceptFriend(rid) {
+			await tick();
+			needAccount();
+			const r = incoming.find((x) => x.id === rid);
+			if (!r) throw new Error('That request is gone.');
+			incoming = incoming.filter((x) => x !== r);
+			friendIds = [...friendIds, r.person.id];
+			return friendsNow();
+		},
+		async declineFriend(rid) {
+			await tick();
+			needAccount();
+			incoming = incoming.filter((x) => x.id !== rid);
+			outgoing = outgoing.filter((x) => x.id !== rid);
+			return friendsNow();
+		},
+		async removeFriend(uid) {
+			await tick();
+			needAccount();
+			friendIds = friendIds.filter((x) => x !== uid);
+			return friendsNow();
+		},
+		async inbox() {
+			await tick();
+			needAccount();
+			return clone(inbox);
+		},
+		async openInbox(iid) {
+			needAccount();
+			const it = inbox.find((x) => x.id === iid);
+			if (!it) throw new Error('That course isn’t in your inbox any more.');
+			return api.importPreview(it.shareId);
+		},
+		async dismissInbox(iid) {
+			await tick();
+			needAccount();
+			inbox = inbox.filter((x) => x.id !== iid);
+		},
+		async sendCourse(cid, b) {
+			await wait(600);
+			needAccount();
+			const c = course(cid);
+			const to = b.to ?? [];
+			if (!to.length) throw new Error('Pick a friend to send it to.');
+			if (to.some((u) => !friendIds.includes(u))) throw new Error('You can only send courses to friends.');
+			if (!c.share) {
+				const sid = newShareId();
+				const options: ShareOptions = { unitIds: [], includeQuizzes: true, includeSources: false, includeChats: false, includeExamDate: true, author: me.name.split(' ')[0], note: b.note ?? '' };
+				c.share = { shareId: sid, url: `${SHARE_BASE}/s/${sid}`, revision: 1, publishedAt: now(), options, stale: false };
+				emit({ type: 'courseChanged', courseId: cid });
+			}
+			const sent: SentCourse = { sent: to.length, course: clone(c) };
+			return sent;
 		},
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {
 			listeners.add(onEvent);

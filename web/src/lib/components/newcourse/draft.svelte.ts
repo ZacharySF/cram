@@ -1,4 +1,4 @@
-import type { CardKind, Heard, SourceKind, Videos } from '#lib/api/bindings.ts';
+import type { CardKind, Heard, SourceKind, Videos, Visibility } from '#lib/api/bindings.ts';
 import { DAY, toDateInput } from '#lib/format.ts';
 import { guessKind } from '#lib/model.ts';
 
@@ -54,6 +54,8 @@ export class Draft {
 	kinds = $state<CardKind[]>(['basic', 'problem', 'explain']);
 	/** Anything else for the builder, typed on the last step. */
 	extra = $state('');
+	/** Who can see it on the learner's profile once it's shared; picked on the last step. */
+	visibility = $state<Visibility>('private');
 
 	/** What each field was last set to from a chip, so a later visit to the first step never undoes a hand edit. */
 	#applied: Record<string, string> = {};

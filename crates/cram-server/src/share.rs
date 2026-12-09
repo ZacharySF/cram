@@ -266,6 +266,10 @@ impl App {
         let published = Published { info: info.clone(), token, hash };
         let id = course.id.clone();
         self.db.call(move |c| db::set_course_share(c, &id, Some(&published))).await?;
+        // A visible course shows on the profile once published (and its unit count follows each revision).
+        if course.visibility != Visibility::Private {
+            self.sync_listing_quietly(&course.id).await;
+        }
         self.emit(Event::CourseChanged { course_id: course.id });
         Ok(PublishResult { share: info })
     }
@@ -274,6 +278,7 @@ impl App {
     pub async fn unpublish(&self, course_id: String) -> ApiResult<()> {
         let id = course_id.clone();
         let (course, secret) = self.db.call(move |c| Ok((db::course(c, &id)?, db::share_secret(c, &id)?))).await?;
+        self.unlist_quietly(&course).await;
         if let (Some(s), Some((token, _))) = (&course.share, secret) {
             self.share.delete(&self.share.base_of(&s.url), &s.share_id, &token).await?;
         }
@@ -401,6 +406,7 @@ impl App {
                     origin: Some(origin.clone()),
                     share: None,
                     priming: PrimingStatus::NotStarted,
+                    visibility: Visibility::Private,
                 };
                 for dir in [self.sources_dir(&course.id), self.chats_dir(&course.id), self.prompts_dir(&course.id)] {
                     tokio::fs::create_dir_all(dir).await?;
@@ -812,4 +818,4 @@ fn apply(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

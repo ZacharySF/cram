@@ -30,6 +30,7 @@ fn app(tag: &str) -> Arc<App> {
         share: ShareClient::new("http://127.0.0.1:9"),
         imports: Imports::default(),
         fitting: Fitting::default(),
+        auth: Default::default(),
     })
 }
 
@@ -42,6 +43,7 @@ async fn course(app: &Arc<App>, title: &str, n: usize) -> (Course, Vec<Card>) {
             exam_at: Some(now_ms() + 21 * DAY),
             exam_label: "Final exam".into(),
             settings: None,
+            visibility: None,
         })
         .await
         .expect("course");

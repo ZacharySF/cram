@@ -29,6 +29,7 @@ fn app(tag: &str) -> Arc<App> {
         share: ShareClient::new("http://127.0.0.1:9"),
         imports: Imports::default(),
         fitting: Default::default(),
+        auth: Default::default(),
     })
 }
 
@@ -41,6 +42,7 @@ async fn course(app: &Arc<App>, hours: i64) -> (Course, Vec<Unit>) {
             exam_at: Some(now_ms() + hours * HOUR),
             exam_label: "Final exam".into(),
             settings: None,
+            visibility: None,
         })
         .await
         .expect("course");
@@ -83,6 +85,7 @@ fn settings_patch(settings: CourseSettings) -> CoursePatch {
         exam_at: None,
         clear_exam: None,
         exam_label: None,
+        visibility: None,
         settings: Some(settings),
     }
 }

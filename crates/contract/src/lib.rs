@@ -41,6 +41,9 @@ pub struct Course {
     pub share: Option<ShareInfo>,
     /// "Find what you know" state. Courses made before priming existed read as NotStarted.
     pub priming: PrimingStatus,
+    /// Who can see it on your profile (once published). Private by default.
+    #[serde(default)]
+    pub visibility: Visibility,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1086,6 +1089,9 @@ pub struct NewCourse {
     pub exam_at: Option<Ms>,
     pub exam_label: String,
     pub settings: Option<CourseSettings>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub visibility: Option<Visibility>,
 }
 
 /// Absent fields stay unchanged.
@@ -1105,6 +1111,8 @@ pub struct CoursePatch {
     pub exam_label: Option<String>,
     #[specta(optional)]
     pub settings: Option<CourseSettings>,
+    #[specta(optional)]
+    pub visibility: Option<Visibility>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1396,6 +1404,186 @@ pub struct PublishResult {
     pub share: ShareInfo,
 }
 
+// ───────────────────────────── accounts, friends, profiles ─────────────────────────────
+
+/// Who can see a course on your profile. Only published courses are listed; `Private` lists nothing.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    Private,
+    Friends,
+    Public,
+}
+
+/// The signed-in account (`GET /v1/me` on the share service).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Me {
+    pub id: Id,
+    pub name: String,
+    pub email: String,
+    /// Photo URL from Google; empty when none.
+    #[serde(default)]
+    pub picture: String,
+    #[serde(default)]
+    pub school: String,
+    #[serde(default)]
+    pub major: String,
+    /// How many friends.
+    #[serde(default)]
+    pub friends: u32,
+}
+
+/// `GET /api/account`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub signed_in: bool,
+    /// Present when signed in.
+    #[serde(default)]
+    #[specta(optional)]
+    pub me: Option<Me>,
+    /// The learner chose "Use without an account" on this computer.
+    #[serde(default)]
+    pub skipped: bool,
+}
+
+/// `POST /api/auth/start`: where to send the browser to sign in with Google.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthStart {
+    pub url: String,
+}
+
+/// Absent fields stay unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MePatch {
+    #[specta(optional)]
+    pub name: Option<String>,
+    #[specta(optional)]
+    pub school: Option<String>,
+    #[specta(optional)]
+    pub major: Option<String>,
+}
+
+/// Someone else, as friends lists and the inbox show them.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: Id,
+    pub name: String,
+    #[serde(default)]
+    pub picture: String,
+    #[serde(default)]
+    pub school: String,
+}
+
+/// A course listed on a profile.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileCourse {
+    pub share_id: String,
+    /// Course code or subject ("MATH 251").
+    pub code: String,
+    pub title: String,
+    pub units: u32,
+    pub visibility: Visibility,
+    #[specta(type = Num)]
+    pub updated_at: Ms,
+    /// Title of the viewer's own listed course this one resembles.
+    #[serde(default)]
+    #[specta(optional)]
+    pub similar_to: Option<String>,
+    /// 0–1: how much of it matches the viewer's course.
+    #[serde(default)]
+    #[specta(optional, type = Option<Num>)]
+    pub overlap: Option<f64>,
+}
+
+/// `GET /api/users/:id`: courses already filtered to what the viewer may see, similar ones first.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: Id,
+    pub name: String,
+    #[serde(default)]
+    pub picture: String,
+    #[serde(default)]
+    pub school: String,
+    #[serde(default)]
+    pub major: String,
+    #[serde(default)]
+    pub friends: u32,
+    pub is_friend: bool,
+    pub is_me: bool,
+    pub courses: Vec<ProfileCourse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendRequest {
+    pub id: Id,
+    pub person: Person,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+/// `GET /api/friends`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Friends {
+    pub friends: Vec<Person>,
+    /// Asked you.
+    pub incoming: Vec<FriendRequest>,
+    /// You asked.
+    pub outgoing: Vec<FriendRequest>,
+}
+
+/// `POST /api/friends/requests`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AddFriend {
+    pub email: String,
+}
+
+/// A course a friend sent you (`GET /api/inbox`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub id: Id,
+    pub from: Person,
+    pub share_id: String,
+    pub code: String,
+    pub title: String,
+    #[serde(default)]
+    pub note: String,
+    #[specta(type = Num)]
+    pub at: Ms,
+    /// Made by CRAM rather than a friend.
+    #[serde(default)]
+    pub prebaked: bool,
+}
+
+/// `POST /api/courses/:id/send`: publishes the course when needed, then sends it to each friend.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SendCourse {
+    /// Friends' user ids.
+    pub to: Vec<Id>,
+    pub note: String,
+}
+
+/// What `POST /api/courses/:id/send` did.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SentCourse {
+    pub sent: u32,
+    /// The course with its (possibly new) share.
+    pub course: Course,
+}
+
 macro_rules! register {
     ($($t:ty),* $(,)?) => {
         specta::Types::default()$(.register::<$t>())*
@@ -1420,7 +1608,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         UnitBelief, PrimingSession, StartPriming, PrimingAnswer, PrimingFeedback, PrimingConfidence,
         FlagPrimingQuestion, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
         PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
-        UnitFlag, UnitFlagPatch, SchedulerInfo,
+        UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, AuthStart, MePatch, Person, ProfileCourse,
+        Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

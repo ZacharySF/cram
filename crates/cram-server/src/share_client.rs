@@ -4,9 +4,12 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use contract::{Friends, InboxItem, Me, MePatch, Profile, Visibility};
 use cram_core::share::MAX_BUNDLE_BYTES;
-use serde::Deserialize;
+use reqwest::{Method, Url};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::error::{ApiErr, ApiResult};
 
@@ -38,6 +41,22 @@ pub struct Updated {
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub revision: u32,
+}
+
+/// `POST /v1/auth/exchange`: a session for this computer.
+#[derive(Debug, Deserialize)]
+pub struct Session {
+    pub token: String,
+    pub user: Me,
+}
+
+/// `PUT /v1/me/courses/:shareId`: a published course as listed on the profile.
+#[derive(Debug, Serialize)]
+pub struct Listing {
+    pub code: String,
+    pub title: String,
+    pub units: u32,
+    pub visibility: Visibility,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +142,133 @@ impl ShareClient {
     pub async fn download(&self, url: &str) -> ApiResult<Vec<u8>> {
         body(send(self.http.get(url), url).await?).await
     }
+
+    // ───────────────────────────── accounts ─────────────────────────────
+
+    /// `<base>/v1/<segments…>`, each segment escaped.
+    fn v1(&self, segments: &[&str]) -> ApiResult<Url> {
+        let mut url = Url::parse(&self.base)
+            .map_err(|e| ApiErr::internal(format!("The share service address {} is not a URL: {e}", self.base)))?;
+        url.path_segments_mut()
+            .map_err(|()| ApiErr::internal(format!("The share service address {} is not a URL", self.base)))?
+            .pop_if_empty()
+            .push("v1")
+            .extend(segments);
+        Ok(url)
+    }
+
+    /// Where the browser goes to sign in with Google; Google's answer comes back to `return_to`.
+    pub fn auth_start_url(&self, return_to: &str, state: &str) -> ApiResult<String> {
+        let mut url = self.v1(&["auth", "google", "start"])?;
+        url.query_pairs_mut().append_pair("return", return_to).append_pair("state", state);
+        Ok(url.into())
+    }
+
+    fn call(&self, method: Method, segments: &[&str], token: Option<&str>) -> ApiResult<reqwest::RequestBuilder> {
+        let req = self.http.request(method, self.v1(segments)?);
+        Ok(match token {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        })
+    }
+
+    async fn account_json<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> ApiResult<T> {
+        json(send_account(req, &self.base).await?).await
+    }
+
+    async fn account_done(&self, req: reqwest::RequestBuilder) -> ApiResult<()> {
+        send_account(req, &self.base).await.map(drop)
+    }
+
+    pub async fn exchange(&self, code: &str) -> ApiResult<Session> {
+        self.account_json(self.call(Method::POST, &["auth", "exchange"], None)?.json(&json!({ "code": code }))).await
+    }
+
+    /// Revokes the session; one the service no longer knows counts as signed out.
+    pub async fn sign_out(&self, token: &str) -> ApiResult<()> {
+        match self.account_done(self.call(Method::POST, &["auth", "signout"], Some(token))?).await {
+            Err(e) if e.status == StatusCode::UNAUTHORIZED => Ok(()),
+            r => r,
+        }
+    }
+
+    pub async fn me(&self, token: &str) -> ApiResult<Me> {
+        self.account_json(self.call(Method::GET, &["me"], Some(token))?).await
+    }
+
+    /// Sends only the fields given.
+    pub async fn patch_me(&self, token: &str, patch: &MePatch) -> ApiResult<Me> {
+        let mut body = serde_json::Map::new();
+        for (key, value) in [("name", &patch.name), ("school", &patch.school), ("major", &patch.major)] {
+            if let Some(v) = value {
+                body.insert(key.to_owned(), v.clone().into());
+            }
+        }
+        self.account_json(self.call(Method::PATCH, &["me"], Some(token))?.json(&body)).await
+    }
+
+    pub async fn user(&self, token: &str, id: &str) -> ApiResult<Profile> {
+        self.account_json(self.call(Method::GET, &["users", id], Some(token))?).await
+    }
+
+    pub async fn friends(&self, token: &str) -> ApiResult<Friends> {
+        self.account_json(self.call(Method::GET, &["friends"], Some(token))?).await
+    }
+
+    pub async fn request_friend(&self, token: &str, email: &str) -> ApiResult<Friends> {
+        let req = self.call(Method::POST, &["friends", "requests"], Some(token))?.json(&json!({ "email": email }));
+        self.account_json(req).await
+    }
+
+    /// Accepts (or declines) a request.
+    pub async fn answer_request(&self, token: &str, id: &str, accept: bool) -> ApiResult<Friends> {
+        let verb = if accept { "accept" } else { "decline" };
+        self.account_json(self.call(Method::POST, &["friends", "requests", id, verb], Some(token))?).await
+    }
+
+    pub async fn unfriend(&self, token: &str, user_id: &str) -> ApiResult<Friends> {
+        self.account_json(self.call(Method::DELETE, &["friends", user_id], Some(token))?).await
+    }
+
+    pub async fn inbox(&self, token: &str) -> ApiResult<Vec<InboxItem>> {
+        self.account_json(self.call(Method::GET, &["inbox"], Some(token))?).await
+    }
+
+    pub async fn send_to(&self, token: &str, to: &str, share_id: &str, note: &str) -> ApiResult<()> {
+        let body = json!({ "to": to, "shareId": share_id, "note": note });
+        self.account_done(self.call(Method::POST, &["inbox"], Some(token))?.json(&body)).await
+    }
+
+    /// Removes an inbox item; one already gone counts as removed.
+    pub async fn delete_inbox(&self, token: &str, id: &str) -> ApiResult<()> {
+        match self.account_done(self.call(Method::DELETE, &["inbox", id], Some(token))?).await {
+            Err(e) if e.status == StatusCode::NOT_FOUND => Ok(()),
+            r => r,
+        }
+    }
+
+    /// Lists a published course on the profile; `share_token` proves this computer holds the share.
+    pub async fn put_listing(
+        &self,
+        token: &str,
+        share_id: &str,
+        share_token: &str,
+        listing: &Listing,
+    ) -> ApiResult<()> {
+        let req = self
+            .call(Method::PUT, &["me", "courses", share_id], Some(token))?
+            .header("x-share-token", share_token)
+            .json(listing);
+        self.account_done(req).await
+    }
+
+    /// Takes a course off the profile; one not listed counts as removed.
+    pub async fn delete_listing(&self, token: &str, share_id: &str) -> ApiResult<()> {
+        match self.account_done(self.call(Method::DELETE, &["me", "courses", share_id], Some(token))?).await {
+            Err(e) if e.status == StatusCode::NOT_FOUND => Ok(()),
+            r => r,
+        }
+    }
 }
 
 fn host(url: &str) -> &str {
@@ -161,6 +307,35 @@ async fn send(req: reqwest::RequestBuilder, base: &str) -> ApiResult<reqwest::Re
             (StatusCode::BAD_GATEWAY, format!("The share service had a problem ({status}){detail}."))
         }
     };
+    Err(ApiErr::new(code, message))
+}
+
+/// Sends an account call; the service's own sentence for anything else than an expired sign-in.
+async fn send_account(req: reqwest::RequestBuilder, base: &str) -> ApiResult<reqwest::Response> {
+    let res = req.send().await.map_err(|e| {
+        tracing::warn!("account service: {e}");
+        let why = if e.is_timeout() { "it took too long to answer" } else { "check your connection" };
+        ApiErr::unavailable(format!("Couldn't reach CRAM accounts at {} ({why}).", host(base)))
+    })?;
+    let status = res.status();
+    if status.is_success() {
+        return Ok(res);
+    }
+    let text = res.text().await.unwrap_or_default();
+    let detail = serde_json::from_str::<ErrorBody>(&text).map(|b| b.message).unwrap_or_default();
+    let code = match status.as_u16() {
+        400 | 422 => StatusCode::BAD_REQUEST,
+        401 => return Err(ApiErr::new(StatusCode::UNAUTHORIZED, "Your sign-in ran out. Sign in again.")),
+        403 => StatusCode::FORBIDDEN,
+        404 => StatusCode::NOT_FOUND,
+        409 => StatusCode::CONFLICT,
+        410 => StatusCode::GONE,
+        429 => {
+            return Err(ApiErr::new(StatusCode::TOO_MANY_REQUESTS, "CRAM accounts are busy. Try again in a minute."));
+        }
+        _ => StatusCode::BAD_GATEWAY,
+    };
+    let message = if detail.is_empty() { format!("CRAM accounts had a problem ({status}).") } else { detail };
     Err(ApiErr::new(code, message))
 }
 

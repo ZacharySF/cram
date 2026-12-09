@@ -19,7 +19,7 @@
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { askHowLong, learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { askHowLong, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
@@ -70,6 +70,17 @@
 					keys: PRIME_KEY,
 					keywords: 'find what you know check what i still know priming placement diagnostic already',
 					run: () => void startPriming(s)
+				});
+			// the play button's Continue: back to what the learner was last on, while it is unfinished
+			const resume = resumeStep(s);
+			if (resume)
+				out.unshift({
+					id: 'cmd-continue',
+					kind: 'command',
+					label: `Continue · ${resume.label}`,
+					hint: resume.detail,
+					keywords: 'continue resume back where i left off last play',
+					run: resume.run
 				});
 			for (const u of g.units) {
 				const st = g.states.find((x) => x.unitId === u.id);

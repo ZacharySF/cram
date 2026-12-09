@@ -11,7 +11,8 @@
 	/**
 	 * The course name with a quiet line under it (`sub`: the exam countdown); opens a menu of the other courses. `side`:
 	 * the full-width block at the top of the sidebar (the course code with its subject under it), folding to initials in
-	 * the icon strip (`compact`).
+	 * the icon strip (`compact`). The menu is moved out to the app root and placed with fixed coordinates, so a pane
+	 * that clips or scrolls (the folded dock) never cuts it: under the trigger, or beside the dock when folded.
 	 */
 	let { current, sub = '', side = false, compact = false }: { current: Course; sub?: string; side?: boolean; compact?: boolean } = $props();
 	const initials = $derived(
@@ -37,6 +38,41 @@
 		addEventListener('pointerdown', away);
 		return () => removeEventListener('pointerdown', away);
 	});
+
+	let at = $state<{ top: number; left: number; width: number } | null>(null);
+	/** Puts the open menu under the trigger (beside the pane it sits in when folded), inside the window. */
+	function place(el: HTMLElement) {
+		if (!button) return;
+		const r = button.getBoundingClientRect();
+		const width = side && !compact ? Math.max(r.width, 280) : 280;
+		let left = r.left;
+		let top = r.bottom + 6;
+		if (compact) {
+			left = (button.closest('.dx-pane')?.getBoundingClientRect().right ?? r.right) + 8;
+			top = r.top;
+		}
+		at = {
+			left: Math.max(8, Math.min(left, innerWidth - width - 8)),
+			top: Math.max(8, Math.min(top, innerHeight - el.offsetHeight - 8)),
+			width
+		};
+	}
+	/** Keeps the open menu placed while the window resizes or anything scrolls. */
+	function follow(el: HTMLElement) {
+		const again = () => place(el);
+		again();
+		addEventListener('resize', again);
+		addEventListener('scroll', again, true);
+		return () => {
+			removeEventListener('resize', again);
+			removeEventListener('scroll', again, true);
+		};
+	}
+	/** The menu's layer lives at the app root (where the theme's variables are), out of any pane that clips. */
+	function portal(layer: HTMLElement) {
+		(layer.closest('.dx.root') ?? document.body).append(layer);
+		return () => layer.remove();
+	}
 
 	function key(e: KeyboardEvent) {
 		const items = [...(menu?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
@@ -69,34 +105,51 @@
 		</span>
 		<ChevronDown size={14} aria-hidden="true" />
 	</button>
-	{#if open}
-		<!-- svelte-ignore a11y_interactive_supports_focus -->
-		<div bind:this={menu} class="menu dx-pane dx-raised" role="menu" aria-label="Courses" tabindex="-1" onkeydown={key} transition:dissolve={{ duration: 140 }}>
-			{#each courses as c (c.id)}
-				<button type="button" role="menuitem" class:on={c.id === current.id} onclick={() => go(`/c/${c.id}`)}>
-					<span class="course">{c.title}</span>
-					<span class="dx-label">{c.subject}</span>
-				</button>
-			{/each}
-			<hr />
-			<button type="button" role="menuitem" class="cmd" onclick={() => go('/')}><House size={14} aria-hidden="true" /> All courses</button>
-			<button
-				type="button"
-				role="menuitem"
-				class="cmd"
-				onclick={() => {
-					open = false;
-					ui.newCourse = true;
-				}}><Plus size={14} aria-hidden="true" /> New course</button
+	<div class="layer" {@attach portal}>
+		{#if open}
+			<!-- svelte-ignore a11y_interactive_supports_focus -->
+			<div
+				bind:this={menu}
+				class="menu dx-pane dx-raised"
+				role="menu"
+				aria-label="Courses"
+				tabindex="-1"
+				onkeydown={key}
+				style:inset-block-start={at ? `${at.top}px` : null}
+				style:inset-inline-start={at ? `${at.left}px` : null}
+				style:inline-size={at ? `${at.width}px` : null}
+				style:visibility={at ? null : 'hidden'}
+				{@attach follow}
+				transition:dissolve={{ duration: 140 }}
 			>
-		</div>
-	{/if}
+				{#each courses as c (c.id)}
+					<button type="button" role="menuitem" class:on={c.id === current.id} onclick={() => go(`/c/${c.id}`)}>
+						<span class="course">{c.title}</span>
+						<span class="dx-label">{c.subject}</span>
+					</button>
+				{/each}
+				<hr />
+				<button type="button" role="menuitem" class="cmd" onclick={() => go('/')}><House size={14} aria-hidden="true" /> All courses</button>
+				<button
+					type="button"
+					role="menuitem"
+					class="cmd"
+					onclick={() => {
+						open = false;
+						ui.newCourse = true;
+					}}><Plus size={14} aria-hidden="true" /> New course</button
+				>
+			</div>
+		{/if}
+	</div>
 </div>
 
 <style>
 	.switch {
-		position: relative;
 		min-inline-size: 0;
+	}
+	.layer {
+		display: contents;
 	}
 	.trigger {
 		display: flex;
@@ -145,11 +198,11 @@
 		color: var(--dx-ink);
 	}
 	.menu {
-		position: absolute;
+		position: fixed;
 		z-index: 50;
-		inset-block-start: calc(100% + 6px);
-		inset-inline-start: 0;
-		min-inline-size: 280px;
+		max-block-size: calc(100dvh - 16px);
+		overflow-y: auto;
+		box-sizing: border-box;
 		padding: 6px;
 		display: grid;
 		gap: 2px;
@@ -207,12 +260,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.side .menu {
-		inset-inline-start: 0;
-		inline-size: max(100%, 280px);
-		min-inline-size: 0;
-		box-sizing: border-box;
-	}
 	.compact .trigger {
 		justify-content: center;
 		padding: 0;
@@ -234,9 +281,6 @@
 		font-weight: 700;
 		letter-spacing: 0.02em;
 		overflow: hidden;
-	}
-	.compact .menu {
-		inline-size: 280px;
 	}
 	@media (max-width: 760px) {
 		.trigger {

@@ -68,6 +68,12 @@ class Ui {
 		return Object.fromEntries(Object.entries(this.tutor).map(([c, panes]) => [c, panes[0]?.active ?? null]));
 	}
 
+	/** The chat showing in the course's focused Tutor pane. */
+	activeChat(courseId: string): string | null {
+		const panes = this.tutor[courseId];
+		return panes?.[this.tutorFocus[courseId] ?? 0]?.active ?? panes?.[0]?.active ?? null;
+	}
+
 	/** Opens the Import sheet, previewing `file` right away when one was dropped or picked. */
 	openImport(file: File | null = null) {
 		this.importing = { file };

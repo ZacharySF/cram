@@ -26,17 +26,18 @@
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { nextStep, startPriming } from '#lib/actions.ts';
+	import { playStep, startPriming } from '#lib/actions.ts';
 	import { PRIME_KEY } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
 
 	/**
-	 * The course shell: one sidebar down the left (the wordmark, the course, Begin, the sections grouped with counts,
-	 * and Search and Share at the foot) and the screen filling the rest. The sidebar folds to an icon strip on narrower
-	 * screens; on phones a slim top row holds the course and Begin, and the sections move to a tab bar at the bottom,
-	 * the rest of them behind More.
+	 * The course shell: one sidebar down the left (the wordmark, the course, the play button, the sections grouped with
+	 * counts, and Search and Share at the foot) and the screen filling the rest. The sidebar folds to an icon strip on
+	 * narrower screens; on phones a slim top row holds the course and the play button, and the sections move to a tab
+	 * bar at the bottom, the rest of them behind More. The play button Continues what the learner was last on while it
+	 * is unfinished, else Begins today's next step.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -46,7 +47,6 @@
 	const when = $derived(countdown(g.course.examAt));
 	const today = $derived(store.plan.value?.days[0]);
 	const todayMin = $derived(today?.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0));
-	const step = $derived(nextStep(store));
 	const sub = $derived(
 		[
 			g.course.quick && g.course.examAt === null
@@ -86,6 +86,9 @@
 	const tutorHere = $derived(here.startsWith('/tutor'));
 	const rest = NAV.filter((n) => !n.phone);
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
+	// what is on screen now, so Continue never points at it: the Tutor's chat, or the cram session
+	const onScreen = $derived(here.startsWith('/tutor') ? ui.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
+	const play = $derived(playStep(store, onScreen));
 
 	// phone: the sections that don't fit the tab bar, plus Share and the palette
 	let more = $state(false);
@@ -163,9 +166,9 @@
 			<a href="/" class="brand dx-word" aria-label="cram! All courses" title="All courses">cram<span class="bang">!</span></a>
 			<CourseSwitcher current={g.course} {sub} />
 		</div>
-		{#if step}
-			<Button variant="primary" onclick={step.run} title={`${step.label}: ${step.detail}`}>
-				<span class="begin">Begin</span><span class="step">{step.label}</span>
+		{#if play}
+			<Button variant="primary" onclick={play.step.run} title={play.title}>
+				<span class="begin">{play.verb}</span><span class="step">{play.step.label}</span>
 			</Button>
 		{/if}
 	</header>
@@ -190,13 +193,13 @@
 			</div>
 		</div>
 		<CourseSwitcher current={g.course} {sub} side compact={strip} />
-		{#if step}
+		{#if play}
 			<div class="go">
-				<Button variant="primary" wide onclick={step.run} title={`Begin: ${step.label} · ${step.detail}`} aria-label={`Begin: ${step.label}`}>
+				<Button variant="primary" wide onclick={play.step.run} title={play.title} aria-label={`${play.verb}: ${play.step.label}`}>
 					{#snippet icon()}<Play aria-hidden="true" />{/snippet}
 					<span class="go-text">
-						<span class="go-line"><span class="begin">Begin</span> {step.label}</span>
-						<span class="go-detail">{step.detail}</span>
+						<span class="go-line"><span class="begin">{play.verb}</span>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
+						<span class="go-detail">{play.step.detail}</span>
 					</span>
 				</Button>
 			</div>
@@ -367,13 +370,20 @@
 		min-inline-size: 0;
 		line-height: 1.25;
 	}
-	.go-line,
 	.go-detail {
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* "Continue · Tutor: Partial derivatives" may take two lines */
 	.go-line {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		white-space: normal;
+		overflow-wrap: break-word;
 		font-size: 13.5px;
 	}
 	.go-detail {

@@ -3,8 +3,16 @@
 	import { page } from '$app/state';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
+	import { lastSeen } from '#lib/last.svelte.ts';
+	import { isOpenCram } from '#lib/crunch.ts';
+	import { isOpen } from '#lib/priming.ts';
+	import { ui } from '#lib/ui.svelte.ts';
 
-	/** Every course screen: the course's live store is loaded here once; screens read it. */
+	/**
+	 * Every course screen: the course's live store is loaded here once; screens read it. Where the learner is (a chat
+	 * in the Tutor, a quiz, finding what you know, a cram session) is recorded for the play button's Continue; a
+	 * review records itself, with its count.
+	 */
 	let { children }: { children: Snippet } = $props();
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -15,6 +23,18 @@
 		store.priming.ensure();
 		// so does an open cram session
 		store.cram.ensure();
+	});
+	$effect(() => {
+		const id = store.id;
+		const rest = page.url.pathname.slice(`/c/${id}`.length);
+		const quiz = /^\/quiz\/([^/]+)/.exec(rest)?.[1];
+		if (rest === '/tutor') {
+			const chat = ui.activeChat(id);
+			if (chat) lastSeen.mark(id, { kind: 'chat', chatId: chat });
+		} else if (quiz) lastSeen.mark(id, { kind: 'quiz', quizId: quiz });
+		// the Cram section and the prime screen count only with a session open in them
+		else if (rest === '/prime' && isOpen(store.priming.value)) lastSeen.mark(id, { kind: 'prime' });
+		else if (rest === '/cram' && isOpenCram(store.cram.value)) lastSeen.mark(id, { kind: 'cram' });
 	});
 	const title = $derived(store.graph.value?.course.title);
 </script>

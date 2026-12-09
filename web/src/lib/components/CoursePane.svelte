@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
+	import { resumeStep } from '#lib/actions.ts';
 	import type { Course } from '#lib/api/bindings.ts';
 	import { daysUntil, minutes, pct, shortDate, time } from '#lib/format.ts';
 
@@ -10,7 +11,8 @@
 	 * A course on Home as a hairline widget: under a top hairline, the code and name with the exam line on the right,
 	 * the cards due now as a big light figure, and one quiet line (recall, minutes left today). Marks where it came
 	 * from, whether it's shared, and whether its share has an update waiting. The whole widget opens the course; a
-	 * quick cram is marked as one and opens on its tutor chat.
+	 * quick cram is marked as one and opens on its tutor chat. Under it, a Continue link goes back to what the learner
+	 * was last on there, while it is unfinished.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -56,39 +58,66 @@
 	});
 
 	const update = $derived(store.update.value?.available ? store.update.value : null);
+	// what the learner was last on in this course, while it is unfinished (the course's play button says the same)
+	const resume = $derived(resumeStep(store));
 </script>
 
-<a class="widget" class:quick={course.quick} href={course.quick ? `/c/${course.id}/tutor` : `/c/${course.id}`}>
-	<header>
-		<span class="exam num">{exam}</span>
-		<h2><span class="code">{course.title}</span>{#if course.subject}{' '}<span class="name">{course.subject}</span>{/if}</h2>
-	</header>
+<div class="pane">
+	<a class="widget" class:quick={course.quick} href={course.quick ? `/c/${course.id}/tutor` : `/c/${course.id}`}>
+		<header>
+			<span class="exam num">{exam}</span>
+			<h2><span class="code">{course.title}</span>{#if course.subject}{' '}<span class="name">{course.subject}</span>{/if}</h2>
+		</header>
 
-	<p class="figure">
-		{#if due !== null}
-			<span class="dx-figure num">{due}</span><span class="unit">{due === 1 ? 'card due' : 'cards due'}</span>
-		{:else if store.graph.error}
-			<span class="dx-figure">—</span><span class="unit">Couldn’t load this course</span>
-		{:else}
-			<span class="dx-figure wait" aria-hidden="true">0</span><Loader kind="breathe" size={14} label="Loading" />
-		{/if}
-	</p>
-
-	<p class="quiet num">
-		{#if quiet}{quiet}{:else if store.plan.error && store.graph.error}Open it to try again{:else}&nbsp;{/if}
-	</p>
-
-	{#if course.quick || course.origin || course.share || update}
-		<p class="marks">
-			{#if course.quick}<span class="dx-chip" style:--tone="var(--dx-accent)" title="A quick cram: one thing gone over with the tutor"><Zap size={12} aria-hidden="true" />quick cram</span>{/if}
-			{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
-			{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
-			{#if update}<span class="dx-chip" style:--tone="var(--dx-accent)" title={`${course.origin?.author || 'The sharer'} published revision ${update.latest}. Open the course to apply it.`}><span class="dx-dot" aria-hidden="true"></span>update waiting</span>{/if}
+		<p class="figure">
+			{#if due !== null}
+				<span class="dx-figure num">{due}</span><span class="unit">{due === 1 ? 'card due' : 'cards due'}</span>
+			{:else if store.graph.error}
+				<span class="dx-figure">—</span><span class="unit">Couldn’t load this course</span>
+			{:else}
+				<span class="dx-figure wait" aria-hidden="true">0</span><Loader kind="breathe" size={14} label="Loading" />
+			{/if}
 		</p>
+
+		<p class="quiet num">
+			{#if quiet}{quiet}{:else if store.plan.error && store.graph.error}Open it to try again{:else}&nbsp;{/if}
+		</p>
+
+		{#if course.quick || course.origin || course.share || update}
+			<p class="marks">
+				{#if course.quick}<span class="dx-chip" style:--tone="var(--dx-accent)" title="A quick cram: one thing gone over with the tutor"><Zap size={12} aria-hidden="true" />quick cram</span>{/if}
+				{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
+				{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
+				{#if update}<span class="dx-chip" style:--tone="var(--dx-accent)" title={`${course.origin?.author || 'The sharer'} published revision ${update.latest}. Open the course to apply it.`}><span class="dx-dot" aria-hidden="true"></span>update waiting</span>{/if}
+			</p>
+		{/if}
+	</a>
+	{#if resume}
+		<button type="button" class="continue dx-link" title={`Continue where you left off: ${resume.label} · ${resume.detail}`} onclick={resume.run}>Continue · {resume.label}</button>
 	{/if}
-</a>
+</div>
 
 <style>
+	.pane {
+		display: grid;
+		align-content: start;
+		min-inline-size: 0;
+	}
+	.continue {
+		justify-self: start;
+		max-inline-size: 100%;
+		margin-block-start: 6px;
+		padding: 0;
+		background: none;
+		border: 0;
+		font: inherit;
+		font-size: 13.5px;
+		text-align: start;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		cursor: pointer;
+	}
 	.widget {
 		display: grid;
 		align-content: start;

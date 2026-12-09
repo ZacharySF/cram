@@ -100,6 +100,10 @@ CRAM is built around what actually works instead. It reads your course material 
 
 Every chat is a real [oh-my-pi](https://github.com/can1357/oh-my-pi) session. Agents don't just talk about your course: they call CRAM's tools to add units, link prerequisites, write and rewrite cards, create quizzes and ask you questions inline. Every tool call shows up in the chat as one quiet line, like "Added 3 cards to Partial derivatives", so you always know what changed. The chats sit on the map next to the units they're about, and branches hang off the chat they came from.
 
+### Quick cram, for one thing
+
+Not everything needs a course. **Quick cram** on Home asks one thing, what you want to go over, and takes anything you want to go from: pasted text, files, links. Then it opens a tutor chat on it straight away. It's the same tutor as everywhere else, with step-by-step lessons, inline questions, cards and quizzes, just aimed at that one topic for about twenty minutes. Behind it is a light course with no map, exam or plan to set up. It shows on Home marked *quick cram*, its cards come back for review like any others, and you delete it from its settings.
+
 ### Reviews at the forgetting point
 
 <img src="docs/screenshots/review.jpg" width="100%" alt="A review card from Lines and planes, marked 'at the forgetting point': Equation of the plane through x0, y0, z0 with normal a, b, c, with the answer a(x − x0) + b(y − y0) + c(z − z0) = 0 revealed. Four grade buttons: Again (back soon), Good (back in 6 days), Hard (back in 3 days), Easy (back in 9 days), with their keys.">

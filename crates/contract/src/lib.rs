@@ -44,6 +44,10 @@ pub struct Course {
     /// Who can see it on your profile (once published). Private by default.
     #[serde(default)]
     pub visibility: Visibility,
+    /// A quick cram: one topic to go over with the tutor, no map, exam or plan to build. Its single unit is the
+    /// topic and its Tutor chat is the usual one. Courses made before quick crams existed read as false.
+    #[serde(default)]
+    pub quick: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1134,6 +1138,22 @@ pub struct NewCourse {
     pub visibility: Option<Visibility>,
 }
 
+/// "Quick cram" (`POST /quick`): what the learner wants to go over, in their words. Sources are added to the course
+/// it returns the usual way, then a Tutor chat starts on its unit.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewQuickCram {
+    pub topic: String,
+}
+
+/// A new quick cram: the light course and its one unit, the topic.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCram {
+    pub course: Course,
+    pub unit: Unit,
+}
+
 /// Absent fields stay unchanged.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1658,7 +1678,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         AnswerInput, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
-        LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, CoursePatch,
+        LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,
+        CoursePatch,
         UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
         ApiError, AgentInfo, ShareOptions,
         CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,

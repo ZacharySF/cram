@@ -36,6 +36,7 @@ pub fn course(exam_at: Option<Ms>) -> Course {
         share: None,
         priming: PrimingStatus::NotStarted,
         visibility: Visibility::Private,
+        quick: false,
     }
 }
 

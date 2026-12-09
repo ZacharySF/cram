@@ -2627,6 +2627,51 @@ export function createFixture(): Api {
 		return `Here’s the core of ${unit ? `**${unit.title}**` : 'it'} in one line: $f_x(a,b) = \\lim_{h\\to0}\\frac{f(a+h,b)-f(a,b)}{h}$. Try the next widget when you’re ready, or select any sentence to branch off with a side question.`;
 	}
 
+	/** A quick cram's tutor: reads what was added, gives the topic objectives, pins a short plan and teaches step one. */
+	async function quickTutor(chat: Chat) {
+		chat.status = 'working';
+		emit({ type: 'chatStatus', chatId: chat.id, status: 'working', error: '' });
+		const unit = db.units.find((u) => chat.unitIds.includes(u.id));
+		const read = db.sources.filter((s) => s.courseId === chat.courseId);
+		await wait(600);
+		if (read.length) note(chat, `Read ${read.map((s) => s.name).join(', ')}`, 'read');
+		const objectives = ['Say what the idea is and when it applies', 'Work one example through, step by step', 'Spot the usual mistake before it costs you'];
+		if (unit) {
+			unit.objectives = objectives;
+			emit({ type: 'graphChanged', courseId: chat.courseId });
+			note(chat, `Gave ${unit.title} 3 objectives`, 'update_unit');
+		}
+		const topic = unit?.title ?? 'this';
+		await reply(chat, '', {
+			outline: {
+				current: 0,
+				steps: [
+					{ title: 'The idea', objective: objectives[0], minutes: 6 },
+					{ title: 'One worked through', objective: objectives[1], minutes: 8 },
+					{ title: 'Your turn', objective: objectives[2], minutes: 6 }
+				]
+			}
+		});
+		await reply(chat, `About 20 minutes on **${topic}**${read.length ? ', from what you added' : ''}. First the idea, then one worked through, then one on your own.`);
+		await reply(chat, '', {
+			lesson: {
+				id: id('l'),
+				title: `${topic}: the idea first`,
+				explanation: `Demo data: here the tutor explains **${topic}** in a few plain sentences (what it is, why it works, when you reach for it), in your material’s notation and citing it, before asking you anything.`,
+				picture: '',
+				workedExample: [
+					{ step: 'Write down what the problem gives you and what it asks for', why: 'Naming both tells you which tool fits.' },
+					{ step: 'Apply the one rule this topic is about', why: 'Each step is the rule, used once.' },
+					{ step: 'Check the answer against a quick estimate', why: 'Catches the usual slip before it costs marks.' }
+				],
+				objective: objectives[0],
+				outlineStep: 0,
+				awaits: true,
+				response: null
+			}
+		});
+	}
+
 	/** A new course's map grows unit by unit while the builder "reads"; with videos it then finds a few per unit. */
 	async function buildMap(cid: string, chat: Chat, videos: Videos = 'off') {
 		await wait(500);
@@ -3093,6 +3138,48 @@ export function createFixture(): Api {
 			await tick();
 			db.courses = db.courses.filter((c) => c.id !== cid);
 		},
+		async createQuick(b) {
+			await tick();
+			const topic = (b.topic ?? '').split(/\s+/).filter(Boolean).join(' ');
+			if (!topic) throw new Error('Say what you want to go over.');
+			const title = topic.length <= 60 ? topic : `${topic.slice(0, 60).trimEnd()}…`;
+			const c: Course = {
+				id: id('course'),
+				title,
+				subject: '',
+				examAt: null,
+				examLabel: '',
+				settings: clone(SETTINGS),
+				createdAt: now(),
+				origin: null,
+				share: null,
+				priming: 'skipped',
+				visibility: 'private',
+				quick: true
+			};
+			const u: Unit = {
+				id: id('u'),
+				courseId: c.id,
+				title,
+				summary: `What the learner wants to go over, in their words: “${topic}”`,
+				objectives: [],
+				estMinutes: 20,
+				weight: 2,
+				sourceRefs: [],
+				module: '',
+				pos: null,
+				testedOut: false,
+				masteredAt: null,
+				startedAt: null,
+				prior: null,
+				createdAt: now()
+			};
+			db.courses.push(c);
+			db.units.push(u);
+			emit({ type: 'courseChanged', courseId: c.id });
+			emit({ type: 'graphChanged', courseId: c.id });
+			return { course: clone(c), unit: clone(u) };
+		},
 		async graph(cid) {
 			await tick();
 			return graph(cid);
@@ -3446,10 +3533,10 @@ export function createFixture(): Api {
 			};
 			db.chats.push(c);
 			emit({ type: 'chatCreated', chat: clone(c) });
-			if (b.message) {
-				learner(c, b.message);
-				void reply(c, cannedReply(c, b.message));
-			} else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
+			if (b.message) learner(c, b.message);
+			if (b.role === 'tutor' && course(b.courseId).quick) void quickTutor(c);
+			else if (b.message) void reply(c, cannedReply(c, b.message));
+			else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
 			return clone(c);
 		},
 		async patchChat(cid, b) {

@@ -688,7 +688,8 @@ fn unit_titles(units: &[Unit], ids: &[Id]) -> Vec<String> {
     ids.iter().filter_map(|id| units.iter().find(|u| &u.id == id)).map(|u| u.title.clone()).collect()
 }
 
-fn clip(text: &str, max: usize) -> String {
+/// The text on one line, cut to `max` characters with an ellipsis.
+pub(crate) fn clip(text: &str, max: usize) -> String {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if t.chars().count() <= max { t } else { format!("{}…", t.chars().take(max).collect::<String>().trim_end()) }
 }

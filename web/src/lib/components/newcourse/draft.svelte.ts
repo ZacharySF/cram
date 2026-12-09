@@ -1,4 +1,6 @@
 import type { CardKind, Heard, SourceKind, Videos, Visibility } from '#lib/api/bindings.ts';
+import { api } from '#lib/api/client.ts';
+import { message } from '#lib/api/events.svelte.ts';
 import { DAY, toDateInput } from '#lib/format.ts';
 import { guessKind } from '#lib/model.ts';
 
@@ -33,48 +35,12 @@ export function linkOk(url: string): boolean {
 
 let keys = 0;
 
-export class Draft {
-	/** What the learner said or typed on the first step, as sentences. */
-	transcript = $state('');
-	heard = $state<Heard | null>(null);
-	/** Chip ids the learner unticked. */
-	off = $state<Record<string, boolean>>({});
-	/** Chip values the learner fixed by hand, by chip id. */
-	fixed = $state<Record<string, string>>({});
-
-	title = $state('');
-	subject = $state('');
-	examOn = $state(true);
-	examDay = $state(toDateInput(Date.now() + 21 * DAY));
-	examTime = $state('09:00');
-	examLabel = $state('Final exam');
+/**
+ * The material the learner adds for omp to read (files, photos, links), sent to a course as its sources. New course
+ * and Quick cram both collect it this way.
+ */
+export class Material {
 	items = $state<Item[]>([]);
-	videos = $state<Videos>('short');
-	minutes = $state(60);
-	kinds = $state<CardKind[]>(['basic', 'problem', 'explain']);
-	/** Anything else for the builder, typed on the last step. */
-	extra = $state('');
-	/** Who can see it on the learner's profile once it's shared; picked on the last step. */
-	visibility = $state<Visibility>('private');
-
-	/** What each field was last set to from a chip, so a later visit to the first step never undoes a hand edit. */
-	#applied: Record<string, string> = {};
-
-	get chips(): { main: Chip[]; topics: Chip[]; worries: Chip[] } {
-		const h = this.heard;
-		const chip = (id: string, label: string, value: string): Chip => ({ id, label, value: this.fixed[id] ?? value, on: !this.off[id] });
-		const main: Chip[] = [];
-		if (!h) return { main, topics: [], worries: [] };
-		const name = [h.code, h.title].filter(Boolean).join(' ');
-		if (name || this.fixed.course) main.push(chip('course', 'Course', name));
-		if (h.examDay || h.examLabel || this.fixed.exam) main.push(chip('exam', 'Exam', examWords(h)));
-		if (h.minutes || this.fixed.minutes) main.push(chip('minutes', 'Each day', h.minutes ? `${h.minutes} min` : ''));
-		return {
-			main,
-			topics: h.topics.map((t) => chip(`topic:${t}`, '', t)),
-			worries: h.worries.map((t) => chip(`worry:${t}`, 'Worried about', t))
-		};
-	}
 
 	get files(): FileItem[] {
 		return this.items.filter((i): i is FileItem => i.kind === 'file');
@@ -110,6 +76,69 @@ export class Draft {
 		const it = this.items.find((i) => i.key === key);
 		if (it?.kind === 'file' && it.photo) URL.revokeObjectURL(it.photo);
 		this.items = this.items.filter((i) => i.key !== key);
+	}
+
+	/** Sends what isn't sent yet (and can be) to the course; each item's status says how it went. How many failed. */
+	async send(courseId: string): Promise<number> {
+		let failed = 0;
+		for (const it of this.items) {
+			if (it.status === 'sent' || (it.status !== 'failed' && it.error)) continue;
+			it.error = '';
+			it.status = 'sending';
+			try {
+				if (it.kind === 'file') await api.uploadSources(courseId, [{ file: it.file, kind: it.source }]);
+				else await api.addLink(courseId, { url: it.url, title: it.title });
+				it.status = 'sent';
+			} catch (err) {
+				it.status = 'failed';
+				it.error = message(err);
+				failed++;
+			}
+		}
+		return failed;
+	}
+}
+
+export class Draft extends Material {
+	/** What the learner said or typed on the first step, as sentences. */
+	transcript = $state('');
+	heard = $state<Heard | null>(null);
+	/** Chip ids the learner unticked. */
+	off = $state<Record<string, boolean>>({});
+	/** Chip values the learner fixed by hand, by chip id. */
+	fixed = $state<Record<string, string>>({});
+
+	title = $state('');
+	subject = $state('');
+	examOn = $state(true);
+	examDay = $state(toDateInput(Date.now() + 21 * DAY));
+	examTime = $state('09:00');
+	examLabel = $state('Final exam');
+	videos = $state<Videos>('short');
+	minutes = $state(60);
+	kinds = $state<CardKind[]>(['basic', 'problem', 'explain']);
+	/** Anything else for the builder, typed on the last step. */
+	extra = $state('');
+	/** Who can see it on the learner's profile once it's shared; picked on the last step. */
+	visibility = $state<Visibility>('private');
+
+	/** What each field was last set to from a chip, so a later visit to the first step never undoes a hand edit. */
+	#applied: Record<string, string> = {};
+
+	get chips(): { main: Chip[]; topics: Chip[]; worries: Chip[] } {
+		const h = this.heard;
+		const chip = (id: string, label: string, value: string): Chip => ({ id, label, value: this.fixed[id] ?? value, on: !this.off[id] });
+		const main: Chip[] = [];
+		if (!h) return { main, topics: [], worries: [] };
+		const name = [h.code, h.title].filter(Boolean).join(' ');
+		if (name || this.fixed.course) main.push(chip('course', 'Course', name));
+		if (h.examDay || h.examLabel || this.fixed.exam) main.push(chip('exam', 'Exam', examWords(h)));
+		if (h.minutes || this.fixed.minutes) main.push(chip('minutes', 'Each day', h.minutes ? `${h.minutes} min` : ''));
+		return {
+			main,
+			topics: h.topics.map((t) => chip(`topic:${t}`, '', t)),
+			worries: h.worries.map((t) => chip(`worry:${t}`, 'Worried about', t))
+		};
 	}
 
 	/** Fills the later questions from the kept chips; a field the learner changed since is left alone. */

@@ -14,6 +14,8 @@ const QUIZ_WRITER: &str = include_str!("../../prompts/quiz_writer.md");
 const GRADER: &str = include_str!("../../prompts/grader.md");
 const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
+/// Added to a quick cram's Tutor prompt.
+const QUICK: &str = include_str!("../../prompts/quick.md");
 
 #[derive(Clone, Copy)]
 pub enum Prompt {
@@ -82,7 +84,11 @@ pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Sourc
     } else {
         units.iter().map(|u| u.title.as_str()).collect::<Vec<_>>().join(", ")
     };
-    let text = format!("{COMMON}\n\n{}", prompt.body());
+    let text = if course.quick && matches!(prompt, Prompt::Chat(ChatRole::Tutor)) {
+        format!("{COMMON}\n\n{}\n\n{QUICK}", prompt.body())
+    } else {
+        format!("{COMMON}\n\n{}", prompt.body())
+    };
     text.replace("{{course}}", &course.title)
         .replace("{{subject}}", &course.subject)
         .replace("{{exam}}", &exam_line(course, clock))

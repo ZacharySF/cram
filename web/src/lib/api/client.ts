@@ -44,6 +44,7 @@ import type {
 	MergeReport,
 	NewChat,
 	NewCourse,
+	NewQuickCram,
 	NewLink,
 	Plan,
 	Prereq,
@@ -56,6 +57,7 @@ import type {
 	Profile,
 	PublishResult,
 	Quiz,
+	QuickCram,
 	QuizConfig,
 	ReviewQuery,
 	ReviewQueue,
@@ -92,6 +94,8 @@ export interface Api {
 	createCourse(body: NewCourse): Promise<Course>;
 	patchCourse(id: string, body: CoursePatch): Promise<Course>;
 	deleteCourse(id: string): Promise<void>;
+	/** A quick cram: a light course with one unit, the topic; add its material, then start a Tutor chat on the unit. */
+	createQuick(body: NewQuickCram): Promise<QuickCram>;
 	graph(courseId: string): Promise<CourseGraph>;
 	uploadSources(courseId: string, files: Upload[]): Promise<Source[]>;
 	/** Adds a web page or video as a Link source. */
@@ -349,6 +353,7 @@ export const http: Api = {
 	createCourse: (b) => call('POST', '/courses', b),
 	patchCourse: (id, b) => call('PATCH', `/courses/${enc(id)}`, b),
 	deleteCourse: (id) => call('DELETE', `/courses/${enc(id)}`),
+	createQuick: (b) => call('POST', '/quick', b),
 	graph: (id) => call('GET', `/courses/${enc(id)}/graph`),
 	async uploadSources(courseId, files) {
 		// one request per kind: the route takes one optional `kind` for every file in it

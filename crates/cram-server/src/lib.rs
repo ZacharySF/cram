@@ -11,6 +11,7 @@ mod db;
 mod error;
 mod ops;
 mod priming;
+mod quick;
 mod scheduler;
 mod share;
 mod share_client;

@@ -247,6 +247,11 @@ export type Course = {
 	priming: PrimingStatus,
 	/**  Who can see it on your profile (once published). Private by default. */
 	visibility?: Visibility,
+	/**
+	 *  A quick cram: one topic to go over with the tutor, no map, exam or plan to build. Its single unit is the
+	 *  topic and its Tutor chat is the usual one. Courses made before quick crams existed read as false.
+	 */
+	quick?: boolean,
 };
 
 export type CourseGraph = {
@@ -676,6 +681,14 @@ export type NewLink = {
 	title?: string,
 };
 
+/**
+ *  "Quick cram" (`POST /quick`): what the learner wants to go over, in their words. Sources are added to the course
+ *  it returns the usual way, then a Tutor chat starts on its unit.
+ */
+export type NewQuickCram = {
+	topic?: string,
+};
+
 export type NextDue = {
 	again: number,
 	hard: number,
@@ -1006,6 +1019,12 @@ export type Question = {
 export type QuestionKind = "mcq" | "multiSelect" | "trueFalse" | "short" | "numeric" | "cloze" | "explain" | 
 /**  Multi-step problem, graded by an agent against a worked solution. */
 "problem";
+
+/**  A new quick cram: the light course and its one unit, the topic. */
+export type QuickCram = {
+	course: Course,
+	unit: Unit,
+};
 
 export type Quiz = {
 	id: string,

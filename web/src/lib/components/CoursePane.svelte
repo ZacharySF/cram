@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Zap from '@lucide/svelte/icons/zap';
 	import { untrack } from 'svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
@@ -8,7 +9,8 @@
 	/**
 	 * A course on Home as a hairline widget: under a top hairline, the code and name with the exam line on the right,
 	 * the cards due now as a big light figure, and one quiet line (recall, minutes left today). Marks where it came
-	 * from, whether it's shared, and whether its share has an update waiting. The whole widget opens the course.
+	 * from, whether it's shared, and whether its share has an update waiting. The whole widget opens the course; a
+	 * quick cram is marked as one and opens on its tutor chat.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -23,6 +25,7 @@
 	});
 
 	const exam = $derived.by(() => {
+		if (course.quick) return `Started ${shortDate(course.createdAt)}`;
 		const label = course.examLabel || 'Exam';
 		if (course.examAt === null) return 'No exam date';
 		const days = daysUntil(course.examAt);
@@ -46,6 +49,7 @@
 	const quiet = $derived.by(() => {
 		const parts: string[] = [];
 		if (recall !== null) parts.push(`Recall ${pct(recall)}`);
+		else if (store.graph.value && course.quick) parts.push(store.graph.value.chats.length ? 'Pick up where you left off' : 'Not started');
 		else if (store.graph.value) parts.push(units ? `${mastered} of ${units} units mastered` : 'No units yet');
 		if (todayMin !== null) parts.push(todayMin === 0 ? 'done for today' : `${minutes(todayMin)} today`);
 		return parts.join(' · ');
@@ -54,7 +58,7 @@
 	const update = $derived(store.update.value?.available ? store.update.value : null);
 </script>
 
-<a class="widget" href={`/c/${course.id}`}>
+<a class="widget" class:quick={course.quick} href={course.quick ? `/c/${course.id}/tutor` : `/c/${course.id}`}>
 	<header>
 		<span class="exam num">{exam}</span>
 		<h2><span class="code">{course.title}</span>{#if course.subject}{' '}<span class="name">{course.subject}</span>{/if}</h2>
@@ -74,8 +78,9 @@
 		{#if quiet}{quiet}{:else if store.plan.error && store.graph.error}Open it to try again{:else}&nbsp;{/if}
 	</p>
 
-	{#if course.origin || course.share || update}
+	{#if course.quick || course.origin || course.share || update}
 		<p class="marks">
+			{#if course.quick}<span class="dx-chip" style:--tone="var(--dx-accent)" title="A quick cram: one thing gone over with the tutor"><Zap size={12} aria-hidden="true" />quick cram</span>{/if}
 			{#if course.origin}<span class="dx-chip" title={course.origin.shareId ? 'Added from a share link' : 'Added from a .cram file'}>{course.origin.author ? `from ${course.origin.author}` : 'imported'}</span>{/if}
 			{#if course.share}<span class="dx-chip" title={`Published as a link, revision ${course.share.revision}`}>shared</span>{/if}
 			{#if update}<span class="dx-chip" style:--tone="var(--dx-accent)" title={`${course.origin?.author || 'The sharer'} published revision ${update.latest}. Open the course to apply it.`}><span class="dx-dot" aria-hidden="true"></span>update waiting</span>{/if}
@@ -118,6 +123,10 @@
 	.code {
 		white-space: nowrap;
 		transition: color 160ms var(--dx-ease);
+	}
+	/* a quick cram is named by the learner's own words: let them wrap */
+	.quick .code {
+		white-space: normal;
 	}
 	.name {
 		font-weight: 400;

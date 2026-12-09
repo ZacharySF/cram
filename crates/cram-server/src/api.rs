@@ -27,7 +27,7 @@ use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::priming;
 use crate::share;
-use crate::{cram, scheduler, sheet};
+use crate::{cram, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -37,6 +37,7 @@ pub fn router(app: AppRef) -> Router {
         .route("/agent", get(agent))
         .route("/courses", get(courses).post(create_course))
         .route("/courses/{id}", patch(patch_course).delete(delete_course))
+        .route("/quick", post(create_quick))
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/links", post(add_link))
@@ -137,6 +138,10 @@ async fn courses(State(app): S) -> J<Vec<Course>> {
 
 async fn create_course(State(app): S, Json(b): Json<NewCourse>) -> J<Course> {
     Ok(Json(app.create_course(b).await?))
+}
+
+async fn create_quick(State(app): S, Json(b): Json<NewQuickCram>) -> J<QuickCram> {
+    Ok(Json(quick::create(&app, b).await?))
 }
 
 async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<CoursePatch>) -> J<Course> {

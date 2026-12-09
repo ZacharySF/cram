@@ -222,6 +222,19 @@ Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/upd
 Everything else serves the embedded SPA (`index.html` fallback). The server binds `127.0.0.1:7357` by default
 (`cram --port`, `--listen`, `--data`, `--open`).
 
+Only the server's own pages may use it (`guard.rs`), since any website open in a browser on this computer can send
+requests to `127.0.0.1`:
+
+- `Host` must be `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, or the `--listen` address and port when
+  that is a specific address elsewhere (a Tailscale IP); anything else is 403. This stops DNS rebinding.
+- Every method but GET, HEAD and OPTIONS needs an `Origin` that is one of those addresses (as `http://host:port`),
+  or, with no `Origin` (or `null`), `Sec-Fetch-Site: same-origin` or `none`; anything else is 403 with an
+  `ApiError`. Top-level GETs from other sites, like a share page's **Open in CRAM** link to `/import?share=`, still
+  work.
+- HTML responses carry `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- `CRAM_DEV_ORIGIN` (for example `http://127.0.0.1:5173`) adds one more trusted origin and its host, for the UI dev
+  server, whose proxy forwards the browser's `Host` and `Origin` unchanged.
+
 ## Agents (omp RPC)
 
 Each chat is one omp session, driven by an `omp --mode rpc --no-ui` child process:

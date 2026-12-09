@@ -19,6 +19,8 @@ use crate::share_client::{Listing, Session};
 
 /// How long a sign-in started here can come back.
 const STATE_TTL: Duration = Duration::from_secs(15 * 60);
+/// The most sign-ins kept waiting at once; starting another forgets the oldest.
+const MAX_PENDING: usize = 16;
 
 /// The most a profile photo may weigh (the page uploads a 512×512 crop, far smaller).
 pub const MAX_PHOTO_BYTES: usize = 5 * 1024 * 1024;
@@ -51,6 +53,10 @@ impl Auth {
         let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         pending.retain(|_, at| now.duration_since(*at) < STATE_TTL);
+        while pending.len() >= MAX_PENDING {
+            let Some(oldest) = pending.iter().min_by_key(|(_, at)| **at).map(|(s, _)| s.clone()) else { break };
+            pending.remove(&oldest);
+        }
         pending.insert(state.clone(), now);
         state
     }

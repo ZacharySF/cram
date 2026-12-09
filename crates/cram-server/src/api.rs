@@ -25,6 +25,7 @@ use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::guard::{self, Guard};
 use crate::priming;
 use crate::share;
 use crate::{cram, quick, scheduler, sheet};
@@ -32,7 +33,8 @@ use crate::{cram, quick, scheduler, sheet};
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
 
-pub fn router(app: AppRef) -> Router {
+/// The API, the SSE stream and the SPA, behind [`guard::check`].
+pub fn router(app: AppRef, guard: Guard) -> Router {
     let api = Router::new()
         .route("/agent", get(agent))
         .route("/courses", get(courses).post(create_course))
@@ -120,7 +122,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}/send", post(send_course))
         .route("/events", get(events))
         .fallback(|| async { ApiErr::not_found("API route") });
-    Router::new().nest("/api", api).fallback(spa).with_state(app)
+    let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
+    guard::protect(router, guard)
 }
 
 // ───────────────────────────── agent and courses ─────────────────────────────

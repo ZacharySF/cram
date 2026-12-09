@@ -235,7 +235,7 @@ cargo build --release -p cram-server
 | Flag | Default | |
 | --- | --- | --- |
 | `--port` | `7357` | |
-| `--listen` | `127.0.0.1` | Use your Tailscale IP to reach it from your phone. There's no login, so anyone who can reach the address can use it. |
+| `--listen` | `127.0.0.1` | Use your Tailscale IP to reach it from your phone, and open CRAM at that IP (it only answers to the address it listens on and to `127.0.0.1`/`localhost`). There's no login, so anyone who can reach the address can use it. |
 | `--data` | `$CRAM_DATA`, else `$XDG_DATA_HOME/cram`, else `~/.local/share/cram` | SQLite database, uploaded sources, agent sessions |
 | `--open` | off | Opens the browser once it's listening |
 
@@ -263,6 +263,7 @@ cargo build --release -p cram-server
 <summary><b>Develop</b></summary>
 
 ```bash
+export CRAM_DEV_ORIGIN=http://127.0.0.1:5173       # the server takes changes only from its own pages and this one
 cargo run -p cram-server -- --data /tmp/cram-dev    # API on :7357
 cd web && pnpm dev                                  # UI on :5173, proxies /api
 cargo run -p xtask -- bindings                      # after changing crates/contract

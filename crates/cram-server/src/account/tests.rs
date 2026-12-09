@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::guard::tests::serve;
 use crate::share::tests::{Mock, app, options, sharer_course, spawn_mock_with};
 use crate::share_client::GOOGLE_NOT_SET_UP;
 
@@ -173,6 +174,17 @@ fn only_this_computer_can_be_the_callback() {
     for bad in ["127.0.0.1", "example.com:80", "127.0.0.1:x", "evil.127.0.0.1:80", ""] {
         assert_eq!(local_host(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn waiting_sign_ins_are_capped() {
+    let auth = Auth::default();
+    let first = auth.start();
+    std::thread::sleep(Duration::from_millis(2));
+    let states: Vec<String> = (0..MAX_PENDING * 2).map(|_| auth.start()).collect();
+    assert_eq!(auth.0.lock().expect("pending").len(), MAX_PENDING);
+    assert!(!auth.finish(&first), "the oldest is forgotten");
+    assert!(auth.finish(states.last().expect("last")), "the newest still comes back");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -512,11 +524,8 @@ async fn a_course_in_the_inbox_opens_as_an_import_preview() {
 async fn the_browser_signs_in_through_the_local_routes() {
     let (_, _, base) = spawn_worker().await;
     let app = app(&base, "routes");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let local = format!("http://{}", listener.local_addr().expect("addr"));
-    let router = crate::api::router(Arc::clone(&app));
-    tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
-    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().expect("client");
+    let (local, client) = serve(&app).await;
+    let http = client.redirect(reqwest::redirect::Policy::none()).build().expect("client");
 
     let account: Account =
         http.get(format!("{local}/api/account")).send().await.expect("get").json().await.expect("json");
@@ -659,11 +668,8 @@ async fn signed_in_a_photo_makes_the_profile_on_this_computer_from_the_account()
 async fn the_browser_uploads_reads_and_removes_the_photo() {
     let (_, _, base) = spawn_worker().await;
     let app = app(&base, "photo-routes");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let local_url = format!("http://{}", listener.local_addr().expect("addr"));
-    let router = crate::api::router(Arc::clone(&app));
-    tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
-    let http = reqwest::Client::new();
+    let (local_url, client) = serve(&app).await;
+    let http = client.build().expect("client");
     let photo = format!("{local_url}/api/profile/local/photo");
     app.put_local_profile(local("Zach", "", "")).await.expect("profile");
 

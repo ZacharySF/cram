@@ -179,6 +179,20 @@ impl Agents {
         Ok(Spawn { program, args, cwd: dir })
     }
 
+    /// The hearer's omp command line: no session, no built-in tools (it only reads the words it is sent and answers
+    /// through its host tool), omp's default model, and little thinking so the chips come back while the learner is
+    /// still on the first step.
+    pub fn hearer_spec(&self, app: &AppRef, prompt_file: &Path) -> Result<Spawn, String> {
+        let program = self.program.clone().ok_or("omp is not on PATH.")?;
+        let mut args = base_args(&app.data, true);
+        args.push("--no-tools".to_owned());
+        args.push("--system-prompt".to_owned());
+        args.push(prompt_file.display().to_string());
+        args.push("--thinking".to_owned());
+        args.push("low".to_owned());
+        Ok(Spawn { program, args, cwd: app.data.clone() })
+    }
+
     /// Marks a quiz as being graded; false when it already is.
     pub fn begin_grading(&self, quiz_id: &str) -> bool {
         lock(&self.grading).insert(quiz_id.to_owned())

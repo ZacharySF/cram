@@ -14,6 +14,7 @@ import type {
 	AnswerReflection,
 	ApiError,
 	BranchChat,
+	CheckedLink,
 	BuildRequest,
 	Card,
 	CardInput,
@@ -106,13 +107,15 @@ export interface Api {
 	uploadSources(courseId: string, files: Upload[]): Promise<Source[]>;
 	/** Adds a web page or video as a Link source. */
 	addLink(courseId: string, body: NewLink): Promise<Source>;
+	/** The link check every source gets, asked before a course exists; throws with what's wrong. */
+	checkLink(body: NewLink): Promise<CheckedLink>;
 	sourceUrl(id: string): string;
 	deleteSource(id: string): Promise<void>;
 	/** Lets agents open a link that came in an imported course. */
 	acceptSource(id: string): Promise<Source>;
 	/** Starts the map builder; `choices` are New course's videos and card kinds. */
 	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
-	/** What a learner's words about a new course say: course, exam, topics, worries, minutes a day. */
+	/** What omp hears in a learner's words about a new course (503 when it can't: New course goes on without). */
 	hear(body: HearRequest): Promise<Heard>;
 	createUnit(courseId: string, body: UnitInput): Promise<Unit>;
 	patchUnit(id: string, body: UnitPatch): Promise<Unit>;
@@ -400,6 +403,7 @@ export const http: Api = {
 		return out;
 	},
 	addLink: (courseId, b) => call('POST', `/courses/${enc(courseId)}/links`, b),
+	checkLink: (b) => call('POST', '/links/check', b),
 	sourceUrl: (id) => `${BASE}/sources/${enc(id)}/file`,
 	deleteSource: (id) => call('DELETE', `/sources/${enc(id)}`),
 	acceptSource: (id) => call('POST', `/sources/${enc(id)}/accept`),

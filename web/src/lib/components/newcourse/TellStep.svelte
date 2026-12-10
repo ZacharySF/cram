@@ -1,9 +1,8 @@
 <script lang="ts">
 	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import Mic from '@lucide/svelte/icons/mic';
-	import { api } from '#lib/api/client.ts';
-	import { message } from '#lib/api/events.svelte.ts';
 	import { dissolve } from '#lib/dx/dither.ts';
+	import Loader from '#lib/dx/Loader.svelte';
 	import HeardChip from './HeardChip.svelte';
 	import MicButton from './MicButton.svelte';
 	import Wave from './Wave.svelte';
@@ -11,9 +10,10 @@
 	import { Speech } from './speech.svelte.ts';
 
 	/**
-	 * q23 A + C, the first step: "Tell omp about this course". The big mic and the words arriving live, then the
-	 * chips omp picked out of them (course, exam, topics, worries, minutes a day) to tick or fix. Typing works the
-	 * same and is all there is where the browser can't listen. On a phone the mic sits under the thumb.
+	 * The first step: "Tell omp about this course". The big mic and the words arriving live, then the chips omp picked
+	 * out of them (course, subject, exam, minutes a day, topics, worries, material) to tick or fix. Typing works the
+	 * same and is all there is where the browser can't listen. On a phone the mic sits under the thumb. omp hears the
+	 * words when the learner pauses (a little longer while the mic is on, so a breath doesn't start it).
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -26,39 +26,33 @@
 	let editDay = $state('');
 	let editTime = $state('');
 	let fresh = $state<Record<string, boolean>>({});
-	let hearError = $state<string | null>(null);
 
 	$effect(() => () => speech.close());
 
-	// what was said, read again a moment after it changes
+	// what was said, heard again once the learner pauses
 	$effect(() => {
-		const text = draft.transcript.trim();
-		if (!text) {
-			draft.heard = null;
-			return;
-		}
-		const t = setTimeout(async () => {
-			try {
-				const before = new Set(ids());
-				draft.heard = await api.hear({ text });
-				hearError = null;
-				const now = ids().filter((id) => !before.has(id));
-				fresh = Object.fromEntries(now.map((id) => [id, true]));
-				setTimeout(() => (fresh = {}), 1600);
-			} catch (err) {
-				hearError = message(err);
-			}
-		}, 450);
+		draft.transcript;
+		const t = setTimeout(() => void draft.hear(), speech.listening ? 2000 : 800);
 		return () => clearTimeout(t);
 	});
 
-	function ids(): string[] {
+	// chips that just arrived get a dither wash (not the ones already there when the step opens)
+	let seen: Set<string> | null = null;
+	let washing: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
 		const c = draft.chips;
-		return [...c.main, ...c.topics, ...c.worries].map((x) => x.id);
-	}
+		const now = [...c.main, ...c.topics, ...c.worries, ...c.material].map((x) => x.id);
+		const added = seen ? now.filter((id) => !seen!.has(id)) : [];
+		seen = new Set(now);
+		if (!added.length) return;
+		fresh = Object.fromEntries(added.map((id) => [id, true]));
+		clearTimeout(washing);
+		washing = setTimeout(() => (fresh = {}), 1600);
+	});
+	$effect(() => () => clearTimeout(washing));
 
 	const chips = $derived(draft.chips);
-	const anything = $derived(chips.main.length + chips.topics.length + chips.worries.length > 0);
+	const anything = $derived(chips.main.length + chips.topics.length + chips.worries.length + chips.material.length > 0);
 	const clock = $derived(`${Math.floor(speech.seconds / 60)}:${String(speech.seconds % 60).padStart(2, '0')}`);
 
 	function toggle(c: Chip) {
@@ -159,13 +153,19 @@
 	{/if}
 
 	{#if speech.error}<p class="dx-error" role="alert">{speech.error}</p>{/if}
-	{#if hearError}<p class="dx-hint" role="alert">Couldn’t pick things out just now ({hearError}). Your words still go to omp.</p>{/if}
+	{#if draft.hearError && !draft.hearing}
+		<p class="dx-hint" role="alert">omp couldn’t pick things out just now. Nothing is lost: your words go to the builder, and the next steps ask for the rest.</p>
+	{/if}
 
 	{#if anything}
 		<section class="heard" aria-label="What omp heard" transition:dissolve={{ duration: 180 }}>
 			<header>
 				<h2 class="h">What omp heard</h2>
-				<p class="dx-faint">Untick what’s wrong, tap the pencil to fix it.</p>
+				{#if draft.hearing}
+					<span class="busy dx-label" aria-live="polite"><Loader kind="pulse" size={12} label="" />Reading it again</span>
+				{:else}
+					<p class="dx-faint">Untick what’s wrong, tap the pencil to fix it.</p>
+				{/if}
 			</header>
 			<div class="chips">
 				{#each chips.main as c (c.id)}{@render chip(c)}{/each}
@@ -178,8 +178,20 @@
 						</div>
 					</div>
 				{/if}
+				{#if chips.material.length}
+					<div class="group">
+						<span class="dx-label">Material you mentioned</span>
+						<div class="topics">
+							{#each chips.material as c (c.id)}{@render chip(c, 'sm')}{/each}
+						</div>
+					</div>
+				{/if}
 			</div>
 		</section>
+	{:else if draft.hearing}
+		<p class="busy dx-label first" aria-live="polite" transition:dissolve={{ duration: 160 }}>
+			<Loader kind="pulse" size={12} label="" />omp is picking out the course, the exam and what worries you
+		</p>
 	{/if}
 
 	{#if speech.supported}
@@ -231,19 +243,23 @@
 	.dot {
 		inline-size: 0.55em;
 		block-size: 0.55em;
-		border-radius: 999px;
+		border-radius: 1px;
 		background: var(--dx-accent);
-		box-shadow: 0 0 0 0.3em color-mix(in oklch, var(--dx-accent) 22%, transparent);
-		animation: beat 1.4s ease-in-out infinite;
+		animation: beat 1.4s steps(2, jump-none) infinite;
 	}
 	.time {
+		font-family: var(--dx-mono);
 		color: var(--dx-ink);
-		font-weight: 300;
 		font-variant-numeric: tabular-nums;
 	}
 	@keyframes beat {
 		50% {
-			box-shadow: 0 0 0 0.12em color-mix(in oklch, var(--dx-accent) 10%, transparent);
+			opacity: 0.35;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.dot {
+			animation: none;
 		}
 	}
 	.words {
@@ -284,6 +300,18 @@
 		margin: 0;
 		font-size: 13.5px;
 	}
+	.busy {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		min-block-size: 18px;
+		color: var(--dx-ink-2);
+	}
+	.busy.first {
+		padding-block-start: 16px;
+		border-block-start: 1px solid var(--dx-line);
+	}
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
@@ -310,7 +338,6 @@
 		border: 1px solid var(--dx-accent);
 		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
-		box-shadow: 0 0 0 3px color-mix(in oklch, var(--dx-accent) 22%, transparent);
 	}
 	.fix .dx-input {
 		inline-size: auto;

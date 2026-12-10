@@ -146,6 +146,27 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
 }
 
 #[tokio::test]
+async fn without_omp_a_quick_cram_is_still_made_and_its_tutor_waits_with_the_topic() {
+    // `app` has no omp at all: Start works, nothing is sent, nothing is left working
+    let app = app("noomp");
+    assert!(!app.agents.info(&app).await.available);
+    let q = create(&app, quick("Le passé composé, for Friday"), vec![]).await.expect("made without agents");
+    assert!(q.course.quick);
+    assert_ne!(q.chat.status, ChatStatus::Working, "nothing is answering it");
+    let (cid, chat_id) = (q.course.id.clone(), q.chat.id.clone());
+    let (messages, chat, unit) = app
+        .db
+        .call(move |c| Ok((db::messages(c, &chat_id)?, db::chat(c, &chat_id)?, db::units(c, &cid)?.remove(0))))
+        .await
+        .expect("read");
+    assert!(messages.is_empty(), "the topic is not posted in the learner's name with no tutor to answer");
+    assert_ne!(chat.chat.status, ChatStatus::Working);
+    assert!(unit.summary.contains("Le passé composé, for Friday"), "the topic waits in the unit for the tutor");
+    assert!(unit.started_at.is_some(), "the unit is open to study by hand");
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
 async fn a_bad_link_makes_nothing_and_names_the_link() {
     let app = app("badlink");
     let staged = app.data.join("staged.pdf");

@@ -5,8 +5,9 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 
 	/**
-	 * One thing omp heard, as a pill: the tick (kept or not), the faint label, the value, and a pencil to fix it.
-	 * `fresh` is a chip that just arrived, a dither wash crossing it; unticked it turns to a dotted outline.
+	 * One thing omp heard, as a small square tag: the tick (kept or not), the label in mono, the value, and a pencil to
+	 * fix it. Kept, the accent dither rises from its foot; `fresh` is one that just arrived, a dither wash crossing it;
+	 * unticked it turns to a dotted outline with the value struck through.
 	 */
 	let {
 		label,
@@ -64,8 +65,18 @@
 	}
 	.on {
 		border: 1px solid color-mix(in oklch, var(--dx-accent) 50%, transparent);
-		background: color-mix(in oklch, var(--dx-accent) 11%, var(--dx-sunk));
+		background: var(--dx-sunk);
 		color: var(--dx-ink);
+	}
+	/* kept: the accent dither rising from the foot, low enough that the words stay clear */
+	.on::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 9px;
+		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
+		image-rendering: pixelated;
+		pointer-events: none;
 	}
 	button {
 		display: grid;
@@ -103,6 +114,7 @@
 	}
 	.lab {
 		color: var(--dx-ink-3);
+		font: 400 11px / 1 var(--dx-mono);
 	}
 	.val {
 		overflow: hidden;

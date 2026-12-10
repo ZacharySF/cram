@@ -1,6 +1,8 @@
-//! Agents without a chat: quiz writing and grading, in `--no-session` omp processes with one host tool each.
+//! Agents without a chat: quiz writing and grading, the hearer, in `--no-session` omp processes with one host tool
+//! each.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::prompts::{self, Prompt};
-use super::rpc::{Frame, Omp, classify};
+use super::rpc::{Frame, Omp, Spawn, classify};
 use super::tools::{args, definitions};
 use crate::app::{AppRef, Snapshot, clock, new_id, now_ms};
 use crate::db::{self, enc};
@@ -25,6 +27,7 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A worker process and its frames.
 pub struct Worker {
+    /// Empty for the hearer, which runs before any course exists.
     pub course_id: String,
     omp: Arc<Omp>,
     rx: mpsc::UnboundedReceiver<Value>,
@@ -49,17 +52,44 @@ impl Worker {
             .await
             .map_err(|e| e.message)?;
         let system = prompts::render(prompt, &snap.course, &[], &sources, clock());
-        let file = app.prompts_dir(course_id).join(format!("{}-{}.md", tool, new_id()));
-        tokio::fs::create_dir_all(app.prompts_dir(course_id)).await.map_err(|e| e.to_string())?;
-        tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
         let effort = effort.unwrap_or(snap.course.settings.effort);
-        let spec = app.agents.spawn_spec(app, &snap.course, &file, None, true, effort)?;
-        let spawned = Omp::spawn(spec, app.agents.running()).await;
+        let course = snap.course;
+        let types = course.settings.question_types;
+        Self::launch(app, course_id, &app.prompts_dir(course_id), system, tool, types, |file| {
+            app.agents.spawn_spec(app, &course, file, None, true, effort)
+        })
+        .await
+    }
+
+    /// The hearer: it works before any course exists, so it has no sources, no course model and no built-in tools.
+    pub async fn spawn_hearer(app: &AppRef, system: String, tool: &str) -> Result<Worker, String> {
+        let dir = app.data.join("prompts");
+        Self::launch(app, "", &dir, system, tool, QuestionTypes::default(), |file| app.agents.hearer_spec(app, file))
+            .await
+    }
+
+    /// Writes the system prompt to `dir`, starts omp with `spec`'s command line, gives it `tool`, and removes the
+    /// prompt file again once omp has read it.
+    async fn launch(
+        app: &AppRef,
+        course_id: &str,
+        dir: &Path,
+        system: String,
+        tool: &str,
+        types: QuestionTypes,
+        spec: impl FnOnce(&Path) -> Result<Spawn, String>,
+    ) -> Result<Worker, String> {
+        let file = dir.join(format!("{}-{}.md", tool, new_id()));
+        tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+        tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
+        let spawned = match spec(&file) {
+            Ok(spec) => Omp::spawn(spec, app.agents.running()).await,
+            Err(e) => Err(e),
+        };
         let _ = tokio::fs::remove_file(&file).await;
         let (omp, rx) = spawned?;
         app.agents.track(&omp);
-        omp.request("set_host_tools", definitions(&[tool], snap.course.settings.question_types), COMMAND_TIMEOUT)
-            .await?;
+        omp.request("set_host_tools", definitions(&[tool], types), COMMAND_TIMEOUT).await?;
         Ok(Worker { course_id: course_id.to_owned(), omp, rx, used: false, open: 0 })
     }
 

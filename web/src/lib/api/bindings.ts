@@ -272,6 +272,17 @@ export type CheckResult = {
 	suggested: Rating,
 };
 
+/**
+ *  A link that would be accepted as a source (`POST /links/check`, the same check every link gets), before there
+ *  is a course to add it to.
+ */
+export type CheckedLink = {
+	/**  The address as it will be stored. */
+	url: string,
+	/**  Its host without `www.`, for the row: "khanacademy.org". */
+	host: string,
+};
+
 /**  How sure the learner was before seeing the answer. */
 export type Confidence = "guess" | "unsure" | "sure";
 
@@ -535,23 +546,28 @@ export type HearRequest = {
 	text?: string,
 };
 
-/**  What `POST /hear` picked out of the words; empty / `None` where nothing was said about it. */
+/**
+ *  What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
+ *  about it. Each field is one of New course's chips.
+ */
 export type Heard = {
-	/**  Course code, as "MATH 251". */
-	code: string,
-	/**  The course's name: "Calc III". */
-	title: string,
+	/**  The course's code or short name, the way it would be titled: "MATH 251". */
+	course: string,
+	/**  What it is about, in words: "Calculus III". */
+	subject: string,
 	/**  "Exam 2", "Midterm", "Final exam". */
 	examLabel: string,
-	/**  Local exam day, `YYYY-MM-DD`, never in the past. */
+	/**  Local exam day, `YYYY-MM-DD`, today or later. */
 	examDay: string | null,
 	/**  Exam time, `HH:MM`. */
 	examTime: string | null,
+	/**  Minutes a day they can study. */
+	minutesPerDay: number | null,
 	topics: string[],
 	/**  What the learner is worried about. */
 	worries: string[],
-	/**  Minutes a day they can study. */
-	minutes: number | null,
+	/**  Material they mentioned: "Stewart, chapters 12 to 16", "the lecture slides". */
+	materialHints: string[],
 };
 
 /**  `POST /import/:token` (optional body). */

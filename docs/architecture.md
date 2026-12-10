@@ -197,7 +197,8 @@ modified.
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
 | DELETE `/sources/:id` | → 204 |
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
-| POST `/hear` | `HearRequest` → `Heard` (what New course's first step heard) |
+| POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
+| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
 | POST `/courses/:id/build` | `BuildRequest` (instructions, videos, card kinds, effort) → `Chat` (a Builder chat that reads all sources and builds the map) |
 | POST `/courses/:id/units` | `UnitInput` → `Unit` |
 | PATCH `/units/:id` | `UnitPatch` → `Unit` |
@@ -310,7 +311,10 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   question. A branch is a map node linked to its parent chat and to the parent's units.
 - **Workers** (no chat, no session): quiz writing and answer grading run in short-lived `--no-session` processes with
   the `quiz_writer` / `grader` prompts and one host tool each (`submit_questions`, `submit_grade`). A warm grader process
-  is kept for `/review/check` latency (new_session between checks).
+  is kept for `/review/check` latency (new_session between checks). The **hearer** (`hear.rs`, prompt `hearer.md`) reads
+  what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
+  so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
+  checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
 - Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
 - **Effort** (`Effort`: Normal / More / Max; the course default in `CourseSettings.effort`, per chat in `Chat.effort`,
   per run on builds and quizzes): always passed as `--thinking`, mapped against omp's own default `high` so each step
@@ -338,8 +342,10 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
+| `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
 
-Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`)
+Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, and
+`hearer`, which stands alone with today's date)
 and are rendered with the course title, exam date and days left, and the chat's units.
 
 ### Teach first (`agent/lesson.rs`)

@@ -10,6 +10,7 @@ mod cram;
 mod db;
 mod error;
 mod guard;
+mod hear;
 mod links;
 mod ops;
 mod photo;

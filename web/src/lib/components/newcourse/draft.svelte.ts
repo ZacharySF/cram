@@ -12,7 +12,7 @@ import { guessKind } from '#lib/model.ts';
 export type Status = 'added' | 'sending' | 'sent' | 'failed';
 
 export type FileItem = { key: number; kind: 'file'; file: File; source: SourceKind; photo: string | null; status: Status; error: string };
-export type LinkItem = { key: number; kind: 'link'; url: string; title: string; status: Status; error: string };
+export type LinkItem = { key: number; kind: 'link'; url: string; host: string; title: string; status: Status; error: string };
 export type Item = FileItem | LinkItem;
 
 /** One thing omp heard, as a chip: what it says, whether it is kept, and whether the learner fixed it by hand. */
@@ -25,13 +25,6 @@ export const MIX: readonly { kind: CardKind; label: string }[] = [
 	{ kind: 'explain', label: 'Explain why' },
 	{ kind: 'cloze', label: 'Fill the blank' }
 ];
-
-const CODE = /^([A-Za-z]{2,5}\s?\d{3,4}[A-Za-z]?)\b[\s,:—–-]*(.*)$/;
-
-/** Looks like a web address: `http(s)://` and a dotted host, no spaces. The server checks the rest (public only). */
-export function linkOk(url: string): boolean {
-	return /^https?:\/\/[^\s/?#]+\.[^\s/?#]+([/?#]\S*)?$/.test(url.trim());
-}
 
 let keys = 0;
 
@@ -64,12 +57,20 @@ export class Material {
 		}
 	}
 
-	/** Adds a link; false (and nothing added) when it isn't a web address. */
-	addLink(url: string, title = ''): boolean {
-		const u = url.trim();
-		if (!linkOk(u)) return false;
-		if (!this.links.some((l) => l.url === u)) this.items.push({ key: ++keys, kind: 'link', url: u, title: title.trim(), status: 'added', error: '' });
-		return true;
+	/**
+	 * Adds a link once the server's link check (the one every source gets) passes it; a bare `example.com/page` gets
+	 * `https://`. What's wrong with it when it isn't added, null when it is (or was already there).
+	 */
+	async addLink(url: string, title = ''): Promise<string | null> {
+		const t = url.trim();
+		const u = /^[\w-]+(\.[\w-]+)+(?:[/?#:]|$)/.test(t) ? `https://${t}` : t;
+		try {
+			const ok = await api.checkLink({ url: u, title: title.trim() });
+			if (!this.links.some((l) => l.url === ok.url)) this.items.push({ key: ++keys, kind: 'link', url: ok.url, host: ok.host, title: title.trim(), status: 'added', error: '' });
+			return null;
+		} catch (err) {
+			return message(err);
+		}
 	}
 
 	remove(key: number) {
@@ -99,10 +100,20 @@ export class Material {
 	}
 }
 
+export type Week = [number, number, number, number, number, number, number];
+
+/** The most minutes a day New course offers (the slider's end). */
+export const MAX_MINUTES = 240;
+
 export class Draft extends Material {
 	/** What the learner said or typed on the first step, as sentences. */
 	transcript = $state('');
+	/** What omp picked out of the transcript; null before it has heard anything. */
 	heard = $state<Heard | null>(null);
+	/** omp is picking things out right now. */
+	hearing = $state(false);
+	/** Why nothing could be picked out the last time; the words still go to the builder. */
+	hearError = $state<string | null>(null);
 	/** Chip ids the learner unticked. */
 	off = $state<Record<string, boolean>>({});
 	/** Chip values the learner fixed by hand, by chip id. */
@@ -114,9 +125,13 @@ export class Draft extends Material {
 	examDay = $state(toDateInput(Date.now() + 21 * DAY));
 	examTime = $state('09:00');
 	examLabel = $state('Final exam');
-	videos = $state<Videos>('short');
+	/** Off until the learner asks: finding videos searches the web and makes the build longer. */
+	videos = $state<Videos>('off');
+	/** Minutes a day, every day. */
 	minutes = $state(60);
-	kinds = $state<CardKind[]>(['basic', 'problem', 'explain']);
+	/** Minutes by weekday, Monday first, once the learner opens "Different by weekday"; null = `minutes` every day. */
+	week = $state<Week | null>(null);
+	kinds = $state<CardKind[]>(['basic', 'problem', 'explain', 'cloze']);
 	/** How hard the builder thinks. */
 	effort = $state<Effort>('normal');
 	/** Anything else for the builder, typed on the last step. */
@@ -126,21 +141,70 @@ export class Draft extends Material {
 
 	/** What each field was last set to from a chip, so a later visit to the first step never undoes a hand edit. */
 	#applied: Record<string, string> = {};
+	/** The words the last answer (or failure) was about. */
+	#heardText = '';
+	/** The words changed while omp was still on the last ones. */
+	#again = false;
 
-	get chips(): { main: Chip[]; topics: Chip[]; worries: Chip[] } {
+	/** The plan's minutes for each weekday. */
+	get dailyMinutes(): Week {
+		const m = Math.max(0, Math.round(this.minutes));
+		return this.week ? (this.week.map((x) => Math.max(0, Math.round(x || 0))) as Week) : [m, m, m, m, m, m, m];
+	}
+
+	/**
+	 * Asks omp what it hears in the transcript. One request at a time: words that change meanwhile are heard once it
+	 * answers. Unchanged words are not asked about twice.
+	 */
+	async hear() {
+		const text = this.transcript.trim();
+		if (this.hearing) {
+			this.#again = true;
+			return;
+		}
+		if (text === this.#heardText) return;
+		if (!text) {
+			this.#heardText = '';
+			this.heard = null;
+			this.hearError = null;
+			return;
+		}
+		this.hearing = true;
+		try {
+			this.heard = await api.hear({ text });
+			this.hearError = null;
+		} catch (err) {
+			this.hearError = message(err);
+		} finally {
+			this.#heardText = text;
+			this.hearing = false;
+		}
+		if (this.#again) {
+			this.#again = false;
+			await this.hear();
+		}
+	}
+
+	get chips(): { main: Chip[]; topics: Chip[]; worries: Chip[]; material: Chip[] } {
 		const h = this.heard;
 		const chip = (id: string, label: string, value: string): Chip => ({ id, label, value: this.fixed[id] ?? value, on: !this.off[id] });
 		const main: Chip[] = [];
-		if (!h) return { main, topics: [], worries: [] };
-		const name = [h.code, h.title].filter(Boolean).join(' ');
-		if (name || this.fixed.course) main.push(chip('course', 'Course', name));
+		if (!h) return { main, topics: [], worries: [], material: [] };
+		if (h.course || this.fixed.course) main.push(chip('course', 'Course', h.course));
+		if (h.subject || this.fixed.subject) main.push(chip('subject', 'About', h.subject));
 		if (h.examDay || h.examLabel || this.fixed.exam) main.push(chip('exam', 'Exam', examWords(h)));
-		if (h.minutes || this.fixed.minutes) main.push(chip('minutes', 'Each day', h.minutes ? `${h.minutes} min` : ''));
+		if (h.minutesPerDay || this.fixed.minutes) main.push(chip('minutes', 'Each day', h.minutesPerDay ? `${h.minutesPerDay} min` : ''));
 		return {
 			main,
 			topics: h.topics.map((t) => chip(`topic:${t}`, '', t)),
-			worries: h.worries.map((t) => chip(`worry:${t}`, 'Worried about', t))
+			worries: h.worries.map((t) => chip(`worry:${t}`, 'Worried about', t)),
+			material: h.materialHints.map((t) => chip(`material:${t}`, '', t))
 		};
+	}
+
+	/** The material the learner mentioned and kept, to remind them on the material step. */
+	get mentioned(): string[] {
+		return this.chips.material.filter((c) => c.on && c.value.trim()).map((c) => c.value.trim());
 	}
 
 	/** Fills the later questions from the kept chips; a field the learner changed since is left alone. */
@@ -152,38 +216,38 @@ export class Draft extends Material {
 			this.#applied[field] = value;
 			write();
 		};
-		const course = this.chips.main.find((c) => c.id === 'course');
-		if (course?.on && course.value.trim()) {
-			const m = CODE.exec(course.value.trim());
-			const [title, subject] = m ? [m[1].toUpperCase().replace(/^([A-Z]+)(\d)/, '$1 $2'), m[2].trim()] : [course.value.trim(), ''];
-			set('title', title, () => (this.title = title));
-			if (subject) set('subject', subject, () => (this.subject = subject));
-		}
-		const exam = this.chips.main.find((c) => c.id === 'exam');
-		if (exam?.on) {
+		const kept = (id: string) => {
+			const c = this.chips.main.find((x) => x.id === id);
+			return c?.on && c.value.trim() ? c.value.trim() : null;
+		};
+		const title = kept('course');
+		if (title) set('title', title, () => (this.title = title));
+		const subject = kept('subject');
+		if (subject) set('subject', subject, () => (this.subject = subject));
+		if (kept('exam')) {
 			const day = this.fixed.examDay ?? h.examDay;
 			const at = this.fixed.examTime ?? h.examTime;
 			if (day) set('examDay', day, () => ((this.examDay = day), (this.examOn = true)));
 			if (at) set('examTime', at, () => (this.examTime = at));
 			if (h.examLabel) set('examLabel', h.examLabel, () => (this.examLabel = h.examLabel));
 		}
-		const mins = this.chips.main.find((c) => c.id === 'minutes');
-		const n = Number.parseInt(mins?.value ?? '', 10);
-		if (mins?.on && n > 0) {
-			const v = Math.min(240, Math.max(10, Math.round(n / 5) * 5));
-			set('minutes', String(v), () => (this.minutes = v));
+		const n = Number.parseInt(kept('minutes') ?? '', 10);
+		if (n > 0) {
+			const v = Math.min(MAX_MINUTES, Math.max(10, Math.round(n / 5) * 5));
+			set('minutes', String(v), () => ((this.minutes = v), (this.week = null)));
 		}
 	}
 
 	/** What the first step adds to the builder's instructions: the learner's own words, and what they kept and unticked. */
 	get heardNotes(): string {
-		const { main, topics, worries } = this.chips;
+		const { main, topics, worries, material } = this.chips;
 		const kept = (cs: Chip[]) => cs.filter((c) => c.on && c.value.trim()).map((c) => c.value.trim());
 		const out: string[] = [];
 		if (this.transcript.trim()) out.push(`What I told omp about this course: “${this.transcript.trim()}”`);
 		if (kept(topics).length) out.push(`Topics I mentioned: ${kept(topics).join(', ')}.`);
 		if (kept(worries).length) out.push(`I’m worried about: ${kept(worries).join(', ')}.`);
-		const wrong = [...main, ...topics, ...worries].filter((c) => !c.on && c.value.trim()).map((c) => c.value.trim());
+		if (kept(material).length) out.push(`Material I mentioned: ${kept(material).join('; ')}.`);
+		const wrong = [...main, ...topics, ...worries, ...material].filter((c) => !c.on && c.value.trim()).map((c) => c.value.trim());
 		if (wrong.length) out.push(`Heard wrong, ignore: ${wrong.join('; ')}.`);
 		return out.join('\n\n');
 	}

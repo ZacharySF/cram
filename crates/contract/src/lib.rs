@@ -1415,6 +1415,17 @@ pub struct NewLink {
     pub title: String,
 }
 
+/// A link that would be accepted as a source (`POST /links/check`, the same check every link gets), before there
+/// is a course to add it to.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckedLink {
+    /// The address as it will be stored.
+    pub url: String,
+    /// Its host without `www.`, for the row: "khanacademy.org".
+    pub host: String,
+}
+
 /// Spoken or typed words about a new course (`POST /hear`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1422,25 +1433,28 @@ pub struct HearRequest {
     pub text: String,
 }
 
-/// What `POST /hear` picked out of the words; empty / `None` where nothing was said about it.
+/// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
+/// about it. Each field is one of New course's chips.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Heard {
-    /// Course code, as "MATH 251".
-    pub code: String,
-    /// The course's name: "Calc III".
-    pub title: String,
+    /// The course's code or short name, the way it would be titled: "MATH 251".
+    pub course: String,
+    /// What it is about, in words: "Calculus III".
+    pub subject: String,
     /// "Exam 2", "Midterm", "Final exam".
     pub exam_label: String,
-    /// Local exam day, `YYYY-MM-DD`, never in the past.
+    /// Local exam day, `YYYY-MM-DD`, today or later.
     pub exam_day: Option<String>,
     /// Exam time, `HH:MM`.
     pub exam_time: Option<String>,
+    /// Minutes a day they can study.
+    pub minutes_per_day: Option<u16>,
     pub topics: Vec<String>,
     /// What the learner is worried about.
     pub worries: Vec<String>,
-    /// Minutes a day they can study.
-    pub minutes: Option<u16>,
+    /// Material they mentioned: "Stewart, chapters 12 to 16", "the lecture slides".
+    pub material_hints: Vec<String>,
 }
 
 /// Error body for every non-2xx response.
@@ -2027,6 +2041,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Effort,
         QuestionTypes,
         NewLink,
+        CheckedLink,
         HearRequest,
         Heard,
         ApiError,

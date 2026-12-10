@@ -44,6 +44,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/links", post(add_link))
+        .route("/links/check", post(check_link))
         .route("/hear", post(hear))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", axum::routing::delete(delete_source))
@@ -371,8 +372,15 @@ async fn accept_source(State(app): S, Path(id): Path<String>) -> J<Source> {
     Ok(Json(app.accept_source(id).await?))
 }
 
-async fn hear(Json(b): Json<HearRequest>) -> J<Heard> {
-    Ok(Json(cram_core::heard::hear(&b.text, crate::app::clock())))
+async fn hear(State(app): S, Json(b): Json<HearRequest>) -> J<Heard> {
+    Ok(Json(crate::hear::hear(&app, &b.text).await?))
+}
+
+/// The one link check (`links::check`), asked before a course exists, so New course can say what's wrong as a link
+/// is added instead of at Build.
+async fn check_link(Json(b): Json<NewLink>) -> J<CheckedLink> {
+    let url = crate::links::check(&b.url).map_err(ApiErr::bad)?;
+    Ok(Json(CheckedLink { host: crate::links::host(&url), url: url.to_string() }))
 }
 
 async fn source_file(State(app): S, Path(id): Path<String>) -> ApiResult<Response> {

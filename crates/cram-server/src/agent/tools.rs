@@ -417,6 +417,26 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "required": ["score", "verdict", "feedback"]
             }),
         ),
+        "submit_heard" => {
+            let list = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
+            (
+                "Deliver what the learner said about their new course. Leave out anything they did not say.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "course": { "type": "string", "description": "The course code or short name as they'd title it, code normalised like \"MATH 251\". Empty if not said." },
+                        "subject": { "type": "string", "description": "What the course is about in words (\"Calculus III\"). Empty if not said." },
+                        "examAt": { "type": "string", "description": "Local date of the exam, \"YYYY-MM-DD\", or with the time \"YYYY-MM-DDTHH:MM\" (24-hour). Today or later. Empty if no date was said." },
+                        "examLabel": { "type": "string", "description": "What the exam is called: \"Final exam\", \"Midterm 2\", \"Exam 3\". Empty if not said." },
+                        "minutesPerDay": { "type": "integer", "minimum": 0, "maximum": 600, "description": "Minutes a day they can study; 0 if not said." },
+                        "topics": list("Topics the course or exam covers, each a short noun phrase in their words."),
+                        "worries": list("What they are worried about or struggle with, each a short noun phrase."),
+                        "materialHints": list("Material they mentioned (a textbook and its chapters, slides, notes, a website), each a short phrase.")
+                    },
+                    "required": ["course", "subject", "examAt", "examLabel", "minutesPerDay", "topics", "worries", "materialHints"]
+                }),
+            )
+        }
         _ => return None,
     })
 }

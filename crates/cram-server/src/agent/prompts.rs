@@ -1,4 +1,5 @@
-//! System prompts: `common.md` + the role's file, rendered by plain placeholder replacement.
+//! System prompts: `common.md` + the role's file, rendered by plain placeholder replacement. The hearer, which runs
+//! before any course exists, has a prompt of its own.
 
 use chrono::{Local, TimeZone};
 use contract::{ChatRole, Course, QuestionTypes, Source, SourceKind, Unit};
@@ -16,6 +17,14 @@ const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
+const HEARER: &str = include_str!("../../prompts/hearer.md");
+
+/// The hearer's system prompt: today's date and weekday, so it can resolve "next Friday".
+pub fn hearer(clock: Clock) -> String {
+    let today = clock.today();
+    let weekday = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").map(|d| d.format("%A").to_string());
+    HEARER.replace("{{today}}", &today).replace("{{weekday}}", &weekday.unwrap_or_default())
+}
 
 #[derive(Clone, Copy)]
 pub enum Prompt {

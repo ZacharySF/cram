@@ -104,8 +104,8 @@ const wait = (ms: number) => {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
- * The demo's stand-in for the server's word rules (cram-core `heard.rs`), covering the common phrasings only: a
- * course code, "December 20", "at 9 am", a list after "covers", one after "worried about", "N minutes a day".
+ * The demo's stand-in for the hearer (an omp worker on the server), covering the common phrasings only: a course
+ * code, "December 20", "at 9 am", a list after "covers", one after "worried about", "N minutes a day", a textbook.
  */
 function demoHear(text: string): Heard {
 	const t = text.replace(/[’]/g, "'");
@@ -140,15 +140,17 @@ function demoHear(text: string): Heard {
 	};
 	const label = /\b(midterm|final|exam|test)\s*(\d)?\b/i.exec(t);
 	const mins = /\b(\d{1,3})\s*(?:minutes|mins?)\s+(?:a|per|each|every)\s+(?:day|night)/i.exec(t) ?? (/\ban hour\s+(?:a|per|each|every)\s+(?:day|night)/i.test(t) ? ['', '60'] : null);
+	const book = /\b(?:we use|using|the textbook is|from)\s+([a-z][\w' ]{2,30}?(?:,?\s+chapters?\s+\d+(?:\s*(?:to|-|through)\s*\d+)?)?)(?=[,.;]|\s+(?:and|i|my)\b|$)/i.exec(t);
 	return {
-		code: code ? `${code[1].toUpperCase()} ${code[2]}` : '',
-		title: after ? after[1].trim().replace(/\b\w/g, (c) => c.toUpperCase()) : '',
+		course: code ? `${code[1].toUpperCase()} ${code[2]}` : '',
+		subject: after ? after[1].trim().replace(/\b\w/g, (c) => c.toUpperCase()) : '',
 		examLabel: label ? (label[1].toLowerCase() === 'final' ? 'Final exam' : `${label[1][0].toUpperCase()}${label[1].slice(1).toLowerCase()}${label[2] ? ` ${label[2]}` : ''}`) : '',
 		examDay,
 		examTime,
+		minutesPerDay: mins ? Number(mins[1]) : null,
 		topics: list(/\b(?:covers|covering|topics are|topics include)\s+(.+)/i),
 		worries: list(/\b(?:worried about|scared of|struggle with|struggling with|don't understand)\s+(.+)/i),
-		minutes: mins ? Number(mins[1]) : null
+		materialHints: book ? [book[1].trim().replace(/^\w/, (c) => c.toUpperCase())] : []
 	};
 }
 
@@ -3446,8 +3448,18 @@ export function createFixture(): Api {
 			emit({ type: 'graphChanged', courseId: cid });
 			return clone(s);
 		},
-		async hear(b) {
+		async checkLink(b) {
 			await tick();
+			const url = (b.url ?? '').trim();
+			const host = /^https?:\/\/([^\s/:?#]+)/i.exec(url)?.[1]?.toLowerCase();
+			if (!host || !host.includes('.') || /\s/.test(url)) throw new Error('That isn’t a web address. Paste a link that starts with https://.');
+			if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|lan|internal|home)$/.test(host))
+				throw new Error('That link points at this computer or a private network. Only public web pages and videos can be sources.');
+			return { url, host: host.replace(/^www\./, '') };
+		},
+		async hear(b) {
+			// omp takes a moment to read it
+			await wait(1200);
 			return demoHear(b.text ?? '');
 		},
 		sourceUrl: (sid) => {

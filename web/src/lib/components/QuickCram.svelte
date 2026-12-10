@@ -40,12 +40,8 @@
 	const agentOff = $derived(live.agent.value?.available === false);
 	const ready = $derived(!!topic.trim());
 
-	/** Pasted text goes in as a notes file, like any other material. */
 	function addPasted() {
-		const text = pasted.trim();
-		if (!text) return;
-		const n = material.files.filter((f) => f.file.name.startsWith('Pasted notes')).length;
-		material.addFiles([new File([text], n ? `Pasted notes ${n + 1}.md` : 'Pasted notes.md', { type: 'text/markdown' })]);
+		material.addPasted(pasted);
 		pasted = '';
 		pasting = false;
 	}

@@ -15,12 +15,14 @@
 	import { bytes } from '#lib/format.ts';
 	import { SOURCE_KINDS } from '#lib/model.ts';
 	import type { Draft, Item } from './draft.svelte.ts';
+	import { linksIn } from './pasted.ts';
 
 	/**
 	 * One big drop zone with three doors under it (Documents, Photos, Links), and everything added listed with what it
 	 * is, its state once Build sends it, and remove. Links are web pages and videos omp reads by address; each is
-	 * checked as it is added (public web addresses only), so a bad one is named here and not at Build. Material the
-	 * learner mentioned on the first step is listed as a reminder.
+	 * checked as it is added (public web addresses only), so a bad one is named here and not at Build. Pasted or dropped
+	 * text that isn't a list of addresses goes in as notes. Material the learner mentioned on the first step is listed
+	 * as a reminder.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -28,6 +30,9 @@
 	let photos = $state<HTMLInputElement>();
 	let dragging = $state(false);
 	let linking = $state(false);
+	let pasting = $state(false);
+	let pasted = $state('');
+	let pasteField = $state<HTMLTextAreaElement>();
 	let checking = $state(false);
 	let url = $state('');
 	let title = $state('');
@@ -43,9 +48,14 @@
 			draft.addFiles(dt.files);
 			return;
 		}
-		// a link dragged from another tab; one that can't be a source says why in the link form
-		const dropped = (dt.getData('text/uri-list') || dt.getData('text/plain')).split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
-		for (const u of dropped) {
+		// a link dragged from another tab (one that can't be a source says why in the link form), or text as notes
+		const text = dt.getData('text/uri-list') || dt.getData('text/plain');
+		const links = linksIn(text);
+		if (!links) {
+			draft.addPasted(text);
+			return;
+		}
+		for (const u of links) {
 			const wrong = await draft.addLink(u);
 			if (wrong) {
 				linking = true;
@@ -53,6 +63,12 @@
 				linkError = wrong;
 			}
 		}
+	}
+
+	function addPasted() {
+		draft.addPasted(pasted);
+		pasted = '';
+		pasting = false;
 	}
 
 	async function addLink(e: SubmitEvent) {
@@ -98,7 +114,18 @@
 		<button type="button" class="disc" aria-label="Choose files" onclick={() => docs?.click()}><Upload /></button>
 		<span class="words">
 			<span class="line">Drop files, photos or links here</span>
-			<span class="dx-faint sub">or <button type="button" class="dx-link" onclick={() => docs?.click()}>choose from your computer</button></span>
+			<span class="dx-faint sub"
+				>or <button type="button" class="dx-link" onclick={() => docs?.click()}>choose from your computer</button>, or
+				<button
+					type="button"
+					class="dx-link"
+					aria-expanded={pasting}
+					onclick={() => {
+						pasting = !pasting;
+						if (pasting) queueMicrotask(() => pasteField?.focus());
+					}}>paste text</button
+				></span
+			>
 		</span>
 	</div>
 	<div class="doors">
@@ -126,6 +153,16 @@
 	<input bind:this={docs} type="file" multiple hidden accept=".pdf,.doc,.docx,.ppt,.pptx,.key,.odt,.odp,.rtf,.txt,.md,.epub,.tex,.html,image/*" onchange={(e) => (draft.addFiles(e.currentTarget.files), (e.currentTarget.value = ''))} />
 	<input bind:this={photos} type="file" multiple hidden accept="image/*" capture="environment" onchange={(e) => (draft.addFiles(e.currentTarget.files, true), (e.currentTarget.value = ''))} />
 </div>
+
+{#if pasting}
+	<div class="dx-field paste" transition:dissolve={{ duration: 160 }}>
+		<textarea bind:this={pasteField} class="dx-textarea" bind:value={pasted} rows="6" aria-label="Text for omp to read" placeholder="Paste notes, the syllabus, a page of the textbook…"></textarea>
+		<div class="paste-foot">
+			<span class="dx-hint">It goes in as notes omp reads.</span>
+			<Button onclick={addPasted} disabled={!pasted.trim()}>Add text</Button>
+		</div>
+	</div>
+{/if}
 
 {#if linking}
 	<form class="link" onsubmit={addLink} transition:dissolve={{ duration: 160 }} novalidate>
@@ -311,6 +348,15 @@
 	}
 	.bad {
 		color: var(--dx-a2);
+	}
+	.paste-foot {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.paste-foot .dx-hint {
+		flex: 1;
+		margin: 0;
 	}
 	.list {
 		list-style: none;

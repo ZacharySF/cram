@@ -3,6 +3,7 @@ import { api } from '#lib/api/client.ts';
 import { message } from '#lib/api/events.svelte.ts';
 import { DAY, toDateInput } from '#lib/format.ts';
 import { guessKind } from '#lib/model.ts';
+import { pastedName } from './pasted.ts';
 
 /**
  * Everything New course collects before Build, one question per screen: what the learner told omp (and the chips
@@ -55,6 +56,12 @@ export class Material {
 				error: file.size === 0 ? 'This file is empty.' : ''
 			});
 		}
+	}
+
+	/** Pasted text goes in as a notes file, like any other material. */
+	addPasted(text: string) {
+		const t = text.trim();
+		if (t) this.addFiles([new File([t], pastedName(this.files.map((f) => f.file.name)), { type: 'text/markdown' })]);
 	}
 
 	/**

@@ -212,8 +212,12 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
         "update_unit" => {
             let mut props = unit_fields();
             props.insert("unitId".to_owned(), json!({ "type": "string" }));
+            props.insert(
+                "replaceSourceRefs".to_owned(),
+                json!({ "type": "boolean", "description": "Replace the unit's sourceRefs with the ones given instead of adding them (default false: added, existing refs kept)." }),
+            );
             (
-                "Edit a unit; omitted fields stay unchanged.",
+                "Edit a unit; omitted fields stay unchanged. sourceRefs are added to the unit's refs unless replaceSourceRefs is true.",
                 json!({ "type": "object", "properties": props, "required": ["unitId"] }),
             )
         }
@@ -249,12 +253,14 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
             }),
         ),
         "add_link" => (
-            "Add a web page or video as a source of this course. Returns its sourceId for sourceRefs.",
+            "Add a public web page or video as a source of this course. With unitId it is also cited on that unit (added to its sourceRefs, the others kept). Returns its sourceId.",
             json!({
                 "type": "object",
                 "properties": {
-                    "url": { "type": "string", "description": "The http(s) address." },
-                    "title": { "type": "string", "description": "What the learner sees: the page or video title (a video's with its length)." }
+                    "url": { "type": "string", "description": "The public http(s) address (never a file path, localhost or a private network)." },
+                    "title": { "type": "string", "description": "What the learner sees: the page or video title (a video's with its length)." },
+                    "unitId": { "type": "string", "description": "The unit it teaches; it is added to that unit's sourceRefs." },
+                    "locator": { "type": "string", "description": "With unitId: where in it, e.g. \"video, 8 min\" or \"section 2\"." }
                 },
                 "required": ["url", "title"]
             }),
@@ -528,7 +534,7 @@ fn round2(x: f64) -> f64 {
 async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let id = ctx.course_id.clone();
-    let sources = ctx.app.db.call(move |c| db::sources(c, &id)).await.map_err(api)?;
+    let sources = ctx.app.db.call(move |c| db::agent_sources(c, &id)).await.map_err(api)?;
     let clk = clock();
     let states: HashMap<String, UnitState> =
         graph::unit_states(&s.view(), clk).into_iter().map(|x| (x.unit_id.clone(), x)).collect();
@@ -890,8 +896,21 @@ pub fn plural(n: usize, word: &str) -> String {
 #[serde(rename_all = "camelCase")]
 struct UpdateUnitArg {
     unit_id: String,
+    #[serde(default)]
+    replace_source_refs: bool,
     #[serde(flatten)]
     patch: UnitPatch,
+}
+
+/// Adds the refs `unit` doesn't already have (same source and locator), in order.
+fn add_refs(unit: &Unit, new: Vec<SourceRef>) -> Vec<SourceRef> {
+    let mut refs = unit.source_refs.clone();
+    for r in new {
+        if !refs.iter().any(|x| x.source_id == r.source_id && x.locator == r.locator) {
+            refs.push(r);
+        }
+    }
+    refs
 }
 
 async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
@@ -900,6 +919,10 @@ async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let mut unit = resolve(&s, &a.unit_id)?.clone();
     let mut patch = a.patch;
     patch.weight = patch.weight.map(|w| w.clamp(1, 3));
+    // Agents add sources to a unit; dropping the pages it already cites takes saying so.
+    if !a.replace_source_refs {
+        patch.source_refs = patch.source_refs.map(|new| add_refs(&unit, new));
+    }
     apply_unit_patch(&mut unit, patch).map_err(api)?;
     let u = unit.clone();
     ctx.app.db.call(move |c| db::update_unit(c, &u)).await.map_err(api)?;
@@ -1031,10 +1054,37 @@ async fn start_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     Ok(Outcome::ok(json!({ "started": unit.id }), format!("Started {}", unit.title)))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddLinkArg {
+    url: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    unit_id: String,
+    #[serde(default)]
+    locator: String,
+}
+
+/// Checks the address like every link ([`crate::links::check`]); with a unit, cites it there too, keeping its refs.
 async fn add_link(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
-    let a: NewLink = args("add_link", v)?;
-    let s = ctx.app.add_link(ctx.course_id.clone(), a).await.map_err(api)?;
-    Ok(Outcome::ok(json!({ "sourceId": s.id, "name": s.name }), format!("Added a link: {}", s.name)))
+    let a: AddLinkArg = args("add_link", v)?;
+    let unit =
+        if a.unit_id.trim().is_empty() { None } else { Some(resolve(&snapshot(ctx).await?, &a.unit_id)?.clone()) };
+    let s = ctx.app.add_link(ctx.course_id.clone(), NewLink { url: a.url, title: a.title }).await.map_err(api)?;
+    let Some(mut unit) = unit else {
+        return Ok(Outcome::ok(json!({ "sourceId": s.id, "name": s.name }), format!("Added a link: {}", s.name)));
+    };
+    unit.source_refs =
+        add_refs(&unit, vec![SourceRef { source_id: s.id.clone(), locator: a.locator.trim().to_owned() }]);
+    let u = unit.clone();
+    ctx.app.db.call(move |c| db::update_unit(c, &u)).await.map_err(api)?;
+    ctx.app.graph_changed(&ctx.course_id);
+    priming::content_changed(&ctx.app, &ctx.course_id);
+    Ok(Outcome::ok(
+        json!({ "sourceId": s.id, "name": s.name, "unitId": unit.id }),
+        format!("Added a link to {}: {}", unit.title, s.name),
+    ))
 }
 
 #[derive(Deserialize)]

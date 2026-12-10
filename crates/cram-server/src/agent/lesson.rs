@@ -400,7 +400,14 @@ mod tests {
     use super::*;
 
     fn reply(answer: &str, stuck: Option<StuckRung>) -> WidgetReply {
-        WidgetReply { answer: answer.into(), confidence: None, sure: None, thinking: String::new(), stuck, correct: None }
+        WidgetReply {
+            answer: answer.into(),
+            confidence: None,
+            sure: None,
+            thinking: String::new(),
+            stuck,
+            correct: None,
+        }
     }
 
     #[test]

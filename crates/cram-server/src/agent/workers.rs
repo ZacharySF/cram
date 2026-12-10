@@ -16,6 +16,7 @@ use super::tools::{args, definitions};
 use crate::app::{AppRef, Snapshot, clock, new_id, now_ms};
 use crate::db::{self, enc};
 use crate::error::{ApiErr, ApiResult};
+use futures_util::future::BoxFuture;
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 const GRADE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -42,8 +43,11 @@ impl Worker {
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
-        let (snap, sources) =
-            app.db.call(move |c| Ok((Snapshot::load(c, &id)?, db::sources(c, &id)?))).await.map_err(|e| e.message)?;
+        let (snap, sources) = app
+            .db
+            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?)))
+            .await
+            .map_err(|e| e.message)?;
         let system = prompts::render(prompt, &snap.course, &[], &sources, clock());
         let file = app.prompts_dir(course_id).join(format!("{}-{}.md", tool, new_id()));
         tokio::fs::create_dir_all(app.prompts_dir(course_id)).await.map_err(|e| e.to_string())?;
@@ -290,7 +294,9 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
     let (cid, qid) = (course_id.to_owned(), quiz_id.to_owned());
     let (snap, sources, logs, quiz) = app
         .db
-        .call(move |c| Ok((Snapshot::load(c, &cid)?, db::sources(c, &cid)?, db::logs(c, &cid)?, db::quiz(c, &qid)?)))
+        .call(move |c| {
+            Ok((Snapshot::load(c, &cid)?, db::agent_sources(c, &cid)?, db::logs(c, &cid)?, db::quiz(c, &qid)?))
+        })
         .await
         .map_err(|e| e.message)?;
     let clk = clock();

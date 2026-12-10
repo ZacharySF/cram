@@ -169,7 +169,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
             let row = db::chat(c, &id)?;
             let course = db::course(c, &row.chat.course_id)?;
             let units = db::units(c, &course.id)?;
-            let sources = db::sources(c, &course.id)?;
+            let sources = db::agent_sources(c, &course.id)?;
             Ok((row, course, units, sources))
         })
         .await?;
@@ -753,10 +753,8 @@ async fn require_agent(app: &AppRef) -> ApiResult<()> {
 
 pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     let cid = input.course_id.clone();
-    let (course, units, quizzes) = app
-        .db
-        .call(move |c| Ok((db::course(c, &cid)?, db::units(c, &cid)?, db::quizzes(c, &cid)?)))
-        .await?;
+    let (course, units, quizzes) =
+        app.db.call(move |c| Ok((db::course(c, &cid)?, db::units(c, &cid)?, db::quizzes(c, &cid)?))).await?;
     for u in &input.unit_ids {
         if !units.iter().any(|x| &x.id == u) {
             return Err(ApiErr::not_found("Unit"));
@@ -877,7 +875,7 @@ pub fn latest_tutor(chats: &[ChatRow], unit_id: &str) -> Option<Chat> {
 pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiResult<Chat> {
     require_agent(app).await?;
     let cid = course_id.clone();
-    let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::sources(c, &cid)?))).await?;
+    let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::agent_sources(c, &cid)?))).await?;
     let effort = req.effort.unwrap_or(course.settings.effort);
     let row = new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new(), effort);
     let chat = insert_chat(app, row).await?;
@@ -915,9 +913,9 @@ pub fn build_prompt(title: &str, sources: &[Source], req: &BuildRequest) -> (Str
         shown.push(said.to_owned());
         prompt.push_str(&format!(
             "\nVideos: after creating the units, find one to three {what} for each unit with `web_search`, ones that \
-             teach exactly that unit well. Add each with `add_link` (title: the video's title and its length), then \
-             cite it in the unit's sourceRefs with `update_unit` (locator: \"video, <length>\"). Skip a unit rather than \
-             add an off-topic or weak video.\n"
+             teach exactly that unit well. Add each with `add_link` with the unit's `unitId` (title: the video's title \
+             and its length; locator: \"video, <length>\"); that cites it on the unit and keeps its other sources. Skip \
+             a unit rather than add an off-topic or weak video.\n"
         ));
     }
     let all = [CardKind::Basic, CardKind::Cloze, CardKind::Explain, CardKind::Problem];

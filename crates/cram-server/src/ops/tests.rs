@@ -128,8 +128,10 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
     assert!(!build_prompt("MATH 251", &[], &all).1.contains("Cards:"));
 }
 
+/// A link travels only when sources are shared (as format 2), is listed in the preview, and stays closed to agents
+/// until allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_shared_link_keeps_its_address() {
+async fn a_shared_link_keeps_its_address_only_with_sources_and_waits_to_be_allowed() {
     let alice = app("share-alice");
     let bob = app("share-bob");
     let c = course(&alice).await;
@@ -155,14 +157,27 @@ async fn a_shared_link_keeps_its_address() {
             note: String::new(),
         };
         let (_, bytes) = alice.export_file(c.id.clone(), options).await.expect("export");
+        let version = crate::bundle::read(&bytes).expect("read").bundle.manifest.version;
+        assert_eq!(version, if include_sources { 2 } else { 1 });
         let preview = bob.preview_file(bytes).await.expect("preview");
-        let got = bob.import(preview.token).await.expect("import");
-        let graph = bob.graph(got.id).await.expect("graph");
+        let got = bob.import(preview.token, ImportChoice::default()).await.expect("import");
+        let graph = bob.graph(got.id.clone()).await.expect("graph");
+        if !include_sources {
+            assert!(preview.links.is_empty() && graph.sources.is_empty(), "the address stays home");
+            assert!(graph.units[0].source_refs.is_empty());
+            continue;
+        }
+        assert_eq!(preview.links[0].host, "youtu.be");
         let s = &graph.sources[0];
         assert_eq!(
-            (s.kind, s.path.as_str(), s.name.as_str()),
-            (SourceKind::Link, "https://youtu.be/abc", "Chain rule, 6:12")
+            (s.kind, s.path.as_str(), s.name.as_str(), s.accepted),
+            (SourceKind::Link, "https://youtu.be/abc", "Chain rule, 6:12", false)
         );
+        let gid = got.id.clone();
+        assert!(bob.db.call(move |c| db::agent_sources(c, &gid)).await.expect("agent").is_empty(), "not yet");
+        bob.accept_source(s.id.clone()).await.expect("allow");
+        let gid = got.id.clone();
+        assert_eq!(bob.db.call(move |c| db::agent_sources(c, &gid)).await.expect("agent").len(), 1);
     }
     for a in [alice, bob] {
         std::fs::remove_dir_all(&a.data).ok();

@@ -1842,7 +1842,7 @@ pub struct OpenInvite {
 
 /// `GET /api/friends`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct Friends {
     pub friends: Vec<Person>,
     /// Asked you.

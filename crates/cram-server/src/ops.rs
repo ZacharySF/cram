@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
 use crate::db;
+use crate::links;
 use crate::error::{ApiErr, ApiResult};
 use crate::priming;
 use crate::share;
@@ -105,7 +106,14 @@ impl App {
         Ok(course)
     }
 
+    /// Changes a course. Going to Only me takes a published course off the profile first and changes nothing if that
+    /// fails; any other change to what the listing shows is queued for the background.
     pub async fn patch_course(&self, id: String, p: CoursePatch) -> ApiResult<Course> {
+        let cid = id.clone();
+        let before = self.db.call(move |c| db::course(c, &cid)).await?;
+        if p.visibility == Some(Visibility::Private) && before.visibility != Visibility::Private {
+            self.unlist_first(&before).await?;
+        }
         let (course, relist) = self
             .db
             .call(move |c| {
@@ -135,15 +143,15 @@ impl App {
                     x.visibility = v;
                 }
                 db::update_course(c, &x)?;
-                // What the profile listing shows changed.
+                // What the profile listing shows changed (going private was done above).
                 let relist = x.share.is_some()
                     && listed_before != (x.visibility, x.title.clone(), x.subject.clone())
-                    && (x.visibility != Visibility::Private || listed_before.0 != Visibility::Private);
+                    && x.visibility != Visibility::Private;
                 Ok((share::course_out(c, x)?, relist))
             })
             .await?;
         if relist {
-            self.sync_listing_quietly(&course.id).await;
+            self.queue_listing(&course.id, db::ListingAction::Put).await?;
         }
         self.emit(Event::CourseChanged { course_id: course.id.clone() });
         self.emit(Event::PlanChanged { course_id: course.id.clone() });
@@ -169,26 +177,10 @@ impl App {
 
     // ───────────────────────────── sources ─────────────────────────────
 
-    /// Adds a web page or video as a Link source: no file, its address in `path`; agents read it with `read`.
+    /// Adds a web page or video as a Link source: no file, its public `http(s)` address (normalised by
+    /// [`links::check`]) in `path`; agents read it with `read`.
     pub async fn add_link(&self, course_id: String, input: NewLink) -> ApiResult<Source> {
-        let url = input.url.trim();
-        let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
-        let host = rest.and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("");
-        let named = host.contains('.') || host.starts_with("localhost");
-        if !named || url.chars().any(char::is_whitespace) {
-            return Err(ApiErr::bad("That isn't a web address. Paste a link that starts with https://."));
-        }
-        let title = input.title.trim();
-        let name = if title.is_empty() { rest.unwrap_or(url).trim_end_matches('/') } else { title };
-        let source = Source {
-            id: new_id(),
-            course_id,
-            name: name.chars().take(200).collect(),
-            kind: SourceKind::Link,
-            path: url.to_owned(),
-            bytes: 0,
-            added_at: now_ms(),
-        };
+        let source = link_source(&course_id, &input)?;
         let s = source.clone();
         self.db
             .call(move |c| {
@@ -198,6 +190,13 @@ impl App {
             .await?;
         self.emit(Event::GraphChanged { course_id: source.course_id.clone() });
         Ok(source)
+    }
+
+    /// The learner allows agents to open a link that came in an imported course.
+    pub async fn accept_source(&self, id: String) -> ApiResult<Source> {
+        let s = self.db.call(move |c| db::accept_source(c, &id)).await?;
+        self.emit(Event::GraphChanged { course_id: s.course_id.clone() });
+        Ok(s)
     }
 
     // ───────────────────────────── units ─────────────────────────────
@@ -720,5 +719,25 @@ fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
     Ok(())
 }
 
+/// A new Link source for `course_id` from what was typed (or an agent sent): the address checked and normalised, the
+/// title or else the address without its scheme as the name. Added here, so agents may open it.
+pub fn link_source(course_id: &str, input: &NewLink) -> ApiResult<Source> {
+    let url = links::check(&input.url).map_err(ApiErr::bad)?;
+    let title = input.title.trim();
+    let bare = url.as_str().split_once("://").map_or(url.as_str(), |(_, rest)| rest).trim_end_matches('/');
+    let name = if title.is_empty() { bare } else { title };
+    Ok(Source {
+        id: new_id(),
+        course_id: course_id.to_owned(),
+        name: name.chars().take(200).collect(),
+        kind: SourceKind::Link,
+        path: url.to_string(),
+        bytes: 0,
+        added_at: now_ms(),
+        accepted: true,
+    })
+}
+
 #[cfg(test)]
 mod tests;
+

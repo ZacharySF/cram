@@ -304,7 +304,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
         .call(move |c| {
             let snap = Snapshot::load(c, &id)?;
             let misses = confident_misses(c, &snap, &ids)?;
-            Ok((snap, db::sources(c, &id)?, misses))
+            Ok((snap, db::agent_sources(c, &id)?, misses))
         })
         .await
         .map_err(|e| e.message)?;

@@ -17,6 +17,7 @@ use crate::app::{App, Snapshot, new_id, now_ms};
 use crate::bundle::{self, PackFile, Unpacked};
 use crate::db::{self, ChatRow, Published, Shared};
 use crate::error::{ApiErr, ApiResult};
+use crate::links;
 
 /// How long an import preview can be confirmed.
 const PREVIEW_TTL: Duration = Duration::from_secs(60 * 60);
@@ -266,19 +267,21 @@ impl App {
         let published = Published { info: info.clone(), token, hash };
         let id = course.id.clone();
         self.db.call(move |c| db::set_course_share(c, &id, Some(&published))).await?;
-        // A visible course shows on the profile once published (and its unit count follows each revision).
+        // A visible course shows on the profile once published (and its unit count follows each revision), in the
+        // background: publishing never waits on the account service.
         if course.visibility != Visibility::Private {
-            self.sync_listing_quietly(&course.id).await;
+            self.queue_listing(&course.id, db::ListingAction::Put).await?;
         }
         self.emit(Event::CourseChanged { course_id: course.id });
         Ok(PublishResult { share: info })
     }
 
-    /// Deletes the share on the service and forgets it here.
+    /// Deletes the share on the service and forgets it here. A course on the profile comes off it first; if that
+    /// can't be done, nothing changes and the error says why.
     pub async fn unpublish(&self, course_id: String) -> ApiResult<()> {
         let id = course_id.clone();
         let (course, secret) = self.db.call(move |c| Ok((db::course(c, &id)?, db::share_secret(c, &id)?))).await?;
-        self.unlist_quietly(&course).await;
+        self.unlist_first(&course).await?;
         if let (Some(s), Some((token, _))) = (&course.share, secret) {
             self.share.delete(&self.share.base_of(&s.url), &s.share_id, &token).await?;
         }
@@ -320,13 +323,23 @@ impl App {
             modules: b.manifest.modules.clone(),
             cards: count(b.cards.len()),
             quizzes: count(b.quizzes.len()),
-            sources: count(b.sources.len()),
+            sources: count(b.sources.iter().filter(|s| s.kind != SourceKind::Link).count()),
             // The sharer opted in and at least one file is actually inside.
             sources_included: b.manifest.includes.sources && !unpacked.files.is_empty(),
             chats: count(b.chats.len()),
             revision: b.manifest.revision,
             bytes: size,
             existing_course_id: existing,
+            links: b
+                .sources
+                .iter()
+                .filter(|s| s.kind == SourceKind::Link)
+                .filter_map(|s| {
+                    let url = links::check(&s.url).ok()?;
+                    Some(PreviewLink { name: s.name.clone(), host: links::host(&url), url: url.to_string() })
+                })
+                .collect(),
+            links_left_out: unpacked.links_left_out,
         };
         let pending =
             Pending { path, unpacked: Arc::new(unpacked), share_id, url, expires: Instant::now() + PREVIEW_TTL };
@@ -352,14 +365,15 @@ impl App {
         }
     }
 
-    /// Imports a previewed course: a new course, or an update of the course already imported from that share.
-    /// The preview is claimed for the duration, so a double submit can't import twice; it stays usable on failure.
-    pub async fn import(&self, token: String) -> ApiResult<Course> {
+    /// Imports a previewed course: a new course, or an update of the course already imported from that share. Its
+    /// links are allowed for agents only when `choice.accept_links`. The preview is claimed for the duration, so a
+    /// double submit can't import twice; it stays usable on failure.
+    pub async fn import(&self, token: String, choice: ImportChoice) -> ApiResult<Course> {
         self.imports.purge();
         let pending = self.imports.lock().remove(&token).ok_or_else(|| {
             ApiErr::new(StatusCode::NOT_FOUND, "This import has expired. Open the file or link again.")
         })?;
-        match self.import_pending(&pending).await {
+        match self.import_pending(&pending, choice.accept_links).await {
             Ok(course) => {
                 let _ = tokio::fs::remove_file(&pending.path).await;
                 Ok(course)
@@ -371,7 +385,7 @@ impl App {
         }
     }
 
-    async fn import_pending(&self, pending: &Pending) -> ApiResult<Course> {
+    async fn import_pending(&self, pending: &Pending, accept_links: bool) -> ApiResult<Course> {
         let now = now_ms();
         let manifest = &pending.unpacked.bundle.manifest;
         let existing = if pending.share_id.is_empty() {
@@ -388,7 +402,9 @@ impl App {
             imported_at: existing.as_ref().and_then(|c| c.origin.as_ref()).map_or(now, |o| o.imported_at),
         };
         let course = match existing {
-            Some(course) => self.merge_into(&course.id, &pending.path, &pending.unpacked, origin).await?.0,
+            Some(course) => {
+                self.merge_into(&course.id, &pending.path, &pending.unpacked, origin, accept_links).await?.0
+            }
             None => {
                 let shared = &pending.unpacked.bundle.course;
                 let course = Course {
@@ -414,7 +430,7 @@ impl App {
                 }
                 let row = course.clone();
                 self.db.call(move |c| db::insert_course(c, &row)).await?;
-                match self.merge_into(&course.id, &pending.path, &pending.unpacked, origin).await {
+                match self.merge_into(&course.id, &pending.path, &pending.unpacked, origin, accept_links).await {
                     Ok((course, _)) => course,
                     Err(e) => {
                         let id = course.id.clone();
@@ -490,21 +506,23 @@ impl App {
                 return Ok(MergeReport::default());
             }
             let next = CourseOrigin { revision, author: unpacked.bundle.manifest.author.clone(), ..origin.clone() };
-            Ok(self.merge_into(&course_id, &path, &unpacked, next).await?.1)
+            // Links new in an update wait for the learner to allow them on the Sources page.
+            Ok(self.merge_into(&course_id, &path, &unpacked, next, false).await?.1)
         }
         .await;
         let _ = tokio::fs::remove_file(&path).await;
         result
     }
 
-    /// Plans and applies `unpacked` onto the course (source files extracted from `cram`), records `origin`, and
-    /// emits the change events.
+    /// Plans and applies `unpacked` onto the course (source files extracted from `cram`; new links allowed for agents
+    /// only with `accept_links`), records `origin`, and emits the change events.
     async fn merge_into(
         &self,
         course_id: &str,
         cram: &Path,
         unpacked: &Unpacked,
         origin: CourseOrigin,
+        accept_links: bool,
     ) -> ApiResult<(Course, MergeReport)> {
         let incoming = Arc::new(unpacked.bundle.clone());
         // Which source files are new here: extract those before the transaction.
@@ -527,7 +545,7 @@ impl App {
             .call(move |c| {
                 let (plan, report) = plan_in(c, &cid, &b)?;
                 let tx = c.transaction()?;
-                let quizzes = apply(&tx, &cid, &plan, &f, now_ms())?;
+                let quizzes = apply(&tx, &cid, &plan, &f, now_ms(), accept_links)?;
                 db::set_course_origin(&tx, &cid, &origin)?;
                 tx.commit()?;
                 let used: HashSet<String> = plan.sources_add.into_iter().map(|s| s.key).collect();
@@ -567,6 +585,7 @@ fn apply(
     plan: &MergePlan,
     files: &HashMap<String, (String, u64)>,
     now: Ms,
+    accept_links: bool,
 ) -> ApiResult<Vec<Id>> {
     let origins = db::origins(tx, course_id)?;
     let by_key = |ids: Vec<Id>| -> HashMap<String, Id> {
@@ -579,7 +598,9 @@ fn apply(
     for s in &plan.sources_add {
         let id = new_id();
         let (path, bytes) = if s.kind == SourceKind::Link {
-            (s.url.clone(), 0)
+            // Read bundles hold only checked links; checked again, as everything stored is.
+            let Ok(url) = links::check(&s.url) else { continue };
+            (url.to_string(), 0)
         } else {
             files.get(&s.key).cloned().unwrap_or((String::new(), s.bytes))
         };
@@ -591,6 +612,7 @@ fn apply(
             path,
             bytes,
             added_at: now,
+            accepted: s.kind != SourceKind::Link || accept_links,
         };
         db::insert_source(tx, &source)?;
         db::set_origin(tx, Shared::Sources, &id, Some((&s.key, &share::source_hash(s))))?;

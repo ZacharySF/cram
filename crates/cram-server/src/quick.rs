@@ -1,25 +1,48 @@
 //! Quick cram: go over one thing with the tutor without setting up a course. It is a light course (flagged `quick`,
 //! no exam, nothing to place, no map to build) holding one unit, the topic in the learner's words. Their material
-//! goes in as its sources the usual way, and the usual Tutor chat teaches that unit with every tool it has; its system
-//! prompt gains `prompts/quick.md`. It lists, opens and deletes like any course.
+//! (files and links) goes in as its sources, and the usual Tutor chat teaches that unit with every tool it has; its
+//! system prompt gains `prompts/quick.md`. It lists, opens and deletes like any course.
+//!
+//! Made in one go: the topic and every link are checked before anything exists, and if the material or the tutor
+//! can't be set up, the course goes again, so no half-made quick cram is ever left behind.
+
+use std::path::PathBuf;
 
 use contract::*;
 
-use crate::agent::chat::clip;
+use crate::agent::chat::{self, clip};
+use crate::api::guess_kind;
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
-use crate::ops::default_settings;
+use crate::ops::{default_settings, link_source};
 
 /// The longest name the topic gets as the course and unit title; the whole topic stays in the unit's summary.
 const TITLE_CHARS: usize = 60;
 /// What a quick cram is sized for (the tutor is told 15 to 30 minutes).
 const MINUTES: u16 = 20;
+/// More links than this is a course, not a quick cram.
+const MAX_LINKS: usize = 20;
 
-pub async fn create(app: &AppRef, input: NewQuickCram) -> ApiResult<QuickCram> {
+/// A file the learner attached, already written to a staging folder: its name and where it sits.
+pub struct Staged {
+    pub name: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Where uploads for a quick cram wait until the course exists.
+pub fn staging_dir(app: &AppRef) -> PathBuf {
+    app.data.join("imports").join(format!("quick-{}", new_id()))
+}
+
+pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> ApiResult<QuickCram> {
     let topic = input.topic.split_whitespace().collect::<Vec<_>>().join(" ");
     if topic.is_empty() {
         return Err(ApiErr::bad("Say what you want to go over."));
+    }
+    if input.links.len() > MAX_LINKS {
+        return Err(ApiErr::bad(format!("A quick cram takes up to {MAX_LINKS} links. Make a course for more.")));
     }
     let title = clip(&topic, TITLE_CHARS);
     let now = now_ms();
@@ -37,6 +60,13 @@ pub async fn create(app: &AppRef, input: NewQuickCram) -> ApiResult<QuickCram> {
         visibility: Visibility::Private,
         quick: true,
     };
+    // Every link is checked before anything is made; one that isn't a public web address says which.
+    let mut sources = Vec::with_capacity(input.links.len() + files.len());
+    for link in &input.links {
+        let s = link_source(&course.id, link)
+            .map_err(|e| ApiErr::bad(format!("{} ({})", e.message, clip(link.url.trim(), 60))))?;
+        sources.push(s);
+    }
     let unit = Unit {
         id: new_id(),
         course_id: course.id.clone(),
@@ -56,8 +86,53 @@ pub async fn create(app: &AppRef, input: NewQuickCram) -> ApiResult<QuickCram> {
         struggling: false,
         created_at: now,
     };
+    match make(app, &course, &unit, sources, files, &topic).await {
+        Ok(chat) => {
+            app.emit(Event::CourseChanged { course_id: course.id.clone() });
+            app.graph_changed(&course.id);
+            Ok(QuickCram { course, unit, chat })
+        }
+        Err(e) => {
+            chat::close_course(app, &course.id);
+            let id = course.id.clone();
+            if let Err(e) = app.db.call(move |c| db::delete_course(c, &id)).await
+                && e.status != axum::http::StatusCode::NOT_FOUND
+            {
+                tracing::warn!("removing a quick cram that didn't finish: {e}");
+            }
+            let _ = tokio::fs::remove_dir_all(app.course_dir(&course.id)).await;
+            app.emit(Event::CourseChanged { course_id: course.id.clone() });
+            Err(e)
+        }
+    }
+}
+
+/// The course, its unit and material in one transaction, then the Tutor chat with the topic as the first message.
+async fn make(
+    app: &AppRef,
+    course: &Course,
+    unit: &Unit,
+    mut sources: Vec<Source>,
+    files: Vec<Staged>,
+    topic: &str,
+) -> ApiResult<Chat> {
     for dir in [app.sources_dir(&course.id), app.chats_dir(&course.id), app.prompts_dir(&course.id)] {
         tokio::fs::create_dir_all(dir).await?;
+    }
+    let dir = app.sources_dir(&course.id);
+    for f in files {
+        let to = dir.join(&f.name);
+        tokio::fs::rename(&f.path, &to).await?;
+        sources.push(Source {
+            id: new_id(),
+            course_id: course.id.clone(),
+            kind: guess_kind(&f.name, f.bytes),
+            name: f.name,
+            path: std::fs::canonicalize(&to).unwrap_or(to).display().to_string(),
+            bytes: f.bytes,
+            added_at: course.created_at,
+            accepted: true,
+        });
     }
     let (c, u) = (course.clone(), unit.clone());
     app.db
@@ -65,13 +140,24 @@ pub async fn create(app: &AppRef, input: NewQuickCram) -> ApiResult<QuickCram> {
             let tx = db.transaction()?;
             db::insert_course(&tx, &c)?;
             db::insert_unit(&tx, &u)?;
+            for s in &sources {
+                db::insert_source(&tx, s)?;
+            }
             tx.commit()?;
             Ok(())
         })
         .await?;
-    app.emit(Event::CourseChanged { course_id: course.id.clone() });
-    app.graph_changed(&course.id);
-    Ok(QuickCram { course, unit })
+    chat::create(
+        app,
+        NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![unit.id.clone()],
+            message: topic.to_owned(),
+            effort: None,
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

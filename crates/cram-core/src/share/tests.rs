@@ -112,6 +112,7 @@ impl Local {
                 path: String::new(),
                 bytes: s.bytes,
                 added_at: NOW,
+                accepted: true,
             });
             self.track(&id, &s.key, source_hash(s));
         }
@@ -344,6 +345,7 @@ fn sharer() -> Local {
         path: BOOK_PATH.into(),
         bytes: 1234,
         added_at: NOW,
+        accepted: true,
     }];
     let mut a = unit("a", "Vectors", 2, NOW - 3 * DAY);
     a.source_refs = vec![SourceRef { source_id: "src".into(), locator: "ch. 12".into() }];
@@ -837,7 +839,9 @@ fn validation_rejects_damaged_bundles() {
     assert!(validate(&b).unwrap_err().contains("isn't a CRAM course"));
     let mut b = good.clone();
     b.manifest.version = 2;
-    assert!(validate(&b).unwrap_err().contains("newer version"));
+    assert_eq!(validate(&b), Ok(()), "format 2 (links) reads");
+    b.manifest.version = 3;
+    assert_eq!(validate(&b).unwrap_err(), NEWER);
     let mut b = good.clone();
     b.cards[0].unit_key = "nope".into();
     assert!(validate(&b).is_err());

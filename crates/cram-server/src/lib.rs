@@ -10,7 +10,9 @@ mod cram;
 mod db;
 mod error;
 mod guard;
+mod links;
 mod ops;
+mod photo;
 mod priming;
 mod quick;
 mod scheduler;
@@ -133,6 +135,9 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         fitting: Default::default(),
         auth: Default::default(),
     });
+
+    // Profile listing changes reach the account service in the background, retried until they do.
+    tokio::spawn(account::run_listings(Arc::clone(&app)));
 
     // Detect omp in the background; `/api/agent` waits for the answer.
     {

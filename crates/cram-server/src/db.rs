@@ -31,19 +31,44 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/013_quick_cram.sql"),
     include_str!("../migrations/014_chat_thinking.sql"),
     include_str!("../migrations/015_answering.sql"),
+    include_str!("../migrations/016_accounts_safety.sql"),
 ];
 
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
+/// Only this user may read or write the database: it holds the account's session token and shares' edit tokens.
+#[cfg(unix)]
+fn owner_only(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        match std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn owner_only(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Db> {
+        owner_only(path)?;
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&mut conn)?;
+        // SQLite gives the -wal and -shm files the database's mode, but ones made before this build may be wider.
+        owner_only(path)?;
         Ok(Db(Arc::new(Mutex::new(conn))))
     }
 
@@ -138,6 +163,7 @@ fn source_row(r: &Row) -> rusqlite::Result<Source> {
         path: r.get("path")?,
         bytes: u64::try_from(r.get::<_, i64>("bytes")?).unwrap_or(0),
         added_at: r.get("added_at")?,
+        accepted: r.get("accepted")?,
     })
 }
 
@@ -395,6 +421,8 @@ pub struct AccountRow {
     pub local: Option<LocalProfile>,
     /// The photo file's extension (`<data>/profile/photo.<ext>`), when there is one.
     pub photo: Option<String>,
+    /// Ask whether to put the profile made here on the online one.
+    pub profile_offer: bool,
 }
 
 /// Where the browser reads the local profile's photo; `rev` makes each upload a new URL.
@@ -404,7 +432,7 @@ fn photo_url(rev: i64) -> String {
 
 pub fn account(c: &Connection) -> ApiResult<AccountRow> {
     Ok(c.query_row(
-        "SELECT token, me_json, skipped, local_json, photo_ext, photo_rev FROM account WHERE id = 1",
+        "SELECT token, me_json, skipped, local_json, photo_ext, photo_rev, profile_offer FROM account WHERE id = 1",
         [],
         |r| {
             let photo: Option<String> = r.get(4)?;
@@ -412,9 +440,22 @@ pub fn account(c: &Connection) -> ApiResult<AccountRow> {
             if let Some(local) = &mut local {
                 local.picture = if photo.is_some() { photo_url(r.get(5)?) } else { String::new() };
             }
-            Ok(AccountRow { token: r.get(0)?, me: opt_json(r.get(1)?)?, skipped: r.get(2)?, local, photo })
+            let token: Option<String> = r.get(0)?;
+            let profile_offer = token.is_some() && r.get::<_, i64>(6)? == OFFER_ASK;
+            Ok(AccountRow { token, me: opt_json(r.get(1)?)?, skipped: r.get(2)?, local, photo, profile_offer })
         },
     )?)
+}
+
+/// `account.profile_offer`: never asked, ask now, answered.
+const OFFER_NEVER: i64 = 0;
+const OFFER_ASK: i64 = 1;
+const OFFER_ANSWERED: i64 = 2;
+
+/// The learner answered whether to put the profile made here online; it isn't asked again.
+pub fn answer_profile_offer(c: &Connection) -> ApiResult<()> {
+    c.execute("UPDATE account SET profile_offer = ?1 WHERE id = 1", [OFFER_ANSWERED])?;
+    Ok(())
 }
 
 /// Keeps the profile's words; its picture comes from the photo columns.
@@ -430,9 +471,15 @@ pub fn set_photo(c: &Connection, ext: Option<&str>) -> ApiResult<()> {
     Ok(())
 }
 
-/// Signed in as `me` with `token` (skipping no longer applies).
+/// Signed in as `me` with `token` (skipping no longer applies). The first sign-in here with a profile made on this
+/// computer asks what to do with it.
 pub fn sign_in(c: &Connection, token: &str, me: &Me) -> ApiResult<()> {
-    c.execute("UPDATE account SET token = ?1, me_json = ?2, skipped = 0 WHERE id = 1", params![token, to_json(me)])?;
+    c.execute(
+        "UPDATE account SET token = ?1, me_json = ?2, skipped = 0, \
+         profile_offer = CASE WHEN profile_offer = ?3 AND local_json IS NOT NULL THEN ?4 ELSE profile_offer END \
+         WHERE id = 1",
+        params![token, to_json(me), OFFER_NEVER, OFFER_ASK],
+    )?;
     Ok(())
 }
 
@@ -449,6 +496,86 @@ pub fn sign_out(c: &Connection) -> ApiResult<()> {
 pub fn skip_account(c: &Connection) -> ApiResult<()> {
     c.execute("UPDATE account SET skipped = 1 WHERE id = 1", [])?;
     Ok(())
+}
+
+// ───────────────────────────── profile listing queue ─────────────────────────────
+
+/// What a profile listing should become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListingAction {
+    /// Listed with the course's current title, units and visibility.
+    Put,
+    /// Off the profile.
+    Delete,
+}
+
+/// One waiting listing change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedListing {
+    pub share_id: String,
+    pub course_id: String,
+    pub action: ListingAction,
+    pub attempts: u32,
+}
+
+/// Queues `action` for the share, replacing whatever was waiting for it, to be tried at once.
+pub fn queue_listing(c: &Connection, share_id: &str, course_id: &str, action: ListingAction) -> ApiResult<()> {
+    let action = if action == ListingAction::Put { "put" } else { "delete" };
+    c.execute(
+        "INSERT INTO listing_queue (share_id, course_id, action) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(share_id) DO UPDATE SET course_id = ?2, action = ?3, attempts = 0, next_at = 0, error = ''",
+        params![share_id, course_id, action],
+    )?;
+    Ok(())
+}
+
+/// The changes due by `now`, oldest share first.
+pub fn due_listings(c: &Connection, now: Ms) -> ApiResult<Vec<QueuedListing>> {
+    all(
+        c,
+        "SELECT share_id, course_id, action, attempts FROM listing_queue WHERE next_at <= ?1 ORDER BY next_at, share_id",
+        [now],
+        |r| {
+            Ok(QueuedListing {
+                share_id: r.get(0)?,
+                course_id: r.get(1)?,
+                action: if r.get::<_, String>(2)? == "put" { ListingAction::Put } else { ListingAction::Delete },
+                attempts: r.get(3)?,
+            })
+        },
+    )
+}
+
+/// The change went through, unless another was queued for the share since it was read.
+pub fn listing_done(c: &Connection, done: &QueuedListing) -> ApiResult<()> {
+    let action = if done.action == ListingAction::Put { "put" } else { "delete" };
+    c.execute("DELETE FROM listing_queue WHERE share_id = ?1 AND action = ?2", params![done.share_id, action])?;
+    Ok(())
+}
+
+/// Not this time: try again at `next_at`.
+pub fn listing_failed(c: &Connection, share_id: &str, error: &str, next_at: Ms) -> ApiResult<()> {
+    c.execute(
+        "UPDATE listing_queue SET attempts = attempts + 1, next_at = ?2, error = ?3 WHERE share_id = ?1",
+        params![share_id, next_at, error],
+    )?;
+    Ok(())
+}
+
+/// Drops whatever was waiting for the share (it was just done directly).
+pub fn unqueue_listing(c: &Connection, share_id: &str) -> ApiResult<()> {
+    c.execute("DELETE FROM listing_queue WHERE share_id = ?1", [share_id])?;
+    Ok(())
+}
+
+/// Everything waiting is tried again now (after signing in).
+pub fn retry_listings_now(c: &Connection) -> ApiResult<()> {
+    c.execute("UPDATE listing_queue SET next_at = 0", [])?;
+    Ok(())
+}
+
+pub fn pending_listings(c: &Connection) -> ApiResult<u32> {
+    Ok(c.query_row("SELECT COUNT(*) FROM listing_queue", [], |r| r.get(0))?)
 }
 
 // ───────────────────────────── origins (sharing) ─────────────────────────────
@@ -510,13 +637,20 @@ pub fn sources(c: &Connection, course_id: &str) -> ApiResult<Vec<Source>> {
     all(c, "SELECT * FROM sources WHERE course_id = ?1 ORDER BY added_at, name", [course_id], source_row)
 }
 
+/// The sources agents may be told about and open: every file, and links the learner allowed that are public web
+/// addresses ([`crate::links::check`]).
+pub fn agent_sources(c: &Connection, course_id: &str) -> ApiResult<Vec<Source>> {
+    Ok(sources(c, course_id)?.into_iter().filter(crate::links::agents_may_open).collect())
+}
+
 pub fn source(c: &Connection, id: &str) -> ApiResult<Source> {
     one(c, "SELECT * FROM sources WHERE id = ?1", [id], source_row, "Source")
 }
 
 pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
     c.execute(
-        "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at, accepted) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             x.id,
             x.course_id,
@@ -524,10 +658,17 @@ pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
             enc(&x.kind),
             x.path,
             i64::try_from(x.bytes).unwrap_or(i64::MAX),
-            x.added_at
+            x.added_at,
+            x.accepted
         ],
     )?;
     Ok(())
+}
+
+/// The learner allowed agents to open this source.
+pub fn accept_source(c: &Connection, id: &str) -> ApiResult<Source> {
+    c.execute("UPDATE sources SET accepted = 1 WHERE id = ?1", [id])?;
+    source(c, id)
 }
 
 pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {

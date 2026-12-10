@@ -15,8 +15,13 @@ use crate::{CheckpointResult, graph, lesson};
 
 /// `manifest.json` `format`.
 pub const FORMAT: &str = "cram-course";
-/// Bundle format version this build writes and the newest it reads.
-pub const VERSION: u32 = 1;
+/// The newest bundle format this build reads. It writes 1, or 2 when the course carries web links (`links.json`,
+/// which CRAM before links ignores, so it reads the version and says the course is newer instead of damaged).
+pub const VERSION: u32 = 2;
+const VERSION_PLAIN: u32 = 1;
+const VERSION_LINKS: u32 = 2;
+/// What a CRAM says about a course made with a newer CRAM.
+pub const NEWER: &str = "This course was made with a newer CRAM. Update CRAM to open it.";
 pub const MAX_UNITS: usize = 2_000;
 pub const MAX_CARDS: usize = 50_000;
 /// Largest `.cram` file accepted or produced.
@@ -394,22 +399,23 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
     } else {
         units.iter().flat_map(|u| u.source_refs.iter().map(|r| r.source_id.as_str())).collect()
     };
+    // Web addresses are part of the sources: shared only when the learner ticks sources (off by default).
+    let shared = |s: &&Source| source_ids.contains(s.id.as_str()) && (s.kind != SourceKind::Link || options.include_sources);
     let sources: Vec<SharedSource> = content
         .sources
         .iter()
-        .filter(|s| source_ids.contains(s.id.as_str()))
+        .filter(shared)
         .map(|s| SharedSource {
             key: key_of(o, &s.id),
             name: s.name.clone(),
             kind: s.kind,
             bytes: s.bytes,
-            // a link is its address, so it travels with or without files
             included: options.include_sources && s.kind != SourceKind::Link,
             url: if s.kind == SourceKind::Link { s.path.clone() } else { String::new() },
         })
         .collect();
-    let known_sources: HashSet<&str> =
-        content.sources.iter().filter(|s| source_ids.contains(s.id.as_str())).map(|s| s.id.as_str()).collect();
+    let known_sources: HashSet<&str> = content.sources.iter().filter(shared).map(|s| s.id.as_str()).collect();
+    let version = if sources.iter().any(|s| s.kind == SourceKind::Link) { VERSION_LINKS } else { VERSION_PLAIN };
 
     let shared_units: Vec<SharedUnit> = units
         .iter()
@@ -453,7 +459,7 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
     Bundle {
         manifest: Manifest {
             format: FORMAT.to_owned(),
-            version: VERSION,
+            version,
             revision,
             title: c.title.clone(),
             subject: c.subject.clone(),
@@ -617,7 +623,7 @@ pub fn validate(b: &Bundle) -> Result<(), String> {
         return Err("This file isn't a CRAM course (its manifest is for something else).".to_owned());
     }
     if m.version > VERSION {
-        return Err("This course was shared from a newer version of CRAM. Update CRAM to open it.".to_owned());
+        return Err(NEWER.to_owned());
     }
     if b.course.title.trim().is_empty() {
         return Err("This course file is damaged: the course has no title.".to_owned());

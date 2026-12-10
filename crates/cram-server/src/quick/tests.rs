@@ -8,7 +8,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::agent::Agents;
-use crate::agent::chat;
 use crate::agent::prompts::{Prompt, render};
 use crate::app::{App, clock, new_id};
 use crate::db::Db;
@@ -33,7 +32,11 @@ fn app(tag: &str) -> Arc<App> {
 }
 
 fn quick(topic: &str) -> NewQuickCram {
-    NewQuickCram { topic: topic.into() }
+    NewQuickCram { topic: topic.into(), links: Vec::new() }
+}
+
+fn link(url: &str, title: &str) -> NewLink {
+    NewLink { url: url.into(), title: title.into() }
 }
 
 async fn plain_course(app: &Arc<App>) -> Course {
@@ -52,7 +55,7 @@ async fn plain_course(app: &Arc<App>) -> Course {
 #[tokio::test]
 async fn a_quick_cram_is_a_light_course_with_one_unit_on_the_topic() {
     let app = app("make");
-    let q = create(&app, quick("  How eigenvalues   and eigenvectors work \n")).await.expect("quick cram");
+    let q = create(&app, quick("  How eigenvalues   and eigenvectors work \n"), vec![]).await.expect("quick cram");
     assert!(q.course.quick);
     assert_eq!(q.course.title, "How eigenvalues and eigenvectors work");
     assert_eq!(q.course.exam_at, None);
@@ -84,7 +87,7 @@ async fn a_quick_cram_is_a_light_course_with_one_unit_on_the_topic() {
 async fn a_quick_cram_needs_something_to_go_over() {
     let app = app("empty");
     for blank in ["", "   ", "\n\t"] {
-        let e = create(&app, quick(blank)).await.unwrap_err();
+        let e = create(&app, quick(blank), vec![]).await.unwrap_err();
         assert!(e.message.contains("go over"), "{blank:?}: {}", e.message);
     }
     assert!(app.db.call(|c| db::courses(c)).await.expect("courses").is_empty());
@@ -96,7 +99,7 @@ async fn a_long_topic_gets_a_short_name_and_keeps_every_word_for_the_tutor() {
     let app = app("long");
     let topic = "Integration by parts, the tabular method, and when to pick which part is u and which is dv, \
                  because my quiz on Friday has three of these and I keep picking them backwards";
-    let q = create(&app, quick(topic)).await.expect("quick cram");
+    let q = create(&app, quick(topic), vec![]).await.expect("quick cram");
     assert!(q.course.title.chars().count() <= 61, "{}", q.course.title);
     assert!(q.course.title.starts_with("Integration by parts") && q.course.title.ends_with('…'));
     assert_eq!(q.unit.title, q.course.title);
@@ -108,27 +111,16 @@ async fn a_long_topic_gets_a_short_name_and_keeps_every_word_for_the_tutor() {
 #[tokio::test]
 async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
     let app = app("tutor");
-    let q = create(&app, quick("Eigenvalues for tomorrow's quiz")).await.expect("quick cram");
-    let link = app
-        .add_link(
-            q.course.id.clone(),
-            NewLink { url: "https://example.edu/eigen.pdf".into(), title: "Lecture 12".into() },
-        )
-        .await
-        .expect("link");
-    assert_eq!(link.course_id, q.course.id);
+    let staged = app.data.join("staged-notes.md");
+    std::fs::write(&staged, "eigen notes").expect("staged");
+    let file = Staged { name: "notes.md".into(), path: staged, bytes: 11 };
+    let input =
+        NewQuickCram { links: vec![link("https://example.edu/eigen.pdf", "Lecture 12")], ..quick("Eigenvalues for tomorrow's quiz") };
+    let q = create(&app, input, vec![file]).await.expect("quick cram");
 
-    // the same Tutor chat any unit gets (no agent here, so it waits for one)
-    let new = NewChat {
-        course_id: q.course.id.clone(),
-        role: ChatRole::Tutor,
-        unit_ids: vec![q.unit.id.clone()],
-        message: String::new(),
-        effort: None,
-    };
-    let tutor = chat::create(&app, new).await.expect("tutor chat");
-    assert_eq!((tutor.role, tutor.unit_ids.clone()), (ChatRole::Tutor, vec![q.unit.id.clone()]));
-    assert_eq!(tutor.title, "Learning Eigenvalues for tomorrow's quiz");
+    // made with its Tutor chat, the same any unit gets (no agent here, so it waits for one)
+    assert_eq!((q.chat.role, q.chat.unit_ids.clone()), (ChatRole::Tutor, vec![q.unit.id.clone()]));
+    assert_eq!(q.chat.title, "Learning Eigenvalues for tomorrow's quiz");
     let cid = q.course.id.clone();
     let (chats, unit, sources) = app
         .db
@@ -137,6 +129,9 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
         .expect("read");
     assert_eq!(chats.len(), 1);
     assert!(unit.started_at.is_some());
+    assert_eq!(sources.len(), 2, "the link and the file");
+    let file = sources.iter().find(|s| s.name == "notes.md").expect("file");
+    assert_eq!(std::fs::read_to_string(&file.path).expect("moved in"), "eigen notes");
 
     // its system prompt: the tutor's own, the sources, and what a quick cram changes
     let system = render(Prompt::Chat(ChatRole::Tutor), &q.course, &[&unit], &sources, clock());
@@ -151,20 +146,28 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
 }
 
 #[tokio::test]
+async fn a_bad_link_makes_nothing_and_names_the_link() {
+    let app = app("badlink");
+    let staged = app.data.join("staged.pdf");
+    std::fs::write(&staged, "pdf").expect("staged");
+    for bad in ["http://localhost:7357/api/courses", "file:///etc/passwd", "http://192.168.1.1/"] {
+        let input = NewQuickCram { links: vec![link("https://openstax.org/", ""), link(bad, "")], ..quick("Limits") };
+        let file = Staged { name: "notes.pdf".into(), path: staged.clone(), bytes: 3 };
+        let e = create(&app, input, vec![file]).await.unwrap_err();
+        assert_eq!(e.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(e.message.contains(bad.split_once("://").map_or(bad, |(_, r)| r).split('/').next().unwrap_or(bad)), "{}", e.message);
+    }
+    assert!(app.db.call(|c| db::courses(c)).await.expect("courses").is_empty(), "no half-made quick cram");
+    let courses: Vec<_> = std::fs::read_dir(app.data.join("courses")).expect("dir").collect();
+    assert!(courses.is_empty(), "no folders left behind");
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
 async fn a_quick_cram_deletes_like_a_course() {
     let app = app("delete");
-    let q = create(&app, quick("Le passé composé")).await.expect("quick cram");
-    app.add_link(q.course.id.clone(), NewLink { url: "https://example.org/grammar".into(), title: String::new() })
-        .await
-        .expect("link");
-    let new = NewChat {
-        course_id: q.course.id.clone(),
-        role: ChatRole::Tutor,
-        unit_ids: vec![q.unit.id.clone()],
-        message: String::new(),
-        effort: None,
-    };
-    chat::create(&app, new).await.expect("tutor chat");
+    let input = NewQuickCram { links: vec![link("https://example.org/grammar", "")], ..quick("Le passé composé") };
+    let q = create(&app, input, vec![]).await.expect("quick cram");
     let cid = q.course.id.clone();
     let left = app
         .db

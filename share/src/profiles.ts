@@ -116,6 +116,14 @@ export async function unlistShare(bucket: R2Bucket, shareId: string): Promise<vo
 	await bucket.delete(listingKey(shareId));
 }
 
+/** Deleting an account: every course comes off the profile, and the shares stop pointing at it. */
+export async function forgetListings(bucket: R2Bucket, userId: string): Promise<void> {
+	for (const c of await listings(bucket, userId)) {
+		if ((await getDoc<{ userId: string }>(bucket, listingKey(c.shareId)))?.value.userId === userId) await bucket.delete(listingKey(c.shareId));
+	}
+	await bucket.delete(coursesKey(userId));
+}
+
 /** `GET /v1/users/:id` as `viewer` sees it: only the courses its visibility lets them see, ones like theirs first. */
 export async function profile(bucket: R2Bucket, viewer: User, id: string, friends: Record<string, number>): Promise<Profile> {
 	const user = id === viewer.id ? viewer : await getUser(bucket, id);

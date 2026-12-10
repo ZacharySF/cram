@@ -15,6 +15,8 @@ export interface LiveMeta {
 	bytes: number;
 	/** Borrowed from course.json for the share page; not part of the API. */
 	exam: Exam | null;
+	/** The latest revision holds ready-made placement probes, as this service read the archive (absent: no). */
+	probes?: boolean;
 }
 
 /** What's left after DELETE: enough to say "removed" (410) instead of "never existed" (404). */

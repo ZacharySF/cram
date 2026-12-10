@@ -2,10 +2,11 @@
 // service).
 
 import { accounts } from './accounts';
+import { linkForm, linkSubmit } from './auth';
 import { MAX_BUNDLE_BYTES, readBundle } from './bundle';
-import { bearerToken, CORS_READ, HttpError, json, limitWrites, methodNotAllowed, noContent } from './http';
-import { hashToken, newId, newToken, normalizeId, tokenMatches } from './ids';
-import { aboutPage, notFoundPage, removedPage, sharePage } from './pages';
+import { bearerToken, CORS_READ, HttpError, json, limitUploads, methodNotAllowed, noContent } from './http';
+import { hashToken, newId, newToken, normalizeCode, normalizeId, tokenMatches } from './ids';
+import { aboutPage, invitePage, notFoundPage, privacyPage, removedPage, sharePage } from './pages';
 import { unlistShare } from './profiles';
 import {
 	bundleKey,
@@ -71,29 +72,29 @@ async function liveShare(env: Env, id: string): Promise<Stored & { meta: LiveMet
 }
 
 async function create(request: Request, env: Env, origin: string): Promise<Response> {
-	await limitWrites(request, env, TOO_MANY_UPLOADS);
+	await limitUploads(request, env, TOO_MANY_UPLOADS);
 	const body = await readBody(request);
-	const { manifest, exam } = readBundle(body);
+	const { manifest, exam, probes } = readBundle(body);
 	let id = newId();
 	while (await shareExists(env.SHARES, id)) id = newId();
 	const editToken = newToken();
 	await putBundle(env.SHARES, id, 1, body);
-	const meta: LiveMeta = { revision: 1, updatedAt: Date.now(), tokenHash: await hashToken(editToken), manifest, bytes: body.byteLength, exam };
+	const meta: LiveMeta = { revision: 1, updatedAt: Date.now(), tokenHash: await hashToken(editToken), manifest, bytes: body.byteLength, exam, probes };
 	await putMeta(env.SHARES, id, meta, null);
 	return json({ id, revision: 1, editToken, url: shareUrl(origin, id) }, 201);
 }
 
 async function update(request: Request, env: Env, id: string, origin: string): Promise<Response> {
-	await limitWrites(request, env, TOO_MANY_UPLOADS);
+	await limitUploads(request, env, TOO_MANY_UPLOADS);
 	const { meta, etag } = await liveShare(env, id);
 	await requireToken(request, meta.tokenHash);
 	const body = await readBody(request);
-	const { manifest, exam } = readBundle(body);
+	const { manifest, exam, probes } = readBundle(body);
 	const revision = meta.revision + 1;
 	// Both writes are conditional: of two publishers racing for the same revision, the second gets a 409.
 	await putBundle(env.SHARES, id, revision, body);
 	try {
-		await putMeta(env.SHARES, id, { ...meta, revision, updatedAt: Date.now(), manifest, bytes: body.byteLength, exam }, etag);
+		await putMeta(env.SHARES, id, { ...meta, revision, updatedAt: Date.now(), manifest, bytes: body.byteLength, exam, probes }, etag);
 	} catch (e) {
 		// meta.json moved on (removed meanwhile): this revision will never be served.
 		await env.SHARES.delete(bundleKey(id, revision));
@@ -196,10 +197,25 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 async function route(request: Request, env: Env): Promise<Response> {
 	const url = new URL(request.url);
 	if (url.pathname === '/v1' || url.pathname.startsWith('/v1/')) return api(request, env, url);
+	const path = url.pathname.replace(/\/+$/, '') || '/';
+	if (path === '/link') {
+		if (request.method === 'POST') return linkSubmit(request, env, url);
+		if (request.method !== 'GET' && request.method !== 'HEAD') methodNotAllowed('GET, POST');
+		return linkForm(url.origin);
+	}
 	if (request.method !== 'GET' && request.method !== 'HEAD') methodNotAllowed('GET');
-	if (url.pathname === '/') return aboutPage(url.origin);
-	const s = /^\/s\/([^/]+)\/?$/.exec(url.pathname);
+	if (path === '/') return aboutPage(url.origin);
+	if (path === '/privacy') return privacyPage(url.origin);
+	const s = /^\/s\/([^/]+)$/.exec(path);
 	if (s) return page(env, s[1], url.origin);
+	const f = /^\/f\/([^/]+)$/.exec(path);
+	let code: string | null = null;
+	try {
+		code = f ? normalizeCode(decodeURIComponent(f[1])) : null;
+	} catch {
+		// a malformed %-escape: not an invite
+	}
+	if (code) return invitePage(url.origin, code);
 	return notFoundPage(url.origin, url.pathname);
 }
 

@@ -8,9 +8,20 @@
 		"directory": "./public"
 	},
 	"r2_buckets": [{ "binding": "SHARES", "bucket_name": "cram-shares" }],
-	// 20 creates/updates per IP per minute.
-	"ratelimits": [{ "name": "WRITE_LIMIT", "namespace_id": "7357", "simple": { "limit": 20, "period": 60 } }],
-	// Google sign-in (`wrangler secret put GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`).
+	// Separate budgets, so uploads, account writes, sign-ins and sign-in polling never eat into each other. Keys are
+	// the client address (an IPv6 /64 counts as one), and for account writes also the account (src/http.ts).
+	"ratelimits": [
+		// 20 share creates/updates per address per minute.
+		{ "name": "UPLOAD_LIMIT", "namespace_id": "7357", "simple": { "limit": 20, "period": 60 } },
+		// 30 account writes per account, and per address, per minute.
+		{ "name": "ACCOUNT_LIMIT", "namespace_id": "7358", "simple": { "limit": 30, "period": 60 } },
+		// 10 sign-in starts or codes typed on /link per address per minute.
+		{ "name": "SIGNIN_LIMIT", "namespace_id": "7359", "simple": { "limit": 10, "period": 60 } },
+		// The local CRAM asks every 3 seconds while a sign-in waits; 60 a minute leaves room for a second computer.
+		{ "name": "POLL_LIMIT", "namespace_id": "7360", "simple": { "limit": 60, "period": 60 } }
+	],
+	// Google sign-in (`wrangler secret put GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`), from an OAuth client in the
+	// owner's own Google Cloud project (share/DEPLOY.md).
 	"secrets": { "required": ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
 	"observability": { "enabled": true },
 	"workers_dev": false,

@@ -108,7 +108,11 @@ describe('validation', () => {
 	it('rejects a ZIP without a manifest', () => rejects(zipSync({ 'units.json': strToU8('[]') }), 400, /no manifest\.json/));
 	it('rejects a manifest that is not JSON', () => rejects(zipSync({ 'manifest.json': strToU8('{nope') }), 400, /isn't valid JSON/));
 	it('rejects another format', () => rejects(bundle(manifest({ format: 'anki' })), 400, /cram-course/));
-	it('rejects another version', () => rejects(bundle(manifest({ version: 2 })), 400, /version 2/));
+	it('rejects a newer version than 2', () => rejects(bundle(manifest({ version: 3 })), 400, /version 3, from a newer CRAM/));
+	it('accepts version 2 (a course with web links)', async () => {
+		const res = await client()('/v1/shares', { method: 'POST', body: bundle(manifest({ version: 2 }), { 'links.json': strToU8('[]') }) });
+		expect(res.status).toBe(201);
+	});
 	it('rejects a manifest missing counts', () => rejects(bundle(manifest({ counts: undefined })), 400, /counts/));
 	it('rejects an empty body', () => rejects(new Uint8Array(), 400, /request body/));
 	it('rejects bundles over 50 MB', () => rejects(new Uint8Array(50 * 1024 * 1024 + 1), 413, /50 MB/));
@@ -263,5 +267,17 @@ describe('rate limit', () => {
 		for (let i = 0; i < 21; i++) statuses.push((await call('/v1/shares', { method: 'POST', body })).status);
 		expect(statuses.slice(0, 20).every((s) => s === 201)).toBe(true);
 		expect(statuses[20]).toBe(429);
+	});
+
+	it('counts an IPv6 /64 as one address', async () => {
+		const body = bundle();
+		const statuses: number[] = [];
+		for (let i = 0; i < 21; i++) {
+			const headers = { 'CF-Connecting-IP': `2001:db8:77:1:${i.toString(16)}::1` };
+			statuses.push((await exports.default.fetch(new Request(`${ORIGIN}/v1/shares`, { method: 'POST', body, headers }))).status);
+		}
+		expect(statuses[20]).toBe(429);
+		const elsewhere = await exports.default.fetch(new Request(`${ORIGIN}/v1/shares`, { method: 'POST', body, headers: { 'CF-Connecting-IP': '2001:db8:77:2::1' } }));
+		expect(elsewhere.status).toBe(201);
 	});
 });

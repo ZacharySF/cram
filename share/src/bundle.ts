@@ -22,10 +22,13 @@ export interface Includes {
 	examDate: boolean;
 }
 
-/** `manifest.json`, version 1 (docs/sharing.md § Bundle format). Unknown extra fields are kept as sent. */
+/**
+ * `manifest.json` (docs/sharing.md § Bundle format): version 1, or 2 when the course carries web links (they are in
+ * `links.json`, which CRAM before links ignores). Unknown extra fields are kept as sent.
+ */
 export interface Manifest {
 	format: 'cram-course';
-	version: 1;
+	version: 1 | 2;
 	revision: number;
 	title: string;
 	subject: string;
@@ -48,6 +51,8 @@ export interface Exam {
 export interface BundleInfo {
 	manifest: Manifest;
 	exam: Exam | null;
+	/** The archive holds a non-empty `probes.json` (ready-made placement questions), seen by this service itself. */
+	probes: boolean;
 }
 
 const bad = (message: string) => new HttpError(400, message);
@@ -66,7 +71,9 @@ function checkManifest(raw: unknown): Manifest {
 	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad('manifest.json must be a JSON object.');
 	const m = raw as Record<string, unknown>;
 	if (m.format !== 'cram-course') throw bad('This isn\'t a CRAM course bundle (manifest format should be "cram-course").');
-	if (m.version !== 1) throw bad(`This bundle is format version ${JSON.stringify(m.version)}; the share service accepts version 1.`);
+	if (m.version !== 1 && m.version !== 2) {
+		throw bad(`This bundle is format version ${JSON.stringify(m.version)}, from a newer CRAM; the share service accepts versions 1 and 2.`);
+	}
 	if (typeof m.title !== 'string' || m.title.trim() === '') throw bad('The manifest needs a course title.');
 	for (const key of ['subject', 'author', 'note'] as const) {
 		if (typeof m[key] !== 'string') throw bad(`The manifest's "${key}" must be text.`);
@@ -99,16 +106,31 @@ function readExam(raw: unknown): Exam | null {
 /** ZIP files start with a local file header (`PK\x03\x04`). */
 const isZip = (b: Uint8Array) => b.length >= 22 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
 
+/** A list of probes, when `probes.json` parses to a non-empty array; anything else counts as none. */
+function hasProbes(bytes: Uint8Array | undefined): boolean {
+	if (!bytes) return false;
+	try {
+		const v: unknown = JSON.parse(new TextDecoder().decode(bytes));
+		return Array.isArray(v) && v.length > 0;
+	} catch {
+		return false;
+	}
+}
+
 /**
- * Validates a bundle: a real ZIP with a parsable version-1 `manifest.json`. Only `manifest.json` and `course.json`
- * are inflated (each capped at 1 MB); the rest is stored as sent and validated by the importer.
+ * Validates a bundle: a real ZIP with a parsable version 1 or 2 `manifest.json`. Only `manifest.json` and
+ * `course.json` are inflated (each capped at 1 MB); the rest is stored as sent and validated by the importer.
+ * `probes` is read from the archive itself, never from what the manifest claims.
  */
 export function readBundle(bytes: Uint8Array): BundleInfo {
 	if (bytes.length > MAX_BUNDLE_BYTES) throw new HttpError(413, 'This bundle is over the 50 MB limit. Share it without source files, or with fewer of them.');
 	if (!isZip(bytes)) throw bad('That isn\'t a .cram file (it\'s not a ZIP archive).');
 	const wanted = (f: UnzipFileInfo) => {
-		if (f.name !== 'manifest.json' && f.name !== 'course.json') return false;
-		if (f.originalSize > MAX_JSON_ENTRY_BYTES) throw bad(`${f.name} in this bundle is too large.`);
+		if (f.name !== 'manifest.json' && f.name !== 'course.json' && f.name !== 'probes.json') return false;
+		if (f.originalSize > MAX_JSON_ENTRY_BYTES) {
+			if (f.name === 'probes.json') return false;
+			throw bad(`${f.name} in this bundle is too large.`);
+		}
 		return true;
 	};
 	let entries: Record<string, Uint8Array>;
@@ -124,5 +146,6 @@ export function readBundle(bytes: Uint8Array): BundleInfo {
 	return {
 		manifest: checkManifest(parseEntry(manifest, 'manifest.json')),
 		exam: course ? readExam(parseEntry(course, 'course.json')) : null,
+		probes: hasProbes(entries['probes.json']),
 	};
 }

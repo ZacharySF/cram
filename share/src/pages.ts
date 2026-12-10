@@ -7,6 +7,7 @@ const GITHUB = 'https://github.com/nunera/cram';
 /** The desktop app's `cram://` handler, and the server a `cram` started from a terminal runs. */
 const APP_IMPORT = 'cram://import';
 const LOCAL_IMPORT = 'http://127.0.0.1:7357/import';
+const LOCAL_FRIENDS = 'http://127.0.0.1:7357/friends';
 
 const esc = (s: string) =>
 	s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -115,7 +116,8 @@ canvas.field { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .btn {
 	display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-block-size: var(--tap); padding: 0 20px;
-	font-family: var(--sans); font-size: 15.5px; font-weight: 600; border: 1px solid var(--line-3); color: var(--ink);
+	font-family: var(--mono); font-size: 14px; font-weight: 500; border: 1px solid var(--line-3); border-radius: 4px; color: var(--ink);
+	background: transparent; cursor: pointer;
 	transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
 }
 .btn:hover { text-decoration: none; border-color: var(--ink-2); background: var(--line); }
@@ -164,6 +166,19 @@ canvas.field { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh
 .message h1 { font-family: var(--pixel); font-weight: 400; font-size: clamp(30px, 6vw, 44px); line-height: 1.05; text-wrap: balance; }
 .message p { color: var(--ink-2); }
 .message .band { block-size: 72px; border: 0; margin-block: 4px; }
+
+/* the code form on /link */
+.codeform { display: grid; gap: 12px; }
+.codeform label { font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); }
+.codeform .row { display: flex; flex-wrap: wrap; gap: 10px; }
+.codeform input {
+	flex: 1 1 14ch; min-inline-size: 0; min-block-size: var(--tap); padding: 0 14px; border: 1px solid var(--line-3); border-radius: 4px;
+	background: var(--sunk); color: var(--ink); font-family: var(--pixel); font-size: 26px; letter-spacing: 3px; text-transform: uppercase;
+}
+.codeform input:focus-visible { outline: 1px solid var(--accent-ink); outline-offset: 2px; border-color: var(--ink-2); }
+.codeform button { cursor: pointer; border-radius: 4px; }
+.error { color: var(--accent-ink); }
+.bigcode { font-family: var(--pixel); font-size: clamp(30px, 8vw, 44px); letter-spacing: 3px; color: var(--ink); }
 
 @media (max-width: 860px) {
 	.grid { grid-template-columns: minmax(0, 1fr); }
@@ -307,7 +322,7 @@ ${body}
 </html>`;
 }
 
-function html(head: Head, body: string, status = 200, cache = 'no-cache'): Response {
+function html(head: Head, body: string, status = 200, cache = 'no-cache', formAction = "'none'"): Response {
 	const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 	return new Response(page(head, body, nonce), {
 		status,
@@ -315,7 +330,7 @@ function html(head: Head, body: string, status = 200, cache = 'no-cache'): Respo
 			'Content-Type': 'text/html; charset=utf-8',
 			'Cache-Control': cache,
 			// connect-src 'self': Cloudflare's own zone scripts (bot check, analytics) report to /cdn-cgi on this origin.
-			'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+			'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`,
 			'X-Content-Type-Options': 'nosniff',
 			'Referrer-Policy': 'strict-origin-when-cross-origin',
 		},
@@ -458,7 +473,91 @@ export function notFoundPage(origin: string, path: string): Response {
 	);
 }
 
-/** Google came back to a sign-in this service can't finish (expired or reused), so there's nowhere to redirect. */
+/** Sign-in can't finish (expired, reused, cancelled at Google, or no verified email). */
 export function signInFailedPage(origin: string, text: string): Response {
 	return message(origin, '/v1/auth/google/callback', 'Sign-in didn\'t finish', `<p>${esc(text)}</p>`, 400);
+}
+
+/** Google said yes: the CRAM that showed the code picks the sign-in up on its own. */
+export function signedInPage(origin: string, email: string): Response {
+	return message(
+		origin,
+		'/v1/auth/google/callback',
+		'You\'re signed in',
+		`<p>Signed in as <b>${esc(email)}</b>. Go back to CRAM: it finishes on its own in a few seconds. You can close this tab.</p>`,
+		200,
+	);
+}
+
+/**
+ * `/link`: type the code CRAM shows. The code is never taken from the address, so a link someone sends can't sign
+ * you into their CRAM.
+ */
+export function linkPage(origin: string, error = '', status = 200): Response {
+	const body = `${TOP}
+<main class="wrap message">
+	<section class="pane">
+		<h1>Sign in to CRAM</h1>
+		<p>Type the code CRAM is showing you right now. Then choose your Google account; CRAM signs in on its own.</p>
+		<form class="codeform" method="post" action="/link">
+			<label for="code">Code from CRAM</label>
+			<div class="row">
+				<input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="12" placeholder="ABCD-EFGH" autofocus${error ? ' aria-describedby="why" aria-invalid="true"' : ''}>
+				<button class="btn primary" type="submit">Continue</button>
+			</div>
+			${error ? `<p class="error" id="why" role="alert">${esc(error)}</p>` : ''}
+		</form>
+		<p class="hint">Only use a code from a CRAM you opened yourself. If someone sent you a code, don't type it: it would sign them in as you.</p>
+		<p class="mono"><a href="/privacy">What an account keeps</a> · <a href="/">About CRAM</a></p>
+	</section>
+</main>`;
+	return html({ origin, path: '/link', title: 'Sign in · CRAM', description: 'Sign in to CRAM with the code it shows.' }, body, status, 'no-store', "'self'");
+}
+
+/** `/f/<code>`: a friend invite. Says nothing about who made it; the code works in CRAM under Friends. */
+export function invitePage(origin: string, code: string): Response {
+	return message(
+		origin,
+		`/f/${code}`,
+		'A friend invite',
+		`<p>Someone invited you to be friends on CRAM. In CRAM, open <b>Friends</b>, choose <b>Use an invite code</b> and type:</p>
+		<p class="bigcode">${esc(code)}</p>
+		<p class="hint">Codes work once and last a week. Friends can send each other courses and see the ones shared with friends.</p>
+		<p><a class="btn" href="${esc(`${LOCAL_FRIENDS}?invite=${encodeURIComponent(code)}`)}">Open in CRAM in this browser</a></p>`,
+		200,
+	);
+}
+
+/** `/privacy`: everything the service keeps, in plain words. */
+export function privacyPage(origin: string): Response {
+	const body = `${TOP}
+<main class="wrap">
+	<section class="head"><h1 class="title long">What CRAM keeps here</h1></section>
+	<div class="grid">
+		<section class="pane prose">
+			<h2>Without an account</h2>
+			<p>CRAM works fully on your own computer. Nothing leaves it unless you publish a course or sign in.</p>
+			<h2>Published courses</h2>
+			<ul>
+				<li>The course you chose to share: units, cards, and quizzes, chats, source files and web links only when you tick them</li>
+				<li>The last 5 revisions; deleting the share removes them</li>
+				<li class="no">Never your progress: reviews, card memory and quiz answers stay on your computer</li>
+			</ul>
+		</section>
+		<section class="pane prose">
+			<h2>With an account (optional)</h2>
+			<ul>
+				<li>From Google: your Google id, email, name and photo</li>
+				<li>What you add: school, major, a profile photo (stored without its location or camera details)</li>
+				<li>Courses you list on your profile, with who may see each</li>
+				<li>Friends, requests, blocks, invites and courses friends sent you</li>
+				<li>Sign-in sessions: one ends after 30 days unused or 180 days at most</li>
+				<li class="no">Your email is never shown to anyone. People can find you by it only if you turn that on</li>
+			</ul>
+			<p>Delete my account (in CRAM, Settings › Account) removes all of it at once. Signing out on a computer ends that computer's session.</p>
+		</section>
+	</div>
+	<footer class="foot mono faint"><span><a href="/">About CRAM sharing</a></span><span><a href="${GITHUB}">github.com/nunera/cram</a></span></footer>
+</main>`;
+	return html({ origin, path: '/privacy', title: 'Privacy · CRAM', description: 'What the CRAM share service keeps, with and without an account.' }, body, 200, 'public, max-age=300');
 }

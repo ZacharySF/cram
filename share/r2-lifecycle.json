@@ -1,0 +1,34 @@
+{
+	"rules": [
+		{
+			"id": "pending-sign-ins",
+			"enabled": true,
+			"conditions": { "prefix": "accounts/devices/" },
+			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+		},
+		{
+			"id": "sign-in-codes",
+			"enabled": true,
+			"conditions": { "prefix": "accounts/devicecodes/" },
+			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+		},
+		{
+			"id": "google-round-trips",
+			"enabled": true,
+			"conditions": { "prefix": "accounts/logins/" },
+			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+		},
+		{
+			"id": "friend-invites",
+			"enabled": true,
+			"conditions": { "prefix": "accounts/invites/" },
+			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 691200 } }
+		},
+		{
+			"id": "sessions",
+			"enabled": true,
+			"conditions": { "prefix": "accounts/sessions/" },
+			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 15638400 } }
+		}
+	]
+}

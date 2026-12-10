@@ -11,6 +11,7 @@
 	import Button from '#lib/dx/Button.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
@@ -87,9 +88,9 @@
 {:else}
 <main class="home">
 	<header class="top">
-		<h1 class="mark"><span class="dx-word">cram<span class="bang">!</span></span></h1>
+		<h1 class="mark"><Logo size={30} /></h1>
 		<span class="grow"></span>
-		<button type="button" class="dx-icon" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<button type="button" class="dx-icon cmd" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
 		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link" aria-label="Import a course">
 			{#snippet icon()}<Import />{/snippet}
 			<span class="wide">Import</span>
@@ -209,8 +210,9 @@
 		gap: 10px;
 		min-block-size: 48px;
 	}
-	.mark .dx-word {
-		font-size: 34px;
+	.mark {
+		display: flex;
+		margin: 0;
 	}
 	.me {
 		display: inline-grid;
@@ -229,9 +231,9 @@
 	}
 	.widgets {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-		gap: 48px 44px;
-		padding-block-start: 16px;
+		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		gap: var(--dx-gap);
+		align-items: start;
 	}
 	.first {
 		display: grid;
@@ -267,7 +269,7 @@
 		max-inline-size: 44ch;
 		margin-block-start: 6px;
 		padding: 12px 14px;
-		border-radius: 12px;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink);
 		font: inherit;
 		text-align: start;
@@ -283,7 +285,7 @@
 		flex: none;
 		inline-size: 34px;
 		block-size: 34px;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: color-mix(in oklch, var(--dx-accent) 22%, transparent);
 		color: var(--dx-accent-ink);
 	}
@@ -326,8 +328,6 @@
 		}
 		.widgets {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 36px;
-			padding-block-start: 4px;
 		}
 		.form {
 			padding: 16px;
@@ -337,11 +337,10 @@
 		.top {
 			gap: 6px;
 		}
-		.mark .dx-word {
-			font-size: 28px;
-		}
+		/* no room on a phone: the palette (a keyboard thing) goes, Import keeps only its icon */
 		.wide,
-		.qbtn {
+		.qbtn,
+		.cmd {
 			display: none;
 		}
 		.quick.narrow {

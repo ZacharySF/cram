@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import MapIcon from '@lucide/svelte/icons/map';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
@@ -17,12 +18,15 @@
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
-	import { onMount } from 'svelte';
-	import Button from '#lib/dx/Button.svelte';
+	import { onMount, untrack } from 'svelte';
+	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
+	import { ink } from '#lib/dx/theme.svelte.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CourseSwitcher from '#lib/components/CourseSwitcher.svelte';
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
+	import Dock from '#lib/components/dock/Dock.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import WhatsNextSheet from '#lib/components/WhatsNextSheet.svelte';
@@ -34,11 +38,13 @@
 	import { account, initials } from '#lib/account.svelte.ts';
 
 	/**
-	 * The course shell: one sidebar down the left (the wordmark, the course, the play button, the sections grouped with
-	 * counts, and Search and Share at the foot) and the screen filling the rest. The sidebar folds to an icon strip on
-	 * narrower screens; on phones a slim top row holds the course and the play button, and the sections move to a tab
-	 * bar at the bottom, the rest of them behind More. The play button Continues what the learner was last on while it
-	 * is unfinished, else Begins today's next step.
+	 * The course shell. Down the left, one sidebar: the logo with search, share and your profile; the course as a block
+	 * (it switches courses); Begin, today's one next step; the sections; and Collapse (`[`). Folded (by hand, or on its
+	 * own under 1140px) it floats over the screen as a slim rail of icons, names on hover. On the right, the agent
+	 * dock: the course's chats in tabs, beside the screen, half and half, or over all of it (`/` opens it and puts the
+	 * cursor in its box). On phones a top row holds the course and Begin, the sections move to a tab bar at the
+	 * bottom, and the dock is a full-screen layer. Begin continues what the learner was last on while it is
+	 * unfinished, else begins today's next step.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -63,33 +69,42 @@
 			.join(' · ')
 	);
 
-	const NAV = [
+	type Place = { href: string; label: string; icon: typeof MapIcon; phone: boolean; group: 'Study' | 'Course' };
+	const NAV: Place[] = [
 		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
 		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true, group: 'Study' },
-		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
 		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
 		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false, group: 'Course' },
 		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false, group: 'Course' },
 		{ href: '/settings', label: 'Settings', icon: Settings, phone: false, group: 'Course' }
-	] as const;
+	];
 	const GROUPS = ['Study', 'Course'] as const;
-	/** The number beside a section in the rail: units, cards due, quizzes, sources; nothing where a count means nothing. */
-	const counts = $derived<Record<string, number | undefined>>({
-		'': g.units.length,
-		'/review': g.states.reduce((s, x) => s + x.cardsDue, 0),
-		'/quizzes': store.quizzes.value?.length,
-		'/sources': g.sources.length
-	});
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
 	const isOn = (href: string) => (href === '' ? here === '' || here === '/' : here.startsWith(href));
-	const tutorHere = $derived(here.startsWith('/tutor'));
 	const rest = NAV.filter((n) => !n.phone);
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
-	// what is on screen now, so Continue never points at it: the Tutor's chat, or the cram session
-	const onScreen = $derived(here.startsWith('/tutor') ? ui.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
+
+	const dock = $derived(ui.dock.at(id));
+	const dockOpen = $derived(ui.dock.isOpen(id));
+	// what is on screen now, so Continue never points at it: the chat showing in the open dock, or the cram session
+	const onScreen = $derived(dockOpen && ui.dock.activeChat(id) ? ui.dock.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
 	const play = $derived(playStep(store, onScreen));
+
+	// a chat link (`?chat=`, and old Tutor links as `?dock=1`) opens the dock; the address is tidied after
+	$effect(() => {
+		const q = page.url.searchParams;
+		const chat = q.get('chat');
+		if (!chat && !q.has('dock')) return;
+		untrack(() => {
+			ui.dock.open({ courseId: id, chatId: chat ?? undefined });
+			const url = new URL(page.url.href);
+			url.searchParams.delete('chat');
+			url.searchParams.delete('dock');
+			replaceState(url, page.state);
+		});
+	});
 
 	// phone: the sections that don't fit the tab bar, plus Share and the palette
 	let more = $state(false);
@@ -109,8 +124,8 @@
 	});
 
 	/**
-	 * The profile behind the round button at the top of the sidebar: your face (`account.who`: the photo uploaded here,
-	 * else Google's, else initials), opening your profile; with no profile, a person that leads to sign-in.
+	 * The profile behind the square button at the top of the sidebar: your face (`account.who`: the photo uploaded
+	 * here, else Google's, else initials), opening your profile; with no profile, a person that leads to sign-in.
 	 */
 	void account.load();
 	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {
@@ -119,7 +134,7 @@
 		return { href: '/profile', name: who.name, initials: initials(who.name), picture: who.picture };
 	});
 
-	// the sidebar: full or an icon strip. `auto` folds it under 1140px; the collapse button (or `[`) picks for good.
+	// the sidebar: full, or folded to the floating rail. `auto` folds it under 1140px; Collapse (or `[`) picks for good.
 	const RAIL_KEY = 'cram.rail';
 	let railPick = $state<'auto' | 'open' | 'shut'>('auto');
 	let narrow = $state(false);
@@ -138,15 +153,21 @@
 		localStorage.setItem(RAIL_KEY, railPick);
 	}
 
+	// Begin: the accent outline thickens and the dither rises while pointed at; pressed, it fills
+	let beginHot = $state(false);
+	let beginDown = $state(false);
+	const beginLift = $derived(beginDown ? 1 : beginHot ? 0.5 : 0);
+
+	let area = $state<HTMLElement>();
+
 	function key(e: KeyboardEvent) {
 		const t = e.target as HTMLElement | null;
 		const typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 		if (typing || e.ctrlKey || e.metaKey) return;
 		if (e.key === '/') {
 			e.preventDefault();
-			ui.focusComposer++;
-			ui.goTutor(id);
-		} else if (e.key === '[' && !e.altKey && !matchMedia('(max-width: 760px)').matches) {
+			ui.dock.open({ courseId: id, focus: true });
+		} else if (e.key === '[' && !e.altKey && !ui.dock.phone) {
 			e.preventDefault();
 			toggleRail();
 		} else if (e.key === 'Escape' && more) {
@@ -161,99 +182,130 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="shell" class:tutor={tutorHere} class:strip>
+{#snippet begin(compact: boolean)}
+	{#if play}
+		<button
+			type="button"
+			class="begin"
+			class:compact
+			title={play.title}
+			aria-label={`${play.verb}: ${play.step.label}`}
+			onclick={play.step.run}
+			onpointerenter={() => (beginHot = true)}
+			onpointerleave={() => ((beginHot = false), (beginDown = false))}
+			onpointerdown={() => (beginDown = true)}
+			onpointerup={() => (beginDown = false)}
+			onfocus={() => (beginHot = true)}
+			onblur={() => (beginHot = false)}
+			data-tip={`${play.verb} · ${play.step.label}`}
+		>
+			<DitherFill ramp="up" from={-0.85} to={0.34} lift={beginLift} cell={3} colors={[ink.accent]} />
+			<span class="play" aria-hidden="true"><Play /></span>
+			{#if !compact}
+				<span class="go-text">
+					<span class="go-line"><b>{play.verb}</b>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
+					<span class="go-detail">{play.step.detail}</span>
+				</span>
+			{/if}
+		</button>
+	{/if}
+{/snippet}
+
+<div class="shell" class:strip class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
 	<header class="top dx-pane">
-		<div class="start">
-			<a href="/" class="brand dx-word" aria-label="cram! All courses" title="All courses">cram<span class="bang">!</span></a>
-			<CourseSwitcher current={g.course} {sub} />
-		</div>
-		{#if play}
-			<Button variant="primary" onclick={play.step.run} title={play.title}>
-				<span class="begin">{play.verb}</span><span class="step">{play.step.label}</span>
-			</Button>
-		{/if}
+		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
+		<CourseSwitcher current={g.course} {sub} />
+		<span class="grow"></span>
+		{@render begin(true)}
 	</header>
 
-	<aside class="rail dx-pane">
+	<aside class="rail dx-pane" aria-label="Course sidebar">
 		<div class="head">
-			<a href="/" class="brand dx-word" aria-label="cram! All courses" title="All courses">cram<span class="bang">!</span></a>
+			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!strip} /></a>
 			<div class="tools">
-				<button type="button" class="tool" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
+				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
 				<button
 					type="button"
-					class="tool"
+					class="tool dx-dith"
 					title={g.course.share ? (g.course.share.stale ? 'Share: changed since the last publish' : 'Share: published') : 'Share this course'}
 					aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
+					data-tip="Share"
 					onclick={() => (ui.share = id)}
 					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
 				>
-				<!-- profile: the signed-in person's round button; opens their profile -->
-				<a href={profile.href} class="me" title={profile.name} aria-label={profile.name}
-					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}{profile.initials}{:else}<UserRound aria-hidden="true" />{/if}</a
+				<a href={profile.href} class="tool me dx-dith" title={profile.name} aria-label={profile.name} data-tip={profile.name}
+					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<UserRound aria-hidden="true" />{/if}</a
 				>
 			</div>
 		</div>
 		<CourseSwitcher current={g.course} {sub} side compact={strip} />
-		{#if play}
-			<div class="go">
-				<Button variant="primary" wide onclick={play.step.run} title={play.title} aria-label={`${play.verb}: ${play.step.label}`}>
-					{#snippet icon()}<Play aria-hidden="true" />{/snippet}
-					<span class="go-text">
-						<span class="go-line"><span class="begin">{play.verb}</span>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
-						<span class="go-detail">{play.step.detail}</span>
-					</span>
-				</Button>
-			</div>
-		{/if}
+		<div class="go">{@render begin(strip)}</div>
 		<nav class="places" aria-label="Course">
 			{#each GROUPS as group (group)}
 				<div class="group">
 					<span class="group-label dx-label">{group}</span>
-					{#each NAV.filter((n) => n.group === group) as n (n.label)}
+					{#each NAV.filter((n) => n.group === group) as n, i (n.label)}
 						{@const on = isOn(n.href)}
-						{@const count = counts[n.href]}
-						<a href={`/c/${id}${n.href}`} class="place" class:on aria-current={on ? 'page' : undefined} title={n.label}>
+						<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined} data-tip={n.label}>
 							<n.icon aria-hidden="true" />
 							<span class="label">{n.label}</span>
-							{#if count}<span class="count num">{count}</span>{/if}
 						</a>
+						{#if group === 'Study' && i === 1}
+							<button type="button" class="place dx-dith" aria-pressed={dockOpen} data-tip="Tutor · /" title={dockOpen ? 'Close the tutor dock (/ opens it)' : 'Open the tutor dock (/)'} onclick={() => ui.dock.toggle(id)}>
+								<MessagesSquare aria-hidden="true" />
+								<span class="label">Tutor</span>
+								<kbd class="hint-key">/</kbd>
+							</button>
+						{/if}
 					{/each}
 				</div>
 			{/each}
 		</nav>
 		<div class="foot">
-			<button type="button" class="place" title={strip ? 'Expand the sidebar ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Expand the sidebar' : 'Collapse the sidebar'} aria-expanded={!strip} onclick={toggleRail}>
-				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">Collapse</span>
+			<button type="button" class="place dx-dith" title={strip ? 'Expand the sidebar ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Expand the sidebar' : 'Collapse the sidebar'} aria-expanded={!strip} data-tip="Expand · [" onclick={toggleRail}>
+				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">Collapse</span><kbd class="hint-key">[</kbd>
 			</button>
 		</div>
 	</aside>
 
-	<main class="main">
-		<div class="banner"><AgentBanner /></div>
-		<div class="screen">{@render children()}</div>
-	</main>
+	<div class="area" bind:this={area}>
+		<main class="main">
+			<div class="banner"><AgentBanner /></div>
+			<div class="screen">{@render children()}</div>
+		</main>
+		{#if dockOpen}
+			<div class="dock-slot" transition:dissolve={{ duration: 160 }}><Dock {store} {area} /></div>
+		{/if}
+	</div>
 
 	<nav class="tabbar dx-pane" aria-label="Course">
-		{#each NAV.filter((n) => n.phone) as n (n.label)}
-			{@const on = isOn(n.href)}
-			<a href={`/c/${id}${n.href}`} class:on aria-current={on ? 'page' : undefined}>
+		{#each NAV.filter((n) => n.phone) as n, i (n.label)}
+			{@const on = isOn(n.href) && !dockOpen}
+			<a href={`/c/${id}${n.href}`} class="dx-dith" class:on aria-current={on ? 'page' : undefined} onclick={() => ui.dock.close(id)}>
 				<n.icon aria-hidden="true" />
 				<span>{n.label}</span>
 			</a>
+			{#if i === 1}
+				<button type="button" class="dx-dith" aria-pressed={dockOpen} onclick={() => ui.dock.toggle(id)}>
+					<MessagesSquare aria-hidden="true" />
+					<span>Tutor</span>
+				</button>
+			{/if}
 		{/each}
-		<button type="button" class="more-btn" class:on={restOn} aria-haspopup="menu" aria-expanded={more} onclick={() => (more = !more)}>
+		<button type="button" class="more-btn dx-dith" class:on={restOn && !dockOpen} aria-haspopup="menu" aria-expanded={more} onclick={() => (more = !more)}>
 			<Ellipsis aria-hidden="true" />
 			<span>More</span>
 		</button>
 		{#if more}
 			<div class="more dx-pane dx-raised" role="menu" aria-label="More" bind:this={moreEl} transition:dissolve={{ duration: 120 }}>
 				{#each rest as n (n.label)}
-					<a role="menuitem" href={`/c/${id}${n.href}`} class:on={isOn(n.href)} aria-current={isOn(n.href) ? 'page' : undefined}><n.icon aria-hidden="true" />{n.label}</a>
+					<a role="menuitem" class="dx-dith" href={`/c/${id}${n.href}`} class:on={isOn(n.href)} aria-current={isOn(n.href) ? 'page' : undefined} onclick={() => ui.dock.close(id)}><n.icon aria-hidden="true" />{n.label}</a>
 				{/each}
 				<hr />
 				<button
 					type="button"
 					role="menuitem"
+					class="dx-dith"
 					onclick={() => {
 						more = false;
 						ui.share = id;
@@ -262,11 +314,13 @@
 				<button
 					type="button"
 					role="menuitem"
+					class="dx-dith"
 					onclick={() => {
 						more = false;
 						ui.palette = true;
 					}}><Search aria-hidden="true" />Go to or do</button
 				>
+				<a role="menuitem" class="dx-dith" href={profile.href}><UserRound aria-hidden="true" />{profile.name === 'Sign in' ? 'Sign in' : 'Your profile'}</a>
 			</div>
 		{/if}
 	</nav>
@@ -279,32 +333,39 @@
 
 <style>
 	.shell {
+		--rail: 232px;
 		block-size: 100dvh;
 		display: grid;
-		--rail: 220px;
 		grid-template-columns: var(--rail) minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr);
-		grid-template-areas: 'rail main';
+		grid-template-areas: 'rail area';
 		gap: var(--dx-gap);
 		padding: var(--dx-gap);
 	}
-	.top {
+	.top,
+	.tabbar {
 		display: none;
 	}
-	.brand {
+	.home {
+		display: inline-flex;
+		align-items: center;
 		flex: none;
-		font-size: 22px;
 		color: var(--dx-ink);
 		text-decoration: none;
 	}
-	.brand:hover {
+	.home:hover {
 		text-decoration: none;
 	}
+	.grow {
+		flex: 1;
+	}
+
+	/* ── the sidebar ── */
 	.rail {
 		grid-area: rail;
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: 10px;
 		padding: 12px 8px 8px;
 		min-block-size: 0;
 	}
@@ -313,69 +374,116 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 4px;
-		padding-inline-start: 10px;
+		padding-inline-start: 6px;
+		min-block-size: 32px;
 	}
 	.tools {
 		display: flex;
 		align-items: center;
 		gap: 2px;
 	}
-	.tool,
-	.me {
+	.tool {
 		position: relative;
 		display: grid;
 		place-items: center;
-		inline-size: 32px;
-		block-size: 32px;
+		inline-size: 30px;
+		block-size: 30px;
 		padding: 0;
 		background: none;
-		border: 0;
-		border-radius: 999px;
+		border: 1px solid transparent;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink-2);
 		cursor: pointer;
 		text-decoration: none;
 	}
-	.tool:hover,
-	.me:hover {
+	.tool:hover {
 		color: var(--dx-ink);
-		background: var(--dx-line);
+		border-color: var(--dx-line-2);
 		text-decoration: none;
 	}
-	.tool :global(svg),
-	.me :global(svg) {
-		inline-size: 16px;
-		block-size: 16px;
+	.tool :global(svg) {
+		inline-size: 15px;
+		block-size: 15px;
 	}
 	.me {
-		background: var(--dx-line);
-		font-size: 11px;
-		font-weight: 700;
+		border-color: var(--dx-line-2);
+		background: var(--dx-sunk);
+		overflow: hidden;
+	}
+	.ini {
+		font-family: var(--dx-mono);
+		font-size: 10.5px;
 		color: var(--dx-ink);
 	}
 	.me img {
 		inline-size: 100%;
 		block-size: 100%;
-		border-radius: inherit;
 		object-fit: cover;
 	}
-	.go :global(.btn) {
-		min-block-size: 46px;
-		justify-content: flex-start;
-		padding-block: 6px;
+	.pending {
+		position: absolute;
+		inset-block-start: 4px;
+		inset-inline-end: 4px;
+		inline-size: 6px;
+		block-size: 6px;
+		border-radius: 1px;
+		background: var(--dx-accent-ink);
 	}
-	.go :global(.in) {
-		min-inline-size: 0;
+
+	/* Begin: square, a thin accent outline that thickens on hover while the accent dither rises from its foot */
+	.go {
+		display: grid;
+	}
+	.begin {
+		position: relative;
+		isolation: isolate;
+		overflow: hidden;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		inline-size: 100%;
+		min-block-size: 50px;
+		padding: 7px 12px 7px 10px;
+		background: var(--dx-sunk);
+		border: 0;
+		border-radius: var(--dx-r);
+		outline: 1px solid color-mix(in oklch, var(--dx-accent) 70%, transparent);
+		outline-offset: -1px;
+		color: var(--dx-ink);
 		text-align: start;
+		cursor: pointer;
+		transition:
+			outline-width 160ms var(--dx-ease),
+			outline-color 160ms var(--dx-ease);
+	}
+	.begin:hover,
+	.begin:focus-visible {
+		outline: 2px solid var(--dx-accent);
+		outline-offset: -2px;
+	}
+	.begin > :not(:global(canvas)) {
+		position: relative;
+	}
+	.play {
+		display: grid;
+		place-items: center;
+		flex: none;
+		inline-size: 28px;
+		block-size: 28px;
+		border: 1px solid color-mix(in oklch, var(--dx-accent) 60%, transparent);
+		border-radius: var(--dx-r-sm);
+		background: var(--dx-ground);
+		color: var(--dx-accent-ink);
+	}
+	.play :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
+		fill: currentColor;
 	}
 	.go-text {
 		display: grid;
 		min-inline-size: 0;
 		line-height: 1.25;
-	}
-	.go-detail {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	/* "Continue · Tutor: Partial derivatives" may take two lines */
 	.go-line {
@@ -384,14 +492,28 @@
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		overflow: hidden;
-		white-space: normal;
 		overflow-wrap: break-word;
 		font-size: 13.5px;
+		color: var(--dx-ink);
+	}
+	.go-line b {
+		font-weight: 700;
 	}
 	.go-detail {
-		font-size: 11.5px;
-		opacity: 0.75;
+		font-family: var(--dx-mono);
+		font-size: 11px;
+		color: var(--dx-ink-2);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
+	.begin.compact {
+		inline-size: auto;
+		min-block-size: 40px;
+		padding: 5px;
+		justify-content: center;
+	}
+
 	.places {
 		flex: 1 1 auto;
 		min-block-size: 0;
@@ -399,31 +521,24 @@
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
-	}
-	.foot {
-		margin-block-start: auto;
-		display: grid;
-		gap: 2px;
-		padding-block-start: 8px;
-		border-block-start: 1px solid var(--dx-line);
+		padding-block-start: 2px;
 	}
 	.group {
 		display: grid;
-		gap: 2px;
+		gap: 1px;
 	}
 	.group-label {
 		padding: 0 10px 4px;
 	}
 	.place {
-		position: relative;
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-block-size: 36px;
+		min-block-size: 34px;
 		padding: 0 10px;
 		background: none;
 		border: 0;
-		border-radius: 8px;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink-2);
 		font: inherit;
 		font-size: 14px;
@@ -439,41 +554,56 @@
 	}
 	.place:hover {
 		color: var(--dx-ink);
-		background: var(--dx-line);
 		text-decoration: none;
 	}
-	.place.on {
+	.place.on,
+	.place[aria-pressed='true'] {
 		color: var(--dx-ink);
-		background: color-mix(in oklch, var(--dx-accent) 12%, var(--dx-pane-solid));
-		box-shadow: inset 2px 0 var(--dx-accent);
-		font-weight: 600;
 	}
-	.count {
+	/* the Tutor row says the dock is open (a faint dither, its icon in the accent), not that it is the screen you're on */
+	.place[aria-pressed='true']::before {
+		background-image: var(--dx-dot-hover);
+		background-size: var(--dx-dot-hover-size);
+	}
+	.place[aria-pressed='true'] :global(svg) {
+		color: var(--dx-accent-ink);
+	}
+	.hint-key {
 		margin-inline-start: auto;
-		color: var(--dx-ink-3);
-		font: inherit;
-		font-size: 12px;
-		font-weight: 500;
+		opacity: 0;
+		transition: opacity 120ms var(--dx-ease);
 	}
-	.pending {
-		position: absolute;
-		inset-block-start: 4px;
-		inset-inline-end: 4px;
-		inline-size: 7px;
-		block-size: 7px;
-		border-radius: 999px;
-		background: var(--dx-accent-ink);
+	.place:hover .hint-key,
+	.place:focus-visible .hint-key {
+		opacity: 1;
 	}
-	.begin {
-		font-weight: 700;
+	.foot {
+		margin-block-start: auto;
+		display: grid;
+		padding-block-start: 8px;
+		border-block-start: 1px solid var(--dx-line);
 	}
-	.step {
-		font-weight: 400;
-		opacity: 0.72;
-		margin-inline-start: 4px;
+
+	/* ── the screen and the dock ── */
+	.area {
+		grid-area: area;
+		min-inline-size: 0;
+		min-block-size: 0;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr);
+		gap: var(--dx-gap);
+	}
+	.shell[data-dock='side'] .area {
+		grid-template-columns: minmax(0, 1fr) min(var(--dock-w), calc(100% - 320px));
+	}
+	.shell[data-dock='half'] .area {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+	.shell[data-dock='full'] .main {
+		display: none;
 	}
 	.main {
-		grid-area: main;
 		min-inline-size: 0;
 		min-block-size: 0;
 		display: flex;
@@ -488,75 +618,102 @@
 		min-block-size: 0;
 		position: relative;
 	}
-	.tabbar {
-		display: none;
+	.dock-slot {
+		display: grid;
+		min-inline-size: 0;
+		min-block-size: 0;
+		container-type: inline-size;
 	}
-	/* folded (under 1140px unless picked, or by hand): the rail floats over the screen as a rounded icon dock, the
-	   screen takes the whole width (left padding keeps it clear of the dock); names stay as tooltips */
+
+	/*
+	 * Folded (under 1140px unless picked, or by hand): the sidebar floats over the screen's left edge as a slim
+	 * square rail: the mark, the course, Begin, the sections and the tools, each named on hover. The screen takes the
+	 * whole width, kept clear of the rail.
+	 */
 	.shell.strip {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: 'main';
+		grid-template-areas: 'area';
 	}
-	.shell.strip .main {
-		padding-inline-start: 68px;
+	.shell.strip .area {
+		padding-inline-start: 62px;
 	}
 	.strip .rail {
 		position: fixed;
 		z-index: 30;
-		inset-block-start: 50%;
-		inset-inline-start: 10px;
-		translate: 0 -50%;
-		inline-size: 52px;
-		max-block-size: calc(100dvh - 20px);
-		overflow-y: auto;
-		padding: 10px 6px;
-		gap: 8px;
+		inset-block: calc(var(--dx-gap) + 6px);
+		inset-inline-start: calc(var(--dx-gap) + 6px);
+		inline-size: 50px;
+		overflow: visible;
+		padding: 8px 5px;
+		gap: 6px;
 		align-items: stretch;
-		border-radius: 18px;
-		background: color-mix(in oklch, var(--dx-pane-solid) 88%, transparent);
-		backdrop-filter: blur(14px) saturate(140%);
-		box-shadow: 0 18px 48px -12px oklch(0 0 0 / 0.6);
+		background: var(--dx-pane-2);
+		border-color: var(--dx-line-2);
+		box-shadow: 0 16px 40px -18px oklch(0 0 0 / 0.8);
 	}
 	.strip .head {
 		flex-direction: column;
-		gap: 6px;
-		padding: 0;
+		gap: 4px;
+		padding: 0 0 6px;
+		border-block-end: 1px solid var(--dx-line);
+	}
+	.strip .home {
+		justify-content: center;
+		min-block-size: 32px;
 	}
 	.strip .tools {
 		flex-direction: column;
+		gap: 2px;
 	}
-	.strip .rail .brand {
-		padding: 0;
-		text-align: center;
-		font-size: 0;
-	}
-	.strip .rail .brand .bang {
-		font-size: 22px;
-	}
-	.strip .rail .brand::before {
-		content: 'c';
-		font-size: 22px;
+	.strip .tool {
+		inline-size: 38px;
+		block-size: 34px;
 	}
 	.strip .group-label,
-	.strip .count,
-	.strip .go-text {
+	.strip .label,
+	.strip .hint-key {
 		display: none;
 	}
-	.strip .go :global(.btn) {
-		justify-content: center;
-		padding: 0;
-		min-block-size: 40px;
+	.strip .places {
+		overflow: visible;
+		gap: 6px;
+	}
+	.strip .group + .group {
+		padding-block-start: 6px;
+		border-block-start: 1px solid var(--dx-line);
 	}
 	.strip .place {
 		justify-content: center;
 		padding: 0;
+		min-block-size: 36px;
 	}
-	.strip .place .label {
+	/* a name on hover, to the right of the rail */
+	.strip [data-tip] {
+		position: relative;
+	}
+	.strip [data-tip]::after {
+		content: attr(data-tip);
 		position: absolute;
-		inline-size: 1px;
-		block-size: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
+		z-index: 40;
+		inset-block-start: 50%;
+		inset-inline-start: calc(100% + 12px);
+		translate: 0 -50%;
+		padding: 4px 8px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r-sm);
+		background: var(--dx-pane-2);
+		font-family: var(--dx-mono);
+		font-size: 11px;
+		line-height: 1.4;
+		color: var(--dx-ink);
+		white-space: nowrap;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 100ms var(--dx-ease);
+	}
+	.strip [data-tip]:hover::after,
+	.strip [data-tip]:focus-visible::after {
+		opacity: 1;
 	}
 
 	@media (max-width: 760px) {
@@ -567,7 +724,7 @@
 			grid-template-rows: auto minmax(0, 1fr) auto;
 			grid-template-areas:
 				'top'
-				'main'
+				'area'
 				'nav';
 			padding: 0;
 			gap: 0;
@@ -576,44 +733,45 @@
 			grid-area: top;
 			display: flex;
 			align-items: center;
-			justify-content: space-between;
-			gap: 6px;
+			gap: 4px;
 			border-inline: 0;
 			border-block-start: 0;
 			padding: 0 6px 0 10px;
 			min-block-size: 52px;
 		}
-		.start {
-			flex: 1;
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			min-inline-size: 0;
-		}
-		.brand {
-			display: inline;
-			font-size: 20px;
+		.top .begin {
+			flex: none;
+			min-block-size: 40px;
+			min-inline-size: 44px;
 		}
 		.rail {
 			display: none;
 		}
-		.main,
-		.shell.strip .main {
+		.area,
+		.shell.strip .area {
 			padding: 6px;
+			grid-template-columns: minmax(0, 1fr) !important;
 		}
-		.shell.tutor .main {
-			padding: 0;
+		/* the dock: a full-screen layer over the course, under the tab bar */
+		.dock-slot {
+			position: fixed;
+			z-index: 35;
+			inset: 0 0 calc(57px + env(safe-area-inset-bottom));
+		}
+		.shell[data-dock='full'] .main {
+			display: flex;
 		}
 		.tabbar {
 			grid-area: nav;
 			position: relative;
+			z-index: 36;
 			display: flex;
 			padding: 0 2px env(safe-area-inset-bottom);
 			border-inline: 0;
 			border-block-end: 0;
 		}
 		.tabbar > a,
-		.more-btn {
+		.tabbar > button {
 			flex: 1;
 			display: grid;
 			justify-items: center;
@@ -624,28 +782,19 @@
 			background: none;
 			border: 0;
 			font: inherit;
-			font-size: 11px;
+			font-family: var(--dx-mono);
+			font-size: 10.5px;
 			color: var(--dx-ink-3);
 			text-decoration: none;
 			cursor: pointer;
 		}
-		.tabbar > a :global(svg),
-		.more-btn :global(svg) {
+		.tabbar :global(svg) {
 			inline-size: 20px;
 			block-size: 20px;
-			padding: 2px 12px;
-			box-sizing: content-box;
-			border-radius: 999px;
 		}
-		.tabbar > a.on,
-		.more-btn.on {
+		.tabbar > .on,
+		.tabbar > [aria-pressed='true'] {
 			color: var(--dx-ink);
-			font-weight: 600;
-		}
-		.tabbar > a.on :global(svg),
-		.more-btn.on :global(svg) {
-			background: var(--dx-ink);
-			color: var(--dx-ground);
 		}
 		.more {
 			position: absolute;
@@ -653,10 +802,10 @@
 			inset-block-end: calc(100% + 6px);
 			inset-inline-end: 6px;
 			min-inline-size: 220px;
-			padding: 6px;
+			padding: 4px;
 			display: grid;
-			gap: 2px;
-			border-radius: 12px;
+			gap: 1px;
+			border-radius: var(--dx-r);
 		}
 		.more a,
 		.more button {
@@ -667,7 +816,7 @@
 			padding: 0 12px;
 			background: none;
 			border: 0;
-			border-radius: 8px;
+			border-radius: var(--dx-r);
 			font: inherit;
 			font-size: 14px;
 			color: var(--dx-ink-2);
@@ -677,7 +826,6 @@
 		}
 		.more a.on {
 			color: var(--dx-ink);
-			background: var(--dx-line);
 		}
 		.more :global(svg) {
 			inline-size: 18px;
@@ -691,20 +839,6 @@
 			border: 0;
 			border-block-start: 1px solid var(--dx-line);
 			margin: 4px 0;
-		}
-	}
-	@media (max-width: 430px) {
-		/* a long step ("Find what you know") must not push the course name off */
-		.step {
-			display: inline-block;
-			max-inline-size: 9ch;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-			vertical-align: bottom;
-		}
-		.brand {
-			display: none;
 		}
 	}
 </style>

@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import GoogleSignIn from './GoogleSignIn.svelte';
 
@@ -22,7 +23,7 @@
 
 <main class="people">
 	<header class="top">
-		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
+		<a class="mark" href="/" aria-label="CRAM, all courses"><Logo size={28} /></a>
 		<span class="grow"></span>
 		{#if account.current?.signedIn || account.local}
 			<nav class="nav" aria-label="People">
@@ -77,7 +78,7 @@
 		min-block-size: 44px;
 	}
 	.mark {
-		font-size: 30px;
+		display: inline-flex;
 		line-height: 1;
 		letter-spacing: 0.02em;
 		color: var(--dx-ink);

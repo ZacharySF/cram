@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -33,7 +34,7 @@
 <svelte:window onkeydown={key} />
 
 <div class="quiet">
-	<header class="top"><a href="/" class="dx-word mark" aria-label="CRAM, all courses">cram<span class="bang">!</span></a></header>
+	<header class="top"><a href="/" class="mark" aria-label="CRAM, all courses"><Logo size={28} /></a></header>
 
 	<div class="drift" aria-hidden="true"><DotField energy={st.phase === 'ready' ? 0.08 : 0.35} pitch={4} /></div>
 
@@ -57,7 +58,7 @@
 		{:else if chat}
 			{@const c = chat}
 			<div class="acts">
-				<Button variant="primary" size="lg" onclick={() => ui.openChat(store.id, c.id)}>{st.phase === 'asking' ? 'Answer it' : 'Open the chat'}</Button>
+				<Button variant="primary" size="lg" onclick={() => ui.dock.open({ courseId: store.id, chatId: c.id })}>{st.phase === 'asking' ? 'Answer it' : 'Open the chat'}</Button>
 				<Button variant="quiet" size="lg" onclick={() => goto(`/c/${store.id}`)}>Open the map</Button>
 			</div>
 		{/if}
@@ -81,7 +82,7 @@
 		min-block-size: 44px;
 	}
 	.mark {
-		font-size: 30px;
+		display: inline-flex;
 		color: var(--dx-ink);
 		text-decoration: none;
 	}

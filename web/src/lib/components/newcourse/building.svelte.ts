@@ -115,7 +115,7 @@ function notify() {
 		if (gone || !chat || page.url.pathname === buildPath(w.courseId)) continue;
 		const status = chat.status;
 		const toChat = status === 'asking' || status === 'error';
-		const open = { label: toChat ? 'Open the chat' : 'Open the map', run: () => (toChat ? ui.openChat(w.courseId, w.chatId) : void goto(`/c/${w.courseId}`)) };
+		const open = { label: toChat ? 'Open the chat' : 'Open the map', run: () => (toChat ? ui.dock.open({ courseId: w.courseId, chatId: w.chatId }) : void goto(`/c/${w.courseId}`)) };
 		if (status === 'error') ui.say(`The build for ${w.title} stopped.`, open);
 		else if (status === 'asking') ui.say(`omp has a question about ${w.title}.`, open);
 		else ui.say(`${w.title} is ready.`, open);

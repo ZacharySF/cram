@@ -294,7 +294,7 @@ export const ink = {
  */
 function ditherVars(): string[] {
 	const hover = rampTile(36, 0.34, n(0.74, 1, 0.55));
-	const on = rampTile(36, 0.62, theme.p.accent);
+	const on = rampTile(36, 0.5, theme.p.accent);
 	const flat = levelTile(5, 2, n(0.74, 1, 0.5));
 	return [
 		`--dx-dot-hover: url(${hover.url})`,

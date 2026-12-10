@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Button from '#lib/dx/Button.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import PhotoSlot from './PhotoSlot.svelte';
 
@@ -45,7 +46,7 @@
 </script>
 
 <form class="step" onsubmit={save}>
-	<span class="dx-word word">cram<span class="bang">!</span></span>
+	<span class="word"><Logo size={26} /></span>
 	<h1 class="dx-title">{local ? 'Make your profile' : 'Nice to meet you'}</h1>
 	<div class="photo">
 		<PhotoSlot {name} picture={local ? account.local?.picture : account.who?.picture} size={88} hold={local && !account.local} bind:pending={photo} bind:error={photoError} />
@@ -85,7 +86,7 @@
 		inline-size: min(380px, 100%);
 	}
 	.word {
-		font-size: 26px;
+		display: flex;
 	}
 	.dx-title {
 		margin: 0 0 4px;

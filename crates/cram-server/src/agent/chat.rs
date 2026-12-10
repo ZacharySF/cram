@@ -934,15 +934,46 @@ pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
     if !asking {
         set_status(app, chat_id, ChatStatus::Working, "").await;
     }
-    // A shared transcript has no omp session: the first message starts one that knows the conversation.
+    // A shared transcript has no omp session: the first message starts one that knows the conversation. The first
+    // message of a branch opened empty carries the passage it was opened on.
     let teach_first = lesson::dont_know(&text);
-    let prompt = if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
+    let prompt = if history.is_empty() && row.chat.parent_id.is_some() {
+        branch_opening(app, &row, &text).await?
+    } else if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
         with_transcript(&history, &text, true)
     } else {
         text
     };
     deliver_later(app, chat_id, prompt, Some(m.id), teach_first);
     Ok(())
+}
+
+/// The learner's question framed with the passage a branch was opened on (when there is one).
+fn about_passage(excerpt: &str, question: &str) -> String {
+    if excerpt.trim().is_empty() {
+        return question.to_owned();
+    }
+    let quoted = excerpt.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+    format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
+}
+
+/// The first message of a branch opened without a question ("New chat from this": nothing ran on opening, the
+/// learner asks first): the passage, plus the parent's conversation up to the branch point when the branch has no
+/// forked session to remember it (the parent was waiting on the learner, or is a shared transcript).
+async fn branch_opening(app: &AppRef, row: &db::ChatRow, text: &str) -> ApiResult<String> {
+    let asked = about_passage(&row.chat.excerpt, text);
+    let (Some(pid), Some(mid)) = (row.chat.parent_id.clone(), row.chat.branch_message_id.clone()) else {
+        return Ok(asked);
+    };
+    if !row.session_file.is_empty() {
+        return Ok(asked);
+    }
+    let (parent, messages) = app.db.call(move |c| Ok((db::chat(c, &pid)?, db::messages(c, &pid)?))).await?;
+    let Some(upto) = messages.iter().position(|m| m.id == mid) else {
+        return Ok(asked);
+    };
+    let shared = parent.origin_key.is_some() && parent.session_file.is_empty();
+    Ok(with_transcript(&messages[..=upto], &asked, shared))
 }
 
 pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
@@ -1291,13 +1322,12 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     row.session_file = session_file;
     let chat = insert_chat(app, row).await?;
 
-    let question = if req.message.trim().is_empty() { "Explain this part more deeply." } else { req.message.trim() };
-    let quoted = req.excerpt.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
-    let text = if req.excerpt.trim().is_empty() {
-        question.to_owned()
-    } else {
-        format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
-    };
+    // "New chat from this" opens the branch empty: the learner's first message asks the question (see `send`)
+    let question = req.message.trim();
+    if question.is_empty() {
+        return Ok(chat);
+    }
+    let text = about_passage(&req.excerpt, question);
     let text = if seed { with_transcript(&messages[..=upto], &text, shared) } else { text };
     let m = store(app, message(&chat.id, Author::Learner, question.to_owned())).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;

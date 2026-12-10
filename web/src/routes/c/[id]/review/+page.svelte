@@ -227,7 +227,7 @@
 				message: `I was sure about these and got them wrong. Help me see why:\n\n${lines.join('\n')}`
 			});
 			store.upsertChat(chat);
-			ui.openChat(id, chat.id);
+			ui.dock.open({ courseId: id, chatId: chat.id });
 		} catch (e) {
 			ui.say(`Couldn’t start the chat: ${message(e)}`);
 		} finally {

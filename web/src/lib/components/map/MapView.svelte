@@ -440,14 +440,14 @@
 			<button
 				type="button"
 				class="chat {c.chat.status}"
-				class:on={ui.chatFor[store.id] === c.chat.id}
+				class:on={ui.dock.activeChat(store.id) === c.chat.id}
 				data-chat={c.chat.id}
 				style:left={`${c.x - CHAT_R}px`}
 				style:top={`${c.y - CHAT_R}px`}
 				title={`${ROLE_LABEL[c.chat.role]}: ${c.chat.title}`}
 				aria-label={`Open the ${ROLE_LABEL[c.chat.role]} chat “${c.chat.title}”`}
 				onpointerdown={(e) => e.stopPropagation()}
-				onclick={() => ui.openChat(store.id, c.chat.id)}
+				onclick={() => ui.dock.open({ courseId: store.id, chatId: c.chat.id })}
 				in:dissolve={{ duration: 300 }}
 			></button>
 		{/each}

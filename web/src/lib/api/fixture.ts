@@ -3815,23 +3815,25 @@ export function createFixture(): Api {
 			const c: Chat = {
 				id: id('chat'),
 				courseId: parent.courseId,
-				title: b.message ? b.message.slice(0, 40) : 'Side question',
-				role: parent.role,
+				title: b.excerpt.trim() ? `“${b.excerpt.trim().slice(0, 40)}”` : `Branch of ${parent.title}`,
+				role: 'guide',
 				unitIds: [...parent.unitIds],
 				parentId: parent.id,
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
 				thinking: parent.thinking,
-				status: 'ready',
+				status: b.message.trim() ? 'ready' : 'idle',
 				error: '',
 				createdAt: now(),
 				updatedAt: now()
 			};
 			db.chats.push(c);
 			emit({ type: 'chatCreated', chat: clone(c) });
-			const text = `> ${b.excerpt.replace(/\n/g, '\n> ')}\n\n${b.message || 'Can you say more about this?'}`;
-			learner(c, text);
-			void reply(c, cannedReply(c, b.message || 'why'));
+			// like the server: opened empty ("New chat from this"), nothing runs until the learner asks
+			if (b.message.trim()) {
+				learner(c, b.message.trim());
+				void reply(c, cannedReply(c, b.message));
+			}
 			return clone(c);
 		},
 		async checkWidget(wid, b) {

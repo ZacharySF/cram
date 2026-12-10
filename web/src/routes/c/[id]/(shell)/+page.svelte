@@ -98,7 +98,7 @@
 		try {
 			const c = await api.build(store.id, '');
 			store.upsertChat(c);
-			ui.showChat(store.id, c.id);
+			ui.dock.open({ courseId: store.id, chatId: c.id });
 		} catch (err) {
 			ui.say(`Couldn’t start the builder: ${message(err)}`);
 		} finally {
@@ -118,7 +118,7 @@
 			<div class="band" aria-hidden="true"><DotField energy={building ? 0.9 : 0.1} /></div>
 			{#if building}
 				<h2 class="dx-title">Reading your sources</h2>
-				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the <a href={`/c/${store.id}/tutor`}>Tutor</a>.</p>
+				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the dock on the right.</p>
 			{:else}
 				<h2 class="dx-title">No units yet</h2>
 				<p class="dx-soft">

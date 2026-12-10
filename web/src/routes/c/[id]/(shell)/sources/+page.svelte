@@ -65,7 +65,7 @@
 		try {
 			const c = await api.build(store.id, instructions.trim(), { thinking });
 			store.upsertChat(c);
-			ui.openChat(store.id, c.id);
+			ui.dock.open({ courseId: store.id, chatId: c.id });
 			instructions = '';
 		} catch (e) {
 			ui.say(`Couldn’t start the builder: ${message(e)}`);

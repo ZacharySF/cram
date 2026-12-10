@@ -1,0 +1,480 @@
+<script lang="ts">
+	import Plus from '@lucide/svelte/icons/plus';
+	import X from '@lucide/svelte/icons/x';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import PanelRight from '@lucide/svelte/icons/panel-right';
+	import Columns2 from '@lucide/svelte/icons/columns-2';
+	import Maximize2 from '@lucide/svelte/icons/maximize-2';
+	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+	import { untrack } from 'svelte';
+	import Button from '#lib/dx/Button.svelte';
+	import Braille from '#lib/dx/Braille.svelte';
+	import { dissolve } from '#lib/dx/dither.ts';
+	import ChatList from './ChatList.svelte';
+	import ChatView from './ChatView.svelte';
+	import { DOCK_VIEWS, type DockViewDef } from './views.ts';
+	import type { CourseStore } from '#lib/api/events.svelte.ts';
+	import type { Chat } from '#lib/api/bindings.ts';
+	import { DOCK_MIN, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
+	import { ROLE_ABOUT, ROLE_LABEL } from '#lib/model.ts';
+	import { ui } from '#lib/ui.svelte.ts';
+
+	/**
+	 * The agent dock: the course's chats (and views such as Find what you know) as tabs over the one showing. It sits
+	 * on the right of every course screen at one of four sizes, remembered per course: closed, a side column (drag its
+	 * edge to any width), half and half with the screen, or the whole screen. Dragging snaps to half near the middle,
+	 * to full near the left and closes near the right edge; the buttons in its bar pick a size directly. Every chat of
+	 * the course is one click away in All chats. On phones it is a full-screen layer.
+	 */
+	let { store, area }: { store: CourseStore; area?: HTMLElement } = $props();
+
+	const d = $derived(ui.dock.at(store.id));
+	const chats = $derived(store.chats);
+	const byId = $derived(new Map(chats.map((c) => [c.id, c])));
+	const views = DOCK_VIEWS as Record<string, DockViewDef | undefined>;
+
+	type Tab = { id: string; chat?: Chat; view?: DockViewDef };
+	// tabs of chats that are gone (deleted, or not loaded yet) stay stored but don't show
+	const tabs = $derived(
+		d.tabs
+			.map((id): Tab => {
+				const v = tabView(id);
+				return v ? { id, view: views[v] } : { id, chat: byId.get(id) };
+			})
+			.filter((t) => t.chat || t.view)
+	);
+	// nothing chosen yet: the chat that needs you (working or asking), else the newest
+	const fallback = $derived(
+		[...chats].sort((a, b) => Number(b.status === 'working' || b.status === 'asking') - Number(a.status === 'working' || a.status === 'asking') || b.updatedAt - a.updatedAt)[0]
+	);
+	const shown = $derived(tabs.find((t) => t.id === d.active) ?? tabs.at(-1));
+
+	// the first time a course opens its dock, the chat that needs you becomes a real tab
+	$effect(() => {
+		const id = store.id;
+		if (!d.tabs.length && fallback) untrack(() => ui.dock.show(id, fallback.id));
+	});
+
+	// All chats: a panel over the dock
+	let listOpen = $state(false);
+	let listEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!listOpen) return;
+		listEl?.querySelector<HTMLElement>('[role=treeitem] button')?.focus();
+		const away = (e: PointerEvent) => {
+			if (!(e.target as HTMLElement).closest('.pick, .list')) listOpen = false;
+		};
+		addEventListener('pointerdown', away);
+		return () => removeEventListener('pointerdown', away);
+	});
+
+	function newChat() {
+		ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: ui.selected.length === 1 ? 'tutor' : 'guide' };
+	}
+
+	const SIZES: { size: OpenSize; label: string; icon: typeof PanelRight }[] = [
+		{ size: 'side', label: 'Beside the screen', icon: PanelRight },
+		{ size: 'half', label: 'Half and half', icon: Columns2 },
+		{ size: 'full', label: 'Full screen', icon: Maximize2 }
+	];
+
+	// ── drag the edge: any width at the side; near the middle snaps to half, near the left to full, near the right closes
+	let drag = $state<{ left: number; right: number } | null>(null);
+	let preview = $state<DockSize | null>(null);
+	function snap(x: number): { size: DockSize; width: number } {
+		if (!drag) return { size: d.size, width: d.width };
+		const span = drag.right - drag.left;
+		const width = drag.right - x;
+		if (width < 180) return { size: 'closed', width: d.width };
+		if (width > span - 140) return { size: 'full', width: d.width };
+		if (Math.abs(width - span / 2) < 28) return { size: 'half', width: d.width };
+		return { size: 'side', width: Math.max(DOCK_MIN, Math.min(span - 320, width)) };
+	}
+	function grab(e: PointerEvent) {
+		const r = area?.getBoundingClientRect();
+		if (!r) return;
+		drag = { left: r.left, right: r.right };
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+	function move(e: PointerEvent) {
+		if (!drag) return;
+		const s = snap(e.clientX);
+		preview = s.size === 'closed' ? 'closed' : null;
+		if (s.size === 'side') ui.dock.setWidth(store.id, s.width);
+		else if (s.size !== 'closed' && s.size !== d.size) ui.dock.resize(store.id, s.size);
+	}
+	function drop(e: PointerEvent) {
+		if (!drag) return;
+		const s = snap(e.clientX);
+		drag = null;
+		preview = null;
+		if (s.size === 'closed') ui.dock.close(store.id);
+		else ui.dock.save();
+	}
+	function edgeKey(e: KeyboardEvent) {
+		const step = e.key === 'ArrowLeft' ? 32 : e.key === 'ArrowRight' ? -32 : 0;
+		if (!step) return;
+		e.preventDefault();
+		ui.dock.setWidth(store.id, (d.size === 'side' ? d.width : DOCK_MIN) + step);
+		ui.dock.save();
+	}
+</script>
+
+<aside class="dock dx-pane" class:closing={preview === 'closed'} class:dragging={!!drag} data-size={d.size} aria-label="Agents">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		class="edge"
+		role="separator"
+		aria-orientation="vertical"
+		aria-label="Resize the dock: drag, or arrow keys"
+		aria-valuenow={d.width}
+		aria-valuemin={DOCK_MIN}
+		tabindex="0"
+		title="Drag to resize: to the middle for half and half, to the left for full screen"
+		onpointerdown={grab}
+		onpointermove={move}
+		onpointerup={drop}
+		onpointercancel={drop}
+		onkeydown={edgeKey}
+	></div>
+
+	<header class="bar">
+		<div class="tabs" role="tablist" aria-label="Open chats">
+			{#each tabs as t (t.id)}
+				{@const on = t.id === shown?.id}
+				{@const title = t.chat ? t.chat.title : (t.view?.label ?? '')}
+				<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
+					<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.show(store.id, t.id)}>
+						{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
+						<span class="name">{title}</span>
+						{#if t.chat?.status === 'working'}<Braille label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
+					</button>
+					<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => ui.dock.closeTab(store.id, t.id)}><X /></button>
+				</div>
+			{/each}
+		</div>
+		<button type="button" class="dx-icon add" aria-label="New chat" title="New chat" onclick={newChat}><Plus /></button>
+		<span class="grow"></span>
+		<button type="button" class="pick dx-dith" aria-haspopup="true" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
+			<span class="pick-word">All chats</span> <span class="num count">{chats.length}</span>
+			<ChevronDown size={13} aria-hidden="true" />
+		</button>
+		<div class="sizes" role="group" aria-label="Dock size">
+			{#each SIZES as s (s.size)}
+				<button type="button" class="dx-icon size dx-dith" aria-pressed={d.size === s.size} aria-label={s.label} title={s.label} onclick={() => ui.dock.resize(store.id, s.size)}><s.icon /></button>
+			{/each}
+		</div>
+		<button type="button" class="dx-icon shut" aria-label="Close the dock" title="Close the dock (/ opens it)" onclick={() => ui.dock.close(store.id)}><PanelRightClose /></button>
+		<button type="button" class="dx-icon back" aria-label="Back to the course" title="Back" onclick={() => ui.dock.close(store.id)}><X /></button>
+	</header>
+
+	<div class="body">
+		{#if listOpen}
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="list dx-raised" bind:this={listEl} transition:dissolve={{ duration: 120 }} onkeydown={(e) => e.key === 'Escape' && (listOpen = false)}>
+				<div class="list-head">
+					<span class="dx-label">Every chat in this course</span>
+					<Button variant="quiet" onclick={() => ((listOpen = false), newChat())}>
+						{#snippet icon()}<Plus />{/snippet}New chat
+					</Button>
+				</div>
+				<ChatList
+					{chats}
+					active={shown?.chat?.id ?? null}
+					open={d.tabs}
+					onpick={(id) => {
+						ui.dock.show(store.id, id);
+						listOpen = false;
+					}}
+				/>
+			</div>
+		{/if}
+		{#if shown?.chat}
+			{#key shown.chat.id}<ChatView {store} chat={shown.chat} />{/key}
+		{:else if shown?.view}
+			{@const View = shown.view.component}
+			<View {store} size={d.size} />
+		{:else}
+			<div class="empty">
+				<h2 class="dx-title">Learn with the tutor</h2>
+				<p class="dx-soft">Agents teach, build the map and answer your questions here, next to whatever you are looking at. Select any part of an answer to open a new chat from it.</p>
+				<ul class="roles">
+					<li><span class="dx-label">Tutor</span><span>{ROLE_ABOUT.tutor}</span></li>
+					<li><span class="dx-label">Guide</span><span>{ROLE_ABOUT.guide}</span></li>
+					<li><span class="dx-label">Builder</span><span>{ROLE_ABOUT.builder}</span></li>
+				</ul>
+				<Button variant="primary" onclick={newChat}>Start a chat</Button>
+			</div>
+		{/if}
+	</div>
+</aside>
+
+<style>
+	.dock {
+		position: relative;
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr);
+		min-block-size: 0;
+		min-inline-size: 0;
+		background: var(--dx-pane-solid);
+		transition: opacity 120ms var(--dx-ease);
+	}
+	.dock.closing {
+		opacity: 0.35;
+	}
+	.edge {
+		position: absolute;
+		z-index: 3;
+		inset-block: 0;
+		inset-inline-start: -6px;
+		inline-size: 9px;
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.edge::after {
+		content: '';
+		position: absolute;
+		inset-block: 0;
+		inset-inline-start: 4px;
+		inline-size: 1px;
+		background: transparent;
+		transition: background 120ms var(--dx-ease);
+	}
+	.edge:hover::after,
+	.edge:focus-visible::after,
+	.dragging .edge::after {
+		background: var(--dx-accent);
+	}
+	.edge:focus-visible {
+		outline: none;
+	}
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-inline-size: 0;
+		padding: 5px 6px;
+		border-block-end: 1px solid var(--dx-line);
+	}
+	.tabs {
+		display: flex;
+		gap: 2px;
+		min-inline-size: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.tab {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		max-inline-size: 220px;
+		border: 1px solid transparent;
+		border-radius: var(--dx-r);
+		color: var(--dx-ink-3);
+	}
+	.tab:hover {
+		color: var(--dx-ink);
+	}
+	.tab.on {
+		color: var(--dx-ink);
+		border-color: var(--dx-line-2);
+	}
+	.tab > button:first-child {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-inline-size: 0;
+		min-block-size: 30px;
+		padding: 0 4px 0 10px;
+		background: none;
+		border: 0;
+		font-size: 13px;
+		color: inherit;
+		cursor: pointer;
+	}
+	.tab :global(svg) {
+		flex: none;
+	}
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.turn {
+		flex: none;
+		inline-size: 6px;
+		block-size: 6px;
+		border-radius: 1px;
+		background: var(--dx-accent);
+	}
+	.x {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		inline-size: 20px;
+		block-size: 20px;
+		margin-inline-end: 4px;
+		padding: 0;
+		border: 0;
+		border-radius: 2px;
+		background: none;
+		color: var(--dx-ink-3);
+		cursor: pointer;
+		opacity: 0;
+	}
+	.tab:hover .x,
+	.tab.on .x,
+	.x:focus-visible {
+		opacity: 1;
+	}
+	.x:hover {
+		color: var(--dx-ink);
+		background: var(--dx-line-2);
+	}
+	.x :global(svg) {
+		inline-size: 12px;
+		block-size: 12px;
+	}
+	.add {
+		inline-size: 28px;
+		block-size: 28px;
+	}
+	.grow {
+		flex: 1;
+		min-inline-size: 4px;
+	}
+	.pick {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-block-size: 28px;
+		padding: 0 8px;
+		background: none;
+		border: 1px solid transparent;
+		border-radius: var(--dx-r);
+		font-family: var(--dx-mono);
+		font-size: 11.5px;
+		color: var(--dx-ink-2);
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.pick:hover,
+	.pick[aria-expanded='true'] {
+		color: var(--dx-ink);
+		border-color: var(--dx-line-2);
+	}
+	.count {
+		color: var(--dx-ink-3);
+	}
+	.sizes {
+		display: inline-flex;
+		flex: none;
+		gap: 1px;
+		padding-inline-start: 4px;
+		margin-inline-start: 2px;
+		border-inline-start: 1px solid var(--dx-line);
+	}
+	.size,
+	.shut,
+	.back {
+		inline-size: 28px;
+		block-size: 28px;
+	}
+	.size[aria-pressed='true'] {
+		color: var(--dx-ink);
+		border-color: color-mix(in oklch, var(--dx-accent) 55%, transparent);
+	}
+	.size :global(svg),
+	.shut :global(svg) {
+		inline-size: 15px;
+		block-size: 15px;
+	}
+	.back {
+		display: none;
+	}
+	.body {
+		position: relative;
+		min-block-size: 0;
+		display: grid;
+	}
+	.list {
+		position: absolute;
+		z-index: 20;
+		inset-block-start: 0;
+		inset-inline: 0;
+		max-block-size: min(70%, 520px);
+		overflow: auto;
+		border-block-end: 1px solid var(--dx-line-2);
+		box-shadow: 0 24px 40px -16px oklch(0 0 0 / 0.7);
+	}
+	.list-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 6px 8px 2px 12px;
+	}
+	.empty {
+		align-self: center;
+		justify-self: center;
+		max-inline-size: 460px;
+		display: grid;
+		gap: 16px;
+		justify-items: start;
+		padding: 28px;
+	}
+	.empty h2 {
+		font-size: 22px;
+	}
+	.roles {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 8px;
+		font-size: 13px;
+		color: var(--dx-ink-2);
+	}
+	.roles li {
+		display: grid;
+		grid-template-columns: 64px minmax(0, 1fr);
+		gap: 10px;
+	}
+	.roles .dx-label {
+		padding-block-start: 2px;
+	}
+	/* narrow side column: the words of All chats go, the count stays */
+	@container (max-width: 420px) {
+		.pick-word {
+			display: none;
+		}
+	}
+	@media (pointer: coarse) {
+		.tab > button:first-child,
+		.pick {
+			min-block-size: 40px;
+		}
+		.x {
+			opacity: 1;
+		}
+	}
+	@media (max-width: 760px) {
+		.dock {
+			border: 0;
+			padding-block-end: env(safe-area-inset-bottom);
+		}
+		.edge,
+		.sizes,
+		.shut {
+			display: none;
+		}
+		.back {
+			display: inline-grid;
+		}
+		.pick-word {
+			display: none;
+		}
+	}
+</style>

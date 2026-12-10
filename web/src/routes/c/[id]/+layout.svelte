@@ -28,13 +28,15 @@
 		const id = store.id;
 		const rest = page.url.pathname.slice(`/c/${id}`.length);
 		const quiz = /^\/quiz\/([^/]+)/.exec(rest)?.[1];
-		if (rest === '/tutor') {
-			const chat = ui.activeChat(id);
-			if (chat) lastSeen.mark(id, { kind: 'chat', chatId: chat });
-		} else if (quiz) lastSeen.mark(id, { kind: 'quiz', quizId: quiz });
+		if (quiz) lastSeen.mark(id, { kind: 'quiz', quizId: quiz });
 		// the Cram section and the prime screen count only with a session open in them
 		else if (rest === '/prime' && isOpen(store.priming.value)) lastSeen.mark(id, { kind: 'prime' });
 		else if (rest === '/cram' && isOpenCram(store.cram.value)) lastSeen.mark(id, { kind: 'cram' });
+		// on the course's other screens, the chat showing in the open dock
+		else if (!/^\/(review|sheet|building)/.test(rest)) {
+			const chat = ui.dock.isOpen(id) ? ui.dock.activeChat(id) : null;
+			if (chat) lastSeen.mark(id, { kind: 'chat', chatId: chat });
+		}
 	});
 	const title = $derived(store.graph.value?.course.title);
 </script>

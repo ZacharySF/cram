@@ -30,7 +30,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		.filter((c) => c.role === 'tutor' && c.parentId === null && c.unitIds.includes(unitId))
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	if (existing) {
-		ui.openChat(store.id, existing.id);
+		ui.dock.open({ courseId: store.id, chatId: existing.id });
 		if (existing.status === 'working' || existing.status === 'asking') return;
 		try {
 			const quizzes = store.quizzes.value ?? (await api.quizzes(store.id));
@@ -49,7 +49,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		// an empty first message: the server starts teaching on its own
 		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', thinking: nextChatThinking(store.id) });
 		store.upsertChat(chat);
-		ui.openChat(store.id, chat.id);
+		ui.dock.open({ courseId: store.id, chatId: chat.id });
 		// started today: the plan's Learn for it is done, so the play button moves on to the next step
 		if (unit.startedAt === null)
 			void api
@@ -66,7 +66,7 @@ export async function startChat(store: CourseStore, role: ChatRole, unitIds: str
 	try {
 		const chat = await api.createChat({ courseId: store.id, role, unitIds, message: text, thinking: nextChatThinking(store.id) });
 		store.upsertChat(chat);
-		ui.openChat(store.id, chat.id);
+		ui.dock.open({ courseId: store.id, chatId: chat.id });
 	} catch (e) {
 		ui.say(`Couldn’t start the chat: ${message(e)}`);
 		throw e;
@@ -212,7 +212,7 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 		case 'onceOver':
 			if (b.chatId) {
 				if (!store.hasChat(b.chatId)) void store.graph.load();
-				ui.openChat(store.id, b.chatId);
+				ui.dock.open({ courseId: store.id, chatId: b.chatId });
 			} else if (b.unitId) void learnWithTutor(store, b.unitId);
 			break;
 		case 'review':
@@ -354,7 +354,7 @@ export function resumeStep(store: CourseStore): Step | null {
 			if (c.role !== 'tutor') {
 				const widget = log?.at(-1)?.widget;
 				const asks = c.status === 'asking' || (!!widget && widget.reply === null);
-				return asks ? { label, detail: 'your turn', run: () => ui.openChat(store.id, c.id) } : null;
+				return asks ? { label, detail: 'your turn', run: () => ui.dock.open({ courseId: store.id, chatId: c.id }) } : null;
 			}
 			const outline = log?.findLast((m) => m.outline)?.outline ?? null;
 			const waiting = c.status === 'asking' || !!log?.findLast((m) => m.lesson)?.lesson?.awaits;
@@ -366,7 +366,7 @@ export function resumeStep(store: CourseStore): Step | null {
 					: outline
 						? `step ${Math.min(outline.current + 1, outline.steps.length)} of ${outline.steps.length}`
 						: 'pick up where you left off';
-			return { label, detail, run: () => ui.openChat(store.id, c.id) };
+			return { label, detail, run: () => ui.dock.open({ courseId: store.id, chatId: c.id }) };
 		}
 		case 'quiz': {
 			const q = store.quizOf(last.quizId).value;

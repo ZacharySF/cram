@@ -146,7 +146,8 @@
 		position: fixed;
 		z-index: 90;
 		inset-block-end: 8px;
-		inset-inline-start: 8px;
+		inset-inline-start: 50%;
+		translate: -50% 0;
 		padding: 2px 8px;
 		border: 1px dashed var(--dx-a2);
 		color: var(--dx-a2);
@@ -156,7 +157,6 @@
 	@media (max-width: 760px) {
 		.demo {
 			inset-block-end: calc(60px + env(safe-area-inset-bottom));
-			inset-inline-start: 6px;
 			opacity: 0.85;
 		}
 	}

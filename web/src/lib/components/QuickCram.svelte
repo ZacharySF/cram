@@ -96,9 +96,8 @@
 			busy = 'tutor';
 			const chat = await api.createChat({ courseId: q.course.id, role: 'tutor', unitIds: [q.unit.id], message: topic.trim() });
 			live.course(q.course.id).upsertChat(chat);
-			ui.showChat(q.course.id, chat.id);
 			close();
-			await goto(`/c/${q.course.id}/tutor`);
+			ui.dock.open({ courseId: q.course.id, chatId: chat.id, focus: true });
 		} catch (err) {
 			error = message(err);
 		}

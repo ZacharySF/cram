@@ -3,6 +3,7 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import GoogleButton from './GoogleButton.svelte';
@@ -64,7 +65,7 @@
 		</section>
 	{:else}
 		<section class="panel dx-pane" aria-labelledby="signin-title">
-			<h1 class="word dx-word" id="signin-title">cram<span class="bang">!</span></h1>
+			<h1 class="word" id="signin-title"><Logo size={44} /></h1>
 			<p class="what dx-soft">Your classes, turned into courses that teach you a little every day.</p>
 			{#if error}<p class="oops" role="alert">{error}</p>{/if}
 			<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
@@ -109,7 +110,8 @@
 	}
 	.word {
 		margin: 0 0 4px;
-		font-size: 44px;
+		display: flex;
+		justify-content: center;
 	}
 	.what {
 		margin: 0 0 14px;

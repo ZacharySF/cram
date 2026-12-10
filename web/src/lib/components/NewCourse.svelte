@@ -113,7 +113,7 @@
 			busy = 'build';
 			const chat = await api.build(course.id, draft.instructions, { videos: draft.videos, cardKinds: draft.kinds, thinking: draft.thinking });
 			watchBuild(course.id, chat.id, course.title);
-			ui.showChat(course.id, chat.id);
+			ui.dock.show(course.id, chat.id);
 			live.course(course.id).upsertChat(chat);
 			onclose?.();
 			await goto(buildPath(course.id));

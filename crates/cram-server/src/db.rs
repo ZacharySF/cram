@@ -15,6 +15,8 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
+mod pins;
+
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_sharing.sql"),
@@ -88,6 +90,8 @@ impl Db {
     }
 }
 
+/// Brings the library up to the newest schema, one migration per transaction. A library from before the map turned
+/// vertical has its pins turned to the new direction in the same step (`pins`), so they're kept, not lost.
 fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate() {
@@ -96,6 +100,9 @@ fn migrate(conn: &mut Connection) -> anyhow::Result<()> {
             continue;
         }
         let tx = conn.transaction()?;
+        if target == pins::TURNED_DOWN_AT {
+            pins::turn_down(&tx)?;
+        }
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", target)?;
         tx.commit()?;

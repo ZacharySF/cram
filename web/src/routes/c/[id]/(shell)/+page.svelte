@@ -2,7 +2,6 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import X from '@lucide/svelte/icons/x';
-	import Compass from '@lucide/svelte/icons/compass';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
@@ -140,7 +139,6 @@
 		</div>
 		{#if g.units.length}
 			<div class="corner">
-				<Button variant="secondary" onclick={() => (ui.whatsNext = store.id)}>{#snippet icon()}<Compass />{/snippet}What’s next</Button>
 				<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
 					{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
 				</Button>

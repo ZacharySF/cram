@@ -8,11 +8,11 @@
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
+	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
+	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 
 	/** New quiz with every setting in view. An agent writes the questions; the quiz opens and waits for them. */
 	let { store }: { store: CourseStore } = $props();
@@ -23,7 +23,7 @@
 	let limited = $state(start.timeLimitMin !== null);
 	let limit = $state(start.timeLimitMin ?? 20);
 	let adding = $state('');
-	let thinking = $state(start.thinking ?? 'normal');
+	let effort = $state(start.effort ?? 'normal');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
@@ -32,7 +32,11 @@
 	const prereqCount = $derived(cfg.includePrereqs ? new Set(cfg.unitIds.flatMap((u) => ancestors(g.prereqs, u))).size : 0);
 	const agentOff = $derived(live.agent.value?.available === false);
 	const needsScope = $derived((cfg.kind === 'checkpoint' || cfg.kind === 'placement' || cfg.kind === 'pretest') && cfg.unitIds.length === 0);
-	const valid = $derived(!needsScope);
+	const valid = $derived(cfg.kinds.length > 0 && !needsScope);
+
+	function toggleKind(k: QuestionKind) {
+		cfg.kinds = cfg.kinds.includes(k) ? cfg.kinds.filter((x) => x !== k) : [...cfg.kinds, k];
+	}
 
 	function setKind(k: QuizKind) {
 		const keep = cfg.unitIds;
@@ -48,7 +52,7 @@
 		busy = true;
 		error = null;
 		try {
-			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), thinking, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
+			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), effort, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
 			store.upsertQuiz(q);
 			ui.quizSheet = null;
 			await goto(`/c/${store.id}/quiz/${q.id}`);
@@ -111,6 +115,16 @@
 			</div>
 		</div>
 
+		<div class="dx-field">
+			<span class="dx-label">Question types</span>
+			<div class="kinds" role="group" aria-label="Question types">
+				{#each QUESTION_KINDS as k (k.value)}
+					<button type="button" class="kind dx-dith" class:on={cfg.kinds.includes(k.value)} aria-pressed={cfg.kinds.includes(k.value)} onclick={() => toggleKind(k.value)}>{k.label}</button>
+				{/each}
+			</div>
+			<p class="dx-hint">{cfg.kinds.length ? 'Typed, number and written answers are checked as you go; explain and problem answers are graded by an agent.' : 'Pick at least one.'}</p>
+		</div>
+
 		<div class="grid">
 			<div class="dx-field">
 				<span class="dx-label">Difficulty</span>
@@ -147,7 +161,7 @@
 			<textarea class="dx-textarea" bind:value={cfg.instructions} rows="2" placeholder="Like the 2024 final. More proofs, fewer computations."></textarea>
 		</label>
 
-		<ThinkingSlider bind:value={thinking} model={g.course.settings.model} agent={live.agent.value} />
+		<EffortSlider bind:value={effort} model={g.course.settings.model} agent={live.agent.value} />
 
 		{#if error}<div class="dx-error" role="alert"><span>Couldn’t start the quiz: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	</form>
@@ -201,6 +215,28 @@
 	}
 	.toggles {
 		gap: 10px;
+	}
+	.kinds {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.kind {
+		position: relative;
+		isolation: isolate;
+		min-block-size: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
+		color: var(--dx-ink-2);
+		font-family: var(--dx-mono);
+		font-size: 12px;
+		cursor: pointer;
+	}
+	.kind.on {
+		border-color: var(--dx-accent);
+		color: var(--dx-ink);
 	}
 	.off {
 		margin-inline-end: auto;

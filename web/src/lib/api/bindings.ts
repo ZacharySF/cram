@@ -8,6 +8,13 @@ export type Account = {
 	skipped?: boolean,
 	/**  The profile kept on this computer only, signed in or not. */
 	local?: LocalProfile | null,
+	/**
+	 *  Signed in for the first time on this computer with a profile made here: ask whether to put its name, school,
+	 *  major and photo on the online profile (`POST /api/account/profile-offer`). Nothing is uploaded until then.
+	 */
+	profileOffer?: boolean,
+	/**  Profile listing changes waiting to reach the account service (retried in the background). */
+	pendingListings?: number,
 };
 
 export type ActivityPoint = {
@@ -16,7 +23,7 @@ export type ActivityPoint = {
 	minutes: number,
 };
 
-/**  `POST /api/friends/requests`. */
+/**  `POST /api/friends/requests`: answered the same whether or not anyone has that address. */
 export type AddFriend = {
 	email?: string,
 };
@@ -37,9 +44,12 @@ export type AgentInfo = {
 export type Answer = {
 	questionId: string,
 	response: string,
-	/**  How sure they were, as said on the feedback: the level the rules use. */
+	/**
+	 *  How sure they were before the answer was revealed: the level the rules use (`None` when not asked, and for
+	 *  "Not sure" / "I don't know").
+	 */
 	confidence: Confidence | null,
-	/**  The same as the 1–10 they picked; `None` when not asked (and on answers given before it was kept). */
+	/**  The 1–10 they set; `None` when not asked (and on answers given before it was kept). */
 	sure?: number | null,
 	/**  0–1; `None` while an agent is grading it. */
 	score: number | null,
@@ -50,12 +60,22 @@ export type Answer = {
 	note?: string,
 	/**  Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong. */
 	pass?: AnswerPass | null,
+	/**
+	 *  The review card this answer became (a sure miss is carded when the quiz is settled); `None` when it has none,
+	 *  as for every answer of a quiz finished before such cards were made.
+	 */
+	cardId?: string | null,
 };
 
 export type AnswerInput = {
 	questionId: string,
 	response: string,
 	elapsedMs: number,
+	/**
+	 *  How sure, 1–10, set before the answer is revealed (1–4 counts as a guess, 5–7 unsure, 8–10 sure); `None`
+	 *  when the quiz doesn't ask, and ignored with `pass`.
+	 */
+	sure?: number | null,
 	/**  "Not sure" / "I don't know" instead of a choice (`response` is then ignored). */
 	pass?: AnswerPass | null,
 };
@@ -63,11 +83,9 @@ export type AnswerInput = {
 /**  Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know". */
 export type AnswerPass = "notSure" | "dontKnow";
 
-/**  What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`). */
+/**  What the learner adds on the feedback after an answer (`POST /quizzes/{id}/reflect`). */
 export type AnswerReflection = {
 	questionId: string,
-	/**  How sure they were, 1–10 (1–3 counts as a guess, 4–6 unsure, 7–10 sure); `None` when not asked. */
-	sure: number | null,
 	/**  Anything they want to add (up to 2000 characters). */
 	note?: string,
 };
@@ -77,14 +95,26 @@ export type ApiError = {
 	message: string,
 };
 
-/**  `POST /api/auth/start`: where to send the browser to sign in with Google. */
+/**
+ *  `POST /api/auth/start`: a sign-in waiting for the learner. They open `url` on any device (this computer, or their
+ *  phone), type `code` and sign in with Google there; CRAM finishes on its own (`GET /api/auth/status`).
+ */
 export type AuthStart = {
+	/**  "KQTM-BXPD": eight letters to type on the sign-in page. */
+	code: string,
+	/**  The sign-in page, e.g. `https://cram.songseeker.cc/link`. */
 	url: string,
+	expiresAt: number,
 };
 
 export type Author = "learner" | "agent" | 
 /**  Tool notes and system lines. */
 "system";
+
+/**  `POST /api/friends/blocks`. */
+export type BlockPerson = {
+	userId?: string,
+};
 
 export type BranchChat = {
 	/**  Message in the parent chat containing the selection; the branch includes everything up to it. */
@@ -102,8 +132,8 @@ export type BuildRequest = {
 	videos?: Videos,
 	/**  The card kinds the builder seeds; empty = its own mix of all four. */
 	cardKinds?: CardKind[],
-	/**  How hard the builder thinks; `None` = the course's setting. */
-	thinking?: Thinking | null,
+	/**  How much effort the builder puts in; `None` = the course's setting. */
+	effort?: Effort | null,
 };
 
 export type CalibrationBin = {
@@ -175,8 +205,8 @@ export type Chat = {
 	excerpt: string,
 	/**  Message in the parent the branch starts after. */
 	branchMessageId: string | null,
-	/**  How hard this chat's agent thinks; follow-ups keep it. */
-	thinking: Thinking,
+	/**  How much effort this chat's agent puts in; follow-ups keep it. */
+	effort: Effort,
 	status: ChatStatus,
 	error: string,
 	createdAt: number,
@@ -207,7 +237,7 @@ export type ChatPatch = {
 	title?: string | null,
 	unitIds?: string[] | null,
 	/**  Applies from the next omp start (the live one is restarted). */
-	thinking?: Thinking | null,
+	effort?: Effort | null,
 };
 
 export type ChatRole = 
@@ -245,14 +275,14 @@ export type CheckResult = {
 /**  How sure the learner was before seeing the answer. */
 export type Confidence = "guess" | "unsure" | "sure";
 
-/**  Answered "Sure" and got it wrong: shown at the end and where the tutor starts. */
+/**  Answered sure (8–10, before the reveal) and got it wrong: shown at the end and where the tutor starts. */
 export type ConfidentMiss = {
 	unitId: string,
 	prompt: string,
 	response: string,
 	answer: string,
 	explanation: string,
-	/**  What they said they knew and didn't (`PrimingConfidence::note`); '' when they wrote nothing. */
+	/**  What they said they knew and didn't (`PrimingNext::note`); '' when they wrote nothing. */
 	note?: string,
 };
 
@@ -337,8 +367,13 @@ export type CourseSettings = {
 	typedAnswers: boolean,
 	/**  Model pattern passed to omp (`--model`); empty = omp's default. */
 	model: string,
-	/**  How hard agents think by default; a run can override it. */
-	thinking?: Thinking,
+	/**  How much effort agents put in by default (omp's `--thinking` level); a run can override it. */
+	effort?: Effort,
+	/**
+	 *  The kinds of question tutors, quizzes and Find what you know ask: multiple choice (fast to answer) or a
+	 *  mix that includes typed, number, fill-in, explain and worked-problem questions.
+	 */
+	questionTypes?: QuestionTypes,
 	/**  When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep. */
 	bedtime?: string,
 	/**  When the learner wakes, `HH:MM` local. */
@@ -400,6 +435,18 @@ export type Difficulty = "easier" | "mixed" | "harder" |
 /**  Weighted toward the learner's weakest objectives and confident errors. */
 "adaptive";
 
+/**
+ *  How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
+ *  is slower and uses more of the learner's plan.
+ */
+export type Effort = 
+/**  omp's own default level, `high`. */
+"normal" | 
+/**  `xhigh`. */
+"more" | 
+/**  `max` (models without it use their highest level). */
+"max";
+
 export type Event = 
 /**  Streamed assistant words for a message being written. */
 { type: "chatDelta"; chatId: string; messageId: string; delta: string } | 
@@ -412,7 +459,12 @@ export type Event =
 /**  A cram session changed (started, block done, re-planned, stopped). */
 { type: "cramChanged"; courseId: string; sessionId: string } | 
 /**  The cram sheet was (re)written. */
-{ type: "sheetChanged"; courseId: string };
+{ type: "sheetChanged"; courseId: string } | 
+/**
+ *  Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
+ *  `/api/auth/status` while one waits).
+ */
+{ type: "accountChanged" };
 
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
@@ -429,19 +481,12 @@ export type FeedbackTiming =
 /**  Only at the end (exam conditions). */
 "end";
 
-/**
- *  Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
- *  when the session still needs them.
- */
-export type FlagPrimingQuestion = {
-	questionId: string,
-};
-
 export type ForecastPoint = {
 	day: string,
 	recall: number,
 };
 
+/**  Someone who asked to be your friend: they chose to show who they are. */
 export type FriendRequest = {
 	id: string,
 	person: Person,
@@ -453,8 +498,11 @@ export type Friends = {
 	friends: Person[],
 	/**  Asked you. */
 	incoming: FriendRequest[],
-	/**  You asked. */
-	outgoing: FriendRequest[],
+	/**  You asked, by email. */
+	outgoing: OutgoingRequest[],
+	/**  People you blocked. */
+	blocked: Person[],
+	invites: OpenInvite[],
 };
 
 export type Gating = "strict" | "soft" | 
@@ -506,6 +554,12 @@ export type Heard = {
 	minutes: number | null,
 };
 
+/**  `POST /import/:token` (optional body). */
+export type ImportChoice = {
+	/**  Let agents open the course's web links. */
+	acceptLinks?: boolean,
+};
+
 export type ImportFromUrl = {
 	/**  A share page URL, a bare share id, or a direct `.cram` URL. */
 	url?: string,
@@ -533,6 +587,13 @@ export type ImportPreview = {
 	bytes: number,
 	/**  A course on this machine already imported from the same share: importing updates it instead. */
 	existingCourseId: string | null,
+	/**
+	 *  The web links in it (public `http(s)` addresses only). Agents open them only if the learner allows it when
+	 *  importing (`ImportChoice.accept_links`) or later on the Sources page.
+	 */
+	links?: PreviewLink[],
+	/**  Links left out because they aren't public web addresses (a file path, this computer, a private network). */
+	linksLeftOut?: number,
 };
 
 /**  A course a friend sent you (`GET /api/inbox`). */
@@ -544,7 +605,7 @@ export type InboxItem = {
 	title: string,
 	note?: string,
 	at: number,
-	/**  Made by CRAM rather than a friend. */
+	/**  The course brings ready-made placement questions (read by the share service from the course itself). */
 	prebaked?: boolean,
 };
 
@@ -559,6 +620,16 @@ export type Insights = {
 	weakObjectives: WeakObjective[],
 	/**  Reviews per day over the last 30 days. */
 	activity: ActivityPoint[],
+};
+
+/**  `POST /api/friends/invites`: a code that makes whoever uses it your friend, once, within a week. */
+export type Invite = {
+	id: string,
+	/**  "KQTM-BXPD". */
+	code: string,
+	/**  A page to send instead of the code (`<service>/f/<code>`). */
+	url: string,
+	expiresAt: number,
 };
 
 /**  The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead). */
@@ -601,8 +672,8 @@ export type LessonStep = {
 };
 
 /**
- *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. Signing in
- *  with Google later fills the online profile's empty fields from it.
+ *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
+ *  sign-in CRAM asks before putting any of it on the online profile (`Account.profile_offer`).
  */
 export type LocalProfile = {
 	name: string,
@@ -620,12 +691,14 @@ export type Me = {
 	id: string,
 	name: string,
 	email: string,
-	/**  Photo URL from Google; empty when none. */
+	/**  Photo URL (uploaded, else Google's); empty when none. */
 	picture?: string,
 	school?: string,
 	major?: string,
 	/**  How many friends. */
 	friends?: number,
+	/**  "Let people find me by email": off unless turned on; friends otherwise add each other with invite codes. */
+	findable?: boolean,
 };
 
 /**  Absent fields stay unchanged. */
@@ -633,6 +706,8 @@ export type MePatch = {
 	name?: string | null,
 	school?: string | null,
 	major?: string | null,
+	/**  "Let people find me by email". */
+	findable?: boolean | null,
 };
 
 /**  FSRS memory state of one card. */
@@ -694,8 +769,8 @@ export type NewChat = {
 	unitIds: string[],
 	/**  Optional first message from the learner. */
 	message: string,
-	/**  How hard the agent thinks; `None` = the course's setting. */
-	thinking?: Thinking | null,
+	/**  How much effort the agent puts in; `None` = the course's setting. */
+	effort?: Effort | null,
 };
 
 export type NewCourse = {
@@ -716,11 +791,13 @@ export type NewLink = {
 };
 
 /**
- *  "Quick cram" (`POST /quick`): what the learner wants to go over, in their words. Sources are added to the course
- *  it returns the usual way, then a Tutor chat starts on its unit.
+ *  "Quick cram" (`POST /quick`, multipart: this as the `quick` field, plus any `file` fields): what the learner wants to
+ *  go over, in their words, and any links to go from. Everything is checked before anything is made, and the course,
+ *  its material and the Tutor chat are made together or not at all.
  */
 export type NewQuickCram = {
 	topic?: string,
+	links?: NewLink[],
 };
 
 export type NextDue = {
@@ -730,7 +807,21 @@ export type NextDue = {
 	easy: number,
 };
 
+/**  An invite code you made that nobody used yet (the code itself is shown once, when made). */
+export type OpenInvite = {
+	id: string,
+	at: number,
+	expiresAt: number,
+};
+
 export type Origin = "agent" | "user";
+
+/**  A request you sent by email: only what you typed shows, whoever has that address, until they accept. */
+export type OutgoingRequest = {
+	id: string,
+	label: string,
+	at: number,
+};
 
 export type OutlineStep = {
 	title: string,
@@ -851,10 +942,23 @@ export type Prereq = {
 	to: string,
 };
 
-/**  An answer to the current question. How confident the learner was comes after the feedback (`PrimingConfidence`). */
+/**  A web link in a course being imported. */
+export type PreviewLink = {
+	name: string,
+	url: string,
+	/**  "youtube.com". */
+	host: string,
+};
+
+/**  An answer to the current question, with how sure the learner was before seeing whether it was right. */
 export type PrimingAnswer = {
 	questionId: string,
 	response: string,
+	/**
+	 *  How sure, 1–10, set before the reveal: 1–4 counts as a guess, 5–7 unsure, 8–10 sure
+	 *  (`cram_core::priming::confidence`). Ignored with `dont_know` or `not_sure`, which have none.
+	 */
+	sure?: number | null,
 	/**  "I haven't learned this yet". */
 	dontKnow: boolean,
 	/**  "Not sure": seen it but can't answer it (the unit leans Partial). Never with `dont_know`. */
@@ -862,25 +966,7 @@ export type PrimingAnswer = {
 	elapsedMs: number,
 };
 
-/**  "How confident were you?", after the feedback: makes the answer count and moves on. */
-export type PrimingConfidence = {
-	questionId: string,
-	/**
-	 *  1–10; `None` when not given (and after "I haven't learned this yet" or "Not sure"). 1–3 counts as a guess,
-	 *  4–6 unsure, 7–10 sure (`cram_core::priming::confidence`).
-	 */
-	sure: number | null,
-	/**
-	 *  What they knew and what they didn't, in their words (optional, up to 2000 characters; trimmed). The tutor
-	 *  reads it.
-	 */
-	note?: string,
-};
-
-/**
- *  An answer graded and shown back: right or wrong, the answer and why. It counts once the learner says how confident
- *  they were.
- */
+/**  An answer graded and shown back: right or wrong, the answer and why. It counts once the learner goes on. */
 export type PrimingFeedback = {
 	/**  The question answered (it may no longer be `current`: a question can go stale while its feedback shows). */
 	question: PrimingQuestion,
@@ -889,6 +975,8 @@ export type PrimingFeedback = {
 	 *  "Not sure".
 	 */
 	response: string,
+	/**  The 1–10 they set before the reveal; `None` after "I haven't learned this yet" or "Not sure". */
+	sure?: number | null,
 	correct: boolean,
 	dontKnow: boolean,
 	notSure?: boolean,
@@ -904,16 +992,31 @@ export type PrimingMode =
 /**  The learner sorts units themselves (the fallback without agents). */
 "selfSort";
 
+/**
+ *  Going on from the feedback: the answer counts, with what they knew and didn't in their words, and the next
+ *  question comes.
+ */
+export type PrimingNext = {
+	questionId: string,
+	/**  Optional, up to 2000 characters; trimmed. The tutor reads it. */
+	note?: string,
+};
+
 /**  A question as the learner sees it (the answer stays on the server). */
 export type PrimingQuestion = {
 	id: string,
 	unitId: string,
 	unitTitle: string,
 	tier: PrimingTier,
-	/**  Mcq, TrueFalse or Numeric only: graded instantly, no agent mid-session. */
+	/**
+	 *  Mcq or TrueFalse, plus Numeric when the course asks mixed question types: graded instantly, no agent
+	 *  mid-session.
+	 */
 	kind: QuestionKind,
 	prompt: string,
 	choices: string[],
+	/**  The learner said "I'm struggling with this" on it. */
+	struggling?: boolean,
 };
 
 export type PrimingResult = {
@@ -940,8 +1043,8 @@ export type PrimingSession = {
 	/**  The question to answer now; `None` when Preparing, Done, or every unit is settled. */
 	current: PrimingQuestion | null,
 	/**
-	 *  The answer just given, waiting for "How confident were you?" before it counts (`PrimingConfidence`). While
-	 *  it is here no other question can be answered.
+	 *  The answer just given, shown graded until the learner goes on (`PrimingNext`), which makes it count. While it
+	 *  is here no other question can be answered.
 	 */
 	feedback: PrimingFeedback | null,
 	answered: number,
@@ -1025,6 +1128,12 @@ export type ProfileCourse = {
 	overlap?: number | null,
 };
 
+/**  `POST /api/account/profile-offer`: the answer to "Use your profile from this computer online?". */
+export type ProfileOffer = {
+	/**  Put the name, school, major and photo made on this computer on the online profile. */
+	upload?: boolean,
+};
+
 /**  Success of a publish: the link to send. */
 export type PublishResult = {
 	share: ShareInfo,
@@ -1054,10 +1163,18 @@ export type QuestionKind = "mcq" | "multiSelect" | "trueFalse" | "short" | "nume
 /**  Multi-step problem, graded by an agent against a worked solution. */
 "problem";
 
-/**  A new quick cram: the light course and its one unit, the topic. */
+/**  What kinds of question a course asks while learning. */
+export type QuestionTypes = 
+/**  Pick one of four: quick to answer, like most college exams. */
+"multipleChoice" | 
+/**  Multiple choice plus typed answers, numbers, fill-in-the-blank, explain-it and worked problems. */
+"mixed";
+
+/**  A new quick cram: the light course, its one unit (the topic), and the Tutor chat already teaching it. */
 export type QuickCram = {
 	course: Course,
 	unit: Unit,
+	chat: Chat,
 };
 
 export type Quiz = {
@@ -1094,8 +1211,8 @@ export type QuizConfig = {
 	shuffle: boolean,
 	/**  Free-text steer for the question writer ("focus on proofs", "like the past exam"). */
 	instructions: string,
-	/**  How hard the question writer thinks; `None` = the course's setting. */
-	thinking?: Thinking | null,
+	/**  How much effort the question writer puts in; `None` = the course's setting. */
+	effort?: Effort | null,
 };
 
 export type QuizKind = 
@@ -1112,17 +1229,17 @@ export type QuizKind =
 
 export type QuizStatus = 
 /**  An agent is writing the questions. */
-"writing" | "ready" | 
-/**
- *  Unanswered questions an older quiz asked to be typed are being rewritten as multiple choice; it goes back
- *  to Ready (not started) or InProgress after.
- */
-"rewriting" | "inProgress" | 
+"writing" | "ready" | "inProgress" | 
 /**  Submitted; agent-graded answers may still be pending. */
 "grading" | "done" | "failed";
 
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";
+
+/**  `POST /api/friends/invites/redeem`. */
+export type RedeemInvite = {
+	code?: string,
+};
 
 /**  One item of a review session, chosen by the core. */
 export type ReviewItem = {
@@ -1205,11 +1322,17 @@ export type SelfRating = {
 	level: Familiarity,
 };
 
-/**  `POST /api/courses/:id/send`: publishes the course when needed, then sends it to each friend. */
+/**  `POST /api/courses/:id/send`: sends the course's share link to each friend, with a note only they see. */
 export type SendCourse = {
 	/**  Friends' user ids. */
 	to?: string[],
+	/**  For these friends only; never the share's public note. */
 	note?: string,
+	/**
+	 *  Publish (or bring the link up to date) with these choices first, as shown to the learner. Without it, a course
+	 *  that isn't published is refused, and a published one is sent as last published.
+	 */
+	publish?: ShareOptions | null,
 };
 
 export type SendMessage = {
@@ -1219,7 +1342,7 @@ export type SendMessage = {
 /**  What `POST /api/courses/:id/send` did. */
 export type SentCourse = {
 	sent: number,
-	/**  The course with its (possibly new) share. */
+	/**  The course with its share. */
 	course: Course,
 };
 
@@ -1262,6 +1385,26 @@ export type SheetSection = {
 	yourMisses: string[],
 };
 
+export type SignInState = 
+/**  No sign-in started (or the last one was cancelled). */
+"idle" | 
+/**  The code is showing; waiting for the learner to sign in on the page. */
+"waiting" | 
+/**  Signed in. */
+"done" | 
+/**  Ten minutes passed without a sign-in. */
+"expired" | 
+/**  Cancelled at Google, or the service refused; `message` says why. */
+"failed";
+
+/**  `GET /api/auth/status`: where the sign-in started here stands. */
+export type SignInStatus = {
+	state: SignInState,
+	/**  While waiting: the code and page to show. */
+	start?: AuthStart | null,
+	message: string,
+};
+
 export type Source = {
 	id: string,
 	courseId: string,
@@ -1271,6 +1414,11 @@ export type Source = {
 	path: string,
 	bytes: number,
 	addedAt: number,
+	/**
+	 *  Agents may open it. Links that arrive in an imported course or an update wait for the learner to allow them
+	 *  (the import preview lists them; `POST /sources/:id/accept`); everything added on this computer is allowed.
+	 */
+	accepted?: boolean,
 };
 
 export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other" | 
@@ -1295,6 +1443,15 @@ export type StartPriming = {
 	mode?: PrimingMode | null,
 };
 
+/**
+ *  "I'm struggling with this" on a question, or taking it back. Nothing is wrong with the question: its unit moves
+ *  up the plan and the tutor starts there.
+ */
+export type StrugglingWith = {
+	questionId: string,
+	struggling: boolean,
+};
+
 /**  The stuck ladder under every tutor problem: each press asks for more help than the last. */
 export type StuckRung = 
 /**  One hint, then the same problem again. */
@@ -1303,11 +1460,6 @@ export type StuckRung =
 "step" | 
 /**  The full worked solution, then a similar problem. */
 "solution";
-
-/**  How hard an agent thinks (omp's `--thinking`). More thinking is slower and uses more of the learner's plan. */
-export type Thinking = 
-/**  omp's default for the model. */
-"normal" | "more" | "high" | "max";
 
 export type ToolNote = {
 	name: string,
@@ -1347,6 +1499,11 @@ export type Unit = {
 	prior: Prior | null,
 	/**  Must cover / Not on my exam (local, never shared). */
 	flag?: UnitFlag | null,
+	/**
+	 *  The learner said "I'm struggling with this" on one of its Find what you know questions: the plan teaches it
+	 *  earlier and the tutor starts there (local, never shared; read from the priming bank).
+	 */
+	struggling?: boolean,
 	createdAt: number,
 };
 
@@ -1490,23 +1647,6 @@ export type Widget = {
 	explanation?: string | null,
 };
 
-/**  An answer to check before it's sent (`POST /widgets/{id}/check`). */
-export type WidgetCheck = {
-	answer: string,
-};
-
-/**
- *  The feedback before "how sure were you": right or wrong when the server holds the right choice, else `None`
- *  (no tutor waiting). Checking fixes the pick: the reply must send the same one.
- */
-export type WidgetChecked = {
-	correct: boolean | null,
-	/**  The right choice's index, when graded. */
-	answer?: number | null,
-	/**  Why the right choice is right, when graded and the tutor gave one. */
-	explanation?: string | null,
-};
-
 export type WidgetKind = 
 /**  Pick one of `choices`. */
 "choice" | 
@@ -1521,7 +1661,7 @@ export type WidgetReply = {
 	answer: string,
 	/**  The level `sure` reads as (set by the server from `sure`). */
 	confidence: Confidence | null,
-	/**  How confident, 1–10 (the chat's slider); 1–3 counts as a guess, 4–6 unsure, 7–10 sure. */
+	/**  How sure, 1–10, set before the pick is revealed; 1–4 counts as a guess, 5–7 unsure, 8–10 sure. */
 	sure?: number | null,
 	thinking: string,
 	/**  "I'm stuck" instead of an answer: the rung of help asked for (`answer` holds any work so far). */

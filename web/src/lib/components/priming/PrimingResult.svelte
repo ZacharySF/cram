@@ -114,8 +114,8 @@
 	</section>
 
 	<div class="row">
-		<Button variant="primary" size="lg" onclick={onplan}>Go to my plan</Button>
-		<Button variant="quiet" size="lg" onclick={onclose}>Back to the map</Button>
+		<Button variant="primary" onclick={onplan}>Go to my plan</Button>
+		<Button variant="quiet" onclick={onclose}>Done</Button>
 	</div>
 </div>
 
@@ -147,7 +147,7 @@
 		border-color: var(--dx-a3);
 	}
 	.n {
-		font: 300 clamp(36px, 4vw, 52px) / 1 var(--dx-sans);
+		font: 400 clamp(34px, 4vw, 48px) / 1 var(--dx-pixel);
 		font-variant-numeric: tabular-nums;
 	}
 	.known .n {

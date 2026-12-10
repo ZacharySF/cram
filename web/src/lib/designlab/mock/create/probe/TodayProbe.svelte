@@ -2,7 +2,7 @@
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureRail from '#lib/components/study/SureRail.svelte';
 	import TodayShell from '../../TodayShell.svelte';
 	import { QUESTIONS } from './probe.ts';
 
@@ -31,7 +31,7 @@
 						<span class="choice"><kbd>{i + 1}</kbd><Markdown text={c} inline /></span>
 					{/each}
 				</div>
-				<ConfidenceRail keys={false} />
+				<SureRail />
 				<div class="actions">
 					<span class="dx-hint">Ctrl Enter answers</span>
 					<Button variant="secondary" disabled>Answer</Button>

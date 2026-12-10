@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureRail from '#lib/components/study/SureRail.svelte';
 	import { ASK } from './ask.ts';
 
 	/**
@@ -35,7 +35,7 @@
 				{/each}
 			</div>
 
-			<ConfidenceRail value="unsure" keys={false} />
+			<SureRail value={6} />
 
 			<div class="row">
 				<Button variant="secondary">Answer <kbd class="k">Enter</kbd></Button>

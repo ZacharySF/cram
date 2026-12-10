@@ -27,10 +27,8 @@
 				? 'Ready to take'
 				: q.status === 'inProgress'
 					? 'In progress'
-					: q.status === 'rewriting'
-						? 'Turning into multiple choice'
-						: q.status === 'grading'
-							? 'Grading the written answers'
+					: q.status === 'grading'
+						? 'Grading the written answers'
 							: q.status === 'failed'
 								? 'Couldn’t be written'
 								: q.passed
@@ -68,7 +66,7 @@
 							<span class="dx-label">{scope(q)} · {q.config.count} questions · {date(q.createdAt)}</span>
 						</span>
 						<span class="state" class:pass={q.passed === true}>
-							{#if q.status === 'writing' || q.status === 'grading' || q.status === 'rewriting'}<Loader kind="spiral" size={12} label={state(q)} />{/if}
+							{#if q.status === 'writing' || q.status === 'grading'}<Loader kind="spiral" size={12} label={state(q)} />{/if}
 							{state(q)}
 						</span>
 						<span class="score num">{q.score !== null && (q.status === 'done' || q.status === 'grading') ? pct(q.score) : ''}</span>

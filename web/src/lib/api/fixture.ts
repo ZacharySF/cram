@@ -52,8 +52,8 @@ import type {
 	PlanMode,
 	Prereq,
 	PrimingAnswer,
-	PrimingConfidence,
-	FlagPrimingQuestion,
+	PrimingNext,
+	StrugglingWith,
 	PrimingMode,
 	PrimingResult,
 	PrimingSession,
@@ -157,7 +157,8 @@ const SETTINGS: CourseSettings = {
 	askConfidence: true,
 	typedAnswers: false,
 	model: '',
-	thinking: 'normal'
+	effort: 'normal',
+	questionTypes: 'multipleChoice'
 };
 
 type UnitSeed = {
@@ -974,8 +975,6 @@ type Db = {
 	chats: Chat[];
 	messages: ChatMessage[];
 	quizzes: Quiz[];
-	/** The mcq the quiz writer makes of an older quiz's typed question, by question id (missing: skipped). */
-	legacyRewrites: Record<string, Question>;
 	logs: ReviewLog[];
 	overrides: Map<string, Map<string, number>>;
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
@@ -1191,7 +1190,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
-		thinking: 'normal',
+		effort: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 22 * DAY,
@@ -1206,7 +1205,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
-		thinking: 'normal',
+		effort: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 2 * DAY,
@@ -1221,7 +1220,7 @@ function seed(): Db {
 		parentId: 'chat_tutor',
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
-		thinking: 'normal',
+		effort: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,
@@ -1236,7 +1235,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
-		thinking: 'normal',
+		effort: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 12 * MIN,
@@ -1657,11 +1656,6 @@ function seed(): Db {
 		finishedAt: null,
 		error: ''
 	};
-	/** What the quiz writer makes of the legacy quiz's typed questions. */
-	const legacyRewrites: Record<string, Question> = {
-		l4: legacyQ('l4', 'mcq', 'The tangent plane to $z = x^2 + y^2$ at $(1,2,5)$ is', '1', 'The plane is $z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)$ with $f_x = 2$, $f_y = 4$; $z = 2x + 4y$ forgets the constant.', ['$z = 2x + 4y$', '$z = 2x + 4y - 5$', '$z = x + 2y + 5$', '$z = 4x + 2y - 3$']),
-		l5: legacyQ('l5', 'mcq', 'For $f(x,y) = x^2 + 3xy$, compute $f_x(1,1)$.', '3', '$f_x = 2x + 3y = 5$ at $(1,1)$; 2 forgets the $3xy$ term, 3 differentiates in $y$.', ['$2$', '$3$', '$8$', '$5$'])
-	};
 
 	const logs: ReviewLog[] = [];
 	for (let d = 29; d >= 0; d--) {
@@ -1717,7 +1711,6 @@ function seed(): Db {
 		chats: [builder, tutor, branch, lessonChat],
 		messages,
 		quizzes: [proveIt, ready, legacy, passed, done, missed],
-		legacyRewrites,
 		logs,
 		overrides: new Map(),
 		checkpoints: [
@@ -1809,7 +1802,7 @@ export function createFixture(): Api {
 		return clone({
 			course: course(cid),
 			sources: db.sources.filter((s) => s.courseId === cid),
-			units: unitsOf(cid),
+			units: unitsOf(cid).map((u) => ({ ...u, struggling: bankFor(u).some((q) => strugglingQuestions.has(q.id)) })),
 			prereqs: prereqsOf(cid),
 			states: states(cid),
 			chats: db.chats.filter((x) => x.courseId === cid)
@@ -2153,12 +2146,12 @@ export function createFixture(): Api {
 		/** What the learner wrote they knew and didn't, by question id (trimmed; none when blank). */
 		notes: Map<string, string>;
 		timers: number[];
-		/** The answer shown back, waiting for "How confident were you?" before it counts. */
-		waiting: { q: BankQuestion; response: string; correct: boolean; dontKnow: boolean; notSure: boolean } | null;
+		/** The answer shown back, with how sure it was given, until the learner goes on and it counts. */
+		waiting: { q: BankQuestion; response: string; sure: number | null; correct: boolean; dontKnow: boolean; notSure: boolean } | null;
 	};
 	const runs = new Map<string, Run>();
-	/** Questions the learner flagged as wrong or unclear: never asked again, in any session. */
-	const flaggedQuestions = new Set<string>();
+	/** Questions the learner said they're struggling with: the question stays; its unit moves up the plan. */
+	const strugglingQuestions = new Set<string>();
 	const run = (sid: string) => {
 		const r = runs.get(sid);
 		if (!r) throw new Error('That session no longer exists.');
@@ -2260,7 +2253,9 @@ export function createFixture(): Api {
 		const s = r.s;
 		const q = s.status === 'ready' && s.mode === 'questions' ? nextQuestion(r) : null;
 		const unit = q ? db.units.find((u) => u.id === q.unitId) : undefined;
-		s.current = q ? { id: q.id, unitId: q.unitId, unitTitle: unit?.title ?? '', tier: q.tier, kind: q.kind, prompt: q.prompt, choices: q.choices } : null;
+		s.current = q
+			? { id: q.id, unitId: q.unitId, unitTitle: unit?.title ?? '', tier: q.tier, kind: q.kind, prompt: q.prompt, choices: q.choices, struggling: strugglingQuestions.has(q.id) }
+			: null;
 		const open = s.beliefs.filter((b) => !b.settled && !!r.bank.some((x) => x.unitId === b.unitId)).length;
 		s.remainingEstimate = q ? Math.max(1, Math.min(questionCap(s.unitIds.length) - s.answered, r.stage.size + Math.ceil(open * 0.55))) : 0;
 		s.planMinutesNow = learningMinutes(s.courseId, beliefLevels(r));
@@ -2302,7 +2297,7 @@ export function createFixture(): Api {
 				createdAt: now()
 			},
 			prev: c.priming,
-			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor).filter((q) => !flaggedQuestions.has(q.id)) : [],
+			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor) : [],
 			asked: new Set(),
 			stage: new Map(),
 			coreObjective: new Map(),
@@ -2343,24 +2338,28 @@ export function createFixture(): Api {
 		return clone(r.s);
 	}
 
-	/** Grades an answer and shows it back; it counts once the learner says how confident (`countAnswer`). */
+	/** Grades an answer given with how sure (before the reveal) and shows it back; it counts once the learner goes on. */
 	function answerRun(sid: string, a: PrimingAnswer): PrimingSession {
 		const r = run(sid);
 		if (r.waiting?.q.id === a.questionId) return clone(r.s);
-		if (r.waiting) throw new Error('Say how confident you were in the last answer first.');
+		if (r.waiting) throw new Error('Go on from the last answer first.');
 		const q = r.bank.find((x) => x.id === a.questionId);
 		if (!q || r.s.current?.id !== q.id) throw new Error('That question was already answered. The next one is on screen.');
 		if (a.dontKnow && a.notSure) throw new Error('Answer either “I haven’t learned this yet” or “Not sure”, not both.');
 		const notSure = !!a.notSure;
-		const response = a.dontKnow || notSure ? '' : a.response;
-		r.waiting = { q, response, correct: !a.dontKnow && !notSure && gradePriming(q, response), dontKnow: a.dontKnow, notSure };
-		r.s.feedback = { question: clone(r.s.current), response, correct: r.waiting.correct, dontKnow: a.dontKnow, notSure, answer: q.answer, explanation: q.explanation };
+		const passed = a.dontKnow || notSure;
+		const sure = passed ? null : (a.sure ?? null);
+		if (!passed && sure === null) throw new Error('Set how sure you are, from 1 to 10, before checking.');
+		if (sure !== null && (sure < 1 || sure > 10)) throw new Error('How sure is a number from 1 to 10.');
+		const response = passed ? '' : a.response;
+		r.waiting = { q, response, sure, correct: !passed && gradePriming(q, response), dontKnow: a.dontKnow, notSure };
+		r.s.feedback = { question: clone(r.s.current), response, sure, correct: r.waiting.correct, dontKnow: a.dontKnow, notSure, answer: q.answer, explanation: q.explanation };
 		changed(r);
 		return clone(r.s);
 	}
 
-	/** Makes the waiting answer count, `sure` 1–10 read as cram-core does: 1–3 guess, 4–6 unsure, 7–10 sure. */
-	function countAnswer(r: Run, sure: number | null, note = '') {
+	/** Makes the waiting answer count, its `sure` read as cram-core does: 1–4 guess, 5–7 unsure, 8–10 sure. */
+	function countAnswer(r: Run, note = '') {
 		const w = r.waiting;
 		if (!w) return;
 		r.waiting = null;
@@ -2380,7 +2379,7 @@ export function createFixture(): Api {
 			settle(r, uid, 'partial', 'asked', [...new Set(q.tier === 'recall' ? [coreObj, q.objective] : [q.objective])]);
 		} else {
 			const right = w.correct;
-			const isSure = sure !== null && sure >= 7;
+			const isSure = w.sure !== null && w.sure >= 8;
 			if (!right && isSure) {
 				r.noKnown.add(uid);
 				r.misses.push({ unitId: uid, prompt: q.prompt, response: shown(q, w.response), answer: shown(q, q.answer), explanation: q.explanation, note });
@@ -2412,39 +2411,36 @@ export function createFixture(): Api {
 		}
 	}
 
-	function confidenceRun(sid: string, c: PrimingConfidence): PrimingSession {
+	function nextRun(sid: string, n: PrimingNext): PrimingSession {
 		const r = run(sid);
-		if (r.asked.has(c.questionId)) return clone(r.s);
-		if (c.sure !== null && (c.sure < 1 || c.sure > 10)) throw new Error('How confident is a number from 1 to 10.');
-		const note = (c.note ?? '').trim();
+		if (r.asked.has(n.questionId)) return clone(r.s);
+		const note = (n.note ?? '').trim();
 		if ([...note].length > 2000) throw new Error('Keep the note under 2000 characters.');
-		if (r.waiting?.q.id !== c.questionId) throw new Error('That answer isn’t waiting for how confident you were. Reload to see where you are.');
-		countAnswer(r, c.sure, note);
+		if (r.waiting?.q.id !== n.questionId) throw new Error('That answer isn’t the one on screen. Reload to see where you are.');
+		countAnswer(r, note);
 		refresh(r);
 		changed(r);
 		return clone(r.s);
 	}
 
-	/** Flags a question: never asked again, and an answer to it still waiting is dropped. */
-	function flagRun(sid: string, f: FlagPrimingQuestion): PrimingSession {
+	/** "I'm struggling with this": the question stays; its unit moves up the plan and the tutor starts there. */
+	function strugglingRun(sid: string, f: StrugglingWith): PrimingSession {
 		const r = run(sid);
 		const ours = r.s.current?.id === f.questionId || r.asked.has(f.questionId) || r.waiting?.q.id === f.questionId;
 		if (!ours) throw new Error('That question isn’t part of this session.');
-		flaggedQuestions.add(f.questionId);
-		if (r.waiting?.q.id === f.questionId) {
-			r.waiting = null;
-			r.s.feedback = null;
-		}
-		r.bank = r.bank.filter((q) => q.id !== f.questionId);
-		refresh(r);
+		if (f.struggling) strugglingQuestions.add(f.questionId);
+		else strugglingQuestions.delete(f.questionId);
+		if (r.s.current?.id === f.questionId) r.s.current.struggling = f.struggling;
+		if (r.s.feedback?.question.id === f.questionId) r.s.feedback.question.struggling = f.struggling;
 		changed(r);
+		emit({ type: 'graphChanged', courseId: r.s.courseId });
 		return clone(r.s);
 	}
 
 	function finishRun(sid: string): PrimingResult {
 		const r = run(sid);
-		// "Good enough" while an answer's feedback shows: it counts, without a confidence
-		countAnswer(r, null);
+		// "Good enough" while an answer's feedback shows: it counts, with the how-sure it was given with
+		countAnswer(r);
 		const cid = r.s.courseId;
 		const c = course(cid);
 		const t = now();
@@ -2656,8 +2652,6 @@ export function createFixture(): Api {
 	const widgetKeys = new Map<string, { answer: string; why: string }>([
 		['w_choice', { answer: '$xe^{xy}$', why: 'Freeze $x$: $e^{xy}$ is $e^{(\\text{const})\\cdot y}$, so the chain rule brings down $x$. $ye^{xy}$ is $g_x$.' }]
 	]);
-	/** Picks already checked (the feedback before "how sure were you"): the reply must send the same one. */
-	const checkedPicks = new Map<string, string>();
 	const PROJECTION_WHY = '$\\operatorname{proj}_{\\vec b}\\vec a = \\dfrac{\\vec a\\cdot\\vec b}{|\\vec b|^2}\\,\\vec b$: divide by the **squared** length, and the result is a multiple of $\\vec b$, not a number.';
 
 	/** The tutor's projection problem, faded: the first step is done. Multiple choice, like every question. */
@@ -2964,17 +2958,20 @@ export function createFixture(): Api {
 			if (a?.confidence !== 'sure' || a.score === null || a.score >= 1) continue;
 			const u = db.units.find((x) => x.id === question.unitId);
 			if (!u) continue;
-			const choice = question.kind === 'mcq' || question.kind === 'multiSelect' || question.kind === 'trueFalse';
+			// like the server: made by the tutor, with the choices on the front, and kept on the answer
+			const choice = (question.kind === 'mcq' || question.kind === 'multiSelect') && question.choices.length > 0;
+			const letter = (i: number) => String.fromCharCode(65 + i);
+			const cardId = id('card');
 			db.cards.push({
-				id: id('card'),
+				id: cardId,
 				unitId: u.id,
 				kind: question.kind === 'explain' ? 'explain' : question.kind === 'problem' ? 'problem' : 'basic',
-				front: question.prompt,
+				front: choice ? `${question.prompt}\n\n${question.choices.map((c, i) => `- ${letter(i)}. ${c}`).join('\n')}` : question.prompt,
 				back: choice
 					? question.answer
 							.split(',')
 							.filter(Boolean)
-							.map((i) => question.choices[Number(i)] ?? i)
+							.map((i) => `${letter(Number(i))}. ${question.choices[Number(i)] ?? ''}`)
 							.join('; ')
 					: question.answer,
 				explanation: question.explanation,
@@ -2983,9 +2980,10 @@ export function createFixture(): Api {
 				memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t + 60_000, lastReview: t, reps: 1, lapses: 0 },
 				suspended: false,
 				leech: false,
-				origin: 'user',
+				origin: 'agent',
 				createdAt: t
 			});
+			a.cardId = cardId;
 			touched(u.courseId);
 			emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 		}
@@ -3428,7 +3426,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
-				thinking: choices?.thinking ?? course(cid).settings.thinking ?? 'normal',
+				effort: choices?.effort ?? course(cid).settings.effort ?? 'normal',
 				status: 'working',
 				error: '',
 				createdAt: now(),
@@ -3648,26 +3646,7 @@ export function createFixture(): Api {
 		},
 		async quiz(qid) {
 			await tick();
-			const q = quiz(qid);
-			// like the server: opening an unfinished quiz with unanswered typed questions turns them into mcq
-			const answered = new Set(q.answers.map((a) => a.questionId));
-			const typed = q.questions.filter((x) => x.kind !== 'mcq' && !answered.has(x.id));
-			if (typed.length && (q.status === 'ready' || q.status === 'inProgress')) {
-				const back = q.startedAt === null ? 'ready' : 'inProgress';
-				q.status = 'rewriting';
-				void wait(1600).then(() => {
-					for (const x of typed) {
-						const i = q.questions.findIndex((y) => y.id === x.id);
-						const mcq = db.legacyRewrites[x.id];
-						if (i < 0) continue;
-						if (mcq) q.questions[i] = clone(mcq);
-						else q.questions.splice(i, 1);
-					}
-					q.status = back;
-					emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
-				});
-			}
-			return clone(q);
+			return clone(quiz(qid));
 		},
 		async startQuiz(qid) {
 			await tick();
@@ -3681,14 +3660,24 @@ export function createFixture(): Api {
 			const q = quiz(qid);
 			const question = q.questions.find((x) => x.id === b.questionId);
 			if (!question) throw new Error('That question is not in this quiz.');
-			// like the server: "Not sure" / "I don't know" are wrong answers with nothing picked
+			// like the server: an answer is final once revealed (feedback after each question)
+			const given = q.answers.find((x) => x.questionId === b.questionId);
+			if (given && q.config.feedback === 'immediate') return clone(given);
+			// "Not sure" / "I don't know" are wrong answers with nothing picked and no how-sure
 			const pass = b.pass ?? null;
+			const sure = pass ? null : (b.sure ?? null);
+			if (q.config.askConfidence && !pass && sure === null) throw new Error('Set how sure you are, from 1 to 10, before checking.');
 			const response = pass ? '' : b.response;
 			const score = pass ? 0 : autoGrade(question, response);
+			if (q.status === 'ready') {
+				q.status = 'inProgress';
+				q.startedAt ??= now();
+			}
 			const a: Answer = {
 				questionId: b.questionId,
 				response,
-				confidence: null,
+				confidence: sure === null ? null : sure <= 4 ? 'guess' : sure <= 7 ? 'unsure' : 'sure',
+				sure,
 				score,
 				feedback: '',
 				gradedBy: score === null ? 'pending' : 'auto',
@@ -3714,10 +3703,6 @@ export function createFixture(): Api {
 			await wait(80);
 			const a = quiz(qid).answers.find((x) => x.questionId === b.questionId);
 			if (!a) throw new Error('Answer the question first.');
-			if (b.sure != null) {
-				a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
-				a.sure = b.sure;
-			}
 			a.note = (b.note ?? '').trim();
 			return clone(a);
 		},
@@ -3762,7 +3747,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
-				thinking: b.thinking ?? db.courses.find((x) => x.id === b.courseId)?.settings.thinking ?? 'normal',
+				effort: b.effort ?? db.courses.find((x) => x.id === b.courseId)?.settings.effort ?? 'normal',
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -3782,7 +3767,7 @@ export function createFixture(): Api {
 			const c = chat(cid);
 			if (b.title != null) c.title = b.title;
 			if (b.unitIds != null) c.unitIds = b.unitIds;
-			if (b.thinking != null) c.thinking = b.thinking;
+			if (b.effort != null) c.effort = b.effort;
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
 		},
@@ -3821,7 +3806,7 @@ export function createFixture(): Api {
 				parentId: parent.id,
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
-				thinking: parent.thinking,
+				effort: parent.effort,
 				status: b.message.trim() ? 'ready' : 'idle',
 				error: '',
 				createdAt: now(),
@@ -3836,27 +3821,16 @@ export function createFixture(): Api {
 			}
 			return clone(c);
 		},
-		async checkWidget(wid, b) {
-			await tick();
-			const w = db.messages.find((x) => x.widget?.id === wid)?.widget;
-			const key = widgetKeys.get(wid);
-			if (!w || !key) return { correct: null };
-			// like the server: checking fixes the pick, and shows the verdict, the right choice and the why
-			const was = checkedPicks.get(wid);
-			if (was !== undefined && was !== b.answer) throw new Error('You already picked an answer and saw the right one.');
-			checkedPicks.set(wid, b.answer);
-			return { correct: b.answer === key.answer, answer: w.choices.indexOf(key.answer), explanation: key.why };
-		},
 		async replyWidget(wid, b) {
 			await tick();
 			const m = db.messages.find((x) => x.widget?.id === wid);
 			if (!m || !m.widget) throw new Error('That question was already closed.');
-			const was = checkedPicks.get(wid);
-			if (was !== undefined && (b.stuck || b.answer !== was)) throw new Error('You already picked an answer and saw the right one.');
+			if (m.widget.reply) throw new Error('That question was already answered.');
 			// graded at once, like the server: the verdict, the right choice and the why show on the card
 			const key = widgetKeys.get(wid);
 			const right = !b.stuck && key ? b.answer === key.answer : null;
-			m.widget.reply = { ...clone(b), correct: right };
+			const sure = b.sure ?? null;
+			m.widget.reply = { ...clone(b), confidence: sure === null ? null : sure <= 4 ? 'guess' : sure <= 7 ? 'unsure' : 'sure', correct: right };
 			if (key && right !== null) {
 				m.widget.answer = m.widget.choices.indexOf(key.answer);
 				m.widget.explanation = key.why;
@@ -4096,13 +4070,13 @@ export function createFixture(): Api {
 			await wait(180);
 			return answerRun(sid, a);
 		},
-		async confidencePriming(sid, b) {
+		async nextPriming(sid, b) {
 			await wait(120);
-			return confidenceRun(sid, b);
+			return nextRun(sid, b);
 		},
-		async flagPriming(sid, b) {
-			await wait(120);
-			return flagRun(sid, b);
+		async strugglingPriming(sid, b) {
+			await wait(80);
+			return strugglingRun(sid, b);
 		},
 		async ratePriming(sid, b) {
 			await tick();

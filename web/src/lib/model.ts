@@ -5,7 +5,6 @@
 import type {
 	CardKind,
 	ChatRole,
-	Confidence,
 	Course,
 	CourseGraph,
 	Depth,
@@ -84,6 +83,32 @@ export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: strin
 ];
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
 
+export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
+	{ value: 'mcq', label: 'Multiple choice' },
+	{ value: 'multiSelect', label: 'Select all' },
+	{ value: 'trueFalse', label: 'True / false' },
+	{ value: 'short', label: 'Short answer' },
+	{ value: 'numeric', label: 'Number' },
+	{ value: 'cloze', label: 'Fill the blank' },
+	{ value: 'explain', label: 'Explain' },
+	{ value: 'problem', label: 'Problem' }
+];
+
+/** A quiz kind's question kinds under the course's question types: multiple choice only, or that kind's own mix. */
+function defaultKinds(kind: QuizKind, course: Course): QuestionKind[] {
+	if (course.settings.questionTypes !== 'mixed') return ['mcq'];
+	switch (kind) {
+		case 'pretest':
+			return ['mcq', 'trueFalse', 'short'];
+		case 'practice':
+			return ['mcq', 'multiSelect', 'short', 'numeric', 'explain'];
+		case 'mock':
+			return ['mcq', 'multiSelect', 'trueFalse', 'short', 'numeric', 'cloze', 'explain', 'problem'];
+		default:
+			return ['mcq', 'short', 'explain', 'numeric'];
+	}
+}
+
 export const DIFFICULTIES: readonly { value: Difficulty; label: string }[] = [
 	{ value: 'easier', label: 'Easier' },
 	{ value: 'mixed', label: 'Mixed' },
@@ -129,12 +154,6 @@ export const MODE_LABEL: Record<PlanMode, string> = {
 
 /** Plans shaped by the time left (docs/crunch.md § 5): the timeline view, Begin asks how long, sessions run. */
 export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short' || mode === 'fullOver';
-
-export const CONFIDENCES: readonly { value: Confidence; label: string; key: string }[] = [
-	{ value: 'guess', label: 'Guess', key: '1' },
-	{ value: 'unsure', label: 'Unsure', key: '2' },
-	{ value: 'sure', label: 'Sure', key: '3' }
-];
 
 export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 
@@ -207,7 +226,7 @@ export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Cou
 		unitIds: kind === 'mock' ? [] : unitIds,
 		includePrereqs: kind === 'checkpoint' || kind === 'mock' || kind === 'practice',
 		count: kind === 'mock' ? 20 : kind === 'pretest' ? 5 : kind === 'placement' ? 10 : 8,
-		kinds: ['mcq'],
+		kinds: defaultKinds(kind, course),
 		difficulty: kind === 'practice' ? 'adaptive' : 'mixed',
 		timeLimitMin: kind === 'mock' ? 50 : null,
 		passMark: kind === 'placement' ? Math.max(0.85, course.settings.masteryThreshold) : course.settings.masteryThreshold,
@@ -215,7 +234,7 @@ export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Cou
 		askConfidence: course.settings.askConfidence,
 		shuffle: true,
 		instructions: '',
-		thinking: course.settings.thinking ?? 'normal'
+		effort: course.settings.effort ?? 'normal'
 	};
 }
 

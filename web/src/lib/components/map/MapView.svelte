@@ -10,7 +10,8 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import { LEVEL_WORD, isOpen } from '#lib/priming.ts';
 	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -308,6 +309,18 @@
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
 		!u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
 	const marks = $derived(new Set(g.units.map((u) => priorMark(u, stateOf.get(u.id)?.status)).filter(Boolean)));
+	/**
+	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
+	 * the accent, some of it in a3, new left plain, the one being asked marked; units outside it fade back.
+	 */
+	const session = $derived(isOpen(store.priming.value) ? store.priming.value : null);
+	const asking = $derived(session?.feedback?.question.unitId ?? session?.current?.unitId ?? null);
+	const cells = $derived(
+		session
+			? new Map(session.beliefs.map((b) => [b.unitId, { level: b.level, inferred: b.source === 'inferred', asking: b.unitId === asking }]))
+			: null
+	);
+	const levelTint = (l: Familiarity | null) => (l === 'known' ? ink.accent : l === 'partial' ? ink.a3 : ink.a2);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -395,11 +408,13 @@
 			{@const p = L.units.get(u.id)}
 			{@const s = stateOf.get(u.id)}
 			{@const mark = priorMark(u, s?.status)}
+			{@const c = cells?.get(u.id)}
 			{#if p}
 				<div
-					class="unit {s?.status ?? 'ready'}"
-					class:knew={mark === 'knew'}
-					class:refresh={mark === 'refresh'}
+					class="unit {c ? `prime ${c.asking ? 'asking' : (c.level ?? 'unknown')}` : (s?.status ?? 'ready')}"
+					class:knew={!cells && mark === 'knew'}
+					class:refresh={!cells && mark === 'refresh'}
+					class:outside={!!cells && !c}
 					class:open={open === u.id}
 					class:picked={ui.selected.includes(u.id)}
 					class:dragging={moved.has(u.id)}
@@ -411,7 +426,9 @@
 					role="button"
 					tabindex="0"
 					aria-pressed={ui.selected.includes(u.id)}
-					aria-label={`${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
+					aria-label={c
+						? `${u.title}: ${c.asking ? 'being asked now' : c.level ? LEVEL_WORD[c.level] : 'not known yet'}${c.inferred ? ', from your other answers' : ''}`
+						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -419,19 +436,31 @@
 					onkeydown={(e) => unitKey(e, u.id)}
 					in:dissolve={{ duration: 420, dot: 3 }}
 				>
-					<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
-						<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
-					</div>
+					{#if c}
+						{#if c.level && c.level !== 'new'}
+							<div class="level" style:block-size="100%">
+								<DitherFill ramp="up" from={0.06} to={0.62} cell={3} colors={[levelTint(c.level)]} opacity={c.inferred ? 0.26 : 0.44} />
+							</div>
+						{/if}
+					{:else}
+						<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
+							<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
+						</div>
+					{/if}
 					<div class="body">
 						<span class="status dx-label">
-							{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
-							{s ? STATUS_WORD[s.status] : 'Ready'}
-							{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+							{#if c}
+								{c.asking ? 'asking now' : c.level ? LEVEL_WORD[c.level] : 'not yet'}{c.inferred && !c.asking ? ' · inferred' : ''}
+							{:else}
+								{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
+								{s ? STATUS_WORD[s.status] : 'Ready'}
+								{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+							{/if}
 							{#if u.pos}<Pin size={10} aria-label="Pinned" />{/if}
 						</span>
 						<span class="title">{u.title}</span>
 					</div>
-					{#if s?.cardsDue}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
+					{#if s?.cardsDue && !cells}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
 				</div>
 			{/if}
 		{/each}
@@ -460,13 +489,20 @@
 	</div>
 
 	<p class="legend dx-label" aria-hidden="true">
-		<span><i class="sw mastered"></i>mastered</span>
-		<span><i class="sw learning"></i>learning</span>
-		<span><i class="sw fading"></i>fading</span>
-		<span><i class="sw ready"></i>ready</span>
-		{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
-		{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
-		<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
+		{#if cells}
+			<span><i class="sw p-known"></i>known</span>
+			<span><i class="sw p-partial"></i>some of it</span>
+			<span><i class="sw p-new"></i>new</span>
+			<span><i class="sw p-asking"></i>asking now</span>
+		{:else}
+			<span><i class="sw mastered"></i>mastered</span>
+			<span><i class="sw learning"></i>learning</span>
+			<span><i class="sw fading"></i>fading</span>
+			<span><i class="sw ready"></i>ready</span>
+			{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
+			{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
+			<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
+		{/if}
 	</p>
 
 	{#if linkError}
@@ -608,6 +644,29 @@
 	.refresh .mark {
 		color: var(--dx-a3);
 	}
+	/* Find what you know, running in the dock */
+	.unit.prime.known {
+		border-color: var(--dx-accent);
+	}
+	.unit.prime.partial {
+		border-color: var(--dx-a3);
+	}
+	.unit.prime.new {
+		border-color: var(--dx-line-2);
+	}
+	.unit.prime.unknown {
+		border-style: dashed;
+	}
+	.unit.prime.unknown .title {
+		color: var(--dx-ink-2);
+	}
+	.unit.prime.asking {
+		border-color: var(--dx-ink);
+		box-shadow: 0 0 0 1px var(--dx-ink);
+	}
+	.unit.outside {
+		opacity: 0.35;
+	}
 	.level {
 		position: absolute;
 		inset-inline: 0;
@@ -721,6 +780,19 @@
 	.sw.refresh {
 		border-color: var(--dx-a3);
 		background: linear-gradient(to top, var(--dx-a3) 50%, transparent 50%);
+	}
+	.sw.p-known {
+		background: var(--dx-accent);
+	}
+	.sw.p-partial {
+		background: var(--dx-a3);
+	}
+	.sw.p-new {
+		border: 1px solid var(--dx-line-3);
+	}
+	.sw.p-asking {
+		border: 1px solid var(--dx-ink);
+		background: var(--dx-pane-solid);
 	}
 	.link-error {
 		position: absolute;

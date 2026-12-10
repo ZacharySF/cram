@@ -4,11 +4,14 @@
  * so a view can lay itself out for a side column, half the window or the whole of it. `label` names its tab.
  */
 import type { Component } from 'svelte';
+import PrimingDock from '#lib/components/priming/PrimingDock.svelte';
 import type { CourseStore } from '#lib/api/events.svelte.ts';
 import type { DockSize } from '#lib/dock.svelte.ts';
 
 export type DockViewProps = { store: CourseStore; size: DockSize };
 export type DockViewDef = { label: string; component: Component<DockViewProps> };
 
-export const DOCK_VIEWS = {} satisfies Record<string, DockViewDef>;
+export const DOCK_VIEWS = {
+	priming: { label: 'Find what you know', component: PrimingDock }
+} satisfies Record<string, DockViewDef>;
 export type DockViewId = keyof typeof DOCK_VIEWS;

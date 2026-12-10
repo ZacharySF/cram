@@ -2,7 +2,7 @@
 	import { countdown, fromInputs, minutes } from '#lib/format.ts';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { MIX, type Draft } from './draft.svelte.ts';
 
 	/**
@@ -49,7 +49,7 @@
 	<textarea class="dx-textarea" bind:value={draft.extra} rows="2" placeholder="Only chapters 12–16 are on the final. Lagrange multipliers always show up."></textarea>
 </label>
 
-<ThinkingSlider bind:value={draft.thinking} model="" agent={live.agent.value} />
+<EffortSlider bind:value={draft.effort} model="" agent={live.agent.value} />
 
 <style>
 	.sum {

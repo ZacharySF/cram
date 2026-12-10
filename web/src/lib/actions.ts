@@ -13,7 +13,7 @@ import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } fro
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
-import { nextChatThinking } from './thinking.svelte.ts';
+import { nextChatEffort } from './effort.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 
@@ -38,8 +38,8 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 				.filter((q) => q.status === 'done' && (q.finishedAt ?? 0) > existing.updatedAt && q.questions.some((x) => x.unitId === unitId))
 				.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
 			if (!taken) return;
-			const result = taken.score === null ? '' : ` (${pct(taken.score)}${taken.passed === true ? ', passed' : taken.passed === false ? ', not passed' : ''})`;
-			await api.send(existing.id, { text: `I took “${taken.title}”${result}. Go over it with me: start with what I was sure about and got wrong, and my comments.` });
+			// CRAM tells the tutor in its own voice; nothing is posted as if the learner had typed it
+			await api.goOverQuiz(existing.id, taken.id);
 		} catch (e) {
 			ui.say(`Couldn’t tell the tutor about your quiz: ${message(e)}`, { label: 'Retry', run: () => void learnWithTutor(store, unitId) });
 		}
@@ -47,7 +47,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 	}
 	try {
 		// an empty first message: the server starts teaching on its own
-		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', thinking: nextChatThinking(store.id) });
+		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', effort: nextChatEffort(store.id) });
 		store.upsertChat(chat);
 		ui.dock.open({ courseId: store.id, chatId: chat.id });
 		// started today: the plan's Learn for it is done, so the play button moves on to the next step
@@ -64,7 +64,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 /** A chat of any role attached to units, with an optional first message. */
 export async function startChat(store: CourseStore, role: ChatRole, unitIds: string[], text: string): Promise<void> {
 	try {
-		const chat = await api.createChat({ courseId: store.id, role, unitIds, message: text, thinking: nextChatThinking(store.id) });
+		const chat = await api.createChat({ courseId: store.id, role, unitIds, message: text, effort: nextChatEffort(store.id) });
 		store.upsertChat(chat);
 		ui.dock.open({ courseId: store.id, chatId: chat.id });
 	} catch (e) {
@@ -93,14 +93,14 @@ export function newQuiz(store: CourseStore, kind: QuizKind, unitIds: string[]): 
 }
 
 /**
- * "Find what you know" over the whole course (no `unitIds`) or a unit and its branch, full screen at
- * `/c/[id]/prime`. An open session is resumed instead of starting a second one.
+ * "Find what you know" over the whole course (no `unitIds`) or a unit and its branch, in the dock beside the map (half
+ * and half, so the map colours itself as the answers come in; expanded, it is full screen). An open session is resumed
+ * instead of starting a second one.
  */
 export async function startPriming(store: CourseStore, unitIds: string[] = [], mode: PrimingMode | null = null): Promise<void> {
-	const prime = `/c/${store.id}/prime`;
-	const open = () => (page.url.pathname === prime ? undefined : goto(prime));
+	const open = () => ui.dock.open({ courseId: store.id, view: 'priming', size: ui.dock.at(store.id).size === 'full' ? 'full' : 'half' });
 	if (isOpen(store.priming.value)) {
-		await open();
+		open();
 		return;
 	}
 	try {
@@ -109,7 +109,7 @@ export async function startPriming(store: CourseStore, unitIds: string[] = [], m
 		store.setPriming(s);
 		ui.selected = [];
 		void store.graph.load();
-		await open();
+		open();
 	} catch (e) {
 		ui.say(`Couldn’t start finding what you know: ${message(e)}`, { label: 'Retry', run: () => void startPriming(store, unitIds, mode) });
 	}
@@ -370,11 +370,11 @@ export function resumeStep(store: CourseStore): Step | null {
 		}
 		case 'quiz': {
 			const q = store.quizOf(last.quizId).value;
-			if (!q || (q.status !== 'writing' && q.status !== 'ready' && q.status !== 'inProgress' && q.status !== 'rewriting')) return null;
+			if (!q || (q.status !== 'writing' && q.status !== 'ready' && q.status !== 'inProgress')) return null;
 			const kind = q.config.kind;
 			const label = kind === 'placement' && q.title.startsWith('Prove it') ? 'Prove it' : kind === 'mock' ? 'Mock exam' : `${quizKindLabel(kind)} quiz`;
 			const n = q.questions.length;
-			const detail = q.status === 'writing' ? 'questions being written' : q.status === 'rewriting' ? 'turning into multiple choice' : q.status === 'ready' ? `${n} questions, not started` : `${q.answers.length} of ${n} answered`;
+			const detail = q.status === 'writing' ? 'questions being written' : q.status === 'ready' ? `${n} questions, not started` : `${q.answers.length} of ${n} answered`;
 			return { label, detail, run: () => void goto(`/c/${store.id}/quiz/${q.id}`) };
 		}
 		case 'prime': {

@@ -8,20 +8,21 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureRail, { nudge, sureLevel } from '#lib/components/study/SureRail.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { CheckResult, Confidence, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
-	import { CONFIDENCES, RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
+	import type { CheckResult, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
+	import { RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
 	import { until } from '#lib/format.ts';
 	import { learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * Review in focus: one card on a pane, no chrome but a thin dithered progress line. Say how sure (1/2/3) when
-	 * asked, type the answer when the card wants it, Space reveals, then grade: Again (1) / Good (2), with Hard
-	 * (Shift 1) and Easy (Shift 2) one key away. Lapsed cards come back before the end. The end is in words.
+	 * Review in focus: the card fills the page, a full-width row of keys runs under it, no chrome but a thin dithered
+	 * progress line. Say how sure on the 1–10 rail when asked (1–9, 0 for 10, or ← →), type the answer when the card
+	 * wants it, Space reveals, then grade: Again (1) / Good (2), with Hard (Shift 1) and Easy (Shift 2) one key away.
+	 * Lapsed cards come back before the end. The end is in words.
 	 */
 	const id = $derived(page.params.id ?? '');
 	const store = $derived(live.course(id));
@@ -48,7 +49,7 @@
 	let loading = $state(false);
 	let extra = $state(false);
 
-	let confidence = $state<Confidence | null>(null);
+	let sure = $state<number | null>(null);
 	let response = $state('');
 	let checking = $state(false);
 	let check = $state<CheckResult | null>(null);
@@ -87,7 +88,7 @@
 	const card = $derived(item?.card);
 	const typed = $derived(!!card && (course.settings.typedAnswers || card.kind === 'explain' || card.kind === 'problem'));
 	const askSure = $derived(course.settings.askConfidence);
-	const needSure = $derived(askSure && confidence === null);
+	const needSure = $derived(askSure && sure === null);
 	const done = $derived(queue !== null && at >= items.length);
 	// what the play button's Continue comes back to: this review and how many cards are left in it
 	$effect(() => {
@@ -95,7 +96,7 @@
 	});
 
 	function reset() {
-		confidence = null;
+		sure = null;
 		response = '';
 		check = null;
 		checkError = null;
@@ -136,6 +137,7 @@
 		grading = true;
 		gradeError = null;
 		try {
+			const confidence = sure === null ? null : sureLevel(sure);
 			const r = await api.grade({ cardId: card.id, rating, confidence, response: response.trim(), elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
 			seen++;
 			if (confidence === 'sure' && rating === 'again') confidentErrors.push(item);
@@ -172,11 +174,14 @@
 		}
 		if (!card || done || e.ctrlKey || e.metaKey || e.altKey) return;
 		if (!revealed) {
-			const c = CONFIDENCES.find((x) => x.key === e.key);
-			if (askSure && c) {
+			if (askSure && /^[0-9]$/.test(e.key)) {
 				e.preventDefault();
-				confidence = c.value;
-				if (typed) queueMicrotask(() => answer?.focus());
+				sure = e.key === '0' ? 10 : Number(e.key);
+				return;
+			}
+			if (askSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+				e.preventDefault();
+				sure = nudge(sure, e.key === 'ArrowRight' ? 1 : -1);
 				return;
 			}
 			if (e.key === ' ' || (e.key === 'Enter' && !typed)) {
@@ -302,7 +307,7 @@
 						<div class="front"><Markdown text={card.kind === 'cloze' ? (revealed ? clozeShow(card.front) : clozeHide(card.front)) : card.front} /></div>
 
 						{#if !revealed && askSure}
-							<ConfidenceRail size="large" bind:value={confidence} onchange={() => typed && queueMicrotask(() => answer?.focus())} label="How sure are you, before you look?" />
+							<SureRail size="large" bind:value={sure} label="How sure are you, before you look?" />
 						{/if}
 
 						{#if typed && !revealed}
@@ -341,7 +346,7 @@
 					{#if revealed}
 						<div class="keys rate" role="group" aria-label="How well did you remember?">
 							{#each KEYS as k (k.rating)}
-								<button type="button" class="key" class:minor={k.minor} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
+								<button type="button" class="key dx-dith" class:minor={k.minor} class:on={check?.suggested === k.rating} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
 									<span class="name">{RATING_LABEL[k.rating]}</span>
 									<kbd>{k.key}</kbd>
 									<span class="when dx-label">{k.rating === 'again' ? 'again soon' : `back ${until(item.next[k.rating])}`}</span>
@@ -351,22 +356,22 @@
 						{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
 					{:else if typed}
 						<div class="keys two">
-							<button type="button" class="key" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
+							<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
 								<span class="name">{checking ? 'Checking…' : 'Check'}</span>
 								<kbd>enter</kbd>
-								<span class="when dx-label">{needSure ? 'first, how sure? 1, 2 or 3' : 'compare with the answer'}</span>
+								<span class="when dx-label">{needSure ? 'first, how sure? 1 to 0' : 'compare with the answer'}</span>
 							</button>
-							<button type="button" class="key minor" disabled={needSure} onclick={reveal}>
+							<button type="button" class="key minor dx-dith" disabled={needSure} onclick={reveal}>
 								<span class="name">Just show me</span>
 								<span class="when dx-label">and grade it yourself</span>
 							</button>
 						</div>
 					{:else}
 						<div class="keys">
-							<button type="button" class="key" disabled={needSure} onclick={reveal}>
+							<button type="button" class="key dx-dith" disabled={needSure} onclick={reveal}>
 								<span class="name">Show the answer</span>
 								<kbd>space</kbd>
-								<span class="when dx-label">{needSure ? 'first, how sure? press 1, 2 or 3' : 'then say how well you knew it'}</span>
+								<span class="when dx-label">{needSure ? 'first, how sure? press 1 to 0' : 'then say how well you knew it'}</span>
 							</button>
 						</div>
 					{/if}
@@ -517,6 +522,8 @@
 		grid-template-columns: 1fr 1fr 0.8fr 0.8fr;
 	}
 	.key {
+		position: relative;
+		isolation: isolate;
 		display: grid;
 		justify-items: center;
 		align-content: center;
@@ -525,7 +532,7 @@
 		min-block-size: 116px;
 		background: var(--dx-pane-solid);
 		border: 1px solid var(--dx-line-2);
-		border-block-end-width: 4px;
+		border-radius: var(--dx-r);
 		color: inherit;
 		font: inherit;
 		cursor: pointer;

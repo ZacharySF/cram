@@ -12,11 +12,11 @@
 	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { CourseSettings, Gating, Visibility } from '#lib/api/bindings.ts';
+	import type { CourseSettings, Gating, QuestionTypes, Visibility } from '#lib/api/bindings.ts';
 	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 
 	/** The few things people change up top; every other setting under one "More settings"; deleting the course last. */
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -30,7 +30,11 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, thinking: 'normal', ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', ...structuredClone($state.snapshot(init.settings)) });
+	const TYPES_HINT: Record<QuestionTypes, string> = {
+		multipleChoice: 'Pick one of four: quick, and what most college exams ask. Quizzes can still ask other kinds when you choose them.',
+		mixed: 'Also typed answers, numbers, fill in the blank, explain it in your own words and worked problems.'
+	};
 	const GATING_HINT: Record<Gating, string> = {
 		auto: 'Locked until mastered; when time is short a planned unit opens with a refresher.',
 		strict: 'Locked until everything it needs is mastered.',
@@ -204,6 +208,22 @@
 				</fieldset>
 
 				<fieldset>
+					<legend class="dx-label">Questions</legend>
+					<div class="dx-field">
+						<span class="dx-label">Question types</span>
+						<Segmented
+							options={[
+								{ value: 'multipleChoice' as QuestionTypes, label: 'Multiple choice' },
+								{ value: 'mixed' as QuestionTypes, label: 'Mixed' }
+							]}
+							bind:value={() => s.questionTypes ?? 'multipleChoice', (v) => (s.questionTypes = v)}
+							label="Question types"
+						/>
+						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, quizzes and Find what you know follow it.</span>
+					</div>
+				</fieldset>
+
+				<fieldset>
 					<legend class="dx-label">Memory</legend>
 					<div class="dx-field">
 						<span class="dx-label">Target recall</span>
@@ -248,11 +268,11 @@
 						</select>
 						<span class="dx-hint">Used by every agent in this course.</span>
 					</label>
-					<ThinkingSlider
-						bind:value={s.thinking}
+					<EffortSlider
+						bind:value={s.effort}
 						model={s.model}
 						agent={live.agent.value}
-						hint="How hard agents think unless you pick otherwise for a run. Max is slower and uses more of your plan."
+						hint="How much effort agents put in unless you pick otherwise for a run. More is slower and uses more of your plan."
 					/>
 				</fieldset>
 

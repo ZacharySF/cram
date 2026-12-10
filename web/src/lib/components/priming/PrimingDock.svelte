@@ -1,34 +1,35 @@
 <script lang="ts">
-	import X from '@lucide/svelte/icons/x';
-	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
-	import PrimingQuestion from '#lib/components/priming/PrimingQuestion.svelte';
-	import PrimingSort from '#lib/components/priming/PrimingSort.svelte';
-	import PrimingResult from '#lib/components/priming/PrimingResult.svelte';
+	import { goto } from '$app/navigation';
+	import PrimingQuestion from './PrimingQuestion.svelte';
+	import PrimingSort from './PrimingSort.svelte';
+	import PrimingResult from './PrimingResult.svelte';
 	import { api } from '#lib/api/client.ts';
-	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Familiarity, PrimingAnswer, PrimingMode, PrimingQuestion as Question } from '#lib/api/bindings.ts';
+	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
+	import type { Familiarity, PrimingAnswer, PrimingMode } from '#lib/api/bindings.ts';
+	import { viewTab, type DockSize } from '#lib/dock.svelte.ts';
 	import { startPriming } from '#lib/actions.ts';
 	import { topoOrder } from '#lib/model.ts';
 	import { isOpen, planLine } from '#lib/priming.ts';
+	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * Finding what you know, in focus like Review: no course chrome, a thin progress line with the count, × or Esc
-	 * back to the map (an open session keeps going and resumes here). Preparing (questions being written, the first
-	 * one shows as soon as it's ready), one question at a time (asked, then its feedback with "How confident were
-	 * you?") or the self-sort list, "About N more" and the live plan line in the foot with "Good enough" at any time,
-	 * and the result once it's finished. With nothing open and no result to show, it goes back to the map.
+	 * Find what you know, as a dock view. Beside the map (side or half), the map colours each unit as the answers come
+	 * in; expanded to full screen it is the focused layout: a thin progress line with the count, one wide reading
+	 * column, the plan line and "Good enough" in the foot. Preparing (the first question shows as soon as it's
+	 * written), one question at a time (how sure before Check, then its feedback and Next) or the self-sort list, and
+	 * the result once it's finished. Closing the tab leaves an open session running; it resumes here.
 	 */
-	const id = $derived(page.params.id ?? '');
-	const store = $derived(live.course(id));
+	let { store, size }: { store: CourseStore; size: DockSize } = $props();
+
 	const g = $derived(store.graph.value!);
-	const map = $derived(`/c/${id}`);
+	const compact = $derived(size === 'side');
+	const full = $derived(size === 'full');
 
 	const result = $derived(store.primingResult);
 	const open = $derived(isOpen(store.priming.value) ? store.priming.value : null);
@@ -44,23 +45,20 @@
 	const scopeWords = $derived.by(() => {
 		if (!s) return '';
 		const n = s.unitIds.length;
-		if (whole) return `The whole course · ${n} ${n === 1 ? 'unit' : 'units'}`;
+		if (whole) return `the whole course · ${n} ${n === 1 ? 'unit' : 'units'}`;
 		const last = scopeUnits.at(-1)?.title ?? 'this unit';
-		return n === 1 ? `Just ${last}` : `${last} and the ${n - 1} ${n === 2 ? 'unit' : 'units'} it builds on`;
+		return n === 1 ? `just ${last}` : `${last} and the ${n - 1} ${n === 2 ? 'unit' : 'units'} it builds on`;
 	});
 	const beliefs = $derived(new Map(open?.beliefs.map((b) => [b.unitId, b.level]) ?? []));
 
-	let busy = $state<'answer' | 'confidence' | 'flag' | 'finish' | 'stop' | 'restart' | null>(null);
+	let busy = $state<'answer' | 'next' | 'struggling' | 'finish' | 'stop' | 'restart' | null>(null);
 	let error = $state<string | null>(null);
 	let stopping = $state(false);
-	/** The question just flagged: it stays on screen, marked Flagged, until Next (the session has moved on). */
-	let held = $state<Question | null>(null);
-	/** What the question area shows: a flagged question, an answer's feedback, or the question being asked. */
-	const shown = $derived(open ? (held ?? open.feedback?.question ?? (open.status === 'ready' ? open.current : null)) : null);
+	/** What the question area shows: an answer's feedback, or the question being asked. */
+	const shown = $derived(open ? (open.feedback?.question ?? (open.status === 'ready' ? open.current : null)) : null);
 
-	// nothing to find (stopped, finished elsewhere, or opened by hand): back to the map
 	$effect(() => {
-		if (store.priming.value !== undefined && !open && !result && !busy) void goto(map, { replaceState: true });
+		store.priming.ensure();
 	});
 
 	/** How far along: answers given out of about how many there will be; the sort, by units placed. */
@@ -81,47 +79,32 @@
 		open?.mode === 'questions' && open.status === 'ready' && open.current ? (open.remainingEstimate > 0 ? `About ${open.remainingEstimate} more` : 'Almost done') : null
 	);
 
-	async function answer(a: PrimingAnswer) {
-		if (!open || busy) return;
-		busy = 'answer';
+	async function run<T>(what: NonNullable<typeof busy>, fail: string, f: () => Promise<T>): Promise<T | undefined> {
+		if (busy) return;
+		busy = what;
 		error = null;
 		try {
-			store.setPriming(await api.answerPriming(open.id, a));
+			return await f();
 		} catch (e) {
-			error = `That answer didn’t go through: ${message(e)}`;
+			error = `${fail}: ${message(e)}`;
 		} finally {
 			busy = null;
 		}
 	}
 
-	/** "How confident were you?" (1–10, or none) and their note on what they knew: the answer counts and the next question comes. */
-	async function confide(sure: number | null, note: string) {
-		if (!open?.feedback || busy) return;
-		busy = 'confidence';
-		error = null;
-		try {
-			store.setPriming(await api.confidencePriming(open.id, { questionId: open.feedback.question.id, sure, note }));
-		} catch (e) {
-			error = `That didn’t go through: ${message(e)}`;
-		} finally {
-			busy = null;
-		}
-	}
-
-	async function flag(q: Question) {
-		if (!open || busy) return;
-		busy = 'flag';
-		error = null;
-		try {
-			const next = await api.flagPriming(open.id, { questionId: q.id });
-			held = q;
-			store.setPriming(next);
-		} catch (e) {
-			error = `Couldn’t flag it: ${message(e)}`;
-		} finally {
-			busy = null;
-		}
-	}
+	const answer = (a: PrimingAnswer) => open && run('answer', 'That answer didn’t go through', async () => store.setPriming(await api.answerPriming(open.id, a)));
+	/** The feedback read, with the learner's note: the answer counts and the next question comes. */
+	const next = (note: string) =>
+		open?.feedback && run('next', 'That didn’t go through', async () => store.setPriming(await api.nextPriming(open.id, { questionId: open.feedback!.question.id, note })));
+	/** "I'm struggling with this": the unit moves up the plan and the tutor starts there. Pressed again, taken back. */
+	const struggling = (on: boolean) =>
+		open &&
+		shown &&
+		run('struggling', 'Couldn’t mark it', async () => {
+			store.setPriming(await api.strugglingPriming(open.id, { questionId: shown.id, struggling: on }));
+			void store.graph.load();
+			void store.plan.load();
+		});
 
 	/** A level picked by hand (the self-sort list, or a change once the questions are done). */
 	async function rate(unitId: string, level: Familiarity) {
@@ -133,46 +116,32 @@
 		}
 	}
 
-	async function finish() {
-		if (!open || busy) return;
-		busy = 'finish';
-		held = null;
-		error = null;
-		try {
+	const finish = () =>
+		open &&
+		run('finish', 'Couldn’t finish', async () => {
 			const r = await api.finishPriming(open.id);
 			store.primingResult = r;
 			store.setPriming(r.session);
 			void store.graph.load();
 			void store.plan.load();
-		} catch (e) {
-			error = `Couldn’t finish: ${message(e)}`;
-		} finally {
-			busy = null;
-		}
-	}
+		});
 
 	/** Stop without saving: the session is dropped and the map is as it was. */
 	async function stop() {
-		if (!open || busy) return;
-		busy = 'stop';
-		held = null;
-		error = null;
-		try {
+		if (!open) return;
+		await run('stop', 'Couldn’t stop', async () => {
 			await api.abandonPriming(open.id);
 			store.priming.value = null;
 			void store.graph.load();
 			void store.plan.load();
-		} catch (e) {
-			error = `Couldn’t stop: ${message(e)}`;
-		} finally {
-			busy = null;
-			stopping = false;
-		}
+			close();
+		});
+		stopping = false;
 	}
 
 	/** After a failure: closes the session and starts again over the same units, with questions or by sorting. */
 	async function restart(mode: PrimingMode) {
-		if (!open) return;
+		if (!open || busy) return;
 		const ids = whole ? [] : open.unitIds;
 		busy = 'restart';
 		try {
@@ -181,81 +150,63 @@
 			// the failed session may already be closed on the server; starting again is what matters
 		}
 		store.priming.value = null;
-		await startPriming(store, ids, mode);
 		busy = null;
+		await startPriming(store, ids, mode);
 	}
 
-	/** Leaves for the map: an open session keeps going; a result shown is done with. */
-	function leave() {
+	/** The tab goes; an open session keeps going and opens here again. */
+	function close() {
 		if (!open) store.primingResult = null;
-		void goto(map);
-	}
-
-	function key(e: KeyboardEvent) {
-		if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
-		const t = e.target as HTMLElement;
-		if (/^(TEXTAREA|INPUT)$/.test(t.tagName)) {
-			t.blur();
-			return;
-		}
-		e.preventDefault();
-		if (stopping) stopping = false;
-		else leave();
+		ui.dock.closeTab(store.id, viewTab('priming'));
 	}
 </script>
 
-<svelte:window onkeydown={key} />
-<svelte:head><title>{whole || !s ? 'Find what you know' : 'Check what you still know'} · {g.course.title}</title></svelte:head>
-
-<div class="focus">
+<section class="prime" class:compact class:full aria-label="Find what you know">
 	<div class="progress" role="progressbar" aria-label="How far along" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
 		<div class="bar" style:inline-size={`${progress * 100}%`}><DitherFill ramp="right" from={0.3} to={1} cell={2} colors={ink.sweep} /></div>
 	</div>
 	<header class="top">
-		<button type="button" class="dx-icon" aria-label="Back to the map" title="Back to the map (Esc)" onclick={leave}><X /></button>
-		<span class="dx-label">{g.course.title} · {whole || !s ? 'find what you know' : 'check what you still know'}{scopeWords ? ` · ${scopeWords}` : ''}</span>
-		<span class="grow"></span>
+		<span class="dx-label scope">{whole || !s ? 'find what you know' : 'check what you still know'}{scopeWords ? ` · ${scopeWords}` : ''}</span>
 		{#if count}<span class="count dx-label num">{count}</span>{/if}
 	</header>
 
-	<main class="stage" aria-live="polite">
+	<div class="stage" aria-live="polite">
 		<div class="col">
 			{#if result && !open}
-				<h1 class="dx-title head">Here’s what you already know</h1>
+				<h2 class="dx-title head">Here’s what you already know</h2>
 				<PrimingResult
 					{store}
 					{result}
 					onplan={() => {
 						store.primingResult = null;
-						void goto(`/c/${id}/plan`);
+						close();
+						void goto(`/c/${store.id}/plan`);
 					}}
-					onclose={leave}
+					onclose={close}
 				/>
 			{:else if open}
 				{#if shown}
 					{#key shown.id}
 						<PrimingQuestion
 							question={shown}
-							feedback={held ? null : open.feedback}
-							flagged={!!held}
-							busy={busy === 'answer' || busy === 'confidence' || busy === 'flag' ? busy : null}
+							feedback={open.feedback}
+							{compact}
+							busy={busy === 'answer' || busy === 'next' || busy === 'struggling' ? busy : null}
 							onanswer={answer}
-							onconfidence={confide}
-							onflag={flag}
-							onnext={() => (held = null)}
+							onnext={next}
+							onstruggling={struggling}
 						/>
 					{/key}
 				{:else if open.status === 'preparing' && open.answered > 0}
-					<!-- later questions are still being written: the answers so far count, and the learner can stop here -->
 					<div class="note" in:dissolve={{ duration: 200 }}>
-						<p class="wait"><Loader kind="spiral" size={22} label="Writing more questions" /> Writing more questions…</p>
+						<p class="wait"><Loader kind="spiral" size={20} label="Writing more questions" /> Writing more questions…</p>
 						<p class="dx-hint">The next one shows up here as soon as it’s ready. What you’ve answered already shapes the plan.</p>
 					</div>
 				{:else if open.status === 'preparing'}
 					<div class="note" in:dissolve={{ duration: 200 }}>
 						<div class="field" aria-hidden="true"><DotField energy={0.8} /></div>
-						<p class="wait"><Loader kind="spiral" size={22} label="Writing questions" /> Writing questions for {open.unitIds.length} {open.unitIds.length === 1 ? 'unit' : 'units'}…</p>
-						<p class="dx-hint">The first question shows up here as soon as it’s ready; the rest are written while you answer. You can leave this page, it keeps going.</p>
+						<p class="wait"><Loader kind="spiral" size={20} label="Writing questions" /> Writing questions for {open.unitIds.length} {open.unitIds.length === 1 ? 'unit' : 'units'}…</p>
+						<p class="dx-hint">The first question shows up here as soon as it’s ready; the rest are written while you answer. You can close this tab, it keeps going.</p>
 					</div>
 				{:else if open.status === 'failed'}
 					<div class="dx-error" role="alert">
@@ -264,21 +215,29 @@
 						<button type="button" class="dx-link" disabled={!!busy} onclick={() => restart('selfSort')}>Sort them myself</button>
 					</div>
 				{:else if open.mode === 'selfSort'}
-					<h1 class="dx-title head">What do you already know?</h1>
+					<h2 class="dx-title head">What do you already know?</h2>
 					<PrimingSort units={scopeUnits} levels={beliefs} onrate={rate} />
 				{:else}
 					<div class="enough" in:dissolve={{ duration: 200 }}>
-						<h1 class="dx-title head">That’s everything I needed to ask.</h1>
+						<h2 class="dx-title head">That’s everything I needed to ask.</h2>
 						<p class="dx-hint">Here’s where your answers put each unit. Change any that look wrong, then plan with this.</p>
 						<PrimingSort units={scopeUnits} levels={beliefs} onrate={rate} brief />
 					</div>
 				{/if}
 				{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
+			{:else if store.priming.value === undefined}
+				<div class="note"><Loader kind="breathe" size={20} label="Opening" /></div>
 			{:else}
-				<div class="note"><Loader kind="breathe" size={22} label="Opening" /></div>
+				<div class="note">
+					<p class="dx-hint">Nothing is being checked right now.</p>
+					<div class="row">
+						<Button variant="primary" onclick={() => startPriming(store)}>Find what you know</Button>
+						<Button variant="quiet" onclick={close}>Close</Button>
+					</div>
+				</div>
 			{/if}
 		</div>
-	</main>
+	</div>
 
 	{#if open}
 		<footer class="foot">
@@ -287,7 +246,6 @@
 					{#if more}<span class="more">{more}</span><span class="sep" aria-hidden="true">·</span>{/if}
 					<span>{planLine(open.planMinutesBefore, open.planMinutesNow)}</span>
 				</p>
-				<span class="grow"></span>
 				{#if stopping}
 					<div class="row" transition:dissolve={{ duration: 140 }}>
 						<span class="dx-hint">Stop without saving anything?</span>
@@ -310,21 +268,22 @@
 			</div>
 		</footer>
 	{/if}
-</div>
+</section>
 
 <style>
-	.focus {
-		min-block-size: 100dvh;
+	.prime {
+		min-block-size: 0;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto auto 1fr auto;
-		/* room for the fixed foot bar, so it never covers the last rows */
-		padding-block-end: 96px;
+		grid-template-rows: auto auto minmax(0, 1fr) auto;
 	}
 	.progress {
 		position: relative;
-		block-size: 6px;
+		block-size: 4px;
 		background: var(--dx-line);
+	}
+	.full .progress {
+		block-size: 6px;
 	}
 	.bar {
 		position: absolute;
@@ -336,79 +295,88 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding: 10px 14px;
+		padding: 8px 16px;
+		border-block-end: 1px solid var(--dx-line);
 	}
-	.top .dx-label {
+	.scope {
+		flex: 1;
 		min-inline-size: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.grow {
-		flex: 1;
-	}
 	.count {
 		flex: none;
 		font-variant-numeric: tabular-nums;
 	}
-	/* one centred reading column, the same width in the stage and the foot */
+	/* one reading column, the same width in the stage and the foot */
 	.col {
-		inline-size: min(900px, 100%);
+		inline-size: min(760px, 100%);
 		min-inline-size: 0;
 		margin-inline: auto;
 	}
+	.full .col {
+		inline-size: min(900px, 100%);
+	}
 	.stage {
-		--pad: clamp(14px, 5vw, 64px);
-		min-inline-size: 0;
-		padding: clamp(16px, 5vh, 56px) var(--pad) 48px;
+		min-block-size: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 24px clamp(16px, 4vw, 40px) 32px;
+	}
+	.compact .stage {
+		padding: 16px 16px 24px;
+	}
+	.full .stage {
+		padding: clamp(16px, 5vh, 56px) clamp(14px, 5vw, 64px) 48px;
 	}
 	.stage .col {
 		display: grid;
-		gap: 22px;
+		gap: 20px;
 		align-content: start;
 	}
 	.head {
-		font-size: clamp(28px, 3vw, 40px);
+		font-size: 24px;
 		line-height: 1.2;
+	}
+	.full .head {
+		font-size: clamp(28px, 3vw, 40px);
 	}
 	.note {
 		display: grid;
 		gap: 14px;
-		margin-block-start: 6vh;
+		margin-block-start: 4vh;
 	}
 	.field {
 		position: relative;
-		block-size: 110px;
+		block-size: 100px;
 	}
 	.wait {
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		font-size: clamp(20px, 2vw, 26px);
+		font-size: 19px;
 	}
-	.note .dx-hint,
-	.enough .dx-hint {
-		font-size: 16px;
-		line-height: 1.5;
+	.full .wait {
+		font-size: clamp(20px, 2vw, 26px);
 	}
 	.enough {
 		display: grid;
 		gap: 14px;
 	}
 	.foot {
-		/* fixed, not sticky: sticky inside the page grid let the bar scroll out of view in Firefox */
-		position: fixed;
-		inset-inline: 0;
-		inset-block-end: 0;
-		z-index: 2;
-		padding: 14px clamp(14px, 5vw, 64px);
+		padding: 12px clamp(16px, 4vw, 40px) calc(12px + env(safe-area-inset-bottom));
 		border-block-start: 1px solid var(--dx-line);
 		background: var(--dx-pane-solid);
+	}
+	.compact .foot {
+		padding-inline: 16px;
 	}
 	.bar-row {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
+		justify-content: space-between;
 		gap: 10px 16px;
 	}
 	.line {
@@ -417,7 +385,8 @@
 		align-items: center;
 		gap: 4px 10px;
 		min-inline-size: 0;
-		font-size: 15px;
+		margin: 0;
+		font-size: 14px;
 		color: var(--dx-ink);
 	}
 	.more {
@@ -432,23 +401,12 @@
 		align-items: center;
 		gap: 8px 14px;
 	}
+	.compact .bar-row .row {
+		inline-size: 100%;
+		justify-content: space-between;
+	}
 	.dx-link:disabled {
 		opacity: 0.5;
 		cursor: default;
-	}
-	@media (max-width: 760px) {
-		.stage {
-			padding-block: 8px 28px;
-		}
-		.foot {
-			padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-		}
-		.bar-row .grow {
-			display: none;
-		}
-		.bar-row .row {
-			inline-size: 100%;
-			justify-content: space-between;
-		}
 	}
 </style>

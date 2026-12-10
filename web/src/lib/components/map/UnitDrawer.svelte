@@ -327,6 +327,9 @@
 								{#if st.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}{STATUS_WORD[st.status]}
 							</span>
 						{/if}
+						{#if unit.struggling}
+							<span class="dx-chip" title="You said this is hard for you in Find what you know: the plan teaches it earlier and the tutor starts here">struggling</span>
+						{/if}
 						<span class="dx-label">{unit.module || 'No module'} · {minutes(unit.estMinutes)} · {['', 'minor', 'important', 'central'][unit.weight] ?? ''} on the exam</span>
 					</div>
 					{#if editing}

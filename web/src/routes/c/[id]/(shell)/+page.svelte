@@ -27,7 +27,7 @@
 	const agentOff = $derived(live.agent.value?.available === false);
 
 	// offered on a course that was never primed, once the builder is done and no session is open; Not now hides it
-	// until an import or update brings it back. Finding what you know itself runs full screen (/c/[id]/prime).
+	// until an import or update brings it back. Finding what you know itself runs in the dock (PrimingDock.svelte).
 	const offer = $derived(
 		!isOpen(store.priming.value) &&
 			!ui.offerClosed[store.id] &&

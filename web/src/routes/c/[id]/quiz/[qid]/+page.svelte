@@ -13,11 +13,12 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import SureSlider from '#lib/components/study/SureSlider.svelte';
+	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Answer, AnswerPass, Question } from '#lib/api/bindings.ts';
-	import { quizKindLabel } from '#lib/model.ts';
+	import { clozeHide, quizKindLabel } from '#lib/model.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { learnWithTutor } from '#lib/actions.ts';
@@ -26,13 +27,13 @@
 	import Compass from '@lucide/svelte/icons/compass';
 
 	/**
-	 * Take a quiz, one multiple-choice question per page, then read the results. With feedback after each question,
-	 * clicking a choice (or pressing its number) is the answer: right or not quite shows at once with the right
-	 * choice marked and why, plus an optional "how sure were you?" and Next (Enter), which never waits on it. Under
-	 * the choices, "Not sure" (N) and "I don't know" (0) answer it as wrong without a pick, like Find what you know;
-	 * their feedback skips how sure (they already said). With feedback at the end, a click picks and Next (Enter)
-	 * saves it and moves on. Older quizzes with typed questions are turned into multiple choice by the server before
-	 * they're shown (status `rewriting`).
+	 * Take a quiz, one question per page, then read the results. A choice question: click a choice or press 1–9 to
+	 * pick it (it can change), set how sure on the rail when the quiz asks (← →, before anything is revealed, in both
+	 * feedback modes), then Check (Enter). With feedback after each question the answer is final once checked: Right
+	 * or Not quite, the right choice next to the pick, the why, an optional comment the tutor reads, and Next (Enter).
+	 * With feedback at the end it is saved and the next question comes. "Not sure" (N) and "I don't know" (0) answer
+	 * as wrong without a pick or a how-sure. Typed, number, fill-in, explain and problem questions (from a quiz with
+	 * mixed types) take a text box and Ctrl Enter.
 	 */
 	const courseId = $derived(page.params.id ?? '');
 	const qid = $derived(page.params.qid ?? '');
@@ -44,6 +45,8 @@
 
 	let idx = $state(0);
 	let picked = $state<number | null>(null);
+	let picks = $state<number[]>([]);
+	let typed = $state('');
 	/** The pass being (or last) sent, so Try again repeats it. */
 	let passed = $state<AnswerPass | null>(null);
 	let sure = $state<number | null>(null);
@@ -57,19 +60,22 @@
 
 	const answers = $derived(new Map((quiz?.answers ?? []).map((a) => [a.questionId, a])));
 	const q = $derived(quiz?.questions[idx] as Question | undefined);
-	/** Single-pick questions; anything else left unanswered is still being turned into multiple choice. */
-	const isChoice = $derived(q?.kind === 'mcq' || q?.kind === 'trueFalse');
+	const single = $derived(q?.kind === 'mcq' || q?.kind === 'trueFalse');
+	const multi = $derived(q?.kind === 'multiSelect');
 	const immediate = $derived(cfg?.feedback === 'immediate');
-	/** How sure is asked on the feedback after each answer, so only when feedback comes per question. */
-	const askSure = $derived(!!cfg?.askConfidence && immediate);
+	const askSure = $derived(!!cfg?.askConfidence);
 	const feedback = $derived(feedbackFor ? answers.get(feedbackFor) : undefined);
-	/** How sure is asked on a picked answer's feedback; "Not sure" and "I don't know" already say it. */
-	const asking = $derived(askSure && !!feedback && !feedback.pass);
 	/** The next unanswered question after this one (an older quiz can have answered ones ahead), or -1. */
 	const ahead = $derived((quiz?.questions ?? []).findIndex((x, i) => i > idx && !answers.has(x.id)));
 	const last = $derived(ahead < 0);
-	/** Unanswered questions that aren't multiple choice: what the server is rewriting. */
-	const toRewrite = $derived((quiz?.questions ?? []).filter((x) => x.kind !== 'mcq' && !answers.has(x.id)).length);
+	const response = $derived(single ? (picked === null ? '' : String(picked)) : multi ? [...picks].sort((a, b) => a - b).join(',') : typed.trim());
+	const ready = $derived(response !== '' && (!askSure || sure !== null));
+	const hint = $derived.by(() => {
+		if (!q) return '';
+		if (response === '') return single ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : multi ? 'Pick every one that fits' : 'Type your answer';
+		if (askSure && sure === null) return 'Now set how sure you are (← →)';
+		return single ? 'Enter checks' : 'Ctrl Enter checks';
+	});
 
 	// resume at the first unanswered question; with every one answered (left before "See results"), past the last,
 	// where the page offers to finish instead of starting over at question 1
@@ -98,6 +104,8 @@
 
 	function clear() {
 		picked = null;
+		picks = [];
+		typed = '';
 		passed = null;
 		sure = null;
 		note = '';
@@ -120,35 +128,33 @@
 		}
 	}
 
-	/** A click or number key on choice `i`: the answer itself with feedback per question, else the pick Next saves. */
-	function choose(i: number) {
-		if (!q || !isChoice || feedbackFor || busy || i < 0 || i >= q.choices.length) return;
-		picked = i;
-		if (immediate) void submit(i);
+	function toggle(i: number) {
+		picks = picks.includes(i) ? picks.filter((x) => x !== i) : [...picks, i];
 	}
 
-	/** "Not sure" / "I don't know": answered as wrong at once, in either feedback mode. */
+	/** "Not sure" / "I don't know": answered as wrong at once, in either feedback mode, with no how-sure. */
 	function pass(p: AnswerPass) {
-		if (!q || !isChoice || feedbackFor || busy) return;
-		picked = null;
-		void submit(null, p);
+		if (!q || feedbackFor || busy) return;
+		void submit(p);
 	}
 
 	/**
-	 * Saves choice `i` (or a pass) for the question on screen. The question and index are taken here, not read back
-	 * from state after the request: what is stored is exactly the choice that was clicked.
+	 * Saves the answer on screen, with how sure. The question is taken here, not read back from state after the
+	 * request: what is stored is exactly what was picked.
 	 */
-	async function submit(i: number | null, p: AnswerPass | null = null) {
+	async function submit(p: AnswerPass | null = null) {
 		const question = q;
-		if (!question || !quiz || busy) return;
+		if (!question || !quiz || busy || feedbackFor) return;
+		if (!p && !ready) return;
 		busy = true;
 		error = null;
 		passed = p;
 		try {
 			const a = await api.answer(qid, {
 				questionId: question.id,
-				response: i === null ? '' : String(i),
+				response: p ? '' : response,
 				elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt),
+				sure: p ? null : sure,
 				pass: p
 			});
 			const list = res.value?.answers;
@@ -166,21 +172,15 @@
 		}
 	}
 
-	/**
-	 * Next: on from the feedback, or (feedback at the end) save the pick and go on. How sure is already saved as
-	 * it's set; a comment is saved here, and only a failed save of it keeps the learner on the question.
-	 */
+	/** Next, from the feedback: a comment is saved here, and only a failed save keeps the learner on the question. */
 	async function next() {
 		if (!quiz || !q || busy) return;
-		if (!feedbackFor) {
-			if (picked !== null) void submit(picked);
-			return;
-		}
+		if (!feedbackFor) return void submit();
 		if (note.trim()) {
 			busy = true;
 			error = null;
 			try {
-				await api.reflectAnswer(qid, { questionId: feedbackFor, sure: askSure ? sure : null, note: note.trim() });
+				await api.reflectAnswer(qid, { questionId: feedbackFor, note: note.trim() });
 			} catch (e) {
 				error = message(e);
 				return;
@@ -201,14 +201,6 @@
 		}
 	}
 
-	/** How sure, said on the feedback: optional, saved as it's set, never in the way of Next. */
-	function rate(n: number) {
-		sure = n;
-		const id = feedbackFor;
-		if (!id) return;
-		api.reflectAnswer(qid, { questionId: id, sure: n, note: note.trim() }).catch((e) => ui.say(`Couldn’t save how sure you were: ${message(e)}`));
-	}
-
 	async function finish() {
 		busy = true;
 		error = null;
@@ -227,40 +219,40 @@
 		if (quiz?.status !== 'inProgress' || !q) return;
 		const t = e.target as HTMLElement;
 		const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable;
-		// Ctrl/Cmd Enter in the comment box goes on, like Next
-		if (typing && feedbackFor && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			void next();
 			return;
 		}
-		if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
+		if (typing || e.ctrlKey || e.altKey || e.metaKey || t.getAttribute('role') === 'slider') return;
 		if (e.key === 'Enter') {
-			// Enter on a focused choice or pass clicks it, like any button.
-			if (!feedbackFor && t.closest('.choices, .passes')) return;
+			// Enter on a focused button clicks it, like any button.
+			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
 			e.preventDefault();
 			void next();
 			return;
 		}
-		if (!feedbackFor && isChoice && (e.key === 'n' || e.key === 'N')) {
+		if (feedbackFor) return;
+		if (askSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+			e.preventDefault();
+			sure = nudge(sure, e.key === 'ArrowRight' ? 1 : -1);
+			return;
+		}
+		if (e.key === 'n' || e.key === 'N') {
 			e.preventDefault();
 			pass('notSure');
 			return;
 		}
-		if (!/^[0-9]$/.test(e.key)) return;
-		// The same digits mean "how sure" on the feedback and "this choice" before it, never both at once.
-		if (feedbackFor) {
-			if (!asking) return;
+		if (e.key === '0') {
 			e.preventDefault();
-			rate(e.key === '0' ? 10 : Number(e.key));
+			pass('dontKnow');
 			return;
 		}
 		const n = Number(e.key);
-		if (isChoice && n === 0) {
+		if ((single || multi) && n >= 1 && n <= Math.min(9, q.choices.length)) {
 			e.preventDefault();
-			pass('dontKnow');
-		} else if (isChoice && n >= 1 && n <= Math.min(9, q.choices.length)) {
-			e.preventDefault();
-			choose(n - 1);
+			if (single) picked = n - 1;
+			else toggle(n - 1);
 		}
 	}
 
@@ -288,6 +280,11 @@
 							: a.score > 0
 								? 'Partly right'
 								: 'Not quite';
+	const sureWords = (a: Answer | undefined) => {
+		if (!a?.sure) return '';
+		const z = ZONES.find((x) => a.sure! >= x.from && a.sure! <= x.to);
+		return ` · you said ${a.sure} / 10 (${z?.label.toLowerCase()})`;
+	};
 
 	// ── results ──
 	const pending = $derived(quiz?.answers.filter((a) => a.gradedBy === 'pending').length ?? 0);
@@ -314,29 +311,41 @@
 			return s && s.status !== 'locked' && !s.blockedBy.length;
 		});
 	});
-	const misses = $derived((quiz?.questions ?? []).filter((qq) => {
-		const a = answers.get(qq.id);
-		return !a || (a.score !== null && a.score < 1);
-	}));
-	/** Misses they were sure about: the server already made each a card that comes back within a day. */
-	const sureMisses = $derived(misses.filter((qq) => answers.get(qq.id)?.confidence === 'sure'));
-	const toCard = $derived(misses.filter((qq) => !sureMisses.includes(qq)));
+	const misses = $derived(
+		(quiz?.questions ?? []).filter((qq) => {
+			const a = answers.get(qq.id);
+			return !a || (a.score !== null && a.score < 1);
+		})
+	);
+	/** Misses the server already made into cards (the ones they were sure about, once the quiz settled). */
+	const carded = $derived(misses.filter((qq) => !!answers.get(qq.id)?.cardId));
+	const toCard = $derived(misses.filter((qq) => !answers.get(qq.id)?.cardId));
 	let carding = $state(false);
-	let carded = $state(false);
+	let madeCards = $state(false);
+	/** A card from a missed question: the choices on the front when it had them, the right one on the back. */
+	function cardOf(qq: Question) {
+		const letters = (i: number) => String.fromCharCode(65 + i);
+		const choices = (qq.kind === 'mcq' || qq.kind === 'multiSelect') && qq.choices.length > 0;
+		return {
+			unitId: qq.unitId,
+			kind: qq.kind === 'problem' ? ('problem' as const) : qq.kind === 'explain' ? ('explain' as const) : ('basic' as const),
+			front: choices ? `${qq.prompt}\n\n${qq.choices.map((c, i) => `- ${letters(i)}. ${c}`).join('\n')}` : qq.prompt,
+			back: choices
+				? qq.answer
+						.split(',')
+						.map((i) => `${letters(Number(i))}. ${qq.choices[Number(i)] ?? ''}`)
+						.join('; ')
+				: show(qq, qq.answer),
+			explanation: qq.explanation,
+			hint: '',
+			sourceLocator: ''
+		};
+	}
 	async function makeCards() {
 		carding = true;
 		try {
-			for (const qq of toCard)
-				await api.createCard({
-					unitId: qq.unitId,
-					kind: qq.kind === 'explain' || qq.kind === 'problem' ? (qq.kind === 'problem' ? 'problem' : 'explain') : 'basic',
-					front: qq.prompt,
-					back: show(qq, qq.answer),
-					explanation: qq.explanation,
-					hint: '',
-					sourceLocator: ''
-				});
-			carded = true;
+			for (const qq of toCard) await api.createCard(cardOf(qq));
+			madeCards = true;
 			ui.say(`${toCard.length === 1 ? 'One card' : `${toCard.length} cards`} added. They come up in your next review.`);
 		} catch (e) {
 			ui.say(`Couldn’t make all the cards: ${message(e)}`, { label: 'Retry', run: () => void makeCards() });
@@ -376,6 +385,13 @@
 	}
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'a unit';
 	const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
+	const HOLDER: Partial<Record<Question['kind'], string>> = {
+		numeric: 'A number',
+		short: 'A word, term or expression',
+		cloze: 'What goes in the blank',
+		explain: 'In your own words',
+		problem: 'Work it through; end with the result'
+	};
 </script>
 
 <svelte:window onkeydown={key} />
@@ -413,12 +429,6 @@
 				<p class="dx-soft">{quiz.error || 'The question writer stopped without an answer.'}</p>
 				<div class="row"><Button variant="secondary" busy={retaking} onclick={retake}>Try again</Button><a href={`/c/${courseId}/quizzes`}>Back to quizzes</a></div>
 			</section>
-		{:else if quiz.status === 'rewriting' || (quiz.status === 'inProgress' && q && !isChoice && !feedback)}
-			<section class="intro">
-				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
-				<p class="writing"><Loader kind="spiral" size={18} label="Rewriting" /> <span>Turning {toRewrite === 1 ? 'one question' : `${toRewrite || 'the'} questions`} into multiple choice…</span></p>
-				<p class="dx-hint">This quiz was written with typed answers. Your answers so far stay as they are; it opens here by itself.</p>
-			</section>
 		{:else if quiz.status === 'ready'}
 			<section class="intro dx-pane pane">
 				<h1 class="dx-title">{quiz.title}</h1>
@@ -427,7 +437,7 @@
 					<li>{cfg.timeLimitMin ? `${minutes(cfg.timeLimitMin)} on the clock` : 'No time limit'}</li>
 					<li>Pass mark <strong class="num">{pct(cfg.passMark)}</strong></li>
 					<li>{cfg.feedback === 'immediate' ? 'Feedback after each question' : 'Feedback at the end, like the exam'}</li>
-					{#if askSure}<li>After each answer, you’ll say how sure you were</li>{/if}
+					{#if askSure}<li>Before each answer is checked, you say how sure you are</li>{/if}
 				</ul>
 				{#if quiz.config.kind === 'checkpoint'}<p class="dx-hint">Passing masters {cfg.unitIds.map(title).join(', ')} and unlocks what builds on it.</p>{/if}
 				{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
@@ -437,70 +447,64 @@
 			{#key q.id}
 				<article class="question dx-pane" in:dissolve={{ duration: 200 }}>
 					<p class="dx-label">Question {idx + 1} of {quiz.questions.length}</p>
-					<div class="prompt"><Markdown text={q.prompt} /></div>
-
-					<div class="choices" role="radiogroup" aria-label="Pick one">
-						{#each q.choices as c, i (i)}
-							{@const mine = feedback ? !feedback.pass && feedback.response === String(i) : picked === i}
-							{@const right = !!feedback && q.answer.trim() === String(i)}
-							<button
-								type="button"
-								role="radio"
-								aria-checked={mine}
-								class:on={mine}
-								class:right
-								class:wrong={!!feedback && mine && !right}
-								disabled={!!feedback || busy}
-								onclick={() => choose(i)}
-							>
-								<!-- on the feedback the digits say how sure, so the choices stop showing them -->
-								<kbd class:gone={!!feedback}>{i + 1}</kbd>
-								<span class="text"><Markdown text={c} inline /></span>
-								{#if feedback && (right || mine)}
-									<span class="tag">
-										{#if right}<Check size={14} aria-hidden="true" />{:else}<Minus size={14} aria-hidden="true" />{/if}
-										{right && mine ? 'Your answer, right' : right ? 'Right answer' : 'Your answer'}
-									</span>
-								{/if}
-							</button>
-						{/each}
-					</div>
-
-					{#if isChoice && !feedback}
-						<div class="passes">
-							<button type="button" disabled={busy} onclick={() => pass('notSure')}><kbd>N</kbd><span>Not sure</span></button>
-							<button type="button" disabled={busy} onclick={() => pass('dontKnow')}><kbd>0</kbd><span>I don’t know</span></button>
-						</div>
-					{/if}
+					<div class="prompt"><Markdown text={q.kind === 'cloze' ? clozeHide(q.prompt) : q.prompt} /></div>
 
 					{#if feedback}
 						{@const a = feedback}
+						{#if single}
+							<ChoiceList choices={q.choices} picked={a.pass ? null : Number(a.response)} right={Number(q.answer)} revealed />
+						{:else if multi}
+							<ChoiceList choices={q.choices} right={null} revealed />
+						{:else}
+							<div class="given"><span class="dx-label">You</span><Markdown text={a.pass ? verdict(a) : a.response || '—'} /></div>
+						{/if}
 						<div class="feedback" in:dissolve={{ duration: 200 }}>
-							<p class="verdict" class:good={(a.score ?? 0) >= 1} class:bad={a.score !== null && a.score < 1} role="status">
+							<p class="verdict" class:good={(a.score ?? 0) >= 1} role="status">
 								{#if a.score === null}<Loader kind="pulse" size={14} label="Being graded" />{:else if a.score >= 1}<Check size={16} aria-hidden="true" />{:else}<Minus size={16} aria-hidden="true" />{/if}
 								<strong>{verdict(a)}</strong>
+								{#if a.sure}<span class="dx-label">· you said {a.sure} / 10</span>{/if}
 							</p>
+							{#if !single}<div class="answer"><span class="dx-label">Answer</span><Markdown text={show(q, q.answer)} /></div>{/if}
+							{#if a.feedback}<div class="answer"><span class="dx-label">Feedback</span><Markdown text={a.feedback} /></div>{/if}
 							{#if q.explanation}<div class="answer"><span class="dx-label">Why</span><Markdown text={q.explanation} /></div>{/if}
-							{#if asking}<SureSlider bind:value={sure} label="How sure were you? (optional)" keys onchange={rate} />{/if}
-							{#if asking && sure !== null && sure >= 7 && a.score !== null && a.score < 1}<p class="dx-hint">You were sure about this one; it comes back soon.</p>{/if}
+							{#if a.confidence === 'sure' && a.score !== null && a.score < 1}<p class="dx-hint">You were sure about this one, so it becomes a card that comes back soon.</p>{/if}
 							<label class="dx-field">
 								<span class="dx-label">Anything to add? <span class="dx-faint">(optional)</span></span>
 								<textarea class="dx-textarea" bind:value={note} rows="2" maxlength="2000" placeholder="What tripped you up, a question for the tutor, or why you think you were right"></textarea>
 							</label>
 						</div>
+					{:else}
+						{#if single}
+							<ChoiceList choices={q.choices} bind:picked disabled={busy} label="Pick one" />
+						{:else if multi}
+							<div class="choices" role="group" aria-label="Pick every one that fits">
+								{#each q.choices as c, i (i)}
+									<button type="button" role="checkbox" class="pick dx-dith" class:on={picks.includes(i)} aria-checked={picks.includes(i)} disabled={busy} onclick={() => toggle(i)}>
+										<kbd>{i + 1}</kbd><span class="text"><Markdown text={c} inline /></span>
+									</button>
+								{/each}
+							</div>
+						{:else if q.kind === 'explain' || q.kind === 'problem'}
+							<textarea class="dx-textarea typed" bind:value={typed} rows="6" placeholder={HOLDER[q.kind]} aria-label="Your answer"></textarea>
+						{:else}
+							<input class="dx-input typed" bind:value={typed} inputmode={q.kind === 'numeric' ? 'decimal' : 'text'} placeholder={HOLDER[q.kind]} aria-label="Your answer" />
+						{/if}
+						{#if askSure}<SureRail bind:value={sure} disabled={busy} />{/if}
+						<div class="passes">
+							<button type="button" class="dx-btn dx-dith" disabled={busy} onclick={() => pass('notSure')}><kbd>N</kbd><span>Not sure</span></button>
+							<button type="button" class="dx-btn dx-dith" disabled={busy} onclick={() => pass('dontKnow')}><kbd>0</kbd><span>I don’t know</span></button>
+						</div>
 					{/if}
 
-					{#if error}<div class="dx-error" role="alert"><span>{error}</span><button type="button" class="dx-link" onclick={() => (feedbackFor ? advance() : passed ? pass(passed) : picked !== null && submit(picked))}>Try again</button></div>{/if}
+					{#if error}<div class="dx-error" role="alert"><span>{error}</span><button type="button" class="dx-link" onclick={() => (feedbackFor ? next() : passed ? pass(passed) : submit())}>Try again</button></div>{/if}
 
 					<footer class="row end next">
 						{#if feedback}
 							<span></span>
 							<Button variant="primary" busy={busy} onclick={next}>{last ? 'See results' : 'Next'} <kbd class="k">enter</kbd></Button>
-						{:else if immediate}
-							<span class="dx-hint">{#if busy}Checking…{:else}Pick an answer<span class="keyhint">, or press 1–{Math.min(9, q.choices.length)}</span>.{/if}</span>
 						{:else}
-							<span class="dx-hint">Pick one, then go on. Feedback comes at the end.</span>
-							<Button variant="primary" disabled={picked === null} busy={busy} onclick={next}>{last ? 'Finish' : 'Next'} <kbd class="k">enter</kbd></Button>
+							<span class="dx-hint">{busy ? 'Checking…' : hint}</span>
+							<Button variant="primary" disabled={!ready} busy={busy} onclick={() => submit()}>{immediate ? 'Check' : last ? 'Finish' : 'Next'} <kbd class="k">enter</kbd></Button>
 						{/if}
 					</footer>
 				</article>
@@ -543,9 +547,9 @@
 					<div class="row quiet">
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
-						{#if toCard.length}<button type="button" class="dx-link back" disabled={carding || carded} onclick={makeCards}>{carded ? 'Cards made' : sureMisses.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
+						{#if toCard.length && !pending}<button type="button" class="dx-link back" disabled={carding || madeCards} onclick={makeCards}>{madeCards ? 'Cards made' : carded.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
 					</div>
-					{#if sureMisses.length}<p class="dx-hint">{sureMisses.length === 1 ? 'The one you were sure about is already a card' : `The ${sureMisses.length} you were sure about are already cards`}; {sureMisses.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
+					{#if carded.length}<p class="dx-hint">{carded.length === 1 ? 'The one you were sure about is a card now' : `The ${carded.length} you were sure about are cards now`}; {carded.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 				</header>
 
 				{#if objectives.length > 1}
@@ -566,7 +570,7 @@
 						{@const a = answers.get(qq.id)}
 						<li class="dx-pane" class:good={(a?.score ?? 0) >= 1} class:bad={!!a && a.score !== null && a.score < 1}>
 							<p class="dx-label">
-								{i + 1} · {verdict(a)}{a?.confidence ? ` · you were ${a.confidence === 'sure' ? 'sure' : a.confidence === 'unsure' ? 'unsure' : 'guessing'}` : ''}
+								{i + 1} · {verdict(a)}{sureWords(a)}
 								{#if a?.gradedBy === 'pending'}<Loader kind="pulse" size={11} label="Being graded" />{/if}
 							</p>
 							<div class="prompt small"><Markdown text={qq.prompt} /></div>
@@ -677,9 +681,9 @@
 		justify-content: space-between;
 	}
 	.question {
-		inline-size: min(700px, 100%);
+		inline-size: min(720px, 100%);
 		display: grid;
-		gap: 18px;
+		gap: 20px;
 		padding: 26px 28px;
 		background: var(--dx-pane-solid);
 	}
@@ -693,46 +697,42 @@
 	}
 	.choices {
 		display: grid;
-		gap: 6px;
+		gap: 4px;
 	}
-	.choices button {
+	.pick {
+		position: relative;
+		isolation: isolate;
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		min-block-size: 46px;
+		min-block-size: var(--dx-tap);
 		padding: 8px 12px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
-		text-align: start;
+		color: var(--dx-ink);
+		font: inherit;
 		font-size: 15px;
+		text-align: start;
 		cursor: pointer;
 	}
-	.choices button:hover:not(:disabled) {
-		border-color: var(--dx-line-3);
+	.pick.on {
+		border-color: var(--dx-accent);
 	}
-	.choices button.on {
-		border-color: var(--dx-ink);
-		background: color-mix(in oklch, var(--dx-ink) 8%, var(--dx-sunk));
-	}
-	/* right is purple (green when the main colour is purple), wrong is orange, wherever an answer is marked; mixed in
-	   oklab so the panes' hue never bends them */
-	.choices button.right {
-		border-color: oklch(0.68 0.19 var(--dx-right-h));
-		background: color-mix(in oklab, oklch(0.68 0.19 var(--dx-right-h)) 16%, var(--dx-sunk));
-	}
-	.choices button.wrong {
-		border-color: oklch(0.74 0.16 var(--dx-wrong-h));
-		background: color-mix(in oklab, oklch(0.74 0.16 var(--dx-wrong-h)) 12%, var(--dx-sunk));
-	}
-	.choices button:disabled {
-		cursor: default;
-	}
-	.choices .text {
+	.pick .text {
 		flex: 1;
 		min-inline-size: 0;
 	}
-	.choices kbd.gone {
-		visibility: hidden;
+	.typed {
+		font-size: 16px;
+	}
+	.given {
+		display: grid;
+		gap: 3px;
+		padding: 10px 12px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
 	}
 	/* "Not sure" and "I don't know": side by side, the same size, as in Find what you know */
 	.passes {
@@ -741,45 +741,25 @@
 		gap: 8px;
 	}
 	.passes button {
+		position: relative;
+		isolation: isolate;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		gap: 10px;
-		min-inline-size: 0;
-		min-block-size: 44px;
+		min-block-size: var(--dx-tap);
 		padding: 8px 14px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-pane-solid);
-		font: 500 15px / 1.25 var(--dx-sans);
-		color: var(--dx-ink);
+		font-family: var(--dx-mono);
+		font-size: 12px;
+		color: var(--dx-ink-2);
 		cursor: pointer;
-	}
-	.passes button:hover:not(:disabled) {
-		border-color: var(--dx-ink-3);
 	}
 	.passes button:disabled {
 		opacity: 0.55;
 		cursor: default;
-	}
-	@media (pointer: coarse) {
-		.keyhint {
-			display: none;
-		}
-	}
-	.tag {
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		font: 600 12px / 1 var(--dx-sans);
-		color: var(--dx-ink);
-	}
-	.right .tag {
-		color: oklch(0.78 0.15 var(--dx-right-h));
-	}
-	.wrong .tag {
-		color: oklch(0.78 0.15 var(--dx-wrong-h));
 	}
 	/* Next stays on screen however long the why runs */
 	.next {
@@ -792,10 +772,6 @@
 		background: var(--dx-pane-solid);
 		border-block-start: 1px solid var(--dx-line);
 	}
-	.big {
-		font-size: 18px;
-		min-block-size: 46px;
-	}
 	.feedback {
 		display: grid;
 		gap: 12px;
@@ -807,13 +783,19 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
-		font-size: 15px;
+		margin: 0;
+		font-family: var(--dx-mono);
+		font-size: 12px;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--dx-ink-2);
 	}
 	.verdict.good {
-		color: oklch(0.78 0.15 var(--dx-right-h));
+		color: var(--dx-accent-ink);
 	}
-	.verdict.bad {
-		color: oklch(0.78 0.15 var(--dx-wrong-h));
+	.verdict .dx-label {
+		text-transform: none;
+		letter-spacing: 0;
 	}
 	.answer,
 	.note {
@@ -869,7 +851,7 @@
 		color: var(--dx-accent-ink);
 	}
 	.back {
-		font-family: var(--dx-sans);
+		font-family: var(--dx-mono);
 		font-size: 12px;
 	}
 	.objs {
@@ -897,10 +879,10 @@
 		padding: 14px 16px;
 	}
 	.review li.good {
-		border-color: color-mix(in oklab, oklch(0.68 0.19 var(--dx-right-h)) 45%, var(--dx-line));
+		border-color: color-mix(in oklch, var(--dx-accent) 45%, var(--dx-line));
 	}
 	.review li.bad {
-		border-color: color-mix(in oklab, oklch(0.74 0.16 var(--dx-wrong-h)) 40%, var(--dx-line));
+		border-style: dashed;
 	}
 	.review .dx-label {
 		display: flex;

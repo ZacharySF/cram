@@ -3,7 +3,7 @@
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { cssVars, ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureRail from '#lib/components/study/SureRail.svelte';
 	import { RATING_LABEL } from '#lib/model.ts';
 	import type { Rating } from '#lib/api/bindings.ts';
 	import FieldFill from '../FieldFill.svelte';
@@ -41,7 +41,7 @@
 			<article class="card dx-pane">
 				<p class="dx-label meta">{CARD.unit} · at the forgetting point</p>
 				<div class="front"><Markdown text={CARD.front} /></div>
-				<div class="rail"><ConfidenceRail value="sure" readonly label="How sure are you, before you look?" /></div>
+				<div class="rail"><SureRail value={9} readonly label="How sure are you, before you look?" /></div>
 				<div class="back">
 					<div class="answertext"><Markdown text={CARD.back} /></div>
 					<div class="why"><span class="dx-label">Why</span><Markdown text={CARD.why} /></div>

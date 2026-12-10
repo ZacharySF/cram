@@ -15,7 +15,7 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
-	import ThinkingChip from './ThinkingChip.svelte';
+	import EffortChip from './EffortChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
@@ -297,7 +297,7 @@
 			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
 		</div>
 		<div class="under">
-			{#if !agentOff}<ThinkingChip {chat} {store} />{/if}
+			{#if !agentOff}<EffortChip {chat} {store} />{/if}
 			<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text to branch</p>
 		</div>
 	</form>

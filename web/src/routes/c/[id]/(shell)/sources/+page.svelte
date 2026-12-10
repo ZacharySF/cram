@@ -13,7 +13,7 @@
 	import { SOURCE_KINDS, guessKind, sourceKindLabel } from '#lib/model.ts';
 	import { bytes, date } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 
 	/** The course's material: open, add, remove, and rebuild the map from it. */
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -27,8 +27,8 @@
 	let picker = $state<HTMLInputElement>();
 	let confirm = $state<string | null>(null);
 	let instructions = $state('');
-	// this run's thinking level, starting from the course's
-	let thinking = $state(live.course(page.params.id ?? '').graph.value?.course.settings.thinking ?? 'normal');
+	// this run's effort, starting from the course's
+	let effort = $state(live.course(page.params.id ?? '').graph.value?.course.settings.effort ?? 'normal');
 	let building = $state(false);
 	let n = 0;
 
@@ -63,7 +63,7 @@
 	async function rebuild() {
 		building = true;
 		try {
-			const c = await api.build(store.id, instructions.trim(), { thinking });
+			const c = await api.build(store.id, instructions.trim(), { effort });
 			store.upsertChat(c);
 			ui.dock.open({ courseId: store.id, chatId: c.id });
 			instructions = '';
@@ -144,7 +144,7 @@
 		<h2 class="dx-label">Rebuild the map from sources</h2>
 		<p class="dx-hint">The builder re-reads everything and adds or adjusts units and links. Your progress stays.</p>
 		<textarea class="dx-textarea" bind:value={instructions} rows="2" placeholder="Anything it should know (optional)"></textarea>
-		<ThinkingSlider bind:value={thinking} model={g.course.settings.model} agent={live.agent.value} />
+		<EffortSlider bind:value={effort} model={g.course.settings.model} agent={live.agent.value} />
 		<div><Button variant="secondary" busy={building} disabled={agentOff || !g.sources.length} onclick={rebuild}>Rebuild the map</Button></div>
 	</section>
 </section>

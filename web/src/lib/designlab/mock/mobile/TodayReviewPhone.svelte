@@ -4,7 +4,7 @@
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import ConfidenceRail from '#lib/components/study/ConfidenceRail.svelte';
+	import SureRail from '#lib/components/study/SureRail.svelte';
 	import { RATING_LABEL } from '#lib/model.ts';
 	import type { Rating } from '#lib/api/bindings.ts';
 	import { CARD, COURSE } from '../data.ts';
@@ -37,7 +37,7 @@
 			<p class="dx-label meta">{CARD.unit} · at the forgetting point</p>
 			<div class="front"><Markdown text={CARD.front} /></div>
 			{#if !revealed}
-				<ConfidenceRail value="sure" label="How sure are you, before you look?" />
+				<SureRail value={9} label="How sure are you, before you look?" />
 				<div class="row">
 					<Button variant="secondary">Show the answer</Button>
 					<span class="dx-label">or press space</span>

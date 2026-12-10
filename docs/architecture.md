@@ -16,6 +16,9 @@ web/ (Svelte 5 SPA, static)  ──HTTP JSON + SSE──▶  cram-server (axum, 
 - `crates/cram-core`: pure functions, no IO, no clock (time is a parameter), no randomness (fuzz is hashed from ids).
 - `crates/cram-server`: the `cram` binary. Storage, HTTP API, SSE, the omp driver, host tools, prompts, embedded UI.
 - `web/`: SvelteKit static SPA (`adapter-static`, `ssr = false`), built into `web/build`, embedded by the server.
+- `brand/`: the CRAM mark (a dithered C with the exam as a dot in its mouth) in every size: mark, coral tile,
+  lockups, app icons, favicons and the animated mark. `brand/cram-mark.js` is the one drawing of it; the app's copy
+  is generated into `web/src/lib/dx/cram-mark.mjs` (`<cram-mark>`, `Logo.svelte`) and the desktop icons come from it.
 
 Data dir: `$CRAM_DATA` or `$XDG_DATA_HOME/cram` (default `~/.local/share/cram`):
 `cram.db`, `courses/<courseId>/sources/<file>`, `courses/<courseId>/chats/` (omp session files).
@@ -227,6 +230,7 @@ modified.
 | PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" on the unit panel; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
@@ -247,7 +251,7 @@ Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/upd
 links, in a separate `links.json`; readers accept 1 and 2 and an older CRAM says "made with a newer CRAM"), the
 `cram-core::share` merge rules and the share service at `cram.songseeker.cc` (`share/`) are specified in
 [sharing.md](sharing.md). So are the optional account routes (`/account…`, `/auth/start|status|signout`,
-`/profile/…`, `/users/:id`, `/friends…`, `/inbox…`, `/courses/:id/send`).
+`/profile/…`, `/users/:id`, `/friends…` with invites and blocks, `/inbox…`, `/courses/:id/send`).
 
 ### Accounts are optional
 
@@ -287,6 +291,27 @@ requests to `127.0.0.1`:
 - HTML responses carry `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 - `CRAM_DEV_ORIGIN` (for example `http://127.0.0.1:5173`) adds one more trusted origin and its host, for the UI dev
   server, whose proxy forwards the browser's `Host` and `Origin` unchanged.
+
+## The web app's shell
+
+- **Sidebar** (`routes/c/[id]/(shell)/+layout.svelte`): the CRAM mark with search, share and the profile; the course
+  as a block that switches courses; **Begin**; the sections; Collapse (`[`). Under 1140 px (or folded by hand) it
+  floats as a slim rail of icons. On phones a top row holds the course and Begin and the sections move to a tab bar.
+- **Begin** is the one entry point: it continues the last unfinished thing (a tutor lesson, a review, a quiz, Find
+  what you know, a cram session), else starts today's first open plan item. Its arrow opens **What's next**: the
+  units open now, by the server's unit status (so Auto unlocking is respected), in the planner's order, then the ones
+  a step away; it never repeats what Begin already offers and shows no counts.
+- **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
+  (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
+  remembered per course on this computer. `/` opens it with the cursor in its box. Screens open things there with
+  `ui.dock.open(…)`; on phones every open size is a full-screen layer. Quick cram lands in it.
+- **Unit panel** (`components/map/UnitDrawer.svelte`): a head with status, marks, mastery and recall that never
+  scrolls away, and three tabs: **About** (summary, objectives, **Needs first** / **Unlocks** with add and remove, why a
+  locked unit is locked), **Your level** (what you knew, how it's holding, the struggling switch) and **Study** (every
+  way to learn, check or prove it). The foot offers the one step that makes sense now.
+- **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
+  explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
+  picker offers what Mixed allows.
 
 ## Agents (omp RPC)
 

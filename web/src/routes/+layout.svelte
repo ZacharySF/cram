@@ -20,7 +20,7 @@
 	import { live } from '#lib/api/events.svelte.ts';
 	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
-	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
+	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
@@ -64,7 +64,7 @@
 				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
-			if (g.units.length)
+			if (g.units.length && primable(g.course))
 				out.splice(1, 0, {
 					id: 'cmd-prime',
 					kind: 'command',

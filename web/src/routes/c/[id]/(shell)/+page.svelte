@@ -16,7 +16,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import { newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { PRIME_KEY, isOpen, primeEntry } from '#lib/priming.ts';
+	import { PRIME_KEY, isOpen, primable, primeEntry } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -141,9 +141,11 @@
 		</div>
 		{#if g.units.length}
 			<div class="corner">
-				<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
-					{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
-				</Button>
+				{#if primable(g.course)}
+					<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
+						{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
+					</Button>
+				{/if}
 				<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
 			</div>
 		{/if}

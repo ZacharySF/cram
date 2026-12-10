@@ -34,7 +34,7 @@
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { playStep, startPriming, withResumeSources } from '#lib/actions.ts';
-	import { PRIME_KEY } from '#lib/priming.ts';
+	import { PRIME_KEY, primable } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
@@ -179,7 +179,7 @@
 			toggleRail();
 		} else if (e.key === 'Escape' && more) {
 			more = false;
-		} else if (e.key.toUpperCase() === PRIME_KEY && !e.shiftKey && !e.altKey && !e.defaultPrevented && g.units.length && !document.querySelector('[aria-modal="true"]')) {
+		} else if (e.key.toUpperCase() === PRIME_KEY && !e.shiftKey && !e.altKey && !e.defaultPrevented && g.units.length && primable(g.course) && !document.querySelector('[aria-modal="true"]')) {
 			// find what you know (or resume it, or check again) from any screen of the course, unless a sheet is open
 			e.preventDefault();
 			void startPriming(store);

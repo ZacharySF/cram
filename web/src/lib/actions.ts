@@ -332,7 +332,9 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 			case 'proveIt':
 				return { label: 'Prove it', detail: minutes(item.minutes), run: () => void openProveIt(store) };
 			case 'checkpoint':
-				if (uid) return { label: 'Checkpoint', detail: title(uid), run: () => newQuiz(store, 'checkpoint', [uid]) };
+				// not while its lesson is on screen and still teaching: the lesson offers the checkpoint when it ends
+				if (uid && !g.chats.some((c) => c.id === here && c.role === 'tutor' && c.unitIds.includes(uid) && !lessonDone(store, c)))
+					return { label: 'Checkpoint', detail: title(uid), run: () => newQuiz(store, 'checkpoint', [uid]) };
 				break;
 			case 'mock':
 			case 'miniMock':
@@ -345,7 +347,8 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 		}
 	}
 	if (due > 0) return { label: 'Review', detail: 'what’s due', run: () => reviewUnits(store.id) };
-	if (!g.units.length) return null;
+	// a quick cram of one unit has nothing to choose between
+	if (!g.units.length || (g.course.quick && g.units.length === 1)) return null;
 	return { label: 'What’s next', detail: 'pick what to learn', run: () => void chooseNext(store.id), chooser: true };
 }
 

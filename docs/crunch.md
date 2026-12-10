@@ -26,8 +26,10 @@ size each lesson to the time, and only run rituals (mock, consolidation, gating)
   protected (≥ 7 h unless the learner explicitly picks "all night", which warns once and is respected).
 - A cram session (Begin a session on the Cram screen and the plan, "Study now" in the palette) asks **"How long do
   you have right now?"** (15 min · 30 min · 1 h · 2 h · until bed), defaulting to the plan's number for today. The
-  answer sizes the session; it never changes settings. The sidebar's play button doesn't ask: it Begins today's first
-  open plan item (Learn: the first unit, with the tutor) and only goes Back to the session while one is open.
+  answer sizes the session; it never changes settings. The sidebar's Begin doesn't ask: it Continues the last
+  unfinished thing (a tutor lesson, a review, a quiz, Find what you know, an open session), else Begins today's first
+  open plan item (Learn: the first unit, with the tutor). The arrow inside Begin opens What's next: the units open now
+  (by the server's unit status, so Auto unlocking is respected) in the planner's order, and the ones a step away.
 
 ## 2. Score units by points per minute
 

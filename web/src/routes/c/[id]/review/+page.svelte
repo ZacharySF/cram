@@ -252,8 +252,6 @@
 	<header class="top">
 		<a class="dx-icon" href={leave} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
 		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
-		<span class="grow"></span>
-		{#if queue && items.length}<span class="count dx-label" aria-hidden="true">{Math.min(at, items.length)} / {items.length}</span>{/if}
 	</header>
 
 	<main class="stage">
@@ -419,13 +417,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-	.grow {
-		flex: 1;
-	}
-	.count {
-		flex: none;
-		font-variant-numeric: tabular-nums;
 	}
 	/* the session fills the page: the card spans it up to a reading limit, the keys run its width */
 	.stage {

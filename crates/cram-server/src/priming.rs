@@ -127,7 +127,8 @@ fn advance(row: &mut SessionRow, s: &Snapshot, bank: &[BankQuestion], pending: b
     row.status = if waiting { PrimingSessionStatus::Preparing } else { PrimingSessionStatus::Ready };
 }
 
-fn question_out(s: &Snapshot, q: &BankQuestion, struggling: &HashSet<Id>) -> PrimingQuestion {
+/// `struggling_units`: the units marked "I'm struggling with this"; every question of one shows the toggle on.
+fn question_out(s: &Snapshot, q: &BankQuestion, struggling_units: &HashSet<Id>) -> PrimingQuestion {
     PrimingQuestion {
         id: q.id.clone(),
         unit_id: q.unit_id.clone(),
@@ -136,7 +137,7 @@ fn question_out(s: &Snapshot, q: &BankQuestion, struggling: &HashSet<Id>) -> Pri
         kind: q.kind,
         prompt: q.prompt.clone(),
         choices: q.choices.clone(),
-        struggling: struggling.contains(&q.id),
+        struggling: struggling_units.contains(&q.unit_id),
     }
 }
 
@@ -152,7 +153,7 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
     let view = s.view();
     let exists = |id: &str| s.unit(id).is_some();
     let beliefs: Vec<UnitBelief> = row.beliefs.iter().filter(|b| exists(&b.unit_id)).cloned().collect();
-    let struggling = db::struggling_questions(c, &row.course_id)?;
+    let struggling = db::struggling_units(c, &row.course_id)?;
     let current = row
         .current_id
         .as_ref()
@@ -569,7 +570,8 @@ pub async fn next(app: &AppRef, session_id: String, mut input: PrimingNext) -> A
 
 /// "I'm struggling with this" on a question of this session (being asked, on its feedback, or answered earlier), or
 /// taking it back. The question is fine and stays in the bank; the session goes on as before. Its unit moves up the
-/// plan and the tutor starts there.
+/// plan and the tutor starts there. The mark is the unit's: every question of it shows it, and taking it back clears
+/// it from the whole unit.
 pub async fn struggling(app: &AppRef, session_id: String, input: StrugglingWith) -> ApiResult<PrimingSession> {
     let out = app
         .db
@@ -582,7 +584,11 @@ pub async fn struggling(app: &AppRef, session_id: String, input: StrugglingWith)
             if !ours {
                 return Err(ApiErr::bad("That question isn't part of this session."));
             }
-            db::set_struggling(&tx, qid, input.struggling)?;
+            if input.struggling {
+                db::set_struggling(&tx, qid, true)?;
+            } else {
+                db::clear_unit_struggling(&tx, qid)?;
+            }
             let out = session_out(&tx, &s, &row, &bank)?;
             tx.commit()?;
             Ok(out)

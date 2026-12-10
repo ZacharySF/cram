@@ -132,11 +132,11 @@
 			class:on={q.struggling}
 			aria-pressed={q.struggling}
 			disabled={busy === 'struggling'}
-			title={q.struggling ? 'Marked: the plan teaches this unit earlier and the tutor starts here. Press again to take it back.' : 'Tell CRAM this is hard for you: the plan teaches it earlier and the tutor starts here'}
+			title={q.struggling ? 'This unit is marked: the plan teaches it earlier and the tutor starts here. Press again to take the mark off the unit.' : 'Tell CRAM this unit is hard for you: the plan teaches it earlier and the tutor starts here'}
 			onclick={() => onstruggling(!q.struggling)}
 		>
 			<LifeBuoy size={14} aria-hidden="true" />
-			<span>{q.struggling ? 'Struggling with this' : 'I’m struggling with this'}</span>
+			<span>{q.struggling ? 'Struggling with this unit' : 'I’m struggling with this'}</span>
 		</button>
 	</header>
 

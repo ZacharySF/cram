@@ -1043,6 +1043,30 @@ async fn struggling_raises_the_unit_keeps_the_question_and_reaches_the_tutor() {
 }
 
 #[tokio::test]
+async fn struggling_is_the_units_mark_on_every_question_of_it_and_comes_off_whole() {
+    let (app, units, s) = limits_session("strugglingunit").await;
+    let course_id = units[0].course_id.clone();
+    let core = s.current.clone().expect("core");
+    let mark = |q: &str, on| StrugglingWith { question_id: q.into(), struggling: on };
+    struggling(&app, s.id.clone(), mark(&core.id, true)).await.expect("struggling");
+    // Right at 7 / 10: a Stretch question on the same unit comes next, already marked.
+    let s = answer_sure(&app, &s.id, &core.id, "0", 7).await;
+    let stretch = s.current.clone().expect("stretch");
+    assert_eq!((stretch.unit_id.as_str(), stretch.tier), (units[0].id.as_str(), PrimingTier::Stretch));
+    assert!(stretch.struggling, "the unit is marked, so its next question shows it");
+    // Only the question it was said on holds it.
+    let rows = bank_rows_of(&app, &course_id).await;
+    assert!(rows.iter().any(|r| r.question.id == core.id && r.struggling));
+    assert!(rows.iter().all(|r| r.question.id == core.id || !r.struggling));
+
+    // Taken back on the other question: the whole unit's mark comes off.
+    let s = struggling(&app, s.id.clone(), mark(&stretch.id, false)).await.expect("back");
+    assert!(!s.current.expect("still asking").struggling);
+    assert!(bank_rows_of(&app, &course_id).await.iter().all(|r| !r.struggling));
+    assert!(!units_of(&app, &course_id).await.iter().any(|u| u.struggling));
+}
+
+#[tokio::test]
 async fn a_struggling_unit_comes_first_in_the_plan_when_its_prerequisites_allow() {
     let app = app("struggleplan");
     let (course, units) = course(&app).await;

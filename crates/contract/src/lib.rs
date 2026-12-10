@@ -2351,7 +2351,7 @@ pub struct PrimingQuestion {
     pub kind: QuestionKind,
     pub prompt: String,
     pub choices: Vec<String>,
-    /// The learner said "I'm struggling with this" on it.
+    /// Its unit is marked "I'm struggling with this" (on this question or another of the unit's).
     #[serde(default)]
     pub struggling: bool,
 }
@@ -2459,7 +2459,8 @@ pub struct PrimingNext {
 }
 
 /// "I'm struggling with this" on a question, or taking it back. Nothing is wrong with the question: its unit moves
-/// up the plan and the tutor starts there.
+/// up the plan and the tutor starts there. Marking stores it on the question (the tutor sees where it got hard);
+/// taking it back clears the whole unit's mark.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StrugglingWith {

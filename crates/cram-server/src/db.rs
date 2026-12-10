@@ -1364,15 +1364,27 @@ pub fn set_bank_hash(c: &Connection, id: &str, unit_hash: &str) -> ApiResult<()>
     Ok(())
 }
 
-/// "I'm struggling with this" on a question, or taking it back.
+/// "I'm struggling with this" on a question: stored on the question, so the tutor knows where it got hard.
 pub fn set_struggling(c: &Connection, id: &str, struggling: bool) -> ApiResult<()> {
     c.execute("UPDATE priming_questions SET struggling = ?2 WHERE id = ?1", params![id, struggling])?;
     Ok(())
 }
 
-/// The course's questions the learner said they're struggling with.
-pub fn struggling_questions(c: &Connection, course_id: &str) -> ApiResult<HashSet<Id>> {
-    let mut stmt = c.prepare_cached("SELECT id FROM priming_questions WHERE course_id = ?1 AND struggling = 1")?;
+/// Taking "I'm struggling with this" back: the mark comes off the question's whole unit, so no other question of it
+/// keeps the unit marked.
+pub fn clear_unit_struggling(c: &Connection, question_id: &str) -> ApiResult<()> {
+    c.execute(
+        "UPDATE priming_questions SET struggling = 0 WHERE struggling = 1 AND (course_id, unit_id) = \
+         (SELECT course_id, unit_id FROM priming_questions WHERE id = ?1)",
+        [question_id],
+    )?;
+    Ok(())
+}
+
+/// The course's units the learner said they're struggling with (on any of their questions).
+pub fn struggling_units(c: &Connection, course_id: &str) -> ApiResult<HashSet<Id>> {
+    let mut stmt =
+        c.prepare_cached("SELECT DISTINCT unit_id FROM priming_questions WHERE course_id = ?1 AND struggling = 1")?;
     let ids = stmt.query_map([course_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
     Ok(ids)
 }

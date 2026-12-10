@@ -29,13 +29,13 @@
 					? 'In progress'
 					: q.status === 'grading'
 						? 'Grading the written answers'
-						: q.status === 'failed'
-							? 'Couldn’t be written'
-							: q.passed
-								? 'Passed'
-								: q.config.kind === 'checkpoint' || q.config.kind === 'placement'
-									? 'Not yet'
-									: 'Done';
+							: q.status === 'failed'
+								? 'Couldn’t be written'
+								: q.passed
+									? 'Passed'
+									: q.config.kind === 'checkpoint' || q.config.kind === 'placement'
+										? 'Not yet'
+										: 'Done';
 </script>
 
 <section class="page dx-pane">

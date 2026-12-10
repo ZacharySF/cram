@@ -155,6 +155,31 @@ export function levelTile(level: number, dotDev = 2, color = '#fff'): { url: str
 	return { url, css: (8 * dotDev) / ratio };
 }
 
+/**
+ * A strip that repeats along x: ordered dither in `color`, densest (`foot`, 0–1) at the bottom and thinning to nothing
+ * `height` CSS px up. Selected and hover states wear it anchored at the foot, so the accent rises through the row.
+ */
+export function rampTile(height: number, foot: number, color: string, dotDev = 2): { url: string; w: number; h: number } {
+	const ratio = dpr();
+	const rows = Math.max(1, Math.round((height * ratio) / dotDev));
+	const key = `ramp|${rows}|${foot}|${dotDev}|${color}`;
+	let url = tiles.get(key);
+	if (!url) {
+		const c = canvas(8 * dotDev, rows * dotDev);
+		const g = c.getContext('2d')!;
+		g.fillStyle = color;
+		for (let y = 0; y < rows; y++) {
+			// 0 at the top row, 1 at the foot; eased so the foot holds and the top fades out
+			const v = (y + 0.5) / rows;
+			const d = foot * v * v;
+			for (let x = 0; x < 8; x++) if (d > threshold(x, y)) g.fillRect(x * dotDev, y * dotDev, dotDev, dotDev);
+		}
+		url = c.toDataURL();
+		tiles.set(key, url);
+	}
+	return { url, w: (8 * dotDev) / ratio, h: (rows * dotDev) / ratio };
+}
+
 export type Side = 'top' | 'bottom' | 'left' | 'right';
 
 /**

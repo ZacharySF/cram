@@ -9,7 +9,11 @@ mod bundle;
 mod cram;
 mod db;
 mod error;
+mod guard;
+mod hear;
+mod links;
 mod ops;
+mod photo;
 mod priming;
 mod quick;
 mod scheduler;
@@ -97,6 +101,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     let addr = SocketAddr::new(config.listen, config.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("binding {addr}"))?;
     let addr = listener.local_addr()?;
+    let guard = guard::Guard::from_env(addr)?;
 
     let data = match config.data {
         Some(d) => d,
@@ -132,6 +137,9 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         auth: Default::default(),
     });
 
+    // Profile listing changes reach the account service in the background, retried until they do.
+    tokio::spawn(account::run_listings(Arc::clone(&app)));
+
     // Detect omp in the background; `/api/agent` waits for the answer.
     {
         let app = Arc::clone(&app);
@@ -154,7 +162,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     }
 
     let task = tokio::spawn(async move {
-        axum::serve(listener, api::router(Arc::clone(&app)))
+        axum::serve(listener, api::router(Arc::clone(&app), guard))
             .with_graceful_shutdown(app.shutdown.clone().cancelled_owned())
             .await?;
         app.agents.shutdown().await;

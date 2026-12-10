@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use contract::{Friends, InboxItem, Me, MePatch, Profile, Visibility};
+use contract::{Friends, InboxItem, Invite, Me, MePatch, Profile, Visibility};
 use cram_core::share::MAX_BUNDLE_BYTES;
 use reqwest::{Method, Url};
 use serde::de::DeserializeOwned;
@@ -46,11 +46,30 @@ pub struct Meta {
     pub revision: u32,
 }
 
-/// `POST /v1/auth/exchange`: a session for this computer.
+/// A finished sign-in: a session for this computer.
 #[derive(Debug, Deserialize)]
 pub struct Session {
     pub token: String,
     pub user: Me,
+}
+
+/// `POST /v1/auth/device`: the code to show, the page to type it on, and how often to ask.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStart {
+    pub device: String,
+    pub code: String,
+    pub verify_url: String,
+    pub expires_at: i64,
+    pub interval: u64,
+}
+
+/// `POST /v1/auth/device/token`: `waiting`, or `done` with the session.
+#[derive(Debug, Deserialize)]
+struct Polled {
+    status: String,
+    token: Option<String>,
+    user: Option<Me>,
 }
 
 /// `PUT /v1/me/courses/:shareId`: a published course as listed on the profile.
@@ -160,29 +179,33 @@ impl ShareClient {
         Ok(url)
     }
 
-    /// Where the browser goes to sign in with Google; Google's answer comes back to `return_to`.
-    pub fn auth_start_url(&self, return_to: &str, state: &str) -> ApiResult<String> {
-        let mut url = self.v1(&["auth", "google", "start"])?;
-        url.query_pairs_mut().append_pair("return", return_to).append_pair("state", state);
-        Ok(url.into())
-    }
-
-    /// Whether the service can sign in with Google. Asked without a return address, a service set up for it turns
-    /// the request down (400) and stores nothing; one where accounts aren't deployed answers 404, one without its
-    /// Google secrets 503.
-    pub async fn google_ready(&self) -> ApiResult<()> {
-        let req = self.call(Method::GET, &["auth", "google", "start"], None)?;
-        let res = req.send().await.map_err(|e| unreachable_accounts(&e, &self.base))?;
-        match res.status() {
-            StatusCode::NOT_FOUND | StatusCode::NOT_IMPLEMENTED | StatusCode::SERVICE_UNAVAILABLE => {
+    /// `POST /v1/auth/device`: a sign-in waiting for the learner, for the holder of the verifier behind `challenge`.
+    /// A service without accounts (404) or Google secrets (503) answers in a sentence.
+    pub async fn start_device(&self, challenge: &str) -> ApiResult<DeviceStart> {
+        let req = self.call(Method::POST, &["auth", "device"], None)?.json(&json!({ "challenge": challenge }));
+        match self.account_json(req).await {
+            Err(e) if [StatusCode::NOT_FOUND, StatusCode::BAD_GATEWAY].contains(&e.status) => {
                 Err(ApiErr::unavailable(GOOGLE_NOT_SET_UP))
             }
-            _ => Ok(()),
+            r => r,
         }
     }
 
+    /// `POST /v1/auth/device/token`: `None` while the learner hasn't signed in yet, then the session, once.
+    pub async fn poll_device(&self, device: &str, verifier: &str) -> ApiResult<Option<Session>> {
+        let req = self
+            .call(Method::POST, &["auth", "device", "token"], None)?
+            .json(&json!({ "device": device, "verifier": verifier }));
+        let polled: Polled = self.account_json(req).await?;
+        Ok(match (polled.status.as_str(), polled.token, polled.user) {
+            ("done", Some(token), Some(user)) => Some(Session { token, user }),
+            _ => None,
+        })
+    }
+
+    /// An account call: small, so it may take 20 seconds at most (a change waiting on it fails readably instead).
     fn call(&self, method: Method, segments: &[&str], token: Option<&str>) -> ApiResult<reqwest::RequestBuilder> {
-        let req = self.http.request(method, self.v1(segments)?);
+        let req = self.http.request(method, self.v1(segments)?).timeout(Duration::from_secs(20));
         Ok(match token {
             Some(t) => req.bearer_auth(t),
             None => req,
@@ -197,8 +220,15 @@ impl ShareClient {
         send_account(req, &self.base).await.map(drop)
     }
 
-    pub async fn exchange(&self, code: &str) -> ApiResult<Session> {
-        self.account_json(self.call(Method::POST, &["auth", "exchange"], None)?.json(&json!({ "code": code }))).await
+    /// `DELETE /v1/me`: the account and everything kept for it on the service.
+    pub async fn delete_me(&self, token: &str) -> ApiResult<()> {
+        self.account_done(self.call(Method::DELETE, &["me"], Some(token))?).await
+    }
+
+    /// `PUT /v1/me/photo`: the profile's photo (the service strips its metadata again).
+    pub async fn put_photo(&self, token: &str, bytes: Vec<u8>, mime: &str) -> ApiResult<Me> {
+        let req = self.call(Method::PUT, &["me", "photo"], Some(token))?.header("content-type", mime).body(bytes);
+        self.account_json(req).await
     }
 
     /// Revokes the session; one the service no longer knows counts as signed out.
@@ -220,6 +250,9 @@ impl ShareClient {
             if let Some(v) = value {
                 body.insert(key.to_owned(), v.clone().into());
             }
+        }
+        if let Some(findable) = patch.findable {
+            body.insert("findable".to_owned(), findable.into());
         }
         self.account_json(self.call(Method::PATCH, &["me"], Some(token))?.json(&body)).await
     }
@@ -245,6 +278,28 @@ impl ShareClient {
 
     pub async fn unfriend(&self, token: &str, user_id: &str) -> ApiResult<Friends> {
         self.account_json(self.call(Method::DELETE, &["friends", user_id], Some(token))?).await
+    }
+
+    pub async fn create_invite(&self, token: &str) -> ApiResult<Invite> {
+        self.account_json(self.call(Method::POST, &["friends", "invites"], Some(token))?).await
+    }
+
+    pub async fn cancel_invite(&self, token: &str, id: &str) -> ApiResult<Friends> {
+        self.account_json(self.call(Method::DELETE, &["friends", "invites", id], Some(token))?).await
+    }
+
+    pub async fn redeem_invite(&self, token: &str, code: &str) -> ApiResult<Friends> {
+        let req = self.call(Method::POST, &["friends", "invites", "redeem"], Some(token))?.json(&json!({ "code": code }));
+        self.account_json(req).await
+    }
+
+    pub async fn block(&self, token: &str, user_id: &str) -> ApiResult<Friends> {
+        let req = self.call(Method::POST, &["friends", "blocks"], Some(token))?.json(&json!({ "userId": user_id }));
+        self.account_json(req).await
+    }
+
+    pub async fn unblock(&self, token: &str, user_id: &str) -> ApiResult<Friends> {
+        self.account_json(self.call(Method::DELETE, &["friends", "blocks", user_id], Some(token))?).await
     }
 
     pub async fn inbox(&self, token: &str) -> ApiResult<Vec<InboxItem>> {

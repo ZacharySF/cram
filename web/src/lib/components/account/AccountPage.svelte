@@ -1,58 +1,55 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { page } from '$app/state';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import GoogleSignIn from './GoogleSignIn.svelte';
+	import WhatLeaves from './WhatLeaves.svelte';
 
 	/**
-	 * The frame of the account pages (profile, someone's profile, friends): the cram! wordmark home, Profile and
-	 * Friends, then the page once the account is known. A page that works with the profile made on this computer says
-	 * `local`; without an online account any other shows a calm line saying it needs one, with Google's button.
+	 * The frame of the people pages: the CRAM mark and a way back to the courses, then You and (signed in) Friends as
+	 * dithered tabs, then the page once the account is known. `online` pages (friends, someone's profile) need a
+	 * signed-in account: signed out they show one calm block saying why, with Google's button and what leaves this
+	 * computer; nothing else asks. /profile works for everyone and is never gated.
 	 */
-	let { local = false, children }: { local?: boolean; children: Snippet } = $props();
+	let { online = false, children }: { online?: boolean; children: Snippet } = $props();
 
 	$effect(() => {
 		if (!account.current) void account.load();
 	});
 	const path = $derived(page.url.pathname);
-	const open = $derived(!!account.current?.signedIn || (local && !!account.local));
+	const signedIn = $derived(!!account.current?.signedIn);
 </script>
 
 <main class="people">
 	<header class="top">
-		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
+		<a class="mark" href="/" aria-label="CRAM, all courses"><Logo size={26} /></a>
+		<nav class="tabs" aria-label="You and friends">
+			<a class="dx-dith" href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>You</a>
+			{#if signedIn}<a class="dx-dith" href="/friends" aria-current={path === '/friends' ? 'page' : undefined}>Friends</a>{/if}
+		</nav>
 		<span class="grow"></span>
-		{#if account.current?.signedIn || account.local}
-			<nav class="nav" aria-label="People">
-				<a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>Profile</a>
-				<a href="/friends" aria-current={path === '/friends' ? 'page' : undefined}>Friends</a>
-			</nav>
-		{/if}
+		<a class="back dx-dith" href="/"><ArrowLeft aria-hidden="true" />Courses</a>
 	</header>
 
 	{#if !account.current && account.error}
 		<div class="calm">
-			<h1 class="dx-title">Couldn’t reach your account</h1>
+			<h1 class="dx-title">Couldn’t read the account</h1>
 			<p class="dx-soft">{account.error}</p>
-			<p><button type="button" class="dx-link" onclick={() => void account.refresh()}>Try again</button> · <a href="/">All courses</a></p>
+			<button type="button" class="dx-link" onclick={() => void account.refresh()}>Try again</button>
 		</div>
 	{:else if !account.current}
 		<div class="calm"><Loader kind="breathe" size={20} label="Loading" /></div>
-	{:else if !open && local}
+	{:else if online && !signedIn}
 		<div class="calm">
-			<h1 class="dx-title">No profile yet</h1>
-			<p class="dx-soft">Make one on this computer with your name, school and major. Adding friends needs an online account.</p>
-			<p><a class="dx-link" href="/?signin=1">Make a profile on this computer</a> · <a href="/">All courses</a></p>
-		</div>
-	{:else if !open}
-		<div class="calm">
-			<h1 class="dx-title">Friends need an online account</h1>
+			<h1 class="dx-title">Friends are an online thing</h1>
 			<p class="dx-soft">
-				Adding friends, seeing their profiles and sending them courses work through a CRAM account. Your courses{account.local ? ' and your profile' : ''} work without one, on this computer.
+				Adding friends, seeing their courses and sending them yours work through a CRAM account. Everything else works without one, on this computer.
 			</p>
 			<div class="go"><GoogleSignIn /></div>
-			<p><a href={account.local ? '/profile' : '/'}>{account.local ? 'Your profile' : 'All courses'}</a></p>
+			<div class="fold"><WhatLeaves /></div>
 		</div>
 	{:else}
 		{@render children()}
@@ -61,72 +58,100 @@
 
 <style>
 	.people {
-		max-inline-size: 1200px;
+		max-inline-size: 1180px;
 		margin-inline: auto;
-		padding: 18px 24px 64px;
+		padding: 16px 40px 72px;
 		display: grid;
 		align-content: start;
-		gap: 32px;
+		gap: 36px;
 	}
 	.top {
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		min-block-size: 44px;
+		gap: 22px;
+		min-block-size: 48px;
 	}
 	.mark {
-		font-size: 30px;
+		display: inline-flex;
 		line-height: 1;
-		letter-spacing: 0.02em;
 		color: var(--dx-ink);
 		text-decoration: none;
 	}
 	.grow {
 		flex: 1;
 	}
-	.nav {
+	.tabs {
 		display: flex;
-		gap: 4px;
+		gap: 2px;
 	}
-	.nav a {
+	.tabs a,
+	.back {
 		display: inline-flex;
 		align-items: center;
+		gap: 6px;
 		block-size: 32px;
-		padding: 0 14px;
-		border-radius: 999px;
-		color: var(--dx-ink-2);
-		font: 500 14px / 1 var(--dx-sans);
+		padding: 0 12px;
+		border: 1px solid transparent;
+		border-radius: var(--dx-r);
+		color: var(--dx-ink-3);
+		font: 400 12px / 1 var(--dx-mono);
 		text-decoration: none;
 	}
-	.nav a:hover {
+	.tabs a:hover,
+	.back:hover {
 		color: var(--dx-ink);
-		background: var(--dx-line);
+		text-decoration: none;
 	}
-	.nav a[aria-current='page'] {
+	.tabs a[aria-current='page'] {
 		color: var(--dx-ink);
-		border: 1px solid var(--dx-line-2);
+		border-color: var(--dx-line-2);
+	}
+	.back :global(svg) {
+		inline-size: 14px;
+		block-size: 14px;
 	}
 	.calm {
 		display: grid;
 		justify-items: center;
-		gap: 12px;
-		padding-block-start: 10vh;
+		gap: 14px;
+		inline-size: min(460px, 100%);
+		margin-inline: auto;
+		padding-block-start: 9vh;
 		text-align: center;
 	}
 	.calm h1,
 	.calm p {
 		margin: 0;
-		max-inline-size: 48ch;
+	}
+	.calm p {
+		font-size: 15px;
+		line-height: 1.5;
 	}
 	.go {
 		display: grid;
 		justify-items: center;
 		gap: 10px;
-		margin-block: 4px;
+		inline-size: 100%;
+		margin-block-start: 6px;
 	}
-	@media (max-width: 600px) {
+	.fold {
+		inline-size: 100%;
+		padding-block-start: 14px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	@media (max-width: 640px) {
 		.people {
-			padding: 10px 12px 48px;
+			padding: 8px 14px 56px;
+			gap: 26px;
+		}
+		.top {
+			gap: 10px;
+		}
+	}
+	@media (pointer: coarse) {
+		.tabs a,
+		.back {
+			block-size: 44px;
 		}
 	}
 </style>

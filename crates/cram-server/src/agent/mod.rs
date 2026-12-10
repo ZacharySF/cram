@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use contract::{AgentInfo, Course};
+use contract::{AgentInfo, Course, Effort};
 use serde_json::{Value, json};
 
 use crate::app::AppRef;
@@ -33,6 +33,8 @@ pub struct Agents {
     /// The warm grader for `/review/check`.
     pub grader: tokio::sync::Mutex<Option<Worker>>,
     grading: Mutex<HashSet<String>>,
+    /// Quizzes whose typed questions are being rewritten as multiple choice.
+    rewriting: Mutex<HashSet<String>>,
     procs: Mutex<Vec<Weak<Omp>>>,
 }
 
@@ -61,6 +63,7 @@ impl Agents {
             spawn_lock: tokio::sync::Mutex::new(()),
             grader: tokio::sync::Mutex::new(None),
             grading: Mutex::default(),
+            rewriting: Mutex::default(),
             procs: Mutex::default(),
         }
     }
@@ -87,6 +90,7 @@ impl Agents {
             available: false,
             version: String::new(),
             models: Vec::new(),
+            no_thinking: Vec::new(),
             running: 0,
             error,
         };
@@ -105,7 +109,8 @@ impl Agents {
         let version = omp.ready.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
         let models = omp.request("get_available_models", json!({}), Duration::from_secs(90)).await;
         omp.close();
-        let models: Vec<String> = match models {
+        // (name, can think harder): omp's `reasoning` flag on each model.
+        let listed: Vec<(String, bool)> = match models {
             Ok(data) => {
                 let list = data.get("models").cloned().unwrap_or(data);
                 list.as_array()
@@ -113,10 +118,11 @@ impl Agents {
                         a.iter()
                             .filter_map(|m| {
                                 let id = m.get("id").and_then(Value::as_str)?;
-                                Some(match m.get("provider").and_then(Value::as_str) {
+                                let name = match m.get("provider").and_then(Value::as_str) {
                                     Some(p) => format!("{p}/{id}"),
                                     None => id.to_owned(),
-                                })
+                                };
+                                Some((name, m.get("reasoning").and_then(Value::as_bool).unwrap_or(true)))
                             })
                             .collect()
                     })
@@ -126,6 +132,8 @@ impl Agents {
                 return AgentInfo { version, ..unavailable(format!("omp started but could not list models: {e}")) };
             }
         };
+        let no_thinking = listed.iter().filter(|(_, thinks)| !thinks).map(|(n, _)| n.clone()).collect();
+        let models: Vec<String> = listed.into_iter().map(|(n, _)| n).collect();
         if models.is_empty() {
             return AgentInfo {
                 version,
@@ -134,7 +142,7 @@ impl Agents {
                 )
             };
         }
-        AgentInfo { available: true, version, models, running: 0, error: String::new() }
+        AgentInfo { available: true, version, models, no_thinking, running: 0, error: String::new() }
     }
 
     /// The omp command line for a chat (`no_session` false) or a worker.
@@ -145,6 +153,7 @@ impl Agents {
         prompt_file: &Path,
         resume: Option<&str>,
         no_session: bool,
+        effort: Effort,
     ) -> Result<Spawn, String> {
         let program = self.program.clone().ok_or("omp is not on PATH.")?;
         let dir = app.course_dir(&course.id);
@@ -161,11 +170,27 @@ impl Agents {
             args.push("--model".to_owned());
             args.push(course.settings.model.trim().to_owned());
         }
+        args.push("--thinking".to_owned());
+        args.push(effort.omp_level().to_owned());
         if let Some(file) = resume {
             args.push("--resume".to_owned());
             args.push(file.to_owned());
         }
         Ok(Spawn { program, args, cwd: dir })
+    }
+
+    /// The hearer's omp command line: no session, no built-in tools (it only reads the words it is sent and answers
+    /// through its host tool), omp's default model, and little thinking so the chips come back while the learner is
+    /// still on the first step.
+    pub fn hearer_spec(&self, app: &AppRef, prompt_file: &Path) -> Result<Spawn, String> {
+        let program = self.program.clone().ok_or("omp is not on PATH.")?;
+        let mut args = base_args(&app.data, true);
+        args.push("--no-tools".to_owned());
+        args.push("--system-prompt".to_owned());
+        args.push(prompt_file.display().to_string());
+        args.push("--thinking".to_owned());
+        args.push("low".to_owned());
+        Ok(Spawn { program, args, cwd: app.data.clone() })
     }
 
     /// Marks a quiz as being graded; false when it already is.
@@ -175,6 +200,15 @@ impl Agents {
 
     pub fn end_grading(&self, quiz_id: &str) {
         lock(&self.grading).remove(quiz_id);
+    }
+
+    /// Marks a quiz as having its questions rewritten; false when it already is.
+    pub fn begin_rewriting(&self, quiz_id: &str) -> bool {
+        lock(&self.rewriting).insert(quiz_id.to_owned())
+    }
+
+    pub fn end_rewriting(&self, quiz_id: &str) {
+        lock(&self.rewriting).remove(quiz_id);
     }
 
     /// Closes every omp (stdin EOF), waits briefly for them to exit, then kills the rest.
@@ -219,4 +253,118 @@ fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
     args.push("--cwd".to_owned());
     args.push(cwd.display().to_string());
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    use contract::{ChatRole, Effort, NewChat, NewCourse};
+    use tokio::sync::broadcast;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::agent::prompts::Prompt;
+    use crate::app::App;
+    use crate::db::Db;
+    use crate::share::Imports;
+    use crate::share_client::ShareClient;
+
+    /// An app whose "omp" writes its arguments to `args.txt` and exits before it is ready.
+    fn app() -> (Arc<App>, PathBuf) {
+        let data = std::env::temp_dir().join(format!("cram-thinking-{}", crate::app::new_id()));
+        std::fs::create_dir_all(data.join("courses")).expect("data dir");
+        let record = data.join("args.txt");
+        let omp = data.join("omp");
+        std::fs::write(&omp, format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", record.display())).expect("omp");
+        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let (events, _) = broadcast::channel(256);
+        let app = Arc::new(App {
+            db: Db::open(&data.join("cram.db")).expect("db"),
+            events,
+            data,
+            agents: Agents::new(Some(omp)),
+            shutdown: CancellationToken::new(),
+            share: ShareClient::new("http://127.0.0.1:9"),
+            imports: Imports::default(),
+            fitting: Default::default(),
+            auth: Default::default(),
+        });
+        (app, record)
+    }
+
+    async fn course(app: &AppRef, effort: Effort) -> Course {
+        app.create_course(NewCourse {
+            title: "Calculus".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: Some(contract::CourseSettings { effort, ..crate::ops::default_settings() }),
+            visibility: None,
+        })
+        .await
+        .expect("course")
+    }
+
+    #[test]
+    fn each_effort_step_asks_omp_for_more_than_its_default() {
+        // omp's own default level is `high`: Normal says so explicitly, and every step above it is higher.
+        assert_eq!(Effort::Normal.omp_level(), "high");
+        assert_eq!(Effort::More.omp_level(), "xhigh");
+        assert_eq!(Effort::Max.omp_level(), "max");
+        let order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        let rank = |e: Effort| order.iter().position(|l| *l == e.omp_level()).expect("a known level");
+        assert!(rank(Effort::Normal) < rank(Effort::More) && rank(Effort::More) < rank(Effort::Max));
+    }
+
+    #[tokio::test]
+    async fn the_effort_level_reaches_the_omp_command_line_and_a_run_override_beats_the_course() {
+        let (app, _) = app();
+        let more = course(&app, Effort::More).await;
+        let run = |effort| {
+            let app = Arc::clone(&app);
+            let id = more.id.clone();
+            async move {
+                let _ = std::fs::remove_file(app.data.join("args.txt"));
+                assert!(Worker::spawn(&app, &id, Prompt::QuizWriter, "submit_questions", effort).await.is_err());
+                std::fs::read_to_string(app.data.join("args.txt")).expect("omp ran")
+            }
+        };
+        assert!(run(None).await.contains("--thinking xhigh"), "the course default");
+        let max = run(Some(Effort::Max)).await;
+        assert!(max.contains("--thinking max") && !max.contains("--thinking xhigh"), "the run's override: {max}");
+        assert!(run(Some(Effort::Normal)).await.contains("--thinking high"), "Normal is omp's default, said out loud");
+    }
+
+    #[tokio::test]
+    async fn a_chat_keeps_its_effort_level_for_follow_ups() {
+        let (app, _) = app();
+        let course = course(&app, Effort::More).await;
+        let new = |effort| NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Guide,
+            unit_ids: vec![],
+            message: String::new(),
+            effort,
+        };
+        let default = chat::create(&app, new(None)).await.expect("chat");
+        assert_eq!(default.effort, Effort::More, "the course default");
+        let max = chat::create(&app, new(Some(Effort::Max))).await.expect("chat");
+        assert_eq!(max.effort, Effort::Max, "the override");
+        let id = max.id.clone();
+        let stored = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("stored");
+        assert_eq!(stored.chat.effort, Effort::Max, "stored with the chat");
+        let patched = chat::patch(
+            &app,
+            max.id.clone(),
+            contract::ChatPatch { effort: Some(Effort::Normal), ..Default::default() },
+        )
+        .await
+        .expect("patched");
+        assert_eq!(patched.effort, Effort::Normal, "the control changes it for the next turns");
+        let file = app.data.join("prompt.md");
+        let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.effort).expect("spec");
+        assert!(spec.args.windows(2).any(|w| w == ["--thinking", "high"]));
+    }
 }

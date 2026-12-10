@@ -28,6 +28,8 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             ask_confidence: true,
             typed_answers: false,
             model: String::new(),
+            effort: contract::Effort::Normal,
+            question_types: contract::QuestionTypes::MultipleChoice,
             bedtime: "23:30".into(),
             wake: "07:30".into(),
         },
@@ -57,6 +59,7 @@ pub fn unit(id: &str, module: &str, weight: u8, created_at: Ms) -> Unit {
         started_at: None,
         prior: None,
         flag: None,
+        struggling: false,
         created_at,
     }
 }

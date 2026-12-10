@@ -180,7 +180,7 @@
 		inline-size: min(320px, 100%);
 		aspect-ratio: 1;
 		overflow: hidden;
-		border-radius: 14px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		cursor: grab;
 		touch-action: none;
@@ -201,19 +201,19 @@
 		transform-origin: 0 0;
 		pointer-events: none;
 	}
-	/* the circle the face shows; outside it dims */
+	/* the square the face shows is the whole frame: a hairline marks its edge */
 	.mask {
 		position: absolute;
 		inset: 0;
 		border-radius: inherit;
-		background: radial-gradient(circle closest-side, transparent calc(100% - 1px), color-mix(in srgb, var(--dx-ground) 68%, transparent) 100%);
+		background: none;
 		pointer-events: none;
 	}
 	.mask::after {
 		content: '';
 		position: absolute;
 		inset: 0;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dx-ink) 70%, transparent);
 	}
 	.dx-error {

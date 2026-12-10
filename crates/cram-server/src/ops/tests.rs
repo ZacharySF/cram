@@ -68,7 +68,8 @@ async fn a_link_is_a_source_with_its_address() {
     assert_eq!(graph.sources.len(), 2);
     for bad in ["", "khanacademy.org", "ftp://files.edu/x", "https://", "https://exa mple.com", "javascript:alert(1)"] {
         let e = app.add_link(c.id.clone(), link(bad, "x")).await.unwrap_err();
-        assert!(e.message.contains("web address"), "{bad}: {}", e.message);
+        // "That isn't a web address…" or, for another scheme, "Only web links (http or https)…"
+        assert!(e.message.contains("web"), "{bad}: {}", e.message);
     }
     assert!(app.add_link("nope".into(), link("https://example.com", "")).await.is_err());
     std::fs::remove_dir_all(&app.data).ok();
@@ -98,7 +99,8 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
     let (shown, prompt) = build_prompt("MATH 251", &[], &short);
     assert_eq!(shown, "Build the map from my sources.\nVideos: short ones from YouTube.");
     assert!(prompt.contains("short YouTube videos (under about ten minutes)"));
-    assert!(prompt.contains("`web_search`") && prompt.contains("`add_link`") && prompt.contains("sourceRefs"));
+    // the unit's `unitId` cites the video on it, next to the sources it already has
+    assert!(prompt.contains("`web_search`") && prompt.contains("`add_link`") && prompt.contains("`unitId`"));
 
     let any = BuildRequest { videos: Videos::Any, ..BuildRequest::default() };
     let (_, prompt) = build_prompt("MATH 251", &[], &any);
@@ -108,6 +110,7 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
         instructions: "  Only chapters 12–16. I'm worried about Lagrange multipliers.  ".into(),
         videos: Videos::Off,
         card_kinds: vec![CardKind::Problem, CardKind::Basic, CardKind::Problem],
+        effort: None,
     };
     let (shown, prompt) = build_prompt("MATH 251", &[], &picked);
     assert_eq!(shown, "Only chapters 12–16. I'm worried about Lagrange multipliers.\nCards: basic, problem.");
@@ -127,8 +130,10 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
     assert!(!build_prompt("MATH 251", &[], &all).1.contains("Cards:"));
 }
 
+/// A link travels only when sources are shared (as format 2), is listed in the preview, and stays closed to agents
+/// until allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_shared_link_keeps_its_address() {
+async fn a_shared_link_keeps_its_address_only_with_sources_and_waits_to_be_allowed() {
     let alice = app("share-alice");
     let bob = app("share-bob");
     let c = course(&alice).await;
@@ -154,14 +159,27 @@ async fn a_shared_link_keeps_its_address() {
             note: String::new(),
         };
         let (_, bytes) = alice.export_file(c.id.clone(), options).await.expect("export");
+        let version = crate::bundle::read(&bytes).expect("read").bundle.manifest.version;
+        assert_eq!(version, if include_sources { 2 } else { 1 });
         let preview = bob.preview_file(bytes).await.expect("preview");
-        let got = bob.import(preview.token).await.expect("import");
-        let graph = bob.graph(got.id).await.expect("graph");
+        let got = bob.import(preview.token, ImportChoice::default()).await.expect("import");
+        let graph = bob.graph(got.id.clone()).await.expect("graph");
+        if !include_sources {
+            assert!(preview.links.is_empty() && graph.sources.is_empty(), "the address stays home");
+            assert!(graph.units[0].source_refs.is_empty());
+            continue;
+        }
+        assert_eq!(preview.links[0].host, "youtu.be");
         let s = &graph.sources[0];
         assert_eq!(
-            (s.kind, s.path.as_str(), s.name.as_str()),
-            (SourceKind::Link, "https://youtu.be/abc", "Chain rule, 6:12")
+            (s.kind, s.path.as_str(), s.name.as_str(), s.accepted),
+            (SourceKind::Link, "https://youtu.be/abc", "Chain rule, 6:12", false)
         );
+        let gid = got.id.clone();
+        assert!(bob.db.call(move |c| db::agent_sources(c, &gid)).await.expect("agent").is_empty(), "not yet");
+        bob.accept_source(s.id.clone()).await.expect("allow");
+        let gid = got.id.clone();
+        assert_eq!(bob.db.call(move |c| db::agent_sources(c, &gid)).await.expect("agent").len(), 1);
     }
     for a in [alice, bob] {
         std::fs::remove_dir_all(&a.data).ok();

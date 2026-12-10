@@ -199,16 +199,23 @@ fn apply(
     next
 }
 
+/// A new card for a quiz answer the learner was sure about and got wrong, at `at`: the memory after a confident
+/// error, so it comes back in the next review (within a day) whatever the unit's status, like a lapse in review.
+pub fn seed_missed(at: Ms, params: &Params, exam: Option<Ms>, card_id: &str) -> Memory {
+    apply(&fsrs::new_memory(at), Rating::Again, true, at, params, exam, card_id)
+}
+
 /// The card's memory recomputed with `params` from its review logs (`logs`: this card's, oldest first), as grading
-/// them again in order would leave it. Without logs a New card stays New, and a card priming seeded as Known is
-/// seeded again at its seed time (`last_review`, else `now`).
+/// them again in order would leave it. Without logs a New card stays New, a card a quiz seeded as a confident miss
+/// (still in learning steps) is seeded again that way, and a card priming seeded as Known is seeded again at its
+/// seed time (`last_review`, else `now`).
 pub fn rebuild(card: &Card, logs: &[&ReviewLog], params: &Params, exam: Option<Ms>, now: Ms) -> Memory {
     let Some(first) = logs.first() else {
-        return if card.memory.reps == 0 {
-            Memory { model: fsrs::MODEL, ..card.memory }
-        } else {
-            let at = card.memory.last_review.unwrap_or(now);
-            fsrs::seed_known(&fsrs::new_memory(at), at, params, exam, fsrs::seed(&card.id))
+        let at = card.memory.last_review.unwrap_or(now);
+        return match card.memory.phase {
+            _ if card.memory.reps == 0 => Memory { model: fsrs::MODEL, ..card.memory },
+            Phase::Learning | Phase::Relearning => seed_missed(at, params, exam, &card.id),
+            _ => fsrs::seed_known(&fsrs::new_memory(at), at, params, exam, fsrs::seed(&card.id)),
         };
     };
     logs.iter().fold(fsrs::new_memory(first.at), |memory, log| {
@@ -468,6 +475,35 @@ mod tests {
         let expected = fsrs::seed_known(&fsrs::new_memory(seeded_at), seeded_at, &p, course.exam_at, fsrs::seed("n"));
         assert_eq!(reseeded, expected);
         assert_eq!((reseeded.phase, reseeded.last_review, reseeded.model), (Phase::Review, Some(seeded_at), 7));
+    }
+
+    #[test]
+    fn a_quiz_answer_they_were_sure_about_comes_back_in_the_next_review() {
+        let course = course(None);
+        let p = Params::new(course.settings.target_retention);
+        let at = NOW - HOUR;
+        let memory = seed_missed(at, &p, None, "q");
+        assert_eq!((memory.phase, memory.reps, memory.last_review), (Phase::Learning, 1, Some(at)));
+        assert!(memory.due <= at + DAY);
+
+        // A mastered unit shows no new cards, but this one is due like any other.
+        let units = vec![Unit { mastered_at: Some(at), ..started("a", NOW) }];
+        let card = Card { memory, ..new_card("q", "a") };
+        let cards = vec![card.clone(), new_card("n", "a")];
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
+        let q = queue(&view, &query(None, false), 0, clock());
+        let ids: Vec<&str> = q.items.iter().map(|i| i.card.id.as_str()).collect();
+        assert_eq!(ids, ["q"]);
+
+        // Without review logs it rebuilds to the same seed, not to a Known one.
+        assert_eq!(rebuild(&card, &[], &p, None, NOW), memory);
     }
 
     const W: &fsrs::Weights = &fsrs::DEFAULT_WEIGHTS;

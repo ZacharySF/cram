@@ -90,12 +90,13 @@ pub fn grade(q: &BankQuestion, response: &str) -> bool {
     quiz::auto_grade(&question, response).is_some_and(|score| score >= 1.0)
 }
 
-/// The three-level reading of "How confident were you?" on 1–10, which the adaptive rules use: 1–3 a guess, 4–6
-/// unsure, 7–10 sure (only sure settles a right answer as Known).
+/// The three-level reading of "How sure are you?" on 1–10, asked before the answer is revealed, which every rule
+/// uses: 1–4 a guess, 5–7 unsure, 8–10 sure (only sure settles a right answer as Known, and only a sure miss is a
+/// confident miss).
 pub fn confidence(sure: u8) -> Confidence {
     match sure {
-        ..=3 => Confidence::Guess,
-        4..=6 => Confidence::Unsure,
+        ..=4 => Confidence::Guess,
+        5..=7 => Confidence::Unsure,
         _ => Confidence::Sure,
     }
 }
@@ -454,10 +455,10 @@ mod tests {
     }
 
     #[test]
-    fn a_one_to_ten_confidence_reads_as_guess_unsure_or_sure() {
+    fn a_one_to_ten_confidence_reads_as_guess_1_to_4_unsure_5_to_7_sure_8_to_10() {
         let levels: Vec<Confidence> = (1..=10).map(confidence).collect();
         use Confidence::{Guess as G, Sure as S, Unsure as U};
-        assert_eq!(levels, [G, G, G, U, U, U, S, S, S, S]);
+        assert_eq!(levels, [G, G, G, G, U, U, U, S, S, S]);
         // Out of range clamps rather than panicking (the server rejects it before this).
         assert_eq!(confidence(0), G);
         assert_eq!(confidence(11), S);
@@ -466,10 +467,31 @@ mod tests {
     #[test]
     fn a_given_rating_must_be_1_to_10() {
         assert_eq!(sure_level(Some(8)), Ok(Some(Confidence::Sure)));
+        assert_eq!(sure_level(Some(7)), Ok(Some(Confidence::Unsure)));
+        assert_eq!(sure_level(Some(4)), Ok(Some(Confidence::Guess)));
         assert_eq!(sure_level(Some(1)), Ok(Some(Confidence::Guess)));
         assert_eq!(sure_level(None), Ok(None));
         assert!(sure_level(Some(0)).is_err());
         assert!(sure_level(Some(11)).is_err());
+    }
+
+    #[test]
+    fn a_right_core_answer_at_7_asks_the_stretch_question_while_8_settles_the_unit_known() {
+        let f = Fixture::new(&["a"], &[]);
+        let (view, bank) = (f.view(), f.bank());
+        let at = |sure: u8| {
+            let mut beliefs = start(&view, &[]);
+            update(&mut beliefs, &view, q(&bank, "a-core"), &answer("a-core", true, Some(confidence(sure))));
+            (state(&beliefs, "a"), next(&beliefs, &view, &bank, &["a-core".into()]))
+        };
+        let (unsure, then) = at(7);
+        assert_eq!(unsure, (Some(Familiarity::Partial), false, PriorSource::Asked), "7 is unsure");
+        assert_eq!(then.as_deref(), Some("a-stretch"));
+        let (sure, then) = at(8);
+        assert_eq!(sure, (Some(Familiarity::Known), true, PriorSource::Asked), "8 is sure");
+        assert_eq!(then, None);
+        let (guess, _) = at(4);
+        assert!(!guess.1, "4 is a guess: the unit isn't settled by a right answer");
     }
 
     fn answer(id: &str, correct: bool, confidence: Option<Confidence>) -> Outcome {

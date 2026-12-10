@@ -1,88 +1,92 @@
-//! Accounts (docs/sharing.md "Accounts"): signing in with Google through the share service, the session token kept
-//! in this computer's database, the account calls proxied with it, each published course's profile listing, and the
-//! profile kept on this computer for learners without an online account.
+//! Accounts (docs/sharing.md "Accounts"), all optional: CRAM works without one forever, and signing out ("Go offline")
+//! works any time.
+//!
+//! - **Signing in** works from any device: CRAM asks the share service for a sign-in with the SHA-256 of a secret
+//!   verifier it keeps in memory, shows the short code it gets, and asks every few seconds whether the learner signed
+//!   in at `<service>/link` (on this computer, or on their phone while CRAM runs here). Only this process, holding the
+//!   verifier, can collect the session. One sign-in waits at a time.
+//! - **The session token** is kept in this computer's database (owner-only file, `db::Db::open`).
+//! - **Profile listings** of published courses go through a queue (`listing_queue`) that a background task works
+//!   through, so editing, publishing and deleting never wait on the account service. Taking a course *off* the
+//!   profile (Only me, unpublishing, deleting) is the exception: it fails closed, so while signed in it happens
+//!   first and nothing changes if it can't; while signed out it is queued and done on the next sign-in.
+//! - **The profile on this computer** (name, school, major, photo) stays here; on the first sign-in CRAM asks before
+//!   any of it goes online.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use contract::*;
-use reqwest::Url;
-use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
-use crate::app::{App, new_id};
-use crate::db;
+use crate::app::{App, AppRef, now_ms};
+use crate::db::{self, ListingAction, QueuedListing};
 use crate::error::{ApiErr, ApiResult};
+use crate::photo;
 use crate::share::course_out;
 use crate::share_client::{Listing, Session};
-
-/// How long a sign-in started here can come back.
-const STATE_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// The most a profile photo may weigh (the page uploads a 512×512 crop, far smaller).
 pub const MAX_PHOTO_BYTES: usize = 5 * 1024 * 1024;
 pub const NOT_A_PHOTO: &str = "That file isn't a PNG, JPEG or WebP picture. Choose a photo in one of those formats.";
 pub const PHOTO_TOO_BIG: &str = "That picture is over 5 MB. Choose a smaller one.";
-/// The photo kinds kept: file extension and content type.
-const PHOTO_KINDS: [(&str, &str); 3] = [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")];
 
-/// What kind of picture `b` is, by its first bytes, whatever the upload claims.
-fn photo_kind(b: &[u8]) -> Option<(&'static str, &'static str)> {
-    let [png, jpeg, webp] = PHOTO_KINDS;
-    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(png)
-    } else if b.starts_with(b"\xff\xd8\xff") {
-        Some(jpeg)
-    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
-        Some(webp)
-    } else {
-        None
-    }
+/// How often the account is looked up again in the background at most.
+const REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// The listing queue is looked at this often even when nothing nudged it.
+const QUEUE_TICK: Duration = Duration::from_secs(60);
+/// Longest wait between tries of one listing change.
+const MAX_BACKOFF_MS: i64 = 60 * 60 * 1000;
+
+/// The sign-in waiting here, if any.
+struct Waiting {
+    start: AuthStart,
+    cancel: CancellationToken,
 }
 
-/// Sign-ins started here and not back yet, by their `state`.
 #[derive(Default)]
-pub struct Auth(Mutex<HashMap<String, Instant>>);
+struct SignIn {
+    waiting: Option<Waiting>,
+    status: SignInStatus,
+}
+
+/// Account state that lives only in this process: the sign-in waiting, when the account was last looked up, and the
+/// nudge for the listing queue.
+#[derive(Default)]
+pub struct Auth {
+    sign_in: Mutex<SignIn>,
+    refreshed: Mutex<Option<Instant>>,
+    listings: Notify,
+}
 
 impl Auth {
-    fn start(&self) -> String {
-        let state = format!("{}{}", new_id(), new_id()).to_ascii_lowercase();
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-        pending.retain(|_, at| now.duration_since(*at) < STATE_TTL);
-        pending.insert(state.clone(), now);
-        state
+    fn lock(&self) -> std::sync::MutexGuard<'_, SignIn> {
+        self.sign_in.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether `state` was started here (and still fresh); it can come back once.
-    fn finish(&self, state: &str) -> bool {
-        let at = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(state);
-        at.is_some_and(|at| at.elapsed() < STATE_TTL)
+    /// Whether a refresh of the account is due (and marks it started).
+    fn refresh_due(&self) -> bool {
+        let mut last = self.refreshed.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_some_and(|at| at.elapsed() < REFRESH_EVERY) {
+            return false;
+        }
+        *last = Some(Instant::now());
+        true
     }
 }
 
-/// What Google's answer brings back to `GET /api/auth/callback` (through the share service).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Callback {
-    pub code: String,
-    pub state: String,
-    pub error: String,
-}
-
-/// `host:port` the browser used, when it is this computer (the only callbacks the share service accepts).
-fn local_host(host: &str) -> Option<&str> {
-    let (name, port) = host.rsplit_once(':')?;
-    let local = name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost");
-    (local && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())).then_some(host)
-}
-
-/// `/?signinError=<message>`: the sign-in page shows it.
-fn failed(message: &str) -> String {
-    let mut url = Url::parse("http://cram/").expect("static URL");
-    url.query_pairs_mut().append_pair("signinError", message);
-    format!("/?{}", url.query().unwrap_or_default())
+/// A fresh verifier (32 random bytes, base64url) and its challenge (base64url SHA-256).
+fn verifier() -> ApiResult<(String, String)> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| ApiErr::internal(format!("No randomness for signing in: {e}")))?;
+    let verifier = URL_SAFE_NO_PAD.encode(bytes);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    Ok((verifier, challenge))
 }
 
 /// "MATH 251" from "MATH 251 — Calculus III"; the whole subject when it has no title part.
@@ -96,6 +100,11 @@ fn signed_out() -> ApiErr {
     ApiErr::new(StatusCode::UNAUTHORIZED, "Sign in to CRAM first.")
 }
 
+/// Waits between tries of a listing change: 30 s, 1 min, 2 min, … up to an hour.
+fn backoff_ms(attempts: u32) -> i64 {
+    (30_000_i64 << attempts.min(7)).min(MAX_BACKOFF_MS)
+}
+
 impl App {
     /// The stored session token.
     async fn token(&self) -> ApiResult<String> {
@@ -106,32 +115,44 @@ impl App {
     async fn checked<T>(&self, r: ApiResult<T>) -> ApiResult<T> {
         if let Err(e) = &r
             && e.status == StatusCode::UNAUTHORIZED
-            && let Err(e) = self.db.call(|c| db::sign_out(c)).await
         {
-            tracing::warn!("signing out: {e}");
+            match self.db.call(|c| db::sign_out(c)).await {
+                Ok(()) => self.emit(Event::AccountChanged),
+                Err(e) => tracing::warn!("signing out: {e}"),
+            }
         }
         r
     }
 
-    pub async fn account(&self) -> ApiResult<Account> {
-        let row = self.db.call(|c| db::account(c)).await?;
-        let (skipped, local) = (row.skipped, row.local);
-        let Some(token) = row.token else { return Ok(Account { signed_in: false, me: None, skipped, local }) };
-        match self.checked(self.share.me(&token).await).await {
-            Ok(me) => {
-                let m = me.clone();
-                self.db.call(move |c| db::set_me(c, &m)).await?;
-                Ok(Account { signed_in: true, me: Some(me), skipped, local })
-            }
-            Err(e) if e.status == StatusCode::UNAUTHORIZED => {
-                Ok(Account { signed_in: false, me: None, skipped, local })
-            }
-            // Offline: still signed in, as last seen.
-            Err(e) => {
-                tracing::warn!("account: {e}");
-                Ok(Account { signed_in: true, me: row.me, skipped, local })
-            }
+    /// `GET /api/account`: what this computer knows, at once. Signed in, the account is looked up again in the
+    /// background (at most once a minute) and `AccountChanged` follows when it changed; the page never waits on the
+    /// account service.
+    pub async fn account(self: &AppRef) -> ApiResult<Account> {
+        let (row, pending) = self.db.call(|c| Ok((db::account(c)?, db::pending_listings(c)?))).await?;
+        if let Some(token) = row.token.clone()
+            && self.auth.refresh_due()
+        {
+            let (app, known) = (AppRef::clone(self), row.me.clone());
+            tokio::spawn(async move {
+                match app.checked(app.share.me(&token).await).await {
+                    Ok(me) if known.as_ref() != Some(&me) => {
+                        if app.db.call(move |c| db::set_me(c, &me)).await.is_ok() {
+                            app.emit(Event::AccountChanged);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("looking up the account: {e}"),
+                }
+            });
         }
+        Ok(Account {
+            signed_in: row.token.is_some(),
+            me: row.token.as_ref().and(row.me),
+            skipped: row.skipped,
+            local: row.local,
+            profile_offer: row.profile_offer,
+            pending_listings: pending,
+        })
     }
 
     pub async fn local_profile(&self) -> ApiResult<Option<LocalProfile>> {
@@ -163,13 +184,14 @@ impl App {
         self.data.join("profile")
     }
 
-    /// Keeps `bytes` (PNG, JPEG or WebP, checked by content) as the photo of the profile on this computer, in place
-    /// of the last one. Signed in without such a profile yet, it is made from the online account's words first.
+    /// Keeps `bytes` (PNG, JPEG or WebP, checked by content and stripped of its metadata: location, camera,
+    /// comments) as the photo of the profile on this computer, in place of the last one. Signed in without such a
+    /// profile yet, it is made from the online account's words first.
     pub async fn put_local_photo(&self, bytes: &[u8]) -> ApiResult<LocalProfile> {
         if bytes.len() > MAX_PHOTO_BYTES {
             return Err(ApiErr::new(StatusCode::PAYLOAD_TOO_LARGE, PHOTO_TOO_BIG));
         }
-        let (ext, _) = photo_kind(bytes).ok_or_else(|| ApiErr::bad(NOT_A_PHOTO))?;
+        let clean = photo::strip(bytes).ok_or_else(|| ApiErr::bad(NOT_A_PHOTO))?;
         let row = self.db.call(|c| db::account(c)).await?;
         if row.local.is_none() {
             let me = row.me.ok_or_else(|| ApiErr::bad("Make your profile first, then add a photo."))?;
@@ -178,12 +200,13 @@ impl App {
         }
         let dir = self.photo_dir();
         tokio::fs::create_dir_all(&dir).await?;
-        let part = dir.join(format!("photo.{ext}.part"));
-        tokio::fs::write(&part, bytes).await?;
-        tokio::fs::rename(&part, dir.join(format!("photo.{ext}"))).await?;
-        for (other, _) in PHOTO_KINDS.iter().filter(|(e, _)| *e != ext) {
+        let part = dir.join(format!("photo.{}.part", clean.ext));
+        tokio::fs::write(&part, &clean.bytes).await?;
+        tokio::fs::rename(&part, dir.join(format!("photo.{}", clean.ext))).await?;
+        for (other, _) in photo::KINDS.iter().filter(|(e, _)| *e != clean.ext) {
             remove_if_there(&dir.join(format!("photo.{other}"))).await?;
         }
+        let ext = clean.ext;
         let local = self
             .db
             .call(move |c| {
@@ -198,14 +221,14 @@ impl App {
     pub async fn local_photo(&self) -> ApiResult<(Vec<u8>, &'static str)> {
         let missing = || ApiErr::not_found("The profile photo");
         let ext = self.db.call(|c| db::account(c)).await?.photo.ok_or_else(missing)?;
-        let (ext, mime) = PHOTO_KINDS.into_iter().find(|(e, _)| *e == ext).ok_or_else(missing)?;
+        let (ext, mime) = photo::KINDS.into_iter().find(|(e, _)| *e == ext).ok_or_else(missing)?;
         let bytes = tokio::fs::read(self.photo_dir().join(format!("photo.{ext}"))).await.map_err(|_| missing())?;
         Ok((bytes, mime))
     }
 
     /// Takes the photo away (the face goes back to initials); nothing to take is fine.
     pub async fn delete_local_photo(&self) -> ApiResult<Option<LocalProfile>> {
-        for (ext, _) in PHOTO_KINDS {
+        for (ext, _) in photo::KINDS {
             remove_if_there(&self.photo_dir().join(format!("photo.{ext}"))).await?;
         }
         self.db
@@ -216,88 +239,173 @@ impl App {
             .await
     }
 
-    /// Where to send the browser; `host` is the `Host` the browser reached CRAM at. Asks the service first, so a
-    /// service that can't sign in with Google yet answers here in a sentence instead of on a bare error page.
-    pub async fn auth_start(&self, host: &str) -> ApiResult<AuthStart> {
-        let host = local_host(host)
-            .ok_or_else(|| ApiErr::bad("Open CRAM at http://127.0.0.1 or http://localhost to sign in."))?;
-        self.share.google_ready().await?;
-        let state = self.auth.start();
-        Ok(AuthStart { url: self.share.auth_start_url(&format!("http://{host}/api/auth/callback"), &state)? })
-    }
+    // ───────────────────────────── signing in ─────────────────────────────
 
-    /// Finishes a sign-in; answers where to send the browser.
-    pub async fn auth_callback(&self, back: Callback) -> String {
-        if back.state.is_empty() || !self.auth.finish(&back.state) {
-            return failed("That sign-in didn't start here or was started too long ago. Try again.");
-        }
-        if !back.error.is_empty() {
-            return failed(match back.error.as_str() {
-                "access_denied" => "Sign-in was cancelled.",
-                "unverified_email" => "Your Google email isn't verified yet. Verify it with Google, then try again.",
-                _ => "Google didn't sign you in. Try again.",
-            });
-        }
-        if back.code.is_empty() {
-            return failed("Google didn't sign you in. Try again.");
-        }
-        let session = match self.share.exchange(&back.code).await {
-            Ok(s) => s,
-            Err(e) => return failed(&e.message),
-        };
-        let (token, user) = (session.token.clone(), session.user.clone());
-        let local = match self
-            .db
-            .call(move |c| {
-                db::sign_in(c, &token, &user)?;
-                Ok(db::account(c)?.local)
-            })
-            .await
+    /// Starts a sign-in (forgetting one already waiting) and waits for it in the background.
+    pub async fn auth_start(self: &AppRef) -> ApiResult<AuthStart> {
+        self.auth_cancel();
+        let (verifier, challenge) = verifier()?;
+        let d = self.share.start_device(&challenge).await?;
+        let start = AuthStart { code: d.code, url: d.verify_url, expires_at: d.expires_at };
+        let cancel = self.shutdown.child_token();
         {
-            Ok(local) => local,
-            Err(e) => return failed(&e.message),
-        };
-        if let Some(local) = local {
-            self.fill_from_local(&session, &local).await;
+            let mut s = self.auth.lock();
+            s.waiting = Some(Waiting { start: start.clone(), cancel: cancel.clone() });
+            s.status = SignInStatus { state: SignInState::Waiting, start: Some(start.clone()), message: String::new() };
         }
-        "/".to_owned()
+        self.emit(Event::AccountChanged);
+        let app = AppRef::clone(self);
+        let interval = Duration::from_secs(d.interval.clamp(1, 30));
+        tokio::spawn(async move { app.wait_for_sign_in(d.device, verifier, interval, start.expires_at, cancel).await });
+        Ok(start)
     }
 
-    /// Fills the online profile's empty name, school and major from the profile made on this computer; a failure
-    /// only logs (the learner can still edit the online profile).
-    async fn fill_from_local(&self, session: &Session, local: &LocalProfile) {
-        let pick = |online: &str, here: &str| (online.trim().is_empty() && !here.is_empty()).then(|| here.to_owned());
-        let patch = MePatch {
-            name: pick(&session.user.name, &local.name),
-            school: pick(&session.user.school, &local.school),
-            major: pick(&session.user.major, &local.major),
-        };
-        if patch == MePatch::default() {
-            return;
+    /// Where the sign-in started here stands.
+    pub fn auth_status(&self) -> SignInStatus {
+        self.auth.lock().status.clone()
+    }
+
+    /// Stops waiting for the sign-in started here (the code stops working once it expires).
+    pub fn auth_cancel(&self) {
+        let mut s = self.auth.lock();
+        if let Some(w) = s.waiting.take() {
+            w.cancel.cancel();
         }
-        match self.share.patch_me(&session.token, &patch).await {
-            Ok(me) => {
-                if let Err(e) = self.db.call(move |c| db::set_me(c, &me)).await {
-                    tracing::warn!("keeping the filled profile: {e}");
+        if s.status.state == SignInState::Waiting {
+            s.status = SignInStatus::default();
+        }
+    }
+
+    /// Settles the waiting sign-in `start`, unless another took its place.
+    fn settle(&self, start: &AuthStart, state: SignInState, message: String) {
+        let mut s = self.auth.lock();
+        if s.waiting.as_ref().is_some_and(|w| w.start == *start) {
+            s.waiting = None;
+            s.status = SignInStatus { state, start: None, message };
+        }
+        drop(s);
+        self.emit(Event::AccountChanged);
+    }
+
+    async fn wait_for_sign_in(
+        self: AppRef,
+        device: String,
+        verifier: String,
+        interval: Duration,
+        expires_at: Ms,
+        cancel: CancellationToken,
+    ) {
+        let Some(start) = self.auth.lock().waiting.as_ref().map(|w| w.start.clone()) else { return };
+        let mut wait = interval;
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = tokio::time::sleep(wait) => {}
+            }
+            if now_ms() > expires_at {
+                return self.settle(&start, SignInState::Expired, "The code ran out. Start again for a new one.".into());
+            }
+            match self.share.poll_device(&device, &verifier).await {
+                Ok(None) => wait = interval,
+                Ok(Some(session)) => {
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    return match self.finish_sign_in(session).await {
+                        Ok(()) => self.settle(&start, SignInState::Done, String::new()),
+                        Err(e) => self.settle(&start, SignInState::Failed, e.message),
+                    };
+                }
+                Err(e) if e.status == StatusCode::GONE => {
+                    return self.settle(&start, SignInState::Expired, e.message);
+                }
+                Err(e) if e.status == StatusCode::FORBIDDEN || e.status == StatusCode::BAD_REQUEST => {
+                    return self.settle(&start, SignInState::Failed, e.message);
+                }
+                // Offline for a moment, or asked too often: keep asking, more slowly.
+                Err(e) => {
+                    tracing::warn!("waiting for sign-in: {e}");
+                    wait = (wait * 2).min(Duration::from_secs(30));
                 }
             }
-            Err(e) => tracing::warn!("filling the online profile from this computer: {e}"),
         }
     }
 
-    /// Revokes the session on the service (when it can be reached) and forgets it here.
+    /// Keeps the new session (ending the one this computer had, if any), then lists what should be listed and takes
+    /// off what shouldn't be (courses made private or deleted while signed out).
+    async fn finish_sign_in(&self, session: Session) -> ApiResult<()> {
+        let old = self.db.call(|c| db::account(c)).await?.token;
+        let (token, user) = (session.token.clone(), session.user.clone());
+        self.db.call(move |c| db::sign_in(c, &token, &user)).await?;
+        if let Some(old) = old.filter(|t| *t != session.token)
+            && let Err(e) = self.share.sign_out(&old).await
+        {
+            tracing::warn!("ending the previous session: {e}");
+        }
+        self.reconcile_listings().await?;
+        Ok(())
+    }
+
+    /// Revokes the session on the service (when it can be reached) and forgets it here: "Go offline". Everything
+    /// keeps working on this computer; listings stay on the profile until changed.
     pub async fn sign_out(&self) -> ApiResult<()> {
+        self.auth_cancel();
         let row = self.db.call(|c| db::account(c)).await?;
         if let Some(token) = row.token
             && let Err(e) = self.share.sign_out(&token).await
         {
             tracing::warn!("signing out on the service: {e}");
         }
-        self.db.call(|c| db::sign_out(c)).await
+        self.db.call(|c| db::sign_out(c)).await?;
+        self.emit(Event::AccountChanged);
+        Ok(())
+    }
+
+    /// "Delete my account": the account and everything kept for it on the service go; this computer signs out and
+    /// keeps every course and the profile made here.
+    pub async fn delete_account(&self) -> ApiResult<()> {
+        let token = self.token().await?;
+        self.checked(self.share.delete_me(&token).await).await?;
+        self.db
+            .call(|c| {
+                db::sign_out(c)?;
+                c.execute("DELETE FROM listing_queue", [])?;
+                Ok(())
+            })
+            .await?;
+        self.emit(Event::AccountChanged);
+        Ok(())
     }
 
     pub async fn skip_account(&self) -> ApiResult<()> {
         self.db.call(|c| db::skip_account(c)).await
+    }
+
+    /// The answer to "Use your profile from this computer online?". Yes puts its name, school and major and its photo
+    /// (already stripped of metadata) on the online profile; either way it isn't asked again.
+    pub async fn answer_profile_offer(self: &AppRef, offer: ProfileOffer) -> ApiResult<Account> {
+        if offer.upload {
+            let row = self.db.call(|c| db::account(c)).await?;
+            let token = row.token.ok_or_else(signed_out)?;
+            if let Some(local) = &row.local {
+                let some = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_owned());
+                let patch = MePatch {
+                    name: some(&local.name),
+                    school: some(&local.school),
+                    major: some(&local.major),
+                    findable: None,
+                };
+                let mut me = self.checked(self.share.patch_me(&token, &patch).await).await?;
+                if row.photo.is_some() {
+                    let (bytes, mime) = self.local_photo().await?;
+                    me = self.checked(self.share.put_photo(&token, bytes, mime).await).await?;
+                }
+                self.db.call(move |c| db::set_me(c, &me)).await?;
+            }
+        }
+        self.db.call(|c| db::answer_profile_offer(c)).await?;
+        self.emit(Event::AccountChanged);
+        self.account().await
     }
 
     pub async fn patch_me(&self, patch: MePatch) -> ApiResult<Me> {
@@ -321,6 +429,7 @@ impl App {
         self.checked(self.share.friends(&token).await).await
     }
 
+    /// Asks by email; the answer is the same whether or not anyone has the address.
     pub async fn add_friend(&self, body: AddFriend) -> ApiResult<Friends> {
         let email = body.email.trim().to_owned();
         if !email.contains('@') {
@@ -338,6 +447,31 @@ impl App {
     pub async fn unfriend(&self, user_id: String) -> ApiResult<Friends> {
         let token = self.token().await?;
         self.checked(self.share.unfriend(&token, &user_id).await).await
+    }
+
+    pub async fn create_invite(&self) -> ApiResult<Invite> {
+        let token = self.token().await?;
+        self.checked(self.share.create_invite(&token).await).await
+    }
+
+    pub async fn cancel_invite(&self, id: String) -> ApiResult<Friends> {
+        let token = self.token().await?;
+        self.checked(self.share.cancel_invite(&token, &id).await).await
+    }
+
+    pub async fn redeem_invite(&self, body: RedeemInvite) -> ApiResult<Friends> {
+        let token = self.token().await?;
+        self.checked(self.share.redeem_invite(&token, body.code.trim()).await).await
+    }
+
+    pub async fn block(&self, body: BlockPerson) -> ApiResult<Friends> {
+        let token = self.token().await?;
+        self.checked(self.share.block(&token, &body.user_id).await).await
+    }
+
+    pub async fn unblock(&self, user_id: String) -> ApiResult<Friends> {
+        let token = self.token().await?;
+        self.checked(self.share.unblock(&token, &user_id).await).await
     }
 
     pub async fn inbox(&self) -> ApiResult<Vec<InboxItem>> {
@@ -361,31 +495,28 @@ impl App {
         self.checked(self.share.delete_inbox(&token, &id).await).await
     }
 
-    /// Publishes the course when it isn't (or its link is behind), then sends it to each friend.
+    /// Sends the course's link to each friend with a note only they see. It publishes only with the choices the
+    /// learner saw (`body.publish`); a course never published is refused without them, and a published one goes as
+    /// last published.
     pub async fn send_course(&self, course_id: String, body: SendCourse) -> ApiResult<SentCourse> {
         let to: Vec<String> = body.to.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
         if to.is_empty() {
             return Err(ApiErr::bad("Pick at least one friend to send it to."));
         }
-        let row = self.db.call(|c| db::account(c)).await?;
-        let token = row.token.ok_or_else(signed_out)?;
+        let token = self.token().await?;
         let id = course_id.clone();
-        let course = self.db.call(move |c| course_out(c, db::course(c, &id)?)).await?;
-        let options = match &course.share {
-            None => Some(ShareOptions {
-                unit_ids: vec![],
-                include_quizzes: true,
-                include_sources: false,
-                include_chats: false,
-                include_exam_date: true,
-                author: row.me.map(|m| m.name).unwrap_or_default(),
-                note: body.note.trim().to_owned(),
-            }),
-            Some(s) if s.stale => Some(s.options.clone()),
-            Some(_) => None,
-        };
-        if let Some(options) = options {
-            self.publish(course_id.clone(), options).await?;
+        let course = self.db.call(move |c| db::course(c, &id)).await?;
+        match (course.share, body.publish) {
+            (_, Some(options)) => {
+                self.publish(course_id.clone(), options).await?;
+            }
+            (None, None) => {
+                return Err(ApiErr::new(
+                    StatusCode::CONFLICT,
+                    "This course isn't published yet. Choose what to share, then send it.",
+                ));
+            }
+            (Some(_), None) => {}
         }
         let id = course_id.clone();
         let course = self.db.call(move |c| course_out(c, db::course(c, &id)?)).await?;
@@ -401,60 +532,147 @@ impl App {
 
     // ───────────────────────────── profile listings ─────────────────────────────
 
-    /// Puts the published course on the profile with its visibility, or takes it off when private. Nothing when
-    /// signed out or not published.
-    pub async fn sync_listing(&self, course_id: &str) -> ApiResult<()> {
+    /// Queues the course's listing to be brought up to date (`Put`) or taken off (`Delete`) in the background. Nothing
+    /// for a course that isn't published.
+    pub async fn queue_listing(&self, course_id: &str, action: ListingAction) -> ApiResult<()> {
         let id = course_id.to_owned();
-        let (token, course, secret, units) = self
+        let queued = self
             .db
             .call(move |c| {
-                let token = db::account(c)?.token;
-                let course = db::course(c, &id)?;
-                Ok((token, course.clone(), db::share_secret(c, &id)?, db::units(c, &id)?.len()))
+                let Some(share) = db::course(c, &id)?.share else { return Ok(false) };
+                db::queue_listing(c, &share.share_id, &id, action)?;
+                Ok(true)
             })
             .await?;
-        let (Some(token), Some(share), Some((share_token, _))) = (token, course.share, secret) else { return Ok(()) };
-        let r = if course.visibility == Visibility::Private {
-            self.share.delete_listing(&token, &share.share_id).await
-        } else {
-            let listing = Listing {
-                code: course_code(&course.subject),
-                title: course.title,
-                units: u32::try_from(units).unwrap_or(u32::MAX),
-                visibility: course.visibility,
-            };
-            self.share.put_listing(&token, &share.share_id, &share_token, &listing).await
+        if queued {
+            self.auth.listings.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Takes a published course off the profile before it goes private, unpublished or deleted. Signed in, it
+    /// happens now and fails closed: if the service can't be reached, the error says so and the caller changes
+    /// nothing. Signed out, it is queued for the next sign-in.
+    pub async fn unlist_first(&self, course: &Course) -> ApiResult<()> {
+        let Some(share) = &course.share else { return Ok(()) };
+        let (share_id, course_id) = (share.share_id.clone(), course.id.clone());
+        let Some(token) = self.db.call(|c| db::account(c)).await?.token else {
+            if course.visibility != Visibility::Private {
+                self.db.call(move |c| db::queue_listing(c, &share_id, &course_id, ListingAction::Delete)).await?;
+            }
+            return Ok(());
         };
-        self.checked(r).await
+        let r = self.share.delete_listing(&token, &share.share_id).await;
+        self.checked(r).await.map_err(|e| {
+            ApiErr::new(
+                e.status,
+                format!("Couldn't take it off your profile first, so nothing was changed. {}", e.message),
+            )
+        })?;
+        self.db.call(move |c| db::unqueue_listing(c, &share_id)).await
     }
 
-    /// [`App::sync_listing`], logged instead of failing what triggered it.
-    pub async fn sync_listing_quietly(&self, course_id: &str) {
-        if let Err(e) = self.sync_listing(course_id).await {
-            tracing::warn!("profile listing of {course_id}: {}", e.message);
+    /// "Remove from profile" on a listing: a course here goes to Only me (failing closed); one from another computer
+    /// is taken off directly.
+    pub async fn remove_from_profile(&self, share_id: String) -> ApiResult<()> {
+        let sid = share_id.clone();
+        let here = self
+            .db
+            .call(move |c| Ok(db::courses(c)?.into_iter().find(|x| x.share.as_ref().is_some_and(|s| s.share_id == sid))))
+            .await?;
+        if let Some(course) = here {
+            let patch = CoursePatch { visibility: Some(Visibility::Private), ..CoursePatch::default() };
+            self.patch_course(course.id, patch).await?;
+            return Ok(());
         }
+        let token = self.token().await?;
+        self.checked(self.share.delete_listing(&token, &share_id).await).await
     }
 
-    /// Takes a published course off the profile (before it is unpublished or deleted).
-    pub async fn unlist_quietly(&self, course: &Course) {
-        let Some(share) = &course.share else { return };
-        if course.visibility == Visibility::Private {
-            return;
-        }
-        let Ok(token) = self.token().await else { return };
-        if let Err(e) = self.checked(self.share.delete_listing(&token, &share.share_id).await).await {
-            tracing::warn!("taking {} off the profile: {}", course.id, e.message);
-        }
+    /// After signing in: every published course's listing is brought in line with its visibility (private ones taken
+    /// off, in case they were listed before going private while signed out), and everything waiting is tried now.
+    async fn reconcile_listings(&self) -> ApiResult<()> {
+        self.db
+            .call(|c| {
+                for course in db::courses(c)? {
+                    let Some(share) = &course.share else { continue };
+                    let action =
+                        if course.visibility == Visibility::Private { ListingAction::Delete } else { ListingAction::Put };
+                    db::queue_listing(c, &share.share_id, &course.id, action)?;
+                }
+                db::retry_listings_now(c)
+            })
+            .await?;
+        self.auth.listings.notify_one();
+        Ok(())
     }
 
-    /// Lists every published, visible course: after signing in, visibility set while signed out takes effect.
-    pub async fn sync_all_listings(&self) {
-        let courses = match self.db.call(|c| db::courses(c)).await {
-            Ok(c) => c,
-            Err(e) => return tracing::warn!("listing courses: {}", e.message),
-        };
-        for course in courses.iter().filter(|c| c.share.is_some() && c.visibility != Visibility::Private) {
-            self.sync_listing_quietly(&course.id).await;
+    /// Tries one queued change. `Put` lists the course as it is now (a course gone private or unpublished since is
+    /// taken off instead).
+    async fn sync_one(&self, token: &str, q: &QueuedListing) -> ApiResult<()> {
+        if q.action == ListingAction::Put {
+            let id = q.course_id.clone();
+            let now = self
+                .db
+                .call(move |c| {
+                    let course = match db::course(c, &id) {
+                        Ok(course) => course,
+                        Err(e) if e.status == StatusCode::NOT_FOUND => return Ok(None),
+                        Err(e) => return Err(e),
+                    };
+                    Ok(Some((course, db::share_secret(c, &id)?, db::units(c, &id)?.len())))
+                })
+                .await?;
+            if let Some((course, Some((share_token, _)), units)) = now
+                && course.visibility != Visibility::Private
+                && course.share.as_ref().is_some_and(|s| s.share_id == q.share_id)
+            {
+                let listing = Listing {
+                    code: course_code(&course.subject),
+                    title: course.title,
+                    units: u32::try_from(units).unwrap_or(u32::MAX),
+                    visibility: course.visibility,
+                };
+                return self.share.put_listing(token, &q.share_id, &share_token, &listing).await;
+            }
+        }
+        self.share.delete_listing(token, &q.share_id).await
+    }
+
+    /// Works through the queue once: what is due, while signed in. Answers whether anything was done or failed.
+    pub async fn drain_listings(&self) -> ApiResult<bool> {
+        let Some(token) = self.db.call(|c| db::account(c)).await?.token else { return Ok(false) };
+        let due = self.db.call(|c| db::due_listings(c, now_ms())).await?;
+        for q in &due {
+            match self.checked(self.sync_one(&token, q).await).await {
+                Ok(()) => {
+                    let done = q.clone();
+                    self.db.call(move |c| db::listing_done(c, &done)).await?;
+                }
+                Err(e) if e.status == StatusCode::UNAUTHORIZED => break,
+                Err(e) => {
+                    tracing::warn!("profile listing of {}: {}", q.course_id, e.message);
+                    let (sid, next) = (q.share_id.clone(), now_ms() + backoff_ms(q.attempts));
+                    self.db.call(move |c| db::listing_failed(c, &sid, &e.message, next)).await?;
+                }
+            }
+        }
+        Ok(!due.is_empty())
+    }
+}
+
+/// The background task behind the listing queue: nudged by every queued change, and looking again every minute.
+pub async fn run_listings(app: AppRef) {
+    loop {
+        match app.drain_listings().await {
+            Ok(true) => app.emit(Event::AccountChanged),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("profile listings: {e}"),
+        }
+        tokio::select! {
+            () = app.shutdown.cancelled() => return,
+            () = app.auth.listings.notified() => {}
+            () = tokio::time::sleep(QUEUE_TICK) => {}
         }
     }
 }

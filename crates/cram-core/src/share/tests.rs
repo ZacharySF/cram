@@ -112,6 +112,7 @@ impl Local {
                 path: String::new(),
                 bytes: s.bytes,
                 added_at: NOW,
+                accepted: true,
             });
             self.track(&id, &s.key, source_hash(s));
         }
@@ -151,6 +152,7 @@ impl Local {
                 started_at: None,
                 prior: None,
                 flag: None,
+                struggling: false,
                 created_at: NOW,
             });
             self.track(&id, &u.key, unit_hash(u));
@@ -250,6 +252,7 @@ impl Local {
                     ask_confidence: c.ask_confidence,
                     shuffle: c.shuffle,
                     instructions: c.instructions.clone(),
+                    effort: None,
                 },
                 status: QuizStatus::Ready,
                 questions,
@@ -282,6 +285,7 @@ impl Local {
                 parent_id,
                 excerpt: c.excerpt.clone(),
                 branch_message_id: None,
+                effort: contract::Effort::Normal,
                 status: ChatStatus::Idle,
                 error: String::new(),
                 created_at: NOW,
@@ -341,6 +345,7 @@ fn sharer() -> Local {
         path: BOOK_PATH.into(),
         bytes: 1234,
         added_at: NOW,
+        accepted: true,
     }];
     let mut a = unit("a", "Vectors", 2, NOW - 3 * DAY);
     a.source_refs = vec![SourceRef { source_id: "src".into(), locator: "ch. 12".into() }];
@@ -378,6 +383,7 @@ fn sharer() -> Local {
             ask_confidence: true,
             shuffle: false,
             instructions: String::new(),
+            effort: None,
         },
         status: QuizStatus::Done,
         questions: vec![question("q1", "a")],
@@ -385,11 +391,14 @@ fn sharer() -> Local {
             question_id: "q1".into(),
             response: "LEAKED-ANSWER".into(),
             confidence: None,
+            sure: None,
             score: Some(1.0),
             feedback: "LEAKED-FEEDBACK".into(),
             graded_by: GradedBy::Auto,
             elapsed_ms: 1000,
             note: "LEAKED-NOTE".into(),
+            pass: None,
+            card_id: None,
         }],
         score: Some(1.0),
         passed: Some(true),
@@ -407,6 +416,7 @@ fn sharer() -> Local {
         parent_id: None,
         excerpt: String::new(),
         branch_message_id: None,
+        effort: contract::Effort::Normal,
         status: ChatStatus::Idle,
         error: String::new(),
         created_at: NOW,
@@ -829,7 +839,9 @@ fn validation_rejects_damaged_bundles() {
     assert!(validate(&b).unwrap_err().contains("isn't a CRAM course"));
     let mut b = good.clone();
     b.manifest.version = 2;
-    assert!(validate(&b).unwrap_err().contains("newer version"));
+    assert_eq!(validate(&b), Ok(()), "format 2 (links) reads");
+    b.manifest.version = 3;
+    assert_eq!(validate(&b).unwrap_err(), NEWER);
     let mut b = good.clone();
     b.cards[0].unit_key = "nope".into();
     assert!(validate(&b).is_err());

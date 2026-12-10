@@ -14,6 +14,7 @@ import type {
 	AnswerReflection,
 	ApiError,
 	BranchChat,
+	CheckedLink,
 	BuildRequest,
 	Card,
 	CardInput,
@@ -36,6 +37,8 @@ import type {
 	Heard,
 	ImportPreview,
 	InboxItem,
+	ImportChoice,
+	Invite,
 	Insights,
 	LessonResponse,
 	Friends,
@@ -50,11 +53,12 @@ import type {
 	Plan,
 	Prereq,
 	PrimingAnswer,
-	PrimingConfidence,
-	FlagPrimingQuestion,
+	PrimingNext,
+	StrugglingWith,
 	PrimingResult,
 	PrimingSession,
 	PriorPatch,
+	ProfileOffer,
 	Profile,
 	PublishResult,
 	Quiz,
@@ -67,6 +71,7 @@ import type {
 	SendCourse,
 	SentCourse,
 	SelfRating,
+	SignInStatus,
 	ShareOptions,
 	Source,
 	SourceKind,
@@ -76,9 +81,8 @@ import type {
 	UnitInput,
 	UnitPatch,
 	UnitFlagPatch,
+	UnitStruggling,
 	UpdateCheck,
-	WidgetCheck,
-	WidgetChecked,
 	WidgetReply
 } from './bindings.ts';
 
@@ -95,17 +99,24 @@ export interface Api {
 	createCourse(body: NewCourse): Promise<Course>;
 	patchCourse(id: string, body: CoursePatch): Promise<Course>;
 	deleteCourse(id: string): Promise<void>;
-	/** A quick cram: a light course with one unit, the topic; add its material, then start a Tutor chat on the unit. */
-	createQuick(body: NewQuickCram): Promise<QuickCram>;
+	/**
+	 * A quick cram in one go: a light course with one unit (the topic), the links and files as its sources and the
+	 * Tutor chat on the unit. Every link is checked first; when anything fails nothing is left behind.
+	 */
+	createQuick(body: NewQuickCram, files: File[]): Promise<QuickCram>;
 	graph(courseId: string): Promise<CourseGraph>;
 	uploadSources(courseId: string, files: Upload[]): Promise<Source[]>;
 	/** Adds a web page or video as a Link source. */
 	addLink(courseId: string, body: NewLink): Promise<Source>;
+	/** The link check every source gets, asked before a course exists; throws with what's wrong. */
+	checkLink(body: NewLink): Promise<CheckedLink>;
 	sourceUrl(id: string): string;
 	deleteSource(id: string): Promise<void>;
+	/** Lets agents open a link that came in an imported course. */
+	acceptSource(id: string): Promise<Source>;
 	/** Starts the map builder; `choices` are New course's videos and card kinds. */
 	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
-	/** What a learner's words about a new course say: course, exam, topics, worries, minutes a day. */
+	/** What omp hears in a learner's words about a new course (503 when it can't: New course goes on without). */
 	hear(body: HearRequest): Promise<Heard>;
 	createUnit(courseId: string, body: UnitInput): Promise<Unit>;
 	patchUnit(id: string, body: UnitPatch): Promise<Unit>;
@@ -125,7 +136,7 @@ export interface Api {
 	quiz(id: string): Promise<Quiz>;
 	startQuiz(id: string): Promise<Quiz>;
 	answer(quizId: string, body: AnswerInput): Promise<Answer>;
-	/** How sure the learner was and anything they added, said on the feedback after an answer. */
+	/** A comment the learner adds on the feedback after an answer (how sure comes with the answer itself). */
 	reflectAnswer(quizId: string, body: AnswerReflection): Promise<Answer>;
 	finishQuiz(id: string): Promise<Quiz>;
 	deleteQuiz(id: string): Promise<void>;
@@ -140,9 +151,10 @@ export interface Api {
 	send(chatId: string, body: SendMessage): Promise<void>;
 	stop(chatId: string): Promise<void>;
 	branch(chatId: string, body: BranchChat): Promise<Chat>;
-	/** Right or wrong when matching can tell, before the answer is sent (the feedback beside "how sure"). */
-	checkWidget(widgetId: string, body: WidgetCheck): Promise<WidgetChecked>;
+	/** Answers an agent's question, with how sure (set before the reveal): graded on the card at once. */
 	replyWidget(widgetId: string, body: WidgetReply): Promise<void>;
+	/** A quiz finished since the tutor chat last moved: CRAM tells the tutor to go over it, in its own voice. */
+	goOverQuiz(chatId: string, quizId: string): Promise<void>;
 	/** Answers a lesson step's controls (`teach_step`). */
 	replyLesson(lessonId: string, body: LessonResponse): Promise<void>;
 	/** The course as a `.cram` file (sharing: see docs/sharing.md). */
@@ -154,19 +166,19 @@ export interface Api {
 	applyUpdate(courseId: string): Promise<MergeReport>;
 	/** What a `.cram` file, or a share link (page URL, bare id or direct `.cram` URL), contains. */
 	importPreview(from: File | string): Promise<ImportPreview>;
-	/** Imports a previewed bundle: a new course, or the existing copy updated. */
-	importCourse(token: string): Promise<Course>;
+	/** Imports a previewed bundle: a new course, or the existing copy updated. `acceptLinks` lets agents open its links. */
+	importCourse(token: string, choice?: ImportChoice): Promise<Course>;
 	/** "Find what you know" (docs/priming.md): starts a session, Preparing while its questions are written. */
 	startPriming(courseId: string, body: StartPriming): Promise<PrimingSession>;
 	/** The course's open session, for resuming after a reload; `null` when there is none. */
 	openPriming(courseId: string): Promise<PrimingSession | null>;
 	primingSession(id: string): Promise<PrimingSession>;
-	/** Grades an answer and shows it back (`feedback`); it counts after `confidencePriming`. */
+	/** Grades an answer given with how sure (set before the reveal) and shows it back (`feedback`); it counts after `nextPriming`. */
 	answerPriming(id: string, body: PrimingAnswer): Promise<PrimingSession>;
-	/** "How confident were you?" (1–10) and an optional note on what they knew, after the feedback: the answer counts and the next question comes. */
-	confidencePriming(id: string, body: PrimingConfidence): Promise<PrimingSession>;
-	/** Flags a question as wrong or unclear: it never counts or gets asked again. */
-	flagPriming(id: string, body: FlagPrimingQuestion): Promise<PrimingSession>;
+	/** Goes on from the feedback, with an optional note on what they knew: the answer counts and the next question comes. */
+	nextPriming(id: string, body: PrimingNext): Promise<PrimingSession>;
+	/** "I'm struggling with this" on a question, or taking it back: its unit moves up the plan and the tutor starts there. */
+	strugglingPriming(id: string, body: StrugglingWith): Promise<PrimingSession>;
 	/** Self-sort, or correcting a unit's level before finishing. */
 	ratePriming(id: string, body: SelfRating): Promise<PrimingSession>;
 	/** Applies the priors, seeds Known cards and writes the Prove it quiz. */
@@ -191,15 +203,26 @@ export interface Api {
 	regenerateSheet(courseId: string): Promise<CramSheet>;
 	/** Must cover / Not on my exam (or neither, with `flag: null`). */
 	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
+	/** "I'm struggling with this" on a whole unit, or taking it back (which also clears its questions' marks). */
+	setStruggling(unitId: string, body: UnitStruggling): Promise<Unit>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
 	fitScheduler(): Promise<SchedulerInfo>;
 	/** Signed in or not, with the account (`GET /api/account`). */
 	account(): Promise<Account>;
-	/** Where to send the browser to sign in with Google (`location.href = url`). */
+	/** Starts a device sign-in: a code to type on the sign-in page, on any device. Then poll `signInStatus`. */
 	startSignIn(): Promise<AuthStart>;
+	/** Where the sign-in started here stands (`done` once the session arrived). */
+	signInStatus(): Promise<SignInStatus>;
+	cancelSignIn(): Promise<void>;
 	signOut(): Promise<void>;
+	/** Removes the online account and everything on the service; this computer keeps its courses. */
+	deleteAccount(): Promise<void>;
+	/** The first sign-in's question: put the profile made here on the online profile, or not. */
+	answerProfileOffer(body: ProfileOffer): Promise<Account>;
+	/** "Remove from profile": a course here goes to Only me (failing closed); one from elsewhere is taken off. */
+	removeFromProfile(shareId: string): Promise<void>;
 	/** "Use without an account": remembered on this computer. */
 	skipAccount(): Promise<void>;
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
@@ -216,11 +239,17 @@ export interface Api {
 	/** Someone's profile, courses filtered to what the viewer may see. */
 	user(id: string): Promise<Profile>;
 	friends(): Promise<Friends>;
-	/** Asks by email; an unknown email rejects with "No one with that email uses CRAM yet". */
+	/** Asks by email; answered the same whether or not anyone has that address. */
 	addFriend(body: AddFriend): Promise<Friends>;
 	acceptFriend(requestId: string): Promise<Friends>;
 	declineFriend(requestId: string): Promise<Friends>;
 	removeFriend(userId: string): Promise<Friends>;
+	/** A one-use code (and page) that makes whoever uses it your friend, within a week. */
+	createInvite(): Promise<Invite>;
+	redeemInvite(code: string): Promise<Friends>;
+	cancelInvite(id: string): Promise<Friends>;
+	block(userId: string): Promise<Friends>;
+	unblock(userId: string): Promise<Friends>;
 	/** Courses friends sent. */
 	inbox(): Promise<InboxItem[]>;
 	/** Previews a sent course; the preview's token works with `importCourse`. */
@@ -356,7 +385,12 @@ export const http: Api = {
 	createCourse: (b) => call('POST', '/courses', b),
 	patchCourse: (id, b) => call('PATCH', `/courses/${enc(id)}`, b),
 	deleteCourse: (id) => call('DELETE', `/courses/${enc(id)}`),
-	createQuick: (b) => call('POST', '/quick', b),
+	createQuick(b, files) {
+		const form = new FormData();
+		form.append('quick', JSON.stringify(b));
+		for (const f of files) form.append('file', f, f.name);
+		return call('POST', '/quick', form);
+	},
 	graph: (id) => call('GET', `/courses/${enc(id)}/graph`),
 	async uploadSources(courseId, files) {
 		// one request per kind: the route takes one optional `kind` for every file in it
@@ -372,8 +406,10 @@ export const http: Api = {
 		return out;
 	},
 	addLink: (courseId, b) => call('POST', `/courses/${enc(courseId)}/links`, b),
+	checkLink: (b) => call('POST', '/links/check', b),
 	sourceUrl: (id) => `${BASE}/sources/${enc(id)}/file`,
 	deleteSource: (id) => call('DELETE', `/sources/${enc(id)}`),
+	acceptSource: (id) => call('POST', `/sources/${enc(id)}/accept`),
 	build: (courseId, instructions, choices) => call('POST', `/courses/${enc(courseId)}/build`, { ...choices, instructions }),
 	hear: (b) => call('POST', '/hear', b),
 	createUnit: (courseId, b) => call('POST', `/courses/${enc(courseId)}/units`, b),
@@ -408,7 +444,7 @@ export const http: Api = {
 	send: (chatId, b) => call('POST', `/chats/${enc(chatId)}/messages`, b),
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
-	checkWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/check`, b),
+	goOverQuiz: (chatId, quizId) => call('POST', `/chats/${enc(chatId)}/quiz/${enc(quizId)}`),
 	replyWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/reply`, b),
 	replyLesson: (lessonId, b) => call('POST', `/lessons/${enc(lessonId)}/reply`, b),
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
@@ -422,13 +458,13 @@ export const http: Api = {
 		form.append('file', from, from.name);
 		return call('POST', '/import/preview', form);
 	},
-	importCourse: (token) => call('POST', `/import/${enc(token)}`),
+	importCourse: (token, choice) => call('POST', `/import/${enc(token)}`, choice ?? {}),
 	startPriming: (courseId, b) => call('POST', `/courses/${enc(courseId)}/priming`, b),
 	openPriming: async (courseId) => (await call<PrimingSession | null>('GET', `/courses/${enc(courseId)}/priming`)) ?? null,
 	primingSession: (id) => call('GET', `/priming/${enc(id)}`),
 	answerPriming: (id, b) => call('POST', `/priming/${enc(id)}/answer`, b),
-	confidencePriming: (id, b) => call('POST', `/priming/${enc(id)}/confidence`, b),
-	flagPriming: (id, b) => call('POST', `/priming/${enc(id)}/flag`, b),
+	nextPriming: (id, b) => call('POST', `/priming/${enc(id)}/next`, b),
+	strugglingPriming: (id, b) => call('POST', `/priming/${enc(id)}/struggling`, b),
 	ratePriming: (id, b) => call('POST', `/priming/${enc(id)}/rate`, b),
 	finishPriming: (id) => call('POST', `/priming/${enc(id)}/finish`),
 	abandonPriming: (id) => call('POST', `/priming/${enc(id)}/abandon`),
@@ -443,11 +479,17 @@ export const http: Api = {
 	sheet: (courseId) => call('GET', `/courses/${enc(courseId)}/sheet`),
 	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
+	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),
 	startSignIn: () => call('POST', '/auth/start'),
+	signInStatus: () => call('GET', '/auth/status'),
+	cancelSignIn: () => call('DELETE', '/auth/start'),
 	signOut: () => call('POST', '/auth/signout'),
+	deleteAccount: () => call('DELETE', '/account'),
+	answerProfileOffer: (b) => call('POST', '/account/profile-offer', b),
+	removeFromProfile: (shareId) => call('DELETE', `/profile/courses/${enc(shareId)}`),
 	skipAccount: () => call('POST', '/account/skip'),
 	localProfile: () => call('GET', '/profile/local'),
 	putLocalProfile: (b) => call('PUT', '/profile/local', b),
@@ -460,6 +502,11 @@ export const http: Api = {
 	acceptFriend: (id) => call('POST', `/friends/requests/${enc(id)}/accept`),
 	declineFriend: (id) => call('POST', `/friends/requests/${enc(id)}/decline`),
 	removeFriend: (userId) => call('DELETE', `/friends/${enc(userId)}`),
+	createInvite: () => call('POST', '/friends/invites'),
+	redeemInvite: (code) => call('POST', '/friends/invites/redeem', { code }),
+	cancelInvite: (id) => call('DELETE', `/friends/invites/${enc(id)}`),
+	block: (userId) => call('POST', '/friends/blocks', { userId }),
+	unblock: (userId) => call('DELETE', `/friends/blocks/${enc(userId)}`),
 	inbox: () => call('GET', '/inbox'),
 	openInbox: (id) => call('POST', `/inbox/${enc(id)}/open`),
 	dismissInbox: (id) => call('DELETE', `/inbox/${enc(id)}`),

@@ -20,12 +20,18 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap = { version = "4", features = ["derive"] }
 # The FSRS-7 optimizer (fitting the learner's weights). Scheduling itself is cram-core's port, checked against it.
 fsrs = "=7.0.0"
+# Sign-in verifier (random, base64url) and its SHA-256 challenge.
+base64 = "0.22"
+getrandom = "0.3"
+sha2 = "0.10"
 futures-util = "0.3"
 mime_guess = "2"
 # Share service client: rustls (ring, bundled webpki roots), no native-tls.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rust-embed = "8"
+# The same URL type reqwest uses; links are checked with it (src/links.rs).
+url = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "signal", "fs", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }

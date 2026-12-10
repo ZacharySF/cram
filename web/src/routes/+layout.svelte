@@ -1,6 +1,5 @@
 <script lang="ts">
-	import '@fontsource-variable/inter';
-	import '@fontsource-variable/fredoka';
+	import '@fontsource-variable/hanken-grotesk';
 	import '@fontsource-variable/geist-mono';
 	import '@fontsource/geist-pixel';
 	import 'katex/dist/katex.min.css';
@@ -19,11 +18,12 @@
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { askHowLong, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
-	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
+	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { account } from '#lib/account.svelte.ts';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -38,7 +38,8 @@
 	});
 
 	const courseId = $derived(page.params.id);
-	const store = $derived(courseId ? live.course(courseId) : null);
+	// with what the palette's Continue reads (actions.ts, withResumeSources)
+	const store = $derived(courseId ? withResumeSources(live.course(courseId)) : null);
 
 	const items = $derived.by((): PaletteItem[] => {
 		const out: PaletteItem[] = [];
@@ -47,6 +48,7 @@
 			const s = store;
 			out.push(
 				{ id: 'cmd-review', kind: 'command', label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) },
+				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
 				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
@@ -62,7 +64,7 @@
 				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
-			if (g.units.length)
+			if (g.units.length && primable(g.course))
 				out.splice(1, 0, {
 					id: 'cmd-prime',
 					kind: 'command',
@@ -93,8 +95,25 @@
 			{ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) },
 			{ id: 'cmd-quick-cram', kind: 'command', label: 'Quick cram', hint: 'go over one thing with the tutor', keywords: 'quick fast tutor topic one thing', run: () => (ui.quickCram = true) },
 			{ id: 'cmd-import', kind: 'command', label: 'Import a course', hint: 'a .cram file or a share link', run: () => ui.openImport() },
+			{
+				id: 'cmd-colours',
+				kind: 'command',
+				label: 'Change colours',
+				hint: 'main colour and chat colour',
+				keywords: 'theme look color colour accent palette purple appearance chat bubble',
+				run: () => void goto('/profile#look')
+			},
+			{
+				id: 'cmd-account',
+				kind: 'command',
+				label: account.current?.signedIn ? 'Account: go offline' : 'Account: sign in',
+				hint: account.current?.signedIn ? 'sign this computer out, keep everything here' : 'optional: friends and sending courses',
+				keywords: 'account sign in log in login google offline sign out logout profile',
+				run: () => void goto('/profile#account')
+			},
 			{ id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') }
 		);
+		if (account.current?.signedIn) out.push({ id: 'cmd-friends', kind: 'command', label: 'Friends', hint: 'invites, requests, profiles', keywords: 'friends invite people', run: () => void goto('/friends') });
 		return out;
 	});
 
@@ -139,7 +158,8 @@
 		position: fixed;
 		z-index: 90;
 		inset-block-end: 8px;
-		inset-inline-start: 8px;
+		inset-inline-start: 50%;
+		translate: -50% 0;
 		padding: 2px 8px;
 		border: 1px dashed var(--dx-a2);
 		color: var(--dx-a2);
@@ -149,7 +169,6 @@
 	@media (max-width: 760px) {
 		.demo {
 			inset-block-end: calc(60px + env(safe-area-inset-bottom));
-			inset-inline-start: 6px;
 			opacity: 0.85;
 		}
 	}

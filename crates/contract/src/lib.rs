@@ -75,6 +75,13 @@ pub struct CourseSettings {
     pub typed_answers: bool,
     /// Model pattern passed to omp (`--model`); empty = omp's default.
     pub model: String,
+    /// How much effort agents put in by default (omp's `--thinking` level); a run can override it.
+    #[serde(default)]
+    pub effort: Effort,
+    /// The kinds of question tutors, quizzes and Find what you know ask: multiple choice (fast to answer) or a
+    /// mix that includes typed, number, fill-in, explain and worked-problem questions.
+    #[serde(default)]
+    pub question_types: QuestionTypes,
     /// When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep.
     #[serde(default = "default_bedtime")]
     pub bedtime: String,
@@ -88,6 +95,20 @@ fn default_bedtime() -> String {
 }
 fn default_wake() -> String {
     "07:30".into()
+}
+fn allowed() -> bool {
+    true
+}
+
+/// What kinds of question a course asks while learning.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionTypes {
+    /// Pick one of four: quick to answer, like most college exams.
+    #[default]
+    MultipleChoice,
+    /// Multiple choice plus typed answers, numbers, fill-in-the-blank, explain-it and worked problems.
+    Mixed,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -113,6 +134,10 @@ pub struct Source {
     pub bytes: u64,
     #[specta(type = Num)]
     pub added_at: Ms,
+    /// Agents may open it. Links that arrive in an imported course or an update wait for the learner to allow them
+    /// (the import preview lists them; `POST /sources/:id/accept`); everything added on this computer is allowed.
+    #[serde(default = "allowed")]
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -164,6 +189,10 @@ pub struct Unit {
     /// Must cover / Not on my exam (local, never shared).
     #[serde(default)]
     pub flag: Option<UnitFlag>,
+    /// The learner said "I'm struggling with this", on the unit's panel or on one of its Find what you know
+    /// questions: the plan teaches it earlier and the tutor starts there (local, never shared).
+    #[serde(default)]
+    pub struggling: bool,
     #[specta(type = Num)]
     pub created_at: Ms,
 }
@@ -547,6 +576,10 @@ pub struct QuizConfig {
     pub shuffle: bool,
     /// Free-text steer for the question writer ("focus on proofs", "like the past exam").
     pub instructions: String,
+    /// How much effort the question writer puts in; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -613,7 +646,12 @@ pub struct Quiz {
 pub struct Answer {
     pub question_id: Id,
     pub response: String,
+    /// How sure they were before the answer was revealed: the level the rules use (`None` when not asked, and for
+    /// "Not sure" / "I don't know").
     pub confidence: Option<Confidence>,
+    /// The 1–10 they set; `None` when not asked (and on answers given before it was kept).
+    #[serde(default)]
+    pub sure: Option<u8>,
     /// 0–1; `None` while an agent is grading it.
     #[specta(type = Option<Num>)]
     pub score: Option<f64>,
@@ -623,6 +661,21 @@ pub struct Answer {
     /// What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes.
     #[serde(default)]
     pub note: String,
+    /// Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong.
+    #[serde(default)]
+    pub pass: Option<AnswerPass>,
+    /// The review card this answer became (a sure miss is carded when the quiz is settled); `None` when it has none,
+    /// as for every answer of a quiz finished before such cards were made.
+    #[serde(default)]
+    pub card_id: Option<Id>,
+}
+
+/// Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerPass {
+    NotSure,
+    DontKnow,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -639,15 +692,22 @@ pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
     pub elapsed_ms: u32,
+    /// How sure, 1–10, set before the answer is revealed (1–4 counts as a guess, 5–7 unsure, 8–10 sure); `None`
+    /// when the quiz doesn't ask, and ignored with `pass`.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
+    /// "Not sure" / "I don't know" instead of a choice (`response` is then ignored).
+    #[serde(default)]
+    #[specta(optional)]
+    pub pass: Option<AnswerPass>,
 }
 
-/// What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`).
+/// What the learner adds on the feedback after an answer (`POST /quizzes/{id}/reflect`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerReflection {
     pub question_id: Id,
-    /// How sure they were, 1–10 (1–3 counts as a guess, 4–6 unsure, 7–10 sure); `None` when not asked.
-    pub sure: Option<u8>,
     /// Anything they want to add (up to 2000 characters).
     #[serde(default)]
     pub note: String,
@@ -873,6 +933,8 @@ pub struct Chat {
     pub excerpt: String,
     /// Message in the parent the branch starts after.
     pub branch_message_id: Option<Id>,
+    /// How much effort this chat's agent puts in; follow-ups keep it.
+    pub effort: Effort,
     pub status: ChatStatus,
     pub error: String,
     #[specta(type = Num)]
@@ -949,29 +1011,6 @@ pub struct Widget {
     pub explanation: Option<String>,
 }
 
-/// An answer to check before it's sent (`POST /widgets/{id}/check`).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetCheck {
-    pub answer: String,
-}
-
-/// The feedback before "how sure were you": right or wrong when the server holds the right choice, else `None`
-/// (no tutor waiting). Checking fixes the pick: the reply must send the same one.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetChecked {
-    pub correct: Option<bool>,
-    /// The right choice's index, when graded.
-    #[serde(default)]
-    #[specta(optional)]
-    pub answer: Option<u16>,
-    /// Why the right choice is right, when graded and the tutor gave one.
-    #[serde(default)]
-    #[specta(optional)]
-    pub explanation: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
@@ -991,7 +1030,7 @@ pub struct WidgetReply {
     pub answer: String,
     /// The level `sure` reads as (set by the server from `sure`).
     pub confidence: Option<Confidence>,
-    /// How confident, 1–10 (the chat's slider); 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
+    /// How sure, 1–10, set before the pick is revealed; 1–4 counts as a guess, 5–7 unsure, 8–10 sure.
     #[serde(default)]
     #[specta(optional)]
     pub sure: Option<u8>,
@@ -1094,6 +1133,10 @@ pub struct NewChat {
     pub unit_ids: Vec<Id>,
     /// Optional first message from the learner.
     pub message: String,
+    /// How much effort the agent puts in; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1119,23 +1162,58 @@ pub struct SendMessage {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum Event {
     /// Streamed assistant words for a message being written.
-    ChatDelta { chat_id: Id, message_id: Id, delta: String },
+    ChatDelta {
+        chat_id: Id,
+        message_id: Id,
+        delta: String,
+    },
     /// A message was added or finished (replaces any streamed text for that id).
-    ChatMessage { message: ChatMessage },
-    ChatStatus { chat_id: Id, status: ChatStatus, error: String },
-    ChatCreated { chat: Chat },
+    ChatMessage {
+        message: ChatMessage,
+    },
+    ChatStatus {
+        chat_id: Id,
+        status: ChatStatus,
+        error: String,
+    },
+    ChatCreated {
+        chat: Chat,
+    },
     /// Units, prereqs, sources or chat attachments changed: refetch the graph.
-    GraphChanged { course_id: Id },
-    CardsChanged { course_id: Id, unit_id: Option<Id> },
-    QuizChanged { course_id: Id, quiz_id: Id },
-    PlanChanged { course_id: Id },
-    CourseChanged { course_id: Id },
+    GraphChanged {
+        course_id: Id,
+    },
+    CardsChanged {
+        course_id: Id,
+        unit_id: Option<Id>,
+    },
+    QuizChanged {
+        course_id: Id,
+        quiz_id: Id,
+    },
+    PlanChanged {
+        course_id: Id,
+    },
+    CourseChanged {
+        course_id: Id,
+    },
     /// A priming session changed (questions ready, answer recorded, finished).
-    PrimingChanged { course_id: Id, session_id: Id },
+    PrimingChanged {
+        course_id: Id,
+        session_id: Id,
+    },
     /// A cram session changed (started, block done, re-planned, stopped).
-    CramChanged { course_id: Id, session_id: Id },
+    CramChanged {
+        course_id: Id,
+        session_id: Id,
+    },
     /// The cram sheet was (re)written.
-    SheetChanged { course_id: Id },
+    SheetChanged {
+        course_id: Id,
+    },
+    /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
+    /// `/api/auth/status` while one waits).
+    AccountChanged,
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -1154,20 +1232,23 @@ pub struct NewCourse {
     pub visibility: Option<Visibility>,
 }
 
-/// "Quick cram" (`POST /quick`): what the learner wants to go over, in their words. Sources are added to the course
-/// it returns the usual way, then a Tutor chat starts on its unit.
+/// "Quick cram" (`POST /quick`, multipart: this as the `quick` field, plus any `file` fields): what the learner wants to
+/// go over, in their words, and any links to go from. Everything is checked before anything is made, and the course,
+/// its material and the Tutor chat are made together or not at all.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewQuickCram {
     pub topic: String,
+    pub links: Vec<NewLink>,
 }
 
-/// A new quick cram: the light course and its one unit, the topic.
+/// A new quick cram: the light course, its one unit (the topic), and the Tutor chat already teaching it.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCram {
     pub course: Course,
     pub unit: Unit,
+    pub chat: Chat,
 }
 
 /// Absent fields stay unchanged.
@@ -1266,6 +1347,9 @@ pub struct ChatPatch {
     pub title: Option<String>,
     #[specta(optional)]
     pub unit_ids: Option<Vec<Id>>,
+    /// Applies from the next omp start (the live one is restarted).
+    #[specta(optional)]
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1277,6 +1361,35 @@ pub struct BuildRequest {
     pub videos: Videos,
     /// The card kinds the builder seeds; empty = its own mix of all four.
     pub card_kinds: Vec<CardKind>,
+    /// How much effort the builder puts in; `None` = the course's setting.
+    #[specta(optional)]
+    pub effort: Option<Effort>,
+}
+
+/// How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
+/// is slower and uses more of the learner's plan.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Effort {
+    /// omp's own default level, `high`.
+    #[default]
+    Normal,
+    /// `xhigh`.
+    More,
+    /// `max` (models without it use their highest level).
+    Max,
+}
+
+impl Effort {
+    /// The `--thinking` level omp gets. Always explicit, so each step is more than the last whatever omp's
+    /// configured default is.
+    pub fn omp_level(self) -> &'static str {
+        match self {
+            Effort::Normal => "high",
+            Effort::More => "xhigh",
+            Effort::Max => "max",
+        }
+    }
 }
 
 /// Videos the map builder adds to each unit.
@@ -1302,6 +1415,17 @@ pub struct NewLink {
     pub title: String,
 }
 
+/// A link that would be accepted as a source (`POST /links/check`, the same check every link gets), before there
+/// is a course to add it to.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckedLink {
+    /// The address as it will be stored.
+    pub url: String,
+    /// Its host without `www.`, for the row: "khanacademy.org".
+    pub host: String,
+}
+
 /// Spoken or typed words about a new course (`POST /hear`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1309,25 +1433,28 @@ pub struct HearRequest {
     pub text: String,
 }
 
-/// What `POST /hear` picked out of the words; empty / `None` where nothing was said about it.
+/// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
+/// about it. Each field is one of New course's chips.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Heard {
-    /// Course code, as "MATH 251".
-    pub code: String,
-    /// The course's name: "Calc III".
-    pub title: String,
+    /// The course's code or short name, the way it would be titled: "MATH 251".
+    pub course: String,
+    /// What it is about, in words: "Calculus III".
+    pub subject: String,
     /// "Exam 2", "Midterm", "Final exam".
     pub exam_label: String,
-    /// Local exam day, `YYYY-MM-DD`, never in the past.
+    /// Local exam day, `YYYY-MM-DD`, today or later.
     pub exam_day: Option<String>,
     /// Exam time, `HH:MM`.
     pub exam_time: Option<String>,
+    /// Minutes a day they can study.
+    pub minutes_per_day: Option<u16>,
     pub topics: Vec<String>,
     /// What the learner is worried about.
     pub worries: Vec<String>,
-    /// Minutes a day they can study.
-    pub minutes: Option<u16>,
+    /// Material they mentioned: "Stewart, chapters 12 to 16", "the lecture slides".
+    pub material_hints: Vec<String>,
 }
 
 /// Error body for every non-2xx response.
@@ -1346,6 +1473,8 @@ pub struct AgentInfo {
     pub version: String,
     /// Models omp can use (`provider/id`).
     pub models: Vec<String>,
+    /// Listed models that cannot think harder (omp ignores `--thinking` for them).
+    pub no_thinking: Vec<String>,
     pub running: u32,
     pub error: String,
 }
@@ -1428,6 +1557,31 @@ pub struct ImportPreview {
     pub bytes: u64,
     /// A course on this machine already imported from the same share: importing updates it instead.
     pub existing_course_id: Option<Id>,
+    /// The web links in it (public `http(s)` addresses only). Agents open them only if the learner allows it when
+    /// importing (`ImportChoice.accept_links`) or later on the Sources page.
+    #[serde(default)]
+    pub links: Vec<PreviewLink>,
+    /// Links left out because they aren't public web addresses (a file path, this computer, a private network).
+    #[serde(default)]
+    pub links_left_out: u32,
+}
+
+/// A web link in a course being imported.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLink {
+    pub name: String,
+    pub url: String,
+    /// "youtube.com".
+    pub host: String,
+}
+
+/// `POST /import/:token` (optional body).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportChoice {
+    /// Let agents open the course's web links.
+    pub accept_links: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1499,7 +1653,7 @@ pub struct Me {
     pub id: Id,
     pub name: String,
     pub email: String,
-    /// Photo URL from Google; empty when none.
+    /// Photo URL (uploaded, else Google's); empty when none.
     #[serde(default)]
     pub picture: String,
     #[serde(default)]
@@ -1509,6 +1663,9 @@ pub struct Me {
     /// How many friends.
     #[serde(default)]
     pub friends: u32,
+    /// "Let people find me by email": off unless turned on; friends otherwise add each other with invite codes.
+    #[serde(default)]
+    pub findable: bool,
 }
 
 /// `GET /api/account`.
@@ -1527,10 +1684,25 @@ pub struct Account {
     #[serde(default)]
     #[specta(optional)]
     pub local: Option<LocalProfile>,
+    /// Signed in for the first time on this computer with a profile made here: ask whether to put its name, school,
+    /// major and photo on the online profile (`POST /api/account/profile-offer`). Nothing is uploaded until then.
+    #[serde(default)]
+    pub profile_offer: bool,
+    /// Profile listing changes waiting to reach the account service (retried in the background).
+    #[serde(default)]
+    pub pending_listings: u32,
 }
 
-/// `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. Signing in
-/// with Google later fills the online profile's empty fields from it.
+/// `POST /api/account/profile-offer`: the answer to "Use your profile from this computer online?".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProfileOffer {
+    /// Put the name, school, major and photo made on this computer on the online profile.
+    pub upload: bool,
+}
+
+/// `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
+/// sign-in CRAM asks before putting any of it on the online profile (`Account.profile_offer`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProfile {
@@ -1543,11 +1715,44 @@ pub struct LocalProfile {
     pub picture: String,
 }
 
-/// `POST /api/auth/start`: where to send the browser to sign in with Google.
+/// `POST /api/auth/start`: a sign-in waiting for the learner. They open `url` on any device (this computer, or their
+/// phone), type `code` and sign in with Google there; CRAM finishes on its own (`GET /api/auth/status`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthStart {
+    /// "KQTM-BXPD": eight letters to type on the sign-in page.
+    pub code: String,
+    /// The sign-in page, e.g. `https://cram.songseeker.cc/link`.
     pub url: String,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInState {
+    /// No sign-in started (or the last one was cancelled).
+    #[default]
+    Idle,
+    /// The code is showing; waiting for the learner to sign in on the page.
+    Waiting,
+    /// Signed in.
+    Done,
+    /// Ten minutes passed without a sign-in.
+    Expired,
+    /// Cancelled at Google, or the service refused; `message` says why.
+    Failed,
+}
+
+/// `GET /api/auth/status`: where the sign-in started here stands.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInStatus {
+    pub state: SignInState,
+    /// While waiting: the code and page to show.
+    #[specta(optional)]
+    pub start: Option<AuthStart>,
+    pub message: String,
 }
 
 /// Absent fields stay unchanged.
@@ -1560,6 +1765,9 @@ pub struct MePatch {
     pub school: Option<String>,
     #[specta(optional)]
     pub major: Option<String>,
+    /// "Let people find me by email".
+    #[specta(optional)]
+    pub findable: Option<bool>,
 }
 
 /// Someone else, as friends lists and the inbox show them.
@@ -1615,6 +1823,7 @@ pub struct Profile {
     pub courses: Vec<ProfileCourse>,
 }
 
+/// Someone who asked to be your friend: they chose to show who they are.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendRequest {
@@ -1624,6 +1833,27 @@ pub struct FriendRequest {
     pub at: Ms,
 }
 
+/// A request you sent by email: only what you typed shows, whoever has that address, until they accept.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingRequest {
+    pub id: Id,
+    pub label: String,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+/// An invite code you made that nobody used yet (the code itself is shown once, when made).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInvite {
+    pub id: Id,
+    #[specta(type = Num)]
+    pub at: Ms,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
 /// `GET /api/friends`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -1631,15 +1861,45 @@ pub struct Friends {
     pub friends: Vec<Person>,
     /// Asked you.
     pub incoming: Vec<FriendRequest>,
-    /// You asked.
-    pub outgoing: Vec<FriendRequest>,
+    /// You asked, by email.
+    pub outgoing: Vec<OutgoingRequest>,
+    /// People you blocked.
+    pub blocked: Vec<Person>,
+    pub invites: Vec<OpenInvite>,
 }
 
-/// `POST /api/friends/requests`.
+/// `POST /api/friends/requests`: answered the same whether or not anyone has that address.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AddFriend {
     pub email: String,
+}
+
+/// `POST /api/friends/invites`: a code that makes whoever uses it your friend, once, within a week.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    pub id: Id,
+    /// "KQTM-BXPD".
+    pub code: String,
+    /// A page to send instead of the code (`<service>/f/<code>`).
+    pub url: String,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
+/// `POST /api/friends/invites/redeem`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RedeemInvite {
+    pub code: String,
+}
+
+/// `POST /api/friends/blocks`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BlockPerson {
+    pub user_id: Id,
 }
 
 /// A course a friend sent you (`GET /api/inbox`).
@@ -1655,18 +1915,23 @@ pub struct InboxItem {
     pub note: String,
     #[specta(type = Num)]
     pub at: Ms,
-    /// Made by CRAM rather than a friend.
+    /// The course brings ready-made placement questions (read by the share service from the course itself).
     #[serde(default)]
     pub prebaked: bool,
 }
 
-/// `POST /api/courses/:id/send`: publishes the course when needed, then sends it to each friend.
+/// `POST /api/courses/:id/send`: sends the course's share link to each friend, with a note only they see.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SendCourse {
     /// Friends' user ids.
     pub to: Vec<Id>,
+    /// For these friends only; never the share's public note.
     pub note: String,
+    /// Publish (or bring the link up to date) with these choices first, as shown to the learner. Without it, a course
+    /// that isn't published is refused, and a published one is sent as last published.
+    #[specta(optional)]
+    pub publish: Option<ShareOptions>,
 }
 
 /// What `POST /api/courses/:id/send` did.
@@ -1674,7 +1939,7 @@ pub struct SendCourse {
 #[serde(rename_all = "camelCase")]
 pub struct SentCourse {
     pub sent: u32,
-    /// The course with its (possibly new) share.
+    /// The course with its share.
     pub course: Course,
 }
 
@@ -1687,24 +1952,165 @@ macro_rules! register {
 /// Writes `bindings.ts` for the web UI. Called by `cargo run -p xtask -- bindings`.
 pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_typescript::Error> {
     let types = register!(
-        Course, CourseSettings, Gating, Source, SourceKind, Unit, SourceRef, Pos, Prereq, UnitStatus, UnitState,
-        CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
-        NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
-        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
-        AnswerInput, AnswerReflection, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
-        CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
-        ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
-        LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,
+        Course,
+        CourseSettings,
+        Gating,
+        Source,
+        SourceKind,
+        Unit,
+        SourceRef,
+        Pos,
+        Prereq,
+        UnitStatus,
+        UnitState,
+        CourseGraph,
+        Card,
+        CardKind,
+        Origin,
+        Memory,
+        Phase,
+        Rating,
+        Confidence,
+        ReviewLog,
+        ReviewItem,
+        ReviewReason,
+        NextDue,
+        ReviewQueue,
+        ReviewQuery,
+        GradeInput,
+        GradeResult,
+        CheckRequest,
+        CheckResult,
+        Verdict,
+        QuizKind,
+        QuestionKind,
+        Difficulty,
+        FeedbackTiming,
+        QuizConfig,
+        Question,
+        QuizStatus,
+        Quiz,
+        Answer,
+        AnswerPass,
+        GradedBy,
+        AnswerInput,
+        AnswerReflection,
+        Plan,
+        PlanDay,
+        PlanItem,
+        PlanItemKind,
+        PlanFit,
+        DayOverride,
+        Insights,
+        ForecastPoint,
+        CalibrationBin,
+        Mistake,
+        WeakObjective,
+        ActivityPoint,
+        ChatRole,
+        ChatStatus,
+        Chat,
+        ChatMessage,
+        Author,
+        ToolNote,
+        Widget,
+        WidgetKind,
+        WidgetReply,
+        StuckRung,
+        LessonStep,
+        WorkedStep,
+        LessonChoice,
+        LessonResponse,
+        LessonOutline,
+        OutlineStep,
+        NewChat,
+        BranchChat,
+        SendMessage,
+        Event,
+        NewCourse,
+        NewQuickCram,
+        QuickCram,
         CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
-        ApiError, AgentInfo, ShareOptions,
-        CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
-        PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,
-        UnitBelief, PrimingSession, StartPriming, PrimingAnswer, PrimingFeedback, PrimingConfidence,
-        FlagPrimingQuestion, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
-        PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
-        UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, LocalProfile, AuthStart, MePatch, Person,
-        ProfileCourse, Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
+        UnitInput,
+        UnitPatch,
+        CardInput,
+        CardPatch,
+        ChatPatch,
+        BuildRequest,
+        Videos,
+        Effort,
+        QuestionTypes,
+        NewLink,
+        CheckedLink,
+        HearRequest,
+        Heard,
+        ApiError,
+        AgentInfo,
+        ShareOptions,
+        CourseOrigin,
+        ShareInfo,
+        ImportPreview,
+        ImportFromUrl,
+        UpdateCheck,
+        MergeReport,
+        PublishResult,
+        Familiarity,
+        PriorSource,
+        Prior,
+        PrimingStatus,
+        PrimingMode,
+        PrimingSessionStatus,
+        PrimingTier,
+        PrimingQuestion,
+        UnitBelief,
+        PrimingSession,
+        StartPriming,
+        PrimingAnswer,
+        PrimingFeedback,
+        PrimingNext,
+        StrugglingWith,
+        SelfRating,
+        ConfidentMiss,
+        PrimingResult,
+        PriorPatch,
+        PlanMode,
+        Depth,
+        UnitCoverage,
+        CramSession,
+        CramBlock,
+        CramBlockStatus,
+        StartCram,
+        CramSheet,
+        SheetSection,
+        UnitFlag,
+        UnitFlagPatch,
+        UnitStruggling,
+        SchedulerInfo,
+        Visibility,
+        Me,
+        Account,
+        LocalProfile,
+        ProfileOffer,
+        AuthStart,
+        SignInState,
+        SignInStatus,
+        MePatch,
+        Person,
+        ProfileCourse,
+        Profile,
+        FriendRequest,
+        OutgoingRequest,
+        OpenInvite,
+        Friends,
+        AddFriend,
+        Invite,
+        RedeemInvite,
+        BlockPerson,
+        InboxItem,
+        SendCourse,
+        SentCourse,
+        PreviewLink,
+        ImportChoice,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }
@@ -1866,6 +2272,14 @@ pub struct UnitFlagPatch {
     pub flag: Option<UnitFlag>,
 }
 
+/// "I'm struggling with this" on a whole unit (its panel), or taking it back. Marked, the plan teaches it earlier and
+/// the tutor starts there; taken back, the mark also comes off every Find what you know question of the unit.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitStruggling {
+    pub struggling: bool,
+}
+
 // ───────────────────────────── priming ("Find what you know") ─────────────────────────────
 
 /// How much of a unit the learner already knows.
@@ -1956,10 +2370,14 @@ pub struct PrimingQuestion {
     pub unit_id: Id,
     pub unit_title: String,
     pub tier: PrimingTier,
-    /// Mcq, TrueFalse or Numeric only: graded instantly, no agent mid-session.
+    /// Mcq or TrueFalse, plus Numeric when the course asks mixed question types: graded instantly, no agent
+    /// mid-session.
     pub kind: QuestionKind,
     pub prompt: String,
     pub choices: Vec<String>,
+    /// Its unit is marked "I'm struggling with this" (on this question or another of the unit's).
+    #[serde(default)]
+    pub struggling: bool,
 }
 
 /// The session's current picture of one unit.
@@ -1988,8 +2406,8 @@ pub struct PrimingSession {
     pub beliefs: Vec<UnitBelief>,
     /// The question to answer now; `None` when Preparing, Done, or every unit is settled.
     pub current: Option<PrimingQuestion>,
-    /// The answer just given, waiting for "How confident were you?" before it counts (`PrimingConfidence`). While
-    /// it is here no other question can be answered.
+    /// The answer just given, shown graded until the learner goes on (`PrimingNext`), which makes it count. While it
+    /// is here no other question can be answered.
     pub feedback: Option<PrimingFeedback>,
     pub answered: u32,
     /// Rough number of questions left, for "about 6 more".
@@ -2012,12 +2430,17 @@ pub struct StartPriming {
     pub mode: Option<PrimingMode>,
 }
 
-/// An answer to the current question. How confident the learner was comes after the feedback (`PrimingConfidence`).
+/// An answer to the current question, with how sure the learner was before seeing whether it was right.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrimingAnswer {
     pub question_id: Id,
     pub response: String,
+    /// How sure, 1–10, set before the reveal: 1–4 counts as a guess, 5–7 unsure, 8–10 sure
+    /// (`cram_core::priming::confidence`). Ignored with `dont_know` or `not_sure`, which have none.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
     /// "I haven't learned this yet".
     pub dont_know: bool,
     /// "Not sure": seen it but can't answer it (the unit leans Partial). Never with `dont_know`.
@@ -2026,8 +2449,7 @@ pub struct PrimingAnswer {
     pub elapsed_ms: u32,
 }
 
-/// An answer graded and shown back: right or wrong, the answer and why. It counts once the learner says how confident
-/// they were.
+/// An answer graded and shown back: right or wrong, the answer and why. It counts once the learner goes on.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrimingFeedback {
@@ -2036,6 +2458,9 @@ pub struct PrimingFeedback {
     /// As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet" and
     /// "Not sure".
     pub response: String,
+    /// The 1–10 they set before the reveal; `None` after "I haven't learned this yet" or "Not sure".
+    #[serde(default)]
+    pub sure: Option<u8>,
     pub correct: bool,
     pub dont_know: bool,
     #[serde(default)]
@@ -2046,26 +2471,25 @@ pub struct PrimingFeedback {
     pub explanation: String,
 }
 
-/// "How confident were you?", after the feedback: makes the answer count and moves on.
+/// Going on from the feedback: the answer counts, with what they knew and didn't in their words, and the next
+/// question comes.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PrimingConfidence {
+pub struct PrimingNext {
     pub question_id: Id,
-    /// 1–10; `None` when not given (and after "I haven't learned this yet" or "Not sure"). 1–3 counts as a guess,
-    /// 4–6 unsure, 7–10 sure (`cram_core::priming::confidence`).
-    pub sure: Option<u8>,
-    /// What they knew and what they didn't, in their words (optional, up to 2000 characters; trimmed). The tutor
-    /// reads it.
+    /// Optional, up to 2000 characters; trimmed. The tutor reads it.
     #[serde(default)]
     pub note: String,
 }
 
-/// Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
-/// when the session still needs them.
+/// "I'm struggling with this" on a question, or taking it back. Nothing is wrong with the question: its unit moves
+/// up the plan and the tutor starts there. Marking stores it on the question (the tutor sees where it got hard);
+/// taking it back clears the whole unit's mark.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct FlagPrimingQuestion {
+pub struct StrugglingWith {
     pub question_id: Id,
+    pub struggling: bool,
 }
 
 /// Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result).
@@ -2076,7 +2500,7 @@ pub struct SelfRating {
     pub level: Familiarity,
 }
 
-/// Answered "Sure" and got it wrong: shown at the end and where the tutor starts.
+/// Answered sure (8–10, before the reveal) and got it wrong: shown at the end and where the tutor starts.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfidentMiss {
@@ -2085,7 +2509,7 @@ pub struct ConfidentMiss {
     pub response: String,
     pub answer: String,
     pub explanation: String,
-    /// What they said they knew and didn't (`PrimingConfidence::note`); '' when they wrote nothing.
+    /// What they said they knew and didn't (`PrimingNext::note`); '' when they wrote nothing.
     #[serde(default)]
     pub note: String,
 }

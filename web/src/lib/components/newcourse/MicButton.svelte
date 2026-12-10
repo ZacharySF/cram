@@ -5,8 +5,8 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 
 	/**
-	 * The big round mic: the primary pill made round (ink, CRAM's accent dither rising inside). Listening lifts the
-	 * dither and rings it with a halo of round dots in the accent sweep. A tap starts and stops; held down on a touch
+	 * The big mic: a square ink key with softened corners and CRAM's accent dither rising inside. Listening lifts the
+	 * dither and rings it with a glow of dither dots in the accent sweep. A tap starts and stops; held down on a touch
 	 * screen it talks while held (let go to stop).
 	 */
 	let { size = 104, listening, ontoggle }: { size?: number; listening: boolean; ontoggle: (on: boolean) => void } = $props();
@@ -53,7 +53,7 @@
 	onclick={click}
 	oncontextmenu={(e) => e.preventDefault()}
 >
-	{#if listening}<span class="halo" aria-hidden="true"><DitherFill ramp="center" from={-0.1} to={held ? 1.1 : 0.85} cell={3} colors={ink.sweep} round /></span>{/if}
+	{#if listening}<span class="halo" aria-hidden="true"><DitherFill ramp="center" from={-0.1} to={held ? 1.1 : 0.85} cell={3} colors={ink.sweep} /></span>{/if}
 	<span class="disc">
 		<DitherFill ramp="up" from={-0.9} to={0.4} lift={held ? 1 : listening ? 0.55 : 0} cell={3} colors={[ink.accent]} />
 		<span class="ic">{#if listening}<Square />{:else}<Mic />{/if}</span>
@@ -70,7 +70,7 @@
 		flex: none;
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
+		border-radius: calc(var(--dx-r) * 2);
 		background: none;
 		cursor: pointer;
 		touch-action: none;
@@ -85,7 +85,7 @@
 	.halo {
 		position: absolute;
 		inset: calc(var(--s) * -0.55);
-		border-radius: 999px;
+		border-radius: 0;
 		overflow: hidden;
 		pointer-events: none;
 		mask: radial-gradient(circle closest-side, transparent 52%, #000 64%, transparent 100%);
@@ -99,7 +99,7 @@
 		inline-size: 100%;
 		block-size: 100%;
 		border: 1px solid var(--dx-ink);
-		border-radius: 999px;
+		border-radius: calc(var(--dx-r) * 2);
 		background: var(--dx-ink);
 		color: var(--dx-ground);
 		box-shadow: 0 16px 40px -14px oklch(0 0 0 / 0.7);

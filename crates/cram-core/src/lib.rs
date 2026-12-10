@@ -5,7 +5,6 @@
 pub mod crunch;
 pub mod fsrs;
 pub mod graph;
-pub mod heard;
 pub mod insights;
 pub mod lesson;
 pub mod plan;

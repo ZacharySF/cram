@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A pill row of pill choices; the chosen one holds a dither. Arrow keys move the choice (a radio group). */
+	/** A row of square choices; the chosen one holds the accent dither rising in a strip at its foot, under the words, the others a faint one on hover. Arrow keys move the choice (a radio group). */
 	let {
 		options,
 		value = $bindable(),
@@ -36,7 +36,7 @@
 			onclick={() => pick(o.value)}
 			onkeydown={(e) => key(e, i)}
 		>
-			{#if value === o.value}<DitherFill ramp="up" from={-0.2} to={0.6} cell={2} colors={[ink.accent]} />{/if}
+			{#if value === o.value}<span class="foot" aria-hidden="true"><DitherFill ramp="up" from={0.1} to={0.75} cell={2} colors={[ink.accent]} /></span>{/if}
 			<span>{o.label}</span>
 		</button>
 	{/each}
@@ -45,35 +45,56 @@
 <style>
 	.seg {
 		display: inline-flex;
-		gap: 2px;
-		padding: 2px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
+		overflow: hidden;
 	}
 	button {
 		position: relative;
 		isolation: isolate;
 		overflow: hidden;
-		min-block-size: calc(var(--dx-tap) - 6px);
+		min-block-size: calc(var(--dx-tap) - 2px);
 		padding: 0 12px;
 		background: none;
-		border: 1px solid transparent;
-		border-radius: 999px;
-		font-family: var(--dx-sans);
-		font-size: 12.5px;
-		font-weight: 500;
+		border: 0;
+		border-inline-start: 1px solid var(--dx-line);
+		font-family: var(--dx-mono);
+		font-size: 11.5px;
 		color: var(--dx-ink-3);
 		cursor: pointer;
+	}
+	button:first-child {
+		border-inline-start: 0;
+	}
+	/* hover: a faint dither strip at the foot, under the words */
+	button::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 30%;
+		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
+		image-rendering: pixelated;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 140ms var(--dx-ease);
 	}
 	button:hover {
 		color: var(--dx-ink);
 	}
+	button:hover:not(.on)::after {
+		opacity: 1;
+	}
 	button.on {
 		color: var(--dx-ink);
-		border-color: var(--dx-accent);
 	}
-	span {
+	.foot {
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 30%;
+		z-index: -1;
+	}
+	span:not(.foot) {
 		position: relative;
 	}
 </style>

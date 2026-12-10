@@ -23,6 +23,12 @@ export function isOpen(s: PrimingSession | null | undefined): s is PrimingSessio
 export const PRIME_KEY = 'F';
 
 /**
+ * Whether a course offers Find what you know at all (map, palette, the F key). A quick cram is one thing gone over
+ * with the tutor: there is nothing to place, so it never offers itself there.
+ */
+export const primable = (course: { quick?: boolean }) => !course.quick;
+
+/**
  * The course-wide entry (map toolbar, palette): resume an open session, find what you know on a course never
  * primed (or skipped), check again once it's done.
  */

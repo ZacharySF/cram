@@ -304,7 +304,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
         .call(move |c| {
             let snap = Snapshot::load(c, &id)?;
             let misses = confident_misses(c, &snap, &ids)?;
-            Ok((snap, db::sources(c, &id)?, misses))
+            Ok((snap, db::agent_sources(c, &id)?, misses))
         })
         .await
         .map_err(|e| e.message)?;
@@ -343,7 +343,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
         }
     }
     message.push_str(&format!("\nCall `{TOOL}` once with every section."));
-    let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, TOOL).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, TOOL, None).await?;
     let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate(v, &units)).await;
     worker.close();
     let now = now_ms();
@@ -377,6 +377,7 @@ mod tests {
             started_at: None,
             prior: None,
             flag: None,
+            struggling: false,
             created_at: 0,
         }
     }

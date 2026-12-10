@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import ImportPreviewCard from '#lib/components/share/ImportPreviewCard.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
@@ -41,7 +42,7 @@
 
 <main class="import">
 	<header class="top">
-		<a class="mark" href="/"><span class="dx-word">cram<span class="bang">!</span></span></a>
+		<a class="mark" href="/" aria-label="CRAM, all courses"><Logo size={28} /></a>
 	</header>
 
 	<section class="stage" aria-live="polite">
@@ -83,7 +84,7 @@
 		min-block-size: 44px;
 	}
 	.mark {
-		font-size: 30px;
+		display: inline-flex;
 		line-height: 1;
 		letter-spacing: 0.02em;
 		color: var(--dx-ink);

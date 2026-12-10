@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -15,7 +15,8 @@
 	import NameStep from './newcourse/NameStep.svelte';
 	import StudyStep from './newcourse/StudyStep.svelte';
 	import TellStep from './newcourse/TellStep.svelte';
-	import { buildPath, estimate, watchBuild } from './newcourse/building.svelte.ts';
+	import { buildPath, watchBuild } from './newcourse/building.svelte.ts';
+	import { estimate } from './newcourse/build-state.ts';
 	import { Draft } from './newcourse/draft.svelte.ts';
 
 	/**
@@ -44,6 +45,15 @@
 	let made: Course | null = null;
 
 	const agentOff = $derived(live.agent.value?.available === false);
+	/** Without agents nothing can hear: the flow starts at the name. */
+	const first = $derived(agentOff ? 1 : 0);
+	$effect(() => {
+		if (step < first) step = first;
+	});
+	// omp's answer can arrive after the first step is left: what it heard fills the later questions then
+	$effect(() => {
+		if (draft.heard && step > 0) untrack(() => draft.applyHeard());
+	});
 	const examAt = $derived(draft.examOn ? fromInputs(draft.examDay, draft.examTime) : null);
 	const blocked = $derived.by((): string | null => {
 		if (step === 1 && !draft.title.trim()) return 'Give it a name first.';
@@ -55,7 +65,7 @@
 	async function go(to: number) {
 		if (to === step || busy) return;
 		if (step === 0) draft.applyHeard();
-		step = Math.max(0, Math.min(LAST, to));
+		step = Math.max(first, Math.min(LAST, to));
 		error = null;
 		await tick();
 		// the name step focuses its field; elsewhere the new question is focused so it is read out
@@ -91,8 +101,7 @@
 					settings: null,
 					visibility: draft.visibility
 				});
-				const m = Math.max(0, Math.round(draft.minutes));
-				const daily: [number, number, number, number, number, number, number] = [m, m, m, m, m, m, m];
+				const daily = draft.dailyMinutes;
 				made = daily.some((x, i) => x !== c.settings.dailyMinutes[i]) ? await api.patchCourse(c.id, { settings: { ...c.settings, dailyMinutes: daily } }) : c;
 			}
 			const course = made;
@@ -111,9 +120,9 @@
 				return;
 			}
 			busy = 'build';
-			const chat = await api.build(course.id, draft.instructions, { videos: draft.videos, cardKinds: draft.kinds });
+			const chat = await api.build(course.id, draft.instructions, { videos: draft.videos, cardKinds: draft.kinds, effort: draft.effort });
 			watchBuild(course.id, chat.id, course.title);
-			ui.showChat(course.id, chat.id);
+			ui.dock.show(course.id, chat.id);
 			live.course(course.id).upsertChat(chat);
 			onclose?.();
 			await goto(buildPath(course.id));
@@ -129,10 +138,13 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="flow" class:embedded onkeydown={key}>
-	<nav class="dots" aria-label={`Step ${step + 1} of ${STEPS.length}`}>
+	<nav class="dots" aria-label={`Step ${step - first + 1} of ${STEPS.length - first}`}>
 		{#each STEPS as st, i (st.title)}
-			<button type="button" class:done={i < step} class:on={i === step} aria-label={`Step ${i + 1}: ${st.title}`} aria-current={i === step ? 'step' : undefined} disabled={i > step || !!busy} onclick={() => go(i)}></button>
+			{#if i >= first}
+				<button type="button" class:done={i < step} class:on={i === step} aria-label={`Step ${i - first + 1}: ${st.title}`} aria-current={i === step ? 'step' : undefined} disabled={i > step || !!busy} onclick={() => go(i)}></button>
+			{/if}
 		{/each}
+		<span class="count dx-label" aria-hidden="true">{step - first + 1} / {STEPS.length - first}</span>
 	</nav>
 
 	<header class="head">
@@ -169,7 +181,7 @@
 	{#if step === LAST && agentOff}<p class="dx-hint">The agents are off: the course and your material are saved, and you add units by hand until omp runs.</p>{/if}
 
 	<footer class="foot">
-		{#if step > 0}
+		{#if step > first}
 			<Button variant="quiet" size="lg" onclick={() => go(step - 1)} disabled={!!busy}>
 				{#snippet icon()}<ArrowLeft />{/snippet}
 				Back
@@ -198,29 +210,38 @@
 	}
 	.dots {
 		display: flex;
-		gap: 8px;
+		align-items: center;
+		gap: 6px;
 	}
 	.dots button {
 		inline-size: 8px;
 		block-size: 8px;
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
+		border-radius: 1px;
 		background: var(--dx-line-2);
 		cursor: pointer;
 		transition:
 			inline-size 220ms var(--dx-ease),
-			background 220ms var(--dx-ease);
+			background-color 220ms var(--dx-ease);
 	}
 	.dots button:disabled {
 		cursor: default;
+	}
+	.dots button:not(:disabled):hover {
+		background-color: var(--dx-ink-2);
+	}
+	.count {
+		margin-inline-start: 8px;
+		font-variant-numeric: tabular-nums;
 	}
 	.dots button.done {
 		background: var(--dx-ink-3);
 	}
 	.dots button.on {
 		inline-size: 28px;
-		background: var(--dx-accent);
+		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x, color-mix(in oklch, var(--dx-accent) 55%, transparent);
+		image-rendering: pixelated;
 	}
 	.head {
 		display: grid;

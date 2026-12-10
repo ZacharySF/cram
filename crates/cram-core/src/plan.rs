@@ -156,7 +156,8 @@ fn classic(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clo
         .collect();
     let topo: HashMap<String, usize> =
         topo_order(view.units, view.prereqs).into_iter().enumerate().map(|(i, id)| (id, i)).collect();
-    let topo_first = order_by(&to_learn, view.prereqs, |u| (!touched_today(u), topo[&u.id]));
+    // Units the learner said they're struggling with come as early as their prerequisites allow.
+    let topo_first = order_by(&to_learn, view.prereqs, |u| (!touched_today(u), !u.struggling, topo[&u.id]));
     let packer = Packer {
         view,
         horizon: &horizon,
@@ -170,7 +171,8 @@ fn classic(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clo
     let mut fit = None;
     if !packed.dropped.is_empty() {
         // Rule 5: does not fit. Re-pack with heavy units first so the dropped ones are the low-weight ones.
-        let weight_first = order_by(&to_learn, view.prereqs, |u| (!touched_today(u), Reverse(u.weight), topo[&u.id]));
+        let weight_first =
+            order_by(&to_learn, view.prereqs, |u| (!touched_today(u), !u.struggling, Reverse(u.weight), topo[&u.id]));
         packed = packer.pack(&weight_first, reviews);
         let short_minutes: u32 = packed
             .dropped

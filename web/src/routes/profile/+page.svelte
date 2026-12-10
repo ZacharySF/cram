@@ -1,27 +1,30 @@
 <script lang="ts">
 	import Pencil from '@lucide/svelte/icons/pencil';
-	import LogOut from '@lucide/svelte/icons/log-out';
-	import { goto } from '$app/navigation';
+	import UserRoundPlus from '@lucide/svelte/icons/user-round-plus';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
-	import GoogleSignIn from '#lib/components/account/GoogleSignIn.svelte';
+	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import PhotoSlot from '#lib/components/account/PhotoSlot.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
+	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
+	import ProfileStep from '#lib/components/account/ProfileStep.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
+	import LookSettings from '#lib/components/settings/LookSettings.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Profile, Visibility } from '#lib/api/bindings.ts';
 
 	/**
-	 * Your profile: the header (edit name, school and major in place, and the photo: uploaded to this computer and
-	 * shown in place of Google's), your courses and who sees each, sign out.
-	 * Signed in with Google, the courses are the ones listed online. With only the profile made on this computer, every
-	 * course here shows with who can see it (changeable), and a quiet line says what an online account adds.
+	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
+	 * no profile, a line and "Make a profile"), then every course here with who can see it (changeable) beside
+	 * Settings › Account (sign in, or Go offline), then the Look. Signed in, "On your profile" shows what others see,
+	 * each with "Remove from profile", a line says when profile changes are still waiting to go out, and Delete my
+	 * online account sits at the end of the account side.
 	 */
-	const me = $derived(account.current?.signedIn ? (account.current.me ?? null) : null);
+	const me = $derived(account.current?.signedIn ? (account.me ?? null) : null);
 	const meId = $derived(me?.id);
 	const local = $derived(me ? null : account.local);
 
@@ -48,12 +51,14 @@
 		};
 	});
 
-	// on this computer only: the courses here, read from the live list
+	// the courses here, read from the live list
 	$effect(() => {
-		if (local) live.courses.ensure();
+		live.courses.ensure();
 	});
 	const here = $derived(
-		[...(live.courses.value ?? [])].sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
+		[...(live.courses.value ?? [])]
+			.filter((c) => !c.quick)
+			.sort((a, b) => (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
 	);
 	/** Per course: the pick being saved (shown meanwhile) and why it failed (the old choice shows again). */
 	let privacy = $state<Record<string, { want?: Visibility; error: string | null }>>({});
@@ -63,12 +68,15 @@
 			await api.patchCourse(id, { visibility: v });
 			await live.courses.load();
 			privacy[id] = { error: null };
+			// the listing follows through the queue; read the profile again so the change shows when it already went out
+			if (meId) attempt++;
 		} catch (err) {
 			privacy[id] = { error: message(err) };
 		}
 	}
 
 	let editing = $state(false);
+	let making = $state(false);
 	let draft = $state({ name: '', school: '', major: '' });
 	let saving = $state(false);
 	let saveError = $state<string | null>(null);
@@ -104,126 +112,219 @@
 		}
 	}
 
-	let leaving = $state(false);
-	async function signOut() {
-		leaving = true;
+	/** Per listing: being taken off, or why it couldn't be (the course then stays as it was). */
+	let removing = $state<Record<string, { busy: boolean; error: string | null }>>({});
+	async function removeListing(shareId: string) {
+		removing[shareId] = { busy: true, error: null };
 		try {
-			await account.signOut();
-			await goto('/');
+			await api.removeFromProfile(shareId);
+			if (meId) profile = await api.user(meId);
+			void live.courses.load();
+			delete removing[shareId];
 		} catch (err) {
-			saveError = message(err);
-		} finally {
-			leaving = false;
+			removing[shareId] = { busy: false, error: message(err) };
 		}
 	}
 
-	// the header reads the account (fresh after an edit), the courses come from the profile; on this computer only,
-	// no friends count
+	let deleting = $state<'' | 'ask' | 'busy'>('');
+	let deleteError = $state<string | null>(null);
+	async function deleteAccount() {
+		deleting = 'busy';
+		deleteError = null;
+		try {
+			await account.deleteAccount();
+			deleting = '';
+		} catch (err) {
+			deleteError = message(err);
+			deleting = 'ask';
+		}
+	}
+
+	// the header reads the account (fresh after an edit); offline, no friends count
 	const head = $derived(
 		me ? { ...me, picture: account.who?.picture ?? '', friends: me.friends ?? profile?.friends } : local ? { ...local, friends: null } : null
 	);
 	const courses = $derived(profile?.courses ?? []);
 </script>
 
-<svelte:head><title>{head ? `${head.name} · CRAM` : 'Profile · CRAM'}</title></svelte:head>
+<svelte:head><title>{head ? `${head.name} · CRAM` : 'You · CRAM'}</title></svelte:head>
 
-<AccountPage local>
-	{#if head}
-		{#if editing}
-			<ProfileHeader person={head}>
-				{#snippet face()}<PhotoSlot name={draft.name || head.name} picture={head.picture} bind:error={photoError} />{/snippet}
-				<form class="edit" onsubmit={save}>
-					<label class="dx-field">
-						<span class="dx-label">Name</span>
-						<input class="dx-input" bind:value={draft.name} autocomplete="name" required />
-					</label>
-					<div class="pair">
-						<label class="dx-field">
-							<span class="dx-label">School</span>
-							<input class="dx-input" bind:value={draft.school} placeholder="Texas A&M University" autocomplete="organization" />
-						</label>
-						<label class="dx-field">
-							<span class="dx-label">Major</span>
-							<input class="dx-input" bind:value={draft.major} placeholder="Marine Biology" />
-						</label>
-					</div>
-					{#if photoError}<p class="dx-error" role="alert">{photoError}</p>{/if}
-					{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
-					<div class="row">
-						<Button variant="primary" type="submit" busy={saving}>Save</Button>
-						<Button variant="quiet" onclick={() => (editing = false)} disabled={saving}>Cancel</Button>
-					</div>
-				</form>
-			</ProfileHeader>
-		{:else}
-			<ProfileHeader person={head} linkFriends={!!me}>
-				{#snippet actions()}
-					<Button onclick={edit}>
-						{#snippet icon()}<Pencil aria-hidden="true" />{/snippet}
-						Edit profile
-					</Button>
-					{#if me}
-						<Button variant="quiet" busy={leaving} onclick={signOut}>
-							{#snippet icon()}<LogOut aria-hidden="true" />{/snippet}
-							Sign out
-						</Button>
-					{/if}
-				{/snippet}
-			</ProfileHeader>
-			{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
-		{/if}
-
-		{#if !me}
-			<div class="online dx-soft"><span>Friends and sharing to friends need an online account —</span> <GoogleSignIn quiet /></div>
-		{/if}
-
-		<section class="block">
-			<div class="bar">
-				<h2 class="h2">Your courses</h2>
-				<span class="dx-faint hint">Courses with a lock are private: only you see them.</span>
+<AccountPage>
+	{#if making}
+		<section class="make dx-pane"><ProfileStep local onback={() => (making = false)} /></section>
+	{:else if !head}
+		<header class="none">
+			<h1 class="dx-title">You</h1>
+			<p class="dx-soft">No profile, and that’s fine: CRAM works the same without one. Make one to put your name and photo here.</p>
+			<div>
+				<Button onclick={() => (making = true)}>
+					{#snippet icon()}<UserRoundPlus aria-hidden="true" />{/snippet}
+					Make a profile
+				</Button>
 			</div>
-			{#if me}
-				{#if error}
+		</header>
+	{:else if editing}
+		<ProfileHeader person={head}>
+			{#snippet face()}<PhotoSlot name={draft.name || head.name} picture={head.picture} bind:error={photoError} />{/snippet}
+			<form class="edit" onsubmit={save}>
+				<label class="dx-field">
+					<span class="dx-label">Name</span>
+					<input class="dx-input" bind:value={draft.name} autocomplete="name" required />
+				</label>
+				<div class="pair">
+					<label class="dx-field">
+						<span class="dx-label">School</span>
+						<input class="dx-input" bind:value={draft.school} placeholder="Texas A&M University" autocomplete="organization" />
+					</label>
+					<label class="dx-field">
+						<span class="dx-label">Major</span>
+						<input class="dx-input" bind:value={draft.major} placeholder="Electrical Engineering" />
+					</label>
+				</div>
+				{#if photoError}<p class="dx-error" role="alert">{photoError}</p>{/if}
+				{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
+				<div class="row">
+					<Button variant="primary" type="submit" busy={saving}>Save</Button>
+					<Button variant="quiet" onclick={() => (editing = false)} disabled={saving}>Cancel</Button>
+				</div>
+			</form>
+		</ProfileHeader>
+	{:else}
+		<ProfileHeader person={head} linkFriends={!!me}>
+			{#snippet actions()}
+				<Button onclick={edit}>
+					{#snippet icon()}<Pencil aria-hidden="true" />{/snippet}
+					Edit profile
+				</Button>
+			{/snippet}
+		</ProfileHeader>
+		{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
+	{/if}
+
+	<ProfileOffer />
+
+	<div class="split">
+		<div class="main">
+			<section class="block" aria-labelledby="courses-title">
+				<div class="bar">
+					<h2 class="h2" id="courses-title">Your courses</h2>
+					<span class="dx-hint">
+						{me
+							? 'Who can see each one. Friends and Everyone show a course on your profile once it’s shared.'
+							: 'Who can see each one. Friends and Everyone show a course on your profile once you share it and sign in; until then only you see it.'}
+					</span>
+				</div>
+				{#if live.courses.error && !live.courses.value}
 					<p class="dx-error" role="alert">
-						{error}
-						<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+						Couldn’t load your courses: {live.courses.error}
+						<button type="button" class="dx-link" onclick={() => live.courses.load()}>Try again</button>
 					</p>
-				{:else if !profile}
+				{:else if !live.courses.value}
 					<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
-				{:else if !courses.length}
-					<p class="dx-soft empty">No courses on your profile yet. Choose who can see a course in its settings.</p>
+				{:else if !here.length}
+					<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
 				{:else}
-					<div class="grid">
-						{#each courses as c (c.shareId)}<ProfileCourseTile course={c} />{/each}
-					</div>
+					<ul class="rows dx-pane">
+						{#each here as c (c.id)}
+							{@const p = privacy[c.id]}
+							{@const subject = c.subject.trim()}
+							<li>
+								<a class="what" href={`/c/${c.id}`}>
+									<span class="code dx-pixel">{c.title}</span>
+									{#if subject}<span class="dx-soft sub">{subject}</span>{/if}
+								</a>
+								<PrivacyChoice bare label={`Who can see ${c.title}`} value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
+								{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it, so it stays as it was. {p.error}</p>{/if}
+							</li>
+						{/each}
+					</ul>
 				{/if}
-			{:else if live.courses.error && !live.courses.value}
-				<p class="dx-error" role="alert">
-					Couldn’t load your courses: {live.courses.error}
-					<button type="button" class="dx-link" onclick={() => live.courses.load()}>Try again</button>
-				</p>
-			{:else if !live.courses.value}
-				<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
-			{:else if !here.length}
-				<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
-			{:else}
-				<div class="grid here">
-					{#each here as c (c.id)}
-						{@const p = privacy[c.id]}
-						{@const subject = c.subject.trim()}
-						<!-- as on home: the course's name big, its subject beneath -->
-						<ProfileCourseTile course={{ code: subject ? c.title : '', title: subject || c.title, visibility: c.visibility ?? 'private' }} href={`/c/${c.id}`}>
-							<PrivacyChoice value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} onchange={(v) => setVisibility(c.id, v)} />
-							{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it: {p.error}</p>{/if}
-						</ProfileCourseTile>
-					{/each}
+			</section>
+
+			{#if me}
+				<section class="block" aria-labelledby="listed-title">
+					<div class="bar">
+						<h2 class="h2" id="listed-title">On your profile</h2>
+						<span class="dx-hint">What friends{courses.some((c) => c.visibility === 'public') ? ' and everyone' : ''} see when they open your profile.</span>
+					</div>
+					{#if account.current?.pendingListings}
+						<p class="dx-hint pending" role="status">
+							{account.current.pendingListings === 1 ? 'One change is' : `${account.current.pendingListings} changes are`} still on the way to your profile. CRAM keeps trying in the background.
+						</p>
+					{/if}
+					{#if error}
+						<p class="dx-error" role="alert">
+							{error}
+							<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+						</p>
+					{:else if !profile}
+						<div class="wait"><Loader kind="breathe" size={16} label="Loading your profile" /></div>
+					{:else if !courses.length}
+						<p class="dx-soft empty">Nothing yet. Share a course and pick Friends or Everyone above to show it here.</p>
+					{:else}
+						<div class="grid">
+							{#each courses as c (c.shareId)}
+								{@const r = removing[c.shareId]}
+								<ProfileCourseTile course={c}>
+									<button type="button" class="dx-link" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
+									{#if r?.error}<p class="dx-error" role="alert">Couldn’t remove it, so it stays. {r.error}</p>{/if}
+								</ProfileCourseTile>
+							{/each}
+						</div>
+					{/if}
+				</section>
+			{/if}
+		</div>
+
+		<aside class="side">
+			<div class="dx-pane pane"><AccountSettings /></div>
+			{#if me}
+				<div class="dx-pane pane danger">
+					<h2 class="dx-label">Delete online account</h2>
+					{#if deleting}
+						<p class="dx-soft">
+							This deletes your online profile, friends, invites, sent courses and profile listings on CRAM’s share service. Share links you made keep working until you stop sharing them. Your courses and progress on this computer stay.
+						</p>
+						{#if deleteError}<p class="dx-error" role="alert">{deleteError}</p>{/if}
+						<div class="row">
+							<Button variant="primary" busy={deleting === 'busy'} onclick={deleteAccount}>Delete it</Button>
+							<Button variant="quiet" disabled={deleting === 'busy'} onclick={() => (deleting = '')}>Keep it</Button>
+						</div>
+					{:else}
+						<p class="dx-hint">Removes everything kept for you online. This computer keeps your courses.</p>
+						<div class="row"><Button variant="quiet" onclick={() => (deleting = 'ask')}>Delete my online account…</Button></div>
+					{/if}
 				</div>
 			{/if}
-		</section>
-	{/if}
+		</aside>
+	</div>
+
+	<div class="look"><LookSettings /></div>
 </AccountPage>
 
 <style>
+	.none {
+		display: grid;
+		gap: 12px;
+		padding-block: 10px;
+	}
+	.none h1,
+	.none p {
+		margin: 0;
+	}
+	.none h1 {
+		font-size: 34px;
+	}
+	.none p {
+		max-inline-size: 56ch;
+		font-size: 15.5px;
+		line-height: 1.5;
+	}
+	.make {
+		justify-self: start;
+		padding: 28px 30px;
+		inline-size: min(540px, 100%);
+	}
 	.edit {
 		display: grid;
 		gap: 12px;
@@ -236,51 +337,126 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 8px;
 	}
 	.dx-error {
 		margin: 0;
 	}
-	.online {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px 6px;
-		margin-block-start: -12px;
-		font-size: 15px;
+	.split {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+		gap: 28px;
+		align-items: start;
+	}
+	.main {
+		display: grid;
+		gap: 36px;
+		min-inline-size: 0;
 	}
 	.block {
 		display: grid;
-		gap: 16px;
+		gap: 14px;
+		min-inline-size: 0;
 	}
 	.bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 6px 14px;
+		display: grid;
+		gap: 4px;
 	}
 	.h2 {
 		margin: 0;
-		font: 600 18px / 1.2 var(--dx-sans);
-		letter-spacing: -0.01em;
-	}
-	.hint {
-		font-size: 14px;
+		font: 400 20px / 1.2 var(--dx-pixel);
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 		gap: var(--dx-gap);
 	}
-	/* room for the three "who can see it" pills on one line */
-	.grid.here {
-		grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+	.rows {
+		display: grid;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.rows li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px 18px;
+		padding: 14px 16px;
+	}
+	.rows li + li {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.rows li > .dx-error {
+		flex-basis: 100%;
+	}
+	.what {
+		display: grid;
+		gap: 3px;
+		min-inline-size: 0;
+		color: inherit;
+		text-decoration: none;
+	}
+	.what:hover .code {
+		text-decoration: underline dotted;
+		text-underline-offset: 0.2em;
+	}
+	.code {
+		font-size: 20px;
+		line-height: 1.1;
+	}
+	.sub {
+		font-size: 13.5px;
 	}
 	.wait {
 		padding-block: 24px;
 	}
-	.empty {
+	.empty,
+	.pending {
 		margin: 0;
+	}
+	.empty {
+		max-inline-size: 60ch;
+		font-size: 14.5px;
+		line-height: 1.5;
+	}
+	.side {
+		display: grid;
+		gap: var(--dx-gap);
+		position: sticky;
+		inset-block-start: 16px;
+	}
+	.pane {
+		padding: 18px 18px 16px;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.danger {
+		display: grid;
+		gap: 10px;
+	}
+	.danger h2,
+	.danger p {
+		margin: 0;
+	}
+	.danger p {
+		font-size: 13.5px;
+		line-height: 1.5;
+	}
+	.look {
+		padding-block-start: 12px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	@media (max-width: 900px) {
+		.split {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.side {
+			position: static;
+			order: -1;
+		}
 	}
 	@media (max-width: 600px) {
 		.pair {

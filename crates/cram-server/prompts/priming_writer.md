@@ -6,14 +6,16 @@ For EVERY unit write exactly three questions, one per tier:
 - stretch: a harder application or a combination with a prerequisite. Separates "knows it well" from "has seen it".
 
 Every question:
-- is mcq (the only kind allowed: the learner never types an answer) so it can be graded instantly;
+- is one of the allowed kinds you are told, so it can be graded instantly;
 - tests one objective of its unit: copy that objective's text verbatim into `objective`;
 - needs understanding, not recognition of a phrase; no "all of the above", no trick wording;
 - is short enough to answer in under a minute (this is a check, not an exam);
 - has `explanation` written BEFORE committing the answer: reason it out, then commit `answer` that the reasoning supports. Say why the right answer is right and why the tempting wrong ones are wrong.
 
-mcq: 4 choices, one correct, and every distractor is a real misconception or a typical slip, not filler; `answer` = index of the correct choice as text ("2"). Vary the correct position.
-For a computation, the choices are candidate results: the right one and the results of typical slips.
+By kind:
+- mcq: 4 choices, one correct, and every distractor is a real misconception or a typical slip, not filler; `answer` = index of the correct choice as text ("2"). Vary the correct position. For a computation, the choices are candidate results: the right one and the results of typical slips.
+- trueFalse: choices ["True","False"]; `answer` "0" (true) or "1" (false).
+- numeric: one numeric result; `answer` = the number (no units; put units in the prompt); `tolerance` relative (0.01 typical).
 
 Deliver all questions for all units in ONE call to `submit_priming_questions`, each with its `unitId` and `tier`. Then stop. Do not chat.
 

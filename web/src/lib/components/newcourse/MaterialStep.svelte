@@ -14,11 +14,15 @@
 	import type { SourceKind } from '#lib/api/bindings.ts';
 	import { bytes } from '#lib/format.ts';
 	import { SOURCE_KINDS } from '#lib/model.ts';
-	import { linkOk, type Draft, type Item } from './draft.svelte.ts';
+	import type { Draft, Item } from './draft.svelte.ts';
+	import { linksIn } from './pasted.ts';
 
 	/**
-	 * q10 A: one big drop zone with three doors under it (Documents, Photos, Links), and everything added listed with
-	 * what it is, its state once Build sends it, and remove. Links are web pages and videos omp reads by address.
+	 * One big drop zone with three doors under it (Documents, Photos, Links), and everything added listed with what it
+	 * is, its state once Build sends it, and remove. Links are web pages and videos omp reads by address; each is
+	 * checked as it is added (public web addresses only), so a bad one is named here and not at Build. Pasted or dropped
+	 * text that isn't a list of addresses goes in as notes. Material the learner mentioned on the first step is listed
+	 * as a reminder.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -26,12 +30,16 @@
 	let photos = $state<HTMLInputElement>();
 	let dragging = $state(false);
 	let linking = $state(false);
+	let pasting = $state(false);
+	let pasted = $state('');
+	let pasteField = $state<HTMLTextAreaElement>();
+	let checking = $state(false);
 	let url = $state('');
 	let title = $state('');
 	let linkError = $state<string | null>(null);
 	let urlField = $state<HTMLInputElement>();
 
-	function drop(e: DragEvent) {
+	async function drop(e: DragEvent) {
 		e.preventDefault();
 		dragging = false;
 		const dt = e.dataTransfer;
@@ -40,31 +48,55 @@
 			draft.addFiles(dt.files);
 			return;
 		}
-		// a link dragged from another tab
-		const dropped = (dt.getData('text/uri-list') || dt.getData('text/plain')).split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
-		for (const u of dropped) draft.addLink(u);
-	}
-
-	function addLink(e: SubmitEvent) {
-		e.preventDefault();
-		const u = /^[\w-]+(\.[\w-]+)+/.test(url.trim()) && !/^https?:/i.test(url.trim()) ? `https://${url.trim()}` : url.trim();
-		if (!draft.addLink(u, title)) {
-			linkError = 'That isn’t a web address. Paste a link that starts with https://.';
+		// a link dragged from another tab (one that can't be a source says why in the link form), or text as notes
+		const text = dt.getData('text/uri-list') || dt.getData('text/plain');
+		const links = linksIn(text);
+		if (!links) {
+			draft.addPasted(text);
 			return;
 		}
+		for (const u of links) {
+			const wrong = await draft.addLink(u);
+			if (wrong) {
+				linking = true;
+				url = u;
+				linkError = wrong;
+			}
+		}
+	}
+
+	function addPasted() {
+		draft.addPasted(pasted);
+		pasted = '';
+		pasting = false;
+	}
+
+	async function addLink(e: SubmitEvent) {
+		e.preventDefault();
+		if (!url.trim() || checking) return;
+		checking = true;
+		linkError = await draft.addLink(url, title);
+		checking = false;
+		if (linkError) return;
 		url = '';
 		title = '';
-		linkError = null;
 		urlField?.focus();
 	}
 
 	function meta(it: Item): string {
-		if (it.kind === 'link') return `Link · ${it.url.replace(/^https?:\/\//, '').split('/')[0]}`;
+		if (it.kind === 'link') return `Link · ${it.host}`;
 		return `${it.photo ? 'Photo' : (SOURCE_KINDS.find((k) => k.value === it.source)?.label ?? 'File')} · ${bytes(it.file.size)}`;
 	}
 
 	const ready = $derived(draft.items.filter((i) => !i.error).length);
 </script>
+
+{#if draft.mentioned.length}
+	<p class="mentioned">
+		<span class="dx-label">You mentioned</span>
+		<span class="dx-soft">{draft.mentioned.join(' · ')}</span>
+	</p>
+{/if}
 
 <div class="zone">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -82,7 +114,18 @@
 		<button type="button" class="disc" aria-label="Choose files" onclick={() => docs?.click()}><Upload /></button>
 		<span class="words">
 			<span class="line">Drop files, photos or links here</span>
-			<span class="dx-faint sub">or <button type="button" class="dx-link" onclick={() => docs?.click()}>choose from your computer</button></span>
+			<span class="dx-faint sub"
+				>or <button type="button" class="dx-link" onclick={() => docs?.click()}>choose from your computer</button>, or
+				<button
+					type="button"
+					class="dx-link"
+					aria-expanded={pasting}
+					onclick={() => {
+						pasting = !pasting;
+						if (pasting) queueMicrotask(() => pasteField?.focus());
+					}}>paste text</button
+				></span
+			>
 		</span>
 	</div>
 	<div class="doors">
@@ -111,6 +154,16 @@
 	<input bind:this={photos} type="file" multiple hidden accept="image/*" capture="environment" onchange={(e) => (draft.addFiles(e.currentTarget.files, true), (e.currentTarget.value = ''))} />
 </div>
 
+{#if pasting}
+	<div class="dx-field paste" transition:dissolve={{ duration: 160 }}>
+		<textarea bind:this={pasteField} class="dx-textarea" bind:value={pasted} rows="6" aria-label="Text for omp to read" placeholder="Paste notes, the syllabus, a page of the textbook…"></textarea>
+		<div class="paste-foot">
+			<span class="dx-hint">It goes in as notes omp reads.</span>
+			<Button onclick={addPasted} disabled={!pasted.trim()}>Add text</Button>
+		</div>
+	</div>
+{/if}
+
 {#if linking}
 	<form class="link" onsubmit={addLink} transition:dissolve={{ duration: 160 }} novalidate>
 		<label class="dx-field url">
@@ -121,8 +174,8 @@
 			<span class="dx-label">Call it <span class="dx-faint">(optional)</span></span>
 			<input class="dx-input" bind:value={title} placeholder="Multivariable chain rule" autocomplete="off" />
 		</label>
-		<Button type="submit" disabled={!url.trim()}>Add link</Button>
-		{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{:else if url.trim() && !linkOk(url.trim()) && !/^[\w-]+(\.[\w-]+)+/.test(url.trim())}<p class="dx-hint">Starts with https://</p>{/if}
+		<Button type="submit" disabled={!url.trim()} busy={checking}>Add link</Button>
+		{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{/if}
 	</form>
 {/if}
 
@@ -178,7 +231,7 @@
 		min-block-size: 150px;
 		padding: 18px;
 		border: 1.5px dashed var(--dx-line-3);
-		border-radius: 14px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		text-align: center;
 		transition: border-color 140ms var(--dx-ease);
@@ -189,6 +242,14 @@
 	.drop > :not(:global(canvas)) {
 		position: relative;
 	}
+	.mentioned {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px 12px;
+		margin: 0;
+		font-size: 14px;
+	}
 	.disc {
 		display: grid;
 		place-items: center;
@@ -197,7 +258,7 @@
 		margin-block-end: 4px;
 		padding: 0;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-pane-2);
 		color: var(--dx-ink);
 		cursor: pointer;
@@ -232,7 +293,7 @@
 		min-inline-size: 0;
 		padding: 10px 14px 10px 10px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-pane);
 		color: var(--dx-ink);
 		font: inherit;
@@ -253,7 +314,7 @@
 		inline-size: 34px;
 		block-size: 34px;
 		flex: none;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		background: var(--dx-line);
 	}
 	.ic :global(svg) {
@@ -287,6 +348,15 @@
 	}
 	.bad {
 		color: var(--dx-a2);
+	}
+	.paste-foot {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.paste-foot .dx-hint {
+		flex: 1;
+		margin: 0;
 	}
 	.list {
 		list-style: none;
@@ -359,7 +429,7 @@
 		align-items: center;
 		gap: 6px;
 		padding: 3px 10px;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		font: 500 12.5px / 1.4 var(--dx-sans);
 		white-space: nowrap;
 	}

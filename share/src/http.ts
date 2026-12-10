@@ -36,11 +36,40 @@ export function redirect(location: string): Response {
 	return new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
 
-/** The `CF-Connecting-IP` budget behind `WRITE_LIMIT` (20 / 60 s), shared by shares and accounts. */
-export async function limitWrites(request: Request, env: Env, message: string): Promise<void> {
-	const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-	const { success } = await env.WRITE_LIMIT.limit({ key: ip });
+/**
+ * Who a request counts against: the IPv4 address, or the /64 an IPv6 address is in (one household or phone hands
+ * out many addresses from one /64, so per-address limits on IPv6 count for nothing).
+ */
+export function clientKey(request: Request): string {
+	const ip = (request.headers.get('CF-Connecting-IP') ?? '').trim();
+	if (!ip.includes(':')) return ip || 'unknown';
+	const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+	if (mapped) return mapped[1];
+	const [head, tail = ''] = ip.toLowerCase().split('::');
+	const left = head ? head.split(':') : [];
+	const right = ip.includes('::') && tail ? tail.split(':') : [];
+	const groups = ip.includes('::') ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+	return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
+async function limit(binding: RateLimit, key: string, message: string): Promise<void> {
+	const { success } = await binding.limit({ key });
 	if (!success) throw new HttpError(429, message, { 'Retry-After': '60' });
+}
+
+/** `UPLOAD_LIMIT`: creating and updating shares, per address (or IPv6 /64). */
+export const limitUploads = (request: Request, env: Env, message: string) => limit(env.UPLOAD_LIMIT, clientKey(request), message);
+
+/** `SIGNIN_LIMIT`: starting a sign-in and typing a code on /link, per address (or IPv6 /64). */
+export const limitSignIns = (request: Request, env: Env, message: string) => limit(env.SIGNIN_LIMIT, clientKey(request), message);
+
+/** `POLL_LIMIT`: the local CRAM asking whether a sign-in finished, per address (or IPv6 /64). */
+export const limitPolls = (request: Request, env: Env, message: string) => limit(env.POLL_LIMIT, clientKey(request), message);
+
+/** `ACCOUNT_LIMIT`: account writes, counted per account and per address (or IPv6 /64), each its own budget. */
+export async function limitAccountWrites(request: Request, env: Env, userId: string, message: string): Promise<void> {
+	await limit(env.ACCOUNT_LIMIT, `user:${userId}`, message);
+	await limit(env.ACCOUNT_LIMIT, `ip:${clientKey(request)}`, message);
 }
 
 export function bearerToken(request: Request): string | null {

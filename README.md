@@ -78,17 +78,19 @@ CRAM is built around what actually works instead. It reads your course material 
   <img src="docs/assets/how-it-works-light.png" width="100%" alt="Course material and the exam date go to a builder agent, which reads it all and makes the map of units and prerequisites. For each ready unit a tutor agent teaches it and writes cards, a checkpoint quiz proves it and unlocks the units that depend on it, and spaced review keeps the cards above the target recall, with one more review before the exam. Underneath, the plan lays out each day from today to the exam: learn, checkpoint, review, rest, a mock exam, a consolidation day, then the exam.">
 </picture>
 
-**You bring the course.** One screen: the course name, the exam date and time, how many minutes a day you have, and whatever material you've got. PDFs are fine; agents read them page range by page range.
+**You bring the course.** Tell CRAM about it in your own words, typed or spoken: the class, the exam, what worries you. An agent picks out the name, the exam date and time and the minutes a day, and the next few short steps come prefilled for you to check. Then add whatever material you've got. PDFs are fine (agents read them page range by page range), and so are links to web pages and videos.
 
-**The builder reads it.** It starts with the syllabus (what's covered, what's weighted), then the textbook chapters, slides and past exams. Each unit gets three to six objectives written as things you can do ("compute the flux through a closed surface using the divergence theorem"), an honest time estimate, an exam weight from 1 to 3, and page references back into your files. Prerequisites are only added where B really can't be understood without A. You watch the map fill in while it works, and you can tell it to change anything.
+**The builder reads it.** It starts with the syllabus (what's covered, what's weighted), then the textbook chapters, slides and past exams. Each unit gets three to six objectives written as things you can do ("compute the flux through a closed surface using the divergence theorem"), an honest time estimate, an exam weight from 1 to 3, and page references back into your files. Prerequisites are only added where B really can't be understood without A. You watch the map fill in while it works, and you can tell it to change anything, or stop it.
 
-**You learn a unit.** Open it and press *Learn with tutor*. The tutor asks a question or two first to see what you already know. If you clearly know it, it suggests the placement quiz instead of teaching you something twice. Otherwise it goes step by step: predict what happens, see the explanation, answer a check that needs reasoning, explain it back in your own words. Every question is multiple choice with a box to think out loud; once you pick, you see right away whether it was right, the right choice and why, and say how sure you were from 1 to 10, and the tutor reads all of it.
+**It finds what you already know.** Before planning, *Find what you know* asks a short run of questions, about ten minutes, and the map colours itself as you answer: known, some of it, new. Each question asks how sure you are before it shows the answer, because a confident miss is the most useful thing it can find. Anything you're struggling with, you say so, and the plan moves that unit earlier and the tutor starts there.
+
+**You learn a unit.** Press **Begin**, or open the unit and choose *Learn with tutor*. The tutor asks a question or two first to see what you already know. If you clearly know it, it suggests the placement quiz instead of teaching you something twice. Otherwise it goes step by step: predict what happens, see the explanation, answer a check that needs reasoning, explain it back in your own words. Questions are multiple choice by default, with a box to think out loud: pick an answer, say how sure you are from 1 to 10, then check it to see whether it was right, the right choice and why. The tutor reads all of it. Switch the course's *Question types* to *Mixed* and you also get typed, numeric, fill-the-blank, explain and problem questions.
 
 **You prove it.** When every objective has come up, the tutor offers the checkpoint. Pass it (80% by default) and the unit counts as mastered, so everything waiting on it unlocks.
 
 **It stays.** The cards from that unit go into review. Each one comes back when its predicted recall falls to your target (90% by default), and the interval caps so you see it in the last 36 hours before the exam. Miss one and it returns later in the same session until you get it.
 
-**Every day has a plan.** The planner lays units out in prerequisite order, forecasts how many reviews each day will bring, and fits it all into the minutes you said you have. Two days out there's a mock exam, and the last day is only review.
+**Every day has a plan, and one place to start.** The planner lays units out in prerequisite order, forecasts how many reviews each day will bring, and fits it all into the minutes you said you have. Two days out there's a mock exam, and the last day is only review. **Begin** picks up whatever you left unfinished, or else starts today's next step. If you'd rather choose, the arrow beside it opens *What's next*: the units open to you now and the ones a step away. No counts, no backlog.
 
 <br>
 
@@ -100,9 +102,13 @@ CRAM is built around what actually works instead. It reads your course material 
 
 Every chat is a real [oh-my-pi](https://github.com/can1357/oh-my-pi) session. Agents don't just talk about your course: they call CRAM's tools to add units, link prerequisites, write and rewrite cards, create quizzes and ask you questions inline. Every tool call shows up in the chat as one quiet line, like "Added 3 cards to Partial derivatives", so you always know what changed. The chats sit on the map next to the units they're about, and branches hang off the chat they came from.
 
+Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Normal, More, Max) sets how hard an agent thinks, per course or per chat.
+
+Open a unit on the map and its panel keeps the essentials in view, status, mastery and recall, over three tabs: **About** (what it is, **Needs first** and **Unlocks**, which you can edit, and why it's locked if it is), **Your level** (what you knew, how it's holding, *I'm struggling with this*) and **Study** (every way to learn, check or prove it). The foot always offers the one step that makes sense now.
+
 ### Quick cram, for one thing
 
-Not everything needs a course. **Quick cram** on Home asks one thing, what you want to go over, and takes anything you want to go from: pasted text, files, links. Then it opens a tutor chat on it straight away. It's the same tutor as everywhere else, with step-by-step lessons, inline questions, cards and quizzes, just aimed at that one topic for about twenty minutes. Behind it is a light course with no map, exam or plan to set up. It shows on Home marked *quick cram*, its cards come back for review like any others, and you delete it from its settings.
+Not everything needs a course. **Quick cram** on Home asks one thing, what you want to go over, and takes anything you want to go from: pasted text, files, links. Every link is checked as you add it, and if anything fails nothing is left half made. Then a tutor chat opens on it in the dock straight away. It's the same tutor as everywhere else, with step-by-step lessons, inline questions, cards and a quiz to check yourself, just aimed at that one topic for about twenty minutes. Behind it is a light course with no map, exam or plan to set up. It shows on Home marked *quick cram*, its cards come back for review like any others, and you delete it from its settings.
 
 ### Reviews at the forgetting point
 
@@ -119,7 +125,7 @@ Reviews take over the screen, one card at a time. Say how sure you are, recall t
   </tr>
 </table>
 
-There are five kinds: a **pretest** before you learn something (getting it wrong first makes the explanation stick), a **checkpoint** to master a unit, a **placement** quiz to test out of one, **practice** on anything you pick on the map, and a cumulative **mock exam** weighted the way the course is. You choose the count, question kinds (multiple choice, multi-select, true/false, short answer, numeric with tolerance, cloze, explain, multi-step problem), difficulty (including *adaptive*, which goes after your weak objectives), time limit, pass mark, whether feedback comes after each question or only at the end, and anything else the question writer should know. Multiple choice and numbers are graded on the spot, and explanations and problems are graded by an agent against a worked solution. One button turns every miss into a card.
+There are five kinds: a **pretest** before you learn something (getting it wrong first makes the explanation stick), a **checkpoint** to master a unit, a **placement** quiz to test out of one, **practice** on anything you pick on the map, and a cumulative **mock exam** weighted the way the course is. You choose the count, the question types, difficulty (including *adaptive*, which goes after your weak objectives), time limit, pass mark, whether feedback comes after each question or only at the end, and anything else the question writer should know. Questions are multiple choice unless the course is set to *Mixed*. Click a choice (or press 1 to 9), set how sure you are on the rail, then press Enter or *Check*; until then you can change your pick. *Not sure* (N) and *I don't know* (0) count as not known and skip the how-sure question. With feedback after each question you see right away whether it was right, the right choice and why. Answers you were sure about and got wrong become cards on their own, and one button turns every other miss into a card.
 
 ### A plan to exam day
 
@@ -144,9 +150,13 @@ The forecast shows where your recall goes if you stop reviewing today, which is 
   </tr>
 </table>
 
-Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the source files. Files are off by default, since most textbooks aren't yours to hand out; page references always come along. Your own progress never leaves your machine.
+Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the sources. Sources are off by default, since most textbooks aren't yours to hand out; that choice covers web links too, and the sheet lists them before anything is published. Page references always come along. Your own progress never leaves your machine.
 
-Whoever opens the link presses **Open in CRAM**, sees what's in it, and gets the map and cards with fresh progress. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
+Whoever opens the link presses **Open in CRAM**, sees what's in it, and gets the map and cards with fresh progress. Links in a shared course are listed there too, and agents only open them once you allow it. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
+
+### Friends, if you want them
+
+You never need an account. CRAM offers one once, with *Use without an account* right beside it, and doesn't ask again. If you do sign in, it's a short code you type at `cram.songseeker.cc/link` on any device, so it works the same in the desktop app and on your phone. Then you get a profile with the courses you choose to show, friends, and courses sent straight to them with a note only they see. Nobody can find you by your email unless you turn that on; friends add each other with an invite code instead. You can block anyone, go offline any time, and delete the online account in one step, keeping everything on your computer. The service's privacy page lists what it keeps in plain words. Accounts aren't switched on at cram.songseeker.cc yet ([`share/DEPLOY.md`](share/DEPLOY.md)); until then CRAM says so and offers a profile kept on this computer.
 
 ### On your phone
 
@@ -190,15 +200,17 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 
 | Role | Does | Tools |
 | --- | --- | --- |
-| Builder | Reads the sources, designs units and prerequisites, seeds cards | `course_overview` `create_units` `link_prereqs` `update_unit` `add_cards` … |
+| Builder | Reads the sources, designs units and prerequisites, seeds cards | `course_overview` `create_units` `link_prereqs` `update_unit` `add_link` `add_cards` … |
 | Tutor | Teaches one unit: probe, predict, check, explain back, worked examples | `unit_detail` `learner_profile` `ask_learner` `add_cards` `update_card` `make_quiz` … |
 | Guide | Answers anything about the course and can change anything; every branch is a Guide | all of the above |
-| Quiz writer | Writes questions against the objectives and your sources | `submit_questions` |
+| Quiz writer | Writes questions against the objectives and your sources, of the kinds the course's question types allow | `submit_questions` |
+| Priming writer | Writes the Find what you know questions, three per unit | `submit_priming_questions` |
 | Grader | Scores explanations and problems against a model answer | `submit_grade` |
+| Hearer | Picks the course name, exam and minutes a day out of what you said on New course's first step | `submit_heard` |
 
 `ask_learner` puts a question card in the chat and waits for your answer, so a lesson feels like a conversation rather than a lecture. Branching uses omp's own session fork, so a branch really does start from the parent's exact history. At most three chat processes run at once (laptops have finite memory); idle ones close and resume from their session file when you come back.
 
-Agents are optional. Without omp on your `PATH` CRAM says so in one calm line, and you can still build the map and write cards by hand, review and follow the plan. Quiz writing, tutoring and grading explanations are the parts that need an agent.
+Agents are optional. Without omp on your `PATH` CRAM says so in one calm line, and you can still build the map and write cards by hand, review and follow the plan; New course starts at the name. Quiz writing, tutoring, Find what you know questions and grading explanations are the parts that need an agent.
 
 The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-server/prompts/). Edit them and rebuild.
 
@@ -235,7 +247,7 @@ cargo build --release -p cram-server
 | Flag | Default | |
 | --- | --- | --- |
 | `--port` | `7357` | |
-| `--listen` | `127.0.0.1` | Use your Tailscale IP to reach it from your phone. There's no login, so anyone who can reach the address can use it. |
+| `--listen` | `127.0.0.1` | Use your Tailscale IP to reach it from your phone, and open CRAM at that IP. It only answers to the address it listens on and to `127.0.0.1`/`localhost`, and only takes changes from its own pages, so another website open in your browser can't use it. There's no login, so anyone who can reach the address can use it. |
 | `--data` | `$CRAM_DATA`, else `$XDG_DATA_HOME/cram`, else `~/.local/share/cram` | SQLite database, uploaded sources, agent sessions |
 | `--open` | off | Opens the browser once it's listening |
 
@@ -254,8 +266,9 @@ cargo build --release -p cram-server
 | [`crates/cram-core`](crates/cram-core/src) | Pure logic, no IO and no clock: FSRS-7, unit states and gating, review sessions, quiz grading and allocation, the planner, insights. |
 | [`crates/cram-server`](crates/cram-server/src) | The `cram` binary: SQLite storage, the HTTP API and event stream, the omp driver, host tools, quiz and grading workers, the embedded UI. |
 | [`web`](web/src) | SvelteKit static SPA. The dither look is ported from Puppy's lab into `src/lib/dx/`. |
-| [`docs/architecture.md`](docs/architecture.md) | The design: core API, planner rules, every HTTP route, the agent protocol and host tools. |
-| [`share`](share/src) | The share service: a Cloudflare Worker with R2 storage behind `cram.songseeker.cc`. See [`docs/sharing.md`](docs/sharing.md). |
+| [`brand`](brand) | The CRAM mark: every size of the mark and its coral tile, lockups, app icons, favicons and the animated mark, all drawn by [`brand/cram-mark.js`](brand/cram-mark.js). |
+| [`docs/architecture.md`](docs/architecture.md) | The design: core API, planner rules, every HTTP route, the app's shell, the agent protocol and host tools. |
+| [`share`](share/src) | The share service and the optional accounts: a Cloudflare Worker with R2 storage behind `cram.songseeker.cc`. See [`docs/sharing.md`](docs/sharing.md); deploying is [`share/DEPLOY.md`](share/DEPLOY.md). |
 
 </details>
 
@@ -263,12 +276,17 @@ cargo build --release -p cram-server
 <summary><b>Develop</b></summary>
 
 ```bash
+export CRAM_DEV_ORIGIN=http://127.0.0.1:5173       # the server takes changes only from its own pages and this one
 cargo run -p cram-server -- --data /tmp/cram-dev    # API on :7357
 cd web && pnpm dev                                  # UI on :5173, proxies /api
 cargo run -p xtask -- bindings                      # after changing crates/contract
 cargo test -p cram-core                             # scheduler, graph, sessions, quizzes, planner
+cargo clippy --workspace --all-targets              # inside nix develop
 cd web && pnpm check
+cd share && pnpm test && pnpm check                 # the share service, in the Workers runtime
 ```
+
+The share service deploys only through `pnpm run deploy` in `share/`, which runs `pnpm run deploy:check` first (secrets, R2 lifecycle rules, type check, tests) and refuses while anything is missing. The steps are in [`share/DEPLOY.md`](share/DEPLOY.md).
 
 `http://127.0.0.1:5173/?fixture=1` runs the UI on a built-in demo course without the server. It's marked *Demo data* on screen and isn't part of production builds.
 
@@ -282,13 +300,15 @@ The README art lives in [`docs/assets/src/`](docs/assets/src/) as HTML pages tha
 | Setting | Default |
 | --- | --- |
 | Target recall | 90% |
-| Minutes per day | 60 on weekdays, 90 on weekends |
+| Minutes per day | 60; *Different by weekday* sets each day |
 | Checkpoint pass mark | 80% |
 | Gating | Strict (locked until prerequisites are mastered) |
 | New cards per day | 20 |
 | Mock exam | 2 days before the exam, 30 questions, 90 minutes |
 | Learning steps | 1 min, 10 min; relearning 10 min |
 | Leech | 6 lapses, then the tutor rewrites the card |
+| Question types | Multiple choice (*Mixed* adds typed, numeric, cloze, explain and problem questions) |
+| Effort | Normal (More and Max think longer) |
 
 All of these are per course, in Settings.
 

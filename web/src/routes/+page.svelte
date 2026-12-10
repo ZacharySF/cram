@@ -4,32 +4,40 @@
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
 	import UsersRound from '@lucide/svelte/icons/users-round';
-	import UserRound from '@lucide/svelte/icons/user-round';
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import { page } from '$app/state';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { dragsFiles, isCram } from '#lib/share.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
+	import HomeContinue from '#lib/components/HomeContinue.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
+	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
 	import SignIn from '#lib/components/account/SignIn.svelte';
 	import Face from '#lib/components/account/Face.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	// the sign-in page (and right after the first sign-in, its "Nice to meet you" step) comes first until the learner
-	// signs in, makes a profile on this computer or chooses to go on without an account (`/?signin` brings it back
-	// then); an account that can't be read (an older server, say) never blocks home
+	// On a first launch (no courses yet) the sign-in page offers itself once, with "Use without an account" beside
+	// Google, until the learner signs in, makes a profile on this computer or goes on without an account (`/?signin`
+	// brings it back). A library that already has courses opens straight to Home: signing in waits in the profile
+	// until asked for. Right after the first sign-in its "Nice to meet you" step shows. An account that can't be read
+	// (an older server, say) never blocks home.
 	void account.load();
+	live.courses.ensure();
 	const gate = $derived.by(() => {
 		const a = account.current;
 		if (!a) return account.error ? 'home' : 'wait';
-		const chose = a.skipped || !!a.local;
-		return (!a.signedIn && (!chose || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
+		if (account.needsSchool || (!a.signedIn && page.url.searchParams.has('signin'))) return 'signin';
+		if (a.signedIn || a.skipped || a.local) return 'home';
+		if (live.courses.value === undefined) return live.courses.error ? 'home' : 'wait';
+		return live.courses.value.length ? 'home' : 'signin';
 	});
 
 	// courses by exam (soonest first), then quick crams, newest first
@@ -87,9 +95,9 @@
 {:else}
 <main class="home">
 	<header class="top">
-		<h1 class="mark"><span class="dx-word">cram<span class="bang">!</span></span></h1>
+		<h1 class="mark"><Logo size={30} /></h1>
 		<span class="grow"></span>
-		<button type="button" class="dx-icon" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<button type="button" class="dx-icon cmd" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
 		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link" aria-label="Import a course">
 			{#snippet icon()}<Import />{/snippet}
 			<span class="wide">Import</span>
@@ -106,17 +114,19 @@
 				New course
 			</Button>
 		{/if}
-		{#if account.me}
+		<!-- your face once there is a profile; otherwise a neutral Settings (look and account), never a sign-in prompt -->
+		{#if account.current?.signedIn}
 			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>
 		{/if}
 		{#if account.who}
-			<a href="/profile" class="me" title={account.who.name} aria-label={`Your profile, ${account.who.name}`}><Face person={account.who} size={32} /></a>
+			<a href="/profile" class="me" title={account.who.name} aria-label={`You: ${account.who.name}`}><Face person={account.who} size={32} /></a>
 		{:else}
-			<a href="/?signin=1" class="dx-icon" title="Sign in" aria-label="Sign in"><UserRound /></a>
+			<a href="/profile" class="dx-icon" title="Settings: look and account" aria-label="Settings: look and account"><Settings2 /></a>
 		{/if}
 	</header>
 
 	<AgentBanner />
+	<ProfileOffer />
 	<SharedWithYou />
 
 	{#if live.courses.value === undefined && !live.courses.error}
@@ -142,6 +152,7 @@
 			<div class="dx-pane form"><NewCourse embedded /></div>
 		</section>
 	{:else}
+		<HomeContinue {courses} />
 		<!-- on a phone the header has no room for Quick cram: it sits over the courses -->
 		<button type="button" class="quick dx-pane narrow" onclick={() => (ui.quickCram = true)}>
 			<span class="zap" aria-hidden="true"><Zap /></span>
@@ -209,14 +220,22 @@
 		gap: 10px;
 		min-block-size: 48px;
 	}
-	.mark .dx-word {
-		font-size: 34px;
+	.mark {
+		display: flex;
+		margin: 0;
 	}
 	.me {
 		display: inline-grid;
 		place-items: center;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		text-decoration: none;
+	}
+	/* links that look like the icon buttons beside them, not like accent links */
+	.top a.dx-icon {
+		color: var(--dx-ink-3);
+	}
+	.top a.dx-icon:hover {
+		color: var(--dx-ink);
 	}
 	.grow {
 		flex: 1;
@@ -229,9 +248,9 @@
 	}
 	.widgets {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-		gap: 48px 44px;
-		padding-block-start: 16px;
+		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		gap: var(--dx-gap);
+		align-items: start;
 	}
 	.first {
 		display: grid;
@@ -267,7 +286,7 @@
 		max-inline-size: 44ch;
 		margin-block-start: 6px;
 		padding: 12px 14px;
-		border-radius: 12px;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink);
 		font: inherit;
 		text-align: start;
@@ -283,7 +302,7 @@
 		flex: none;
 		inline-size: 34px;
 		block-size: 34px;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: color-mix(in oklch, var(--dx-accent) 22%, transparent);
 		color: var(--dx-accent-ink);
 	}
@@ -326,8 +345,6 @@
 		}
 		.widgets {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 36px;
-			padding-block-start: 4px;
 		}
 		.form {
 			padding: 16px;
@@ -337,11 +354,10 @@
 		.top {
 			gap: 6px;
 		}
-		.mark .dx-word {
-			font-size: 28px;
-		}
+		/* no room on a phone: the palette (a keyboard thing) goes, Import keeps only its icon */
 		.wide,
-		.qbtn {
+		.qbtn,
+		.cmd {
 			display: none;
 		}
 		.quick.narrow {

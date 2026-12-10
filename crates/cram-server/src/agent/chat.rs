@@ -30,31 +30,24 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct Live {
     chat_id: String,
     course_id: String,
+    /// The question types its tools were set up for (the course's setting when it started).
+    question_types: QuestionTypes,
     omp: Arc<Omp>,
     st: Mutex<LiveState>,
     closing: AtomicBool,
 }
 
-/// What the agent is blocked on: a question widget or a lesson step waiting for the learner.
+/// What the agent is blocked on: a question widget or a lesson step waiting for the learner. A question's right
+/// answer is kept with its message in the database, so it is graded whenever the answer comes.
 enum Pending {
-    Widget {
-        call: String,
-        /// The right choice the agent gave: grades the reply. Shown once answered or checked, with `explanation`.
-        answer: String,
-        /// Why the right choice is right.
-        explanation: String,
-        /// The pick already checked (and shown graded): the only one the reply may send.
-        picked: Option<String>,
-    },
-    Lesson {
-        call: String,
-    },
+    Widget { call: String },
+    Lesson { call: String },
 }
 
 impl Pending {
     fn call(&self) -> &str {
         match self {
-            Pending::Widget { call, .. } | Pending::Lesson { call } => call,
+            Pending::Widget { call } | Pending::Lesson { call } => call,
         }
     }
 }
@@ -176,7 +169,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
             let row = db::chat(c, &id)?;
             let course = db::course(c, &row.chat.course_id)?;
             let units = db::units(c, &course.id)?;
-            let sources = db::sources(c, &course.id)?;
+            let sources = db::agent_sources(c, &course.id)?;
             Ok((row, course, units, sources))
         })
         .await?;
@@ -190,10 +183,11 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     let resume = (!row.session_file.is_empty() && std::path::Path::new(&row.session_file).exists())
         .then_some(row.session_file.as_str());
     let started = async {
-        let spec = app.agents.spawn_spec(app, &course, &file, resume, false)?;
+        let spec = app.agents.spawn_spec(app, &course, &file, resume, false, row.chat.effort)?;
         let (omp, rx) = Omp::spawn(spec, app.agents.running()).await?;
         app.agents.track(&omp);
-        omp.request("set_host_tools", definitions(role_tools(row.chat.role)), COMMAND_TIMEOUT).await?;
+        let tools = definitions(role_tools(row.chat.role), course.settings.question_types);
+        omp.request("set_host_tools", tools, COMMAND_TIMEOUT).await?;
         let state = omp.request("get_state", json!({}), COMMAND_TIMEOUT).await?;
         Ok::<_, String>((omp, rx, state))
     }
@@ -212,6 +206,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     let live = Arc::new(Live {
         chat_id: chat_id.to_owned(),
         course_id: course.id.clone(),
+        question_types: course.settings.question_types,
         omp,
         st: Mutex::new(LiveState {
             status: ChatStatus::Ready,
@@ -295,7 +290,7 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
     let open: Vec<(String, Pending)> = lock(&live.st).asks.drain().collect();
     for (id, pending) in open {
         let (result, call, owe) = match &pending {
-            Pending::Widget { call, answer, explanation, .. } => {
+            Pending::Widget { call } => {
                 let reply = WidgetReply {
                     answer: text.to_owned(),
                     confidence: None,
@@ -304,22 +299,8 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
                     stuck: None,
                     correct: None,
                 };
-                let (key, answer, explanation) = (id.clone(), answer.clone(), explanation.clone());
-                let r = reply.clone();
-                let updated = app
-                    .db
-                    .call(move |c| {
-                        let mut m = db::message_by_widget(c, &key)?;
-                        let mut r = r;
-                        let correct = m.widget.as_mut().and_then(|w| {
-                            let correct = lesson::grade(w, &mut r, &answer, &explanation);
-                            w.reply = Some(r);
-                            correct
-                        });
-                        db::update_message(c, &m)?;
-                        Ok((m, correct))
-                    })
-                    .await;
+                let (key, r) = (id.clone(), reply.clone());
+                let updated = app.db.call(move |c| store_reply(c, &key, r)).await;
                 let correct = match updated {
                     Ok((m, correct)) => {
                         app.emit(Event::ChatMessage { message: m });
@@ -504,7 +485,7 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
 }
 
 async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
-    let a = match lesson::ask(v) {
+    let a = match lesson::ask(v, live.question_types) {
         Ok(a) => a,
         Err(e) => return live.omp.tool_result(call_id, &e, true),
     };
@@ -529,9 +510,11 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     if let Err(e) = store(app, m).await {
         return live.omp.tool_result(call_id, &format!("Could not show the question: {e}"), true);
     }
-    let pending =
-        Pending::Widget { call: call_id.to_owned(), answer: a.answer, explanation: a.explanation, picked: None };
-    lock(&live.st).asks.insert(widget.id, pending);
+    let (id, key, why) = (widget.id.clone(), a.answer, a.explanation);
+    if let Err(e) = app.db.call(move |c| db::set_widget_key(c, &id, &key, &why)).await {
+        tracing::warn!("chat {}: the question's answer key was not kept: {e}", live.chat_id);
+    }
+    lock(&live.st).asks.insert(widget.id, Pending::Widget { call: call_id.to_owned() });
     set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
 }
 
@@ -740,7 +723,7 @@ async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
     Ok(row.chat)
 }
 
-fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) -> ChatRow {
+fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, effort: Effort) -> ChatRow {
     let now = now_ms();
     ChatRow {
         chat: Chat {
@@ -752,6 +735,7 @@ fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) ->
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
+            effort,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now,
@@ -769,13 +753,8 @@ async fn require_agent(app: &AppRef) -> ApiResult<()> {
 
 pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     let cid = input.course_id.clone();
-    let units = app
-        .db
-        .call(move |c| {
-            db::course(c, &cid)?;
-            db::units(c, &cid)
-        })
-        .await?;
+    let (course, units, quizzes) =
+        app.db.call(move |c| Ok((db::course(c, &cid)?, db::units(c, &cid)?, db::quizzes(c, &cid)?))).await?;
     for u in &input.unit_ids {
         if !units.iter().any(|x| &x.id == u) {
             return Err(ApiErr::not_found("Unit"));
@@ -792,7 +771,8 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         ChatRole::Guide if !titles.is_empty() => format!("About {}", titles.join(", ")),
         ChatRole::Guide => "Questions".to_owned(),
     };
-    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone())).await?;
+    let effort = input.effort.unwrap_or(course.settings.effort);
+    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), effort)).await?;
     if input.role == ChatRole::Tutor {
         for u in &input.unit_ids {
             app.start_unit(u.clone()).await?;
@@ -802,9 +782,61 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         send(app, &chat.id, input.message).await?;
     } else if input.role == ChatRole::Tutor && app.agents.info(app).await.available {
         set_status(app, &chat.id, ChatStatus::Working, "").await;
-        deliver_later(app, &chat.id, "Let's begin this unit.".to_owned(), None, false);
+        deliver_later(app, &chat.id, tutor_opener(&quizzes, &input.unit_ids), None, false);
     }
     Ok(chat)
+}
+
+/// "Checkpoint: The chain rule (63%, not passed)".
+fn quiz_line(q: &Quiz) -> String {
+    let score = q.score.map(|s| format!("{}%", (s * 100.0).round())).unwrap_or_else(|| "not scored".to_owned());
+    let passed = match q.passed {
+        Some(true) => ", passed",
+        Some(false) => ", not passed",
+        None => "",
+    };
+    format!("“{}” ({score}{passed})", q.title)
+}
+
+/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one.
+fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
+    let begin = "Let's begin this unit.";
+    let Some(q) = unit_ids.iter().find_map(|u| cram_core::quiz::latest(quizzes, u)) else {
+        return begin.to_owned();
+    };
+    format!(
+        "{begin} I took {}. Plan from it first: `latestQuiz` in `unit_detail` has every question with my answer, how \
+         sure I was and my comments.",
+        quiz_line(q)
+    )
+}
+
+/// "Learn with the tutor" after a quiz finished since the unit's open Tutor chat last moved: CRAM tells the tutor,
+/// in its own voice, and the chat shows a quiet line saying so. Nothing is posted as if the learner had typed it.
+pub async fn go_over_quiz(app: &AppRef, chat_id: String, quiz_id: String) -> ApiResult<()> {
+    require_agent(app).await?;
+    let (row, quiz) = app.db.call(move |c| Ok((db::chat(c, &chat_id)?, db::quiz(c, &quiz_id)?))).await?;
+    if row.chat.role != ChatRole::Tutor || quiz.course_id != row.chat.course_id {
+        return Err(ApiErr::bad("Only a tutor chat of the same course can go over a quiz."));
+    }
+    if quiz.status != QuizStatus::Done {
+        return Err(ApiErr::conflict("That quiz isn't finished yet."));
+    }
+    if matches!(row.chat.status, ChatStatus::Working | ChatStatus::Asking) {
+        return Err(ApiErr::conflict("The tutor is busy; ask again once it's done."));
+    }
+    let line = quiz_line(&quiz);
+    let mut note = message(&row.chat.id, Author::System, String::new());
+    note.tool = Some(ToolNote { name: "quiz".to_owned(), summary: format!("Going over {line}"), ok: true });
+    store(app, note).await?;
+    let prompt = format!(
+        "CRAM: the learner just finished {line}. Go over it with them now: plan from `latestQuiz` in `unit_detail` \
+         (what they were sure about and got wrong, and their comments, first). This message is from CRAM, not \
+         typed by the learner."
+    );
+    set_status(app, &row.chat.id, ChatStatus::Working, "").await;
+    deliver_later(app, &row.chat.id, prompt, None, false);
+    Ok(())
 }
 
 /// The Tutor chat for a cram block: the unit's latest Tutor chat, or a new one. `brief` (depth, minute budget and
@@ -821,9 +853,10 @@ pub async fn for_block(app: &AppRef, course_id: &str, unit_id: &str, brief: Stri
         }
         return Ok(chat);
     }
-    let uid = unit_id.to_owned();
-    let unit = app.db.call(move |c| db::unit(c, &uid)).await?;
-    let row = new_row(course_id, format!("Learning {}", unit.title), ChatRole::Tutor, vec![unit.id.clone()]);
+    let (uid, cid) = (unit_id.to_owned(), course_id.to_owned());
+    let (unit, course) = app.db.call(move |c| Ok((db::unit(c, &uid)?, db::course(c, &cid)?))).await?;
+    let title = format!("Learning {}", unit.title);
+    let row = new_row(course_id, title, ChatRole::Tutor, vec![unit.id.clone()], course.settings.effort);
     let chat = insert_chat(app, row).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, brief, None, false);
@@ -842,9 +875,10 @@ pub fn latest_tutor(chats: &[ChatRow], unit_id: &str) -> Option<Chat> {
 pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiResult<Chat> {
     require_agent(app).await?;
     let cid = course_id.clone();
-    let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::sources(c, &cid)?))).await?;
-    let chat =
-        insert_chat(app, new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new())).await?;
+    let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::agent_sources(c, &cid)?))).await?;
+    let effort = req.effort.unwrap_or(course.settings.effort);
+    let row = new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new(), effort);
+    let chat = insert_chat(app, row).await?;
     let (shown, prompt) = build_prompt(&course.title, &sources, &req);
     let m = store(app, message(&chat.id, Author::Learner, shown)).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
@@ -879,9 +913,9 @@ pub fn build_prompt(title: &str, sources: &[Source], req: &BuildRequest) -> (Str
         shown.push(said.to_owned());
         prompt.push_str(&format!(
             "\nVideos: after creating the units, find one to three {what} for each unit with `web_search`, ones that \
-             teach exactly that unit well. Add each with `add_link` (title: the video's title and its length), then \
-             cite it in the unit's sourceRefs with `update_unit` (locator: \"video, <length>\"). Skip a unit rather than \
-             add an off-topic or weak video.\n"
+             teach exactly that unit well. Add each with `add_link` with the unit's `unitId` (title: the video's title \
+             and its length; locator: \"video, <length>\"); that cites it on the unit and keeps its other sources. Skip \
+             a unit rather than add an off-topic or weak video.\n"
         ));
     }
     let all = [CardKind::Basic, CardKind::Cloze, CardKind::Explain, CardKind::Problem];
@@ -914,9 +948,12 @@ pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
     if !asking {
         set_status(app, chat_id, ChatStatus::Working, "").await;
     }
-    // A shared transcript has no omp session: the first message starts one that knows the conversation.
+    // A shared transcript has no omp session: the first message starts one that knows the conversation. The first
+    // message of a branch opened empty carries the passage it was opened on.
     let teach_first = lesson::dont_know(&text);
-    let prompt = if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
+    let prompt = if history.is_empty() && row.chat.parent_id.is_some() {
+        branch_opening(app, &row, &text).await?
+    } else if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
         with_transcript(&history, &text, true)
     } else {
         text
@@ -925,6 +962,38 @@ pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
     Ok(())
 }
 
+/// The learner's question framed with the passage a branch was opened on (when there is one).
+fn about_passage(excerpt: &str, question: &str) -> String {
+    if excerpt.trim().is_empty() {
+        return question.to_owned();
+    }
+    let quoted = excerpt.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+    format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
+}
+
+/// The first message of a branch opened without a question ("New chat from this": nothing ran on opening, the
+/// learner asks first): the passage, plus the parent's conversation up to the branch point when the branch has no
+/// forked session to remember it (the parent was waiting on the learner, or is a shared transcript).
+async fn branch_opening(app: &AppRef, row: &db::ChatRow, text: &str) -> ApiResult<String> {
+    let asked = about_passage(&row.chat.excerpt, text);
+    let (Some(pid), Some(mid)) = (row.chat.parent_id.clone(), row.chat.branch_message_id.clone()) else {
+        return Ok(asked);
+    };
+    if !row.session_file.is_empty() {
+        return Ok(asked);
+    }
+    let (parent, messages) = app.db.call(move |c| Ok((db::chat(c, &pid)?, db::messages(c, &pid)?))).await?;
+    let Some(upto) = messages.iter().position(|m| m.id == mid) else {
+        return Ok(asked);
+    };
+    let shared = parent.origin_key.is_some() && parent.session_file.is_empty();
+    Ok(with_transcript(&messages[..=upto], &asked, shared))
+}
+
+/// The tool line `stop` leaves in the chat (web `STOP_NOTE`): the stop is part of the chat, so it survives a reload
+/// and a stopped build stays stopped until the learner writes to it again.
+const STOP_NOTE: &str = "stop";
+
 pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
     let live = lock(&app.agents.pool).get(chat_id).cloned();
     let Some(live) = live else {
@@ -932,11 +1001,15 @@ pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
         app.db.call(move |c| db::chat(c, &id)).await?;
         return Ok(());
     };
+    let running = matches!(live.status(), ChatStatus::Working | ChatStatus::Asking);
     live.omp.request("abort", json!({}), COMMAND_TIMEOUT).await.map_err(ApiErr::internal)?;
     {
         let mut st = lock(&live.st);
         st.outstanding = 0;
         st.asks.clear();
+    }
+    if running {
+        tool_line(app, chat_id, STOP_NOTE, "You stopped it here".into(), true, String::new()).await;
     }
     set_status(app, chat_id, ChatStatus::Ready, "").await;
     Ok(())
@@ -960,11 +1033,24 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 }
                 row.chat.unit_ids = ids;
             }
+            let restart = p.effort.is_some_and(|e| e != row.chat.effort);
+            if let Some(e) = p.effort {
+                row.chat.effort = e;
+            }
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
-            Ok(row.chat)
+            Ok((row.chat, restart))
         })
         .await?;
+    let (chat, restart) = chat;
+    // omp takes its effort level at start: an idle live process is closed so the next turn resumes with the new one.
+    if restart {
+        let mut pool = lock(&app.agents.pool);
+        let idle = pool.get(&chat.id).is_some_and(|l| !matches!(l.status(), ChatStatus::Working | ChatStatus::Asking));
+        if idle && let Some(live) = pool.remove(&chat.id) {
+            live.close();
+        }
+    }
     app.emit(Event::GraphChanged { course_id: chat.course_id.clone() });
     Ok(chat)
 }
@@ -1001,65 +1087,30 @@ pub fn close_course(app: &AppRef, course_id: &str) {
     }
 }
 
-/// Once a pick was checked, the reply may only send that pick.
-const PICKED: &str = "You already picked an answer and saw the right one.";
-
-/// The feedback before "how sure were you": the pick graded against the waiting question's right choice, without
-/// answering it, and fixed as the pick the reply must send. Ungraded when no agent is waiting (nothing to grade by).
-fn check_pending(asks: &mut HashMap<String, Pending>, w: &Widget, pick: &str) -> ApiResult<WidgetChecked> {
-    let Some(Pending::Widget { answer, explanation, picked, .. }) = asks.get_mut(&w.id) else {
-        return Ok(WidgetChecked { correct: None, answer: None, explanation: None });
-    };
-    if picked.as_deref().is_some_and(|p| p != pick) {
-        return Err(ApiErr::conflict(PICKED));
-    }
-    *picked = Some(pick.to_owned());
-    Ok(lesson::check(w, pick, answer, explanation))
-}
-
-pub async fn widget_check(app: &AppRef, widget_id: String, answer: &str) -> ApiResult<WidgetChecked> {
-    let m = app.db.call(move |c| db::message_by_widget(c, &widget_id)).await?;
-    let Some(w) = m.widget else { return Err(ApiErr::not_found("Question")) };
+/// Grades a reply against the question's kept key and stores both, so the card shows right or wrong, the right
+/// choice and the why at once. Answers the message and whether the reply was right (`None` when it can't be judged:
+/// no key, free text, or a stuck press).
+fn store_reply(
+    c: &rusqlite::Connection,
+    widget_id: &str,
+    mut reply: WidgetReply,
+) -> ApiResult<(ChatMessage, Option<bool>)> {
+    let mut m = db::message_by_widget(c, widget_id)?;
+    let key = db::widget_key(c, widget_id)?;
+    let Some(w) = m.widget.as_mut() else { return Err(ApiErr::not_found("Question")) };
     if w.reply.is_some() {
         return Err(ApiErr::conflict("That question was already answered."));
     }
-    let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
-    match live {
-        Some(l) => check_pending(&mut lock(&l.st).asks, &w, answer.trim()),
-        None => Ok(WidgetChecked { correct: None, answer: None, explanation: None }),
-    }
+    reply.correct = None;
+    let correct = key.and_then(|(answer, why)| lesson::grade(w, &mut reply, &answer, &why));
+    w.reply = Some(reply);
+    db::update_message(c, &m)?;
+    Ok((m, correct))
 }
 
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
     let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
-    // The right choice lives with the open call: grade the pick before it is stored, so it shows at once.
-    let lives: Vec<Arc<Live>> = lock(&app.agents.pool).values().cloned().collect();
-    let key = lives.iter().find_map(|l| match lock(&l.st).asks.get(&widget_id) {
-        Some(Pending::Widget { answer, explanation, picked, .. }) => {
-            Some((answer.clone(), explanation.clone(), picked.clone()))
-        }
-        _ => None,
-    });
-    if let Some((_, _, Some(p))) = &key
-        && (reply.stuck.is_some() || reply.answer.trim() != p)
-    {
-        return Err(ApiErr::conflict(PICKED));
-    }
-    let mut reply = WidgetReply { correct: None, ..reply };
-    let (m, correct) = app
-        .db
-        .call(move |c| {
-            let mut m = db::message_by_widget(c, &widget_id)?;
-            let Some(w) = m.widget.as_mut() else { return Err(ApiErr::not_found("Question")) };
-            if w.reply.is_some() {
-                return Err(ApiErr::conflict("That question was already answered."));
-            }
-            let correct = key.and_then(|(answer, why, _)| lesson::grade(w, &mut reply, &answer, &why));
-            w.reply = Some(reply);
-            db::update_message(c, &m)?;
-            Ok((m, correct))
-        })
-        .await?;
+    let (m, correct) = app.db.call(move |c| store_reply(c, &widget_id, reply)).await?;
     app.emit(Event::ChatMessage { message: m.clone() });
     let Some(widget) = m.widget else { return Ok(()) };
     let Some(reply) = widget.reply.clone() else { return Ok(()) };
@@ -1097,13 +1148,19 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
                 text.push_str(&format!("\nMy work so far: {}", reply.answer.trim()));
             }
             if let (Some(n), Some(c)) = (reply.sure, reply.confidence) {
-                text.push_str(&format!("\nHow sure I was: {n} / 10 ({})", crate::db::enc(&c)));
+                text.push_str(&format!("\nHow sure I was before seeing the answer: {n} / 10 ({})", crate::db::enc(&c)));
+            }
+            if let Some(right) = correct {
+                let verdict = if right { "right" } else { "not right" };
+                text.push_str(&format!(
+                    "\nCRAM checked it against your answer key: {verdict}, and showed me the answer."
+                ));
             }
             if !reply.thinking.trim().is_empty() {
                 text.push_str(&format!("\nMy thinking: {}", reply.thinking.trim()));
             }
             set_status(app, &m.chat_id, ChatStatus::Working, "").await;
-            deliver_later(app, &m.chat_id, text, None, lesson::needs_teaching(&reply, None));
+            deliver_later(app, &m.chat_id, text, None, lesson::needs_teaching(&reply, correct));
         }
     }
     Ok(())
@@ -1244,6 +1301,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
         format!("“{}”", clip(&req.excerpt, 40)),
         ChatRole::Guide,
         parent.chat.unit_ids.clone(),
+        parent.chat.effort,
     );
     if req.excerpt.trim().is_empty() {
         row.chat.title = format!("Branch of {}", parent.chat.title);
@@ -1257,13 +1315,12 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
     row.session_file = session_file;
     let chat = insert_chat(app, row).await?;
 
-    let question = if req.message.trim().is_empty() { "Explain this part more deeply." } else { req.message.trim() };
-    let quoted = req.excerpt.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
-    let text = if req.excerpt.trim().is_empty() {
-        question.to_owned()
-    } else {
-        format!("I selected this passage from the conversation above:\n\n{quoted}\n\n{question}")
-    };
+    // "New chat from this" opens the branch empty: the learner's first message asks the question (see `send`)
+    let question = req.message.trim();
+    if question.is_empty() {
+        return Ok(chat);
+    }
+    let text = about_passage(&req.excerpt, question);
     let text = if seed { with_transcript(&messages[..=upto], &text, shared) } else { text };
     let m = store(app, message(&chat.id, Author::Learner, question.to_owned())).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
@@ -1275,40 +1332,56 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
 mod tests {
     use super::*;
 
-    fn widget(id: &str) -> Widget {
-        Widget {
-            id: id.into(),
-            kind: WidgetKind::Choice,
-            prompt: "d/dy?".into(),
-            choices: vec!["$ye^{xy}$".into(), "$xe^{xy}$".into(), "$e^{xy}$".into()],
-            ask_confidence: true,
-            ask_thinking: false,
-            reply: None,
-            answer: None,
-            explanation: None,
-        }
-    }
-
     #[test]
-    fn checking_a_pick_grades_it_reveals_the_right_choice_and_fixes_the_pick() {
-        let mut asks = HashMap::new();
-        let waiting = |picked: Option<&str>| Pending::Widget {
-            call: "c".into(),
-            answer: "$xe^{xy}$".into(),
-            explanation: "Hold x fixed.".into(),
-            picked: picked.map(str::to_owned),
+    fn a_new_tutor_chat_after_a_quiz_starts_from_its_results() {
+        assert_eq!(tutor_opener(&[], &["u".into()]), "Let's begin this unit.");
+        let course = Course {
+            id: "c".into(),
+            title: "Calculus".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: crate::ops::default_settings(),
+            created_at: 0,
+            origin: None,
+            share: None,
+            priming: PrimingStatus::NotStarted,
+            visibility: Visibility::Private,
+            quick: false,
         };
-        asks.insert("w".to_owned(), waiting(None));
-        let c = check_pending(&mut asks, &widget("w"), "$ye^{xy}$").unwrap();
-        assert_eq!((c.correct, c.answer, c.explanation.as_deref()), (Some(false), Some(1), Some("Hold x fixed.")));
-        assert!(matches!(asks.get("w"), Some(Pending::Widget { picked: Some(p), .. }) if p == "$ye^{xy}$"));
-        assert!(check_pending(&mut asks, &widget("w"), "$ye^{xy}$").is_ok(), "the same pick again is fine");
-        assert!(check_pending(&mut asks, &widget("w"), "$xe^{xy}$").is_err(), "no second pick after the reveal");
-        asks.insert("r".to_owned(), waiting(None));
-        assert_eq!(check_pending(&mut asks, &widget("r"), "$xe^{xy}$").unwrap().correct, Some(true));
-        let none = check_pending(&mut asks, &widget("gone"), "x").unwrap();
-        assert_eq!((none.correct, none.answer), (None, None), "no waiting agent: nothing to grade by");
-        asks.insert("l".to_owned(), Pending::Lesson { call: "c".into() });
-        assert_eq!(check_pending(&mut asks, &widget("l"), "x").unwrap().correct, None);
+        let mut q = Quiz {
+            id: "z".into(),
+            course_id: "c".into(),
+            title: "Checkpoint: The chain rule".into(),
+            config: cram_core::quiz::default_config(QuizKind::Checkpoint, vec!["u".into()], &course),
+            status: QuizStatus::Done,
+            questions: vec![Question {
+                id: "q1".into(),
+                unit_id: "u".into(),
+                kind: QuestionKind::Short,
+                prompt: "p".into(),
+                choices: vec![],
+                answer: "a".into(),
+                tolerance: 0.0,
+                explanation: String::new(),
+                objective: "o".into(),
+                difficulty: 1,
+            }],
+            answers: vec![],
+            score: Some(0.625),
+            passed: Some(false),
+            created_at: 1,
+            started_at: Some(1),
+            finished_at: Some(2),
+            error: String::new(),
+        };
+        let opener = tutor_opener(std::slice::from_ref(&q), &["u".into()]);
+        assert!(
+            opener.starts_with("Let's begin this unit. I took “Checkpoint: The chain rule” (63%, not passed)"),
+            "{opener}"
+        );
+        assert!(opener.contains("`latestQuiz`"), "{opener}");
+        q.status = QuizStatus::Writing;
+        assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
     }
 }

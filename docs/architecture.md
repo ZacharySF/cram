@@ -16,6 +16,9 @@ web/ (Svelte 5 SPA, static)  ──HTTP JSON + SSE──▶  cram-server (axum, 
 - `crates/cram-core`: pure functions, no IO, no clock (time is a parameter), no randomness (fuzz is hashed from ids).
 - `crates/cram-server`: the `cram` binary. Storage, HTTP API, SSE, the omp driver, host tools, prompts, embedded UI.
 - `web/`: SvelteKit static SPA (`adapter-static`, `ssr = false`), built into `web/build`, embedded by the server.
+- `brand/`: the CRAM mark (a dithered C with the exam as a dot in its mouth) in every size: mark, coral tile,
+  lockups, app icons, favicons and the animated mark. `brand/cram-mark.js` is the one drawing of it; the app's copy
+  is generated into `web/src/lib/dx/cram-mark.mjs` (`<cram-mark>`, `Logo.svelte`) and the desktop icons come from it.
 
 Data dir: `$CRAM_DATA` or `$XDG_DATA_HOME/cram` (default `~/.local/share/cram`):
 `cram.db`, `courses/<courseId>/sources/<file>`, `courses/<courseId>/chats/` (omp session files).
@@ -87,8 +90,12 @@ pub mod session {
     /// `weights`: the learner's scheduler weights.
     pub fn grade(card: &Card, unit_weight: u8, input: &GradeInput, course: &Course, weights: &fsrs::Weights,
         clock: Clock, log_id: Id) -> (Card, ReviewLog, GradeResult);
-    /// The memory grading the card's logs (oldest first) again in order would leave; without logs New stays New
-    /// and a priming-seeded card is seeded again at its seed time.
+    /// A new card for a quiz answer the learner was sure about and got wrong: the memory after a confident error at
+    /// `at` (learning steps, due within a day), so it is queued whatever the unit's status.
+    pub fn seed_missed(at: Ms, params: &fsrs::Params, exam: Option<Ms>, card_id: &str) -> Memory;
+    /// The memory grading the card's logs (oldest first) again in order would leave; without logs New stays New,
+    /// a quiz-seeded confident miss is seeded again that way, and a priming-seeded card is seeded again at its seed
+    /// time.
     pub fn rebuild(card: &Card, logs: &[&ReviewLog], params: &fsrs::Params, exam: Option<Ms>, now: Ms) -> Memory;
     pub fn new_seen_on(logs: &[ReviewLog], cards: &[Card], day: &Day, clock: Clock) -> u32;
 }
@@ -103,6 +110,19 @@ pub mod quiz {
     /// Adaptive, plus prerequisites when `include_prereqs` (≈25% of the count). Sums to `config.count`.
     pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)>;
     pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig;
+    /// The comment the learner adds on an answer's feedback (trimmed, up to 2000 characters). How sure they were
+    /// is set with the answer, before the reveal, and never changes after it.
+    pub fn reflect<'a>(answers: &'a mut [Answer], question_id: &str, note: &str) -> Result<&'a Answer, &'static str>;
+    /// The newest finished quiz, of any kind, with a question on the unit.
+    pub fn latest<'a>(quizzes: &'a [Quiz], unit_id: &str) -> Option<&'a Quiz>;
+    /// The unit's questions in a finished quiz, in teaching order: Focus FixFirst (sure, not right), Teach (missed,
+    /// not sure), Reinforce (right on a guess or unsure), Skip (right and sure); a comment that asks something
+    /// leads its group. Each with prompt, objective, response and correct answer as text, outcome, confidence,
+    /// sure (1–10), note, asks, grader feedback.
+    pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult>;
+    /// Sure and not fully right, once graded. On settling, each becomes a card (`card_input`, `seed_missed`).
+    pub fn sure_misses(quiz: &Quiz) -> Vec<&Question>;
+    pub fn card_input(q: &Question) -> CardInput;
 }
 
 pub mod plan {
@@ -171,13 +191,18 @@ modified.
 | GET `/agent` | → `AgentInfo` |
 | GET `/courses` | → `Course[]` |
 | POST `/courses` | `NewCourse` → `Course` |
-| PATCH `/courses/:id` | `CoursePatch` → `Course` |
-| DELETE `/courses/:id` | → 204 |
+| PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
+| DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
+| POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
 | GET `/courses/:id/graph` | → `CourseGraph` |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
-| GET `/sources/:id/file` | → the file bytes (inline) |
+| POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
+| GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
 | DELETE `/sources/:id` | → 204 |
-| POST `/courses/:id/build` | `{ instructions: string }` → `Chat` (a Builder chat that reads all sources and builds the map) |
+| POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
+| POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
+| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
+| POST `/courses/:id/build` | `BuildRequest` (instructions, videos, card kinds, effort) → `Chat` (a Builder chat that reads all sources and builds the map) |
 | POST `/courses/:id/units` | `UnitInput` → `Unit` |
 | PATCH `/units/:id` | `UnitPatch` → `Unit` |
 | DELETE `/units/:id` | → 204 (its cards, prereqs and chat attachments go too) |
@@ -194,15 +219,20 @@ modified.
 | POST `/scheduler/fit` | → `SchedulerInfo` once the fit (and any rebuild) is done; 409 below 1000 reviews or while a fit runs |
 | POST `/review/check` | `CheckRequest` → `CheckResult` (agent judges a typed answer; ≤ ~10 s) |
 | GET `/courses/:id/quizzes` | → `Quiz[]` (newest first) |
-| POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions; `QuizChanged` when Ready/Failed) |
+| POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions of the kinds the course's Question types allow; `QuizChanged` when Ready/Failed) |
 | GET `/quizzes/:id` | → `Quiz` |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
-| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (auto-graded now, or Pending and graded by an agent in the background) |
-| POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`) |
+| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
+| POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
+| POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
 | GET `/courses/:id/plan` | → `Plan` |
 | PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
+| PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" on the unit panel; see [priming.md](priming.md) "Struggling") |
+| `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
+| `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
 | POST `/chats` | `NewChat` → `Chat` |
 | PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
@@ -210,17 +240,78 @@ modified.
 | GET `/chats/:id/messages` | → `ChatMessage[]` |
 | POST `/chats/:id/messages` | `SendMessage` → 202 (stream follows as events; while Working it is queued as a follow-up) |
 | POST `/chats/:id/stop` | → 204 |
-| POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner) |
-| POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; `stuck` instead of an answer climbs the stuck ladder) |
+| POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner; with an empty message it waits for the learner's question) |
+| POST `/chats/:id/quiz/:quiz` | → 204 ("Learn with the tutor" after a quiz: CRAM tells the unit's open Tutor chat in its own voice, never as the learner) |
+| POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; a choice question is graded on the card at once with the key stored with the question, so it still grades after a restart; `stuck` instead of an answer climbs the stuck ladder) |
 | POST `/lessons/:id/reply` | `LessonResponse` → 204 (a control under a `teach_step` lesson card; 409 once answered) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 
 Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/update`, `/import/preview`,
-`/import/:token`), the `.cram` bundle format, the `cram-core::share` merge rules and the share service at
-`cram.songseeker.cc` (`share/`) are specified in [sharing.md](sharing.md).
+`/import/:token` with an optional `ImportChoice { acceptLinks }`), the `.cram` bundle format (version 2 when it carries
+links, in a separate `links.json`; readers accept 1 and 2 and an older CRAM says "made with a newer CRAM"), the
+`cram-core::share` merge rules and the share service at `cram.songseeker.cc` (`share/`) are specified in
+[sharing.md](sharing.md). So are the optional account routes (`/account…`, `/auth/start|status|signout`,
+`/profile/…`, `/users/:id`, `/friends…` with invites and blocks, `/inbox…`, `/courses/:id/send`).
+
+### Accounts are optional
+
+Every feature but friends and sending courses works without an account, offline, forever. A library with courses
+opens straight to Home; the sign-in page offers itself once, on a first launch with no courses, with "Use without an
+account" beside Google. Signing in is a **device sign-in**: `POST /auth/start` returns a short code and the page
+`cram.songseeker.cc/link`; the learner types the code there on any device (the desktop app and a phone over the
+tailnet work the same) and signs in with Google; the server, which holds a secret verifier, polls the share service
+and collects the session (`GET /auth/status` for the UI, `Event::AccountChanged` when it lands). The session token
+stays in `cram.db` (owner-only, 0600). Profile listings change through a background queue (`listing_queue`, retried,
+reconciled on sign-in), so editing never waits on the network; going private or deleting fails closed. Details in
+[sharing.md](sharing.md) "Accounts".
+
+### Links
+
+Web pages and videos are sources of kind `link` (`links.rs`). One check for every way a link comes in (the Sources
+page, the agent's `add_link`, quick cram, imports, the redirect when opening one): `http(s)` only, at most 2048
+characters, no user name or password, and a public host: never a file path, `file:`, localhost, loopback, private,
+link-local, carrier-grade NAT or tailnet ranges, `.local`/`.lan`/`.internal`/`.ts.net`, or a single-word host.
+`add_link` with a `unitId` adds the link to that unit's `sourceRefs`; `update_unit` merges `sourceRefs` unless
+`replaceSourceRefs` is set. A link that arrives in an imported course has `accepted = false` (migration 016 closes
+links imported before it too): the import preview lists links with "Let the agents open these links", the Sources
+page has **Allow**, and until then agents are not given it.
 
 Everything else serves the embedded SPA (`index.html` fallback). The server binds `127.0.0.1:7357` by default
 (`cram --port`, `--listen`, `--data`, `--open`).
+
+Only the server's own pages may use it (`guard.rs`), since any website open in a browser on this computer can send
+requests to `127.0.0.1`:
+
+- `Host` must be `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, or the `--listen` address and port when
+  that is a specific address elsewhere (a Tailscale IP); anything else is 403. This stops DNS rebinding.
+- Every method but GET, HEAD and OPTIONS needs an `Origin` that is one of those addresses (as `http://host:port`),
+  or, with no `Origin` (or `null`), `Sec-Fetch-Site: same-origin` or `none`; anything else is 403 with an
+  `ApiError`. Top-level GETs from other sites, like a share page's **Open in CRAM** link to `/import?share=`, still
+  work.
+- HTML responses carry `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- `CRAM_DEV_ORIGIN` (for example `http://127.0.0.1:5173`) adds one more trusted origin and its host, for the UI dev
+  server, whose proxy forwards the browser's `Host` and `Origin` unchanged.
+
+## The web app's shell
+
+- **Sidebar** (`routes/c/[id]/(shell)/+layout.svelte`): the CRAM mark with search, share and the profile; the course
+  as a block that switches courses; **Begin**; the sections; Collapse (`[`). Under 1140 px (or folded by hand) it
+  floats as a slim rail of icons. On phones a top row holds the course and Begin and the sections move to a tab bar.
+- **Begin** is the one entry point: it continues the last unfinished thing (a tutor lesson, a review, a quiz, Find
+  what you know, a cram session), else starts today's first open plan item. Its arrow opens **What's next**: the
+  units open now, by the server's unit status (so Auto unlocking is respected), in the planner's order, then the ones
+  a step away; it never repeats what Begin already offers and shows no counts.
+- **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
+  (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
+  remembered per course on this computer. `/` opens it with the cursor in its box. Screens open things there with
+  `ui.dock.open(…)`; on phones every open size is a full-screen layer. Quick cram lands in it.
+- **Unit panel** (`components/map/UnitDrawer.svelte`): a head with status, marks, mastery and recall that never
+  scrolls away, and three tabs: **About** (summary, objectives, **Needs first** / **Unlocks** with add and remove, why a
+  locked unit is locked), **Your level** (what you knew, how it's holding, the struggling switch) and **Study** (every
+  way to learn, check or prove it). The foot offers the one step that makes sense now.
+- **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
+  explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
+  picker offers what Mixed allows.
 
 ## Agents (omp RPC)
 
@@ -230,7 +321,7 @@ Each chat is one omp session, driven by an `omp --mode rpc --no-ui` child proces
 omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no-extensions --no-lsp
     --cwd <data>/courses/<courseId>  --session-dir <data>/courses/<courseId>/chats
     --tools read,web_search  --system-prompt <prompt file for the role, rendered>
-    [--model <course.settings.model>]  [--resume <chat.session_file>]
+    [--model <course.settings.model>]  --thinking <effort level>  [--resume <chat.session_file>]
 ```
 
 - After `ready`: negotiate protocol v2, `set_host_tools` (role's tool set), `get_state` → store `sessionFile`.
@@ -245,18 +336,26 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   question. A branch is a map node linked to its parent chat and to the parent's units.
 - **Workers** (no chat, no session): quiz writing and answer grading run in short-lived `--no-session` processes with
   the `quiz_writer` / `grader` prompts and one host tool each (`submit_questions`, `submit_grade`). A warm grader process
-  is kept for `/review/check` latency (new_session between checks).
+  is kept for `/review/check` latency (new_session between checks). The **hearer** (`hear.rs`, prompt `hearer.md`) reads
+  what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
+  so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
+  checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
 - Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
+- **Effort** (`Effort`: Normal / More / Max; the course default in `CourseSettings.effort`, per chat in `Chat.effort`,
+  per run on builds and quizzes): always passed as `--thinking`, mapped against omp's own default `high` so each step
+  really does more: Normal → `high`, More → `xhigh`, Max → `max`. `AgentInfo.noThinking` lists models that ignore it,
+  so the UI can say so. Migration 015 renamed the old Thinking setting (its "high" read as Normal).
 
 ### Host tools (JSON Schema params; results are JSON text)
 
 | Tool | Roles | Does |
 |---|---|---|
 | `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path). |
-| `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, weak objectives, recent mistakes and confident errors. |
+| `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: `quiz::results` plus `comesBack` for sure misses already carded, counts per focus), weak objectives, recent mistakes and confident errors, its prior, Find what you know answers with notes, and the questions the learner said they're `struggling` with. |
 | `learner_profile` | all | Calibration, recent mistakes, leeches, what is due, plan for today. |
 | `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. |
-| `update_unit` `{unitId, ...UnitPatch}` | builder, guide, tutor | Edits a unit. |
+| `update_unit` `{unitId, ...UnitPatch, replaceSourceRefs?}` | builder, guide, tutor | Edits a unit; `sourceRefs` are added to the unit's own unless `replaceSourceRefs` is set. |
+| `add_link` `{url, title, unitId?, locator?}` | builder, guide | Adds a public web page or video as a source (the one link check), and with `unitId` cites it on that unit. |
 | `delete_unit` `{unitId}` | builder, guide | Removes it. |
 | `link_prereqs` / `unlink_prereqs` `{edges:[{from,to}]}` | builder, guide | Edits edges. |
 | `add_cards` `{unitId, cards:[{kind,front,back,explanation,hint,sourceLocator}]}` | all | Creates cards (Origin Agent). |
@@ -268,8 +367,10 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
+| `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
 
-Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`)
+Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, and
+`hearer`, which stands alone with today's date)
 and are rendered with the course title, exam date and days left, and the chat's units.
 
 ### Teach first (`agent/lesson.rs`)
@@ -305,6 +406,6 @@ The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, n
 | Generation / prediction | Predict widgets before explanations; cloze cards. |
 | Worked examples → faded problems | `teach_step` lesson cards with step-by-step worked examples; faded then independent `ask_learner` problems; the stuck ladder (hint → next step → solution). |
 | Dual coding | Agents draw mermaid diagrams and use KaTeX; rendered in chat. |
-| Error log | Mistakes view; "make cards from misses" after quizzes; leeches routed to the tutor for rewriting. |
+| Error log | Mistakes view; quiz answers they were sure about and got wrong become cards due within a day, "make cards from misses" for the rest; the tutor plans from the latest quiz (sure-and-wrong and their comments first); leeches routed to the tutor for rewriting. |
 | Distributed practice planning | Planner spreads learning before the exam, reserves a mock exam and a consolidation day. |
 | Short focused sessions | Session length setting; reviews end with a clear stop, no backlog guilt. |

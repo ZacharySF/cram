@@ -122,11 +122,61 @@ fn card_schema() -> Value {
     })
 }
 
-/// Every question the learner answers is multiple choice.
-const QUESTION_KINDS: [&str; 1] = ["mcq"];
+/// Every kind a quiz writer may be allowed; the quiz's own `kinds` decide.
+const QUESTION_KINDS: [&str; 8] =
+    ["mcq", "multiSelect", "trueFalse", "numeric", "short", "cloze", "explain", "problem"];
+
+/// What `ask_learner` returns, in both of its descriptions.
+macro_rules! ask_returns {
+    () => {
+        "Returns {answer, confidence, sure, thinking, stuck?, correct?, next?}: they set how sure they are (1 to 10) \
+         before answering; `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` says whether \
+         they got your answer (CRAM has already shown them right or wrong, the answer and your `explanation`, so \
+         don't just repeat it); follow `next`."
+    };
+}
+
+/// `ask_learner`, by the course's question types: multiple choice only, or typed and explain-back too.
+fn ask_spec(types: QuestionTypes) -> (&'static str, Value) {
+    let mut p = json!({
+        "prompt": { "type": "string", "description": "Markdown + KaTeX." },
+        "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
+        "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
+        "explanation": { "type": "string", "description": "One or two sentences on why the right answer is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
+        "askConfidence": { "type": "boolean", "description": "Ask how sure they are (1 to 10) before they answer." },
+        "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
+    });
+    match types {
+        QuestionTypes::MultipleChoice => {
+            p["kind"] = json!({ "type": "string", "enum": ["choice", "predict"], "description": "predict: they guess the outcome before you explain. Default choice." });
+            (
+                concat!(
+                    "Show the learner an inline multiple-choice question and wait for their pick. The course asks ",
+                    "multiple choice only: never ask for a typed answer. Use it only after teaching. ",
+                    ask_returns!(),
+                    " Refused while you owe them teaching, or without choices."
+                ),
+                json!({ "type": "object", "properties": p, "required": ["prompt", "choices", "correct"] }),
+            )
+        }
+        QuestionTypes::Mixed => {
+            p["kind"] = json!({ "type": "string", "enum": ["choice", "predict", "text", "explainBack"], "description": "choice / predict: pick one of `choices` (give `correct`). text: they type the result (give `answer`). explainBack: they explain it in their own words (no key; you judge it). Default choice." });
+            p["answer"] = json!({ "type": "string", "description": "text: the expected answer (a number or exact expression), never shown before they answer." });
+            (
+                concat!(
+                    "Show the learner an inline question and wait for their answer: multiple choice, a typed answer, ",
+                    "or an explanation in their own words. Use it only after teaching. ",
+                    ask_returns!(),
+                    " Refused while you owe them teaching; a choice question needs choices and `correct`."
+                ),
+                json!({ "type": "object", "properties": p, "required": ["prompt"] }),
+            )
+        }
+    }
+}
 
 /// (description, parameters) for a tool.
-fn spec(name: &str) -> Option<(&'static str, Value)> {
+fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
     let empty = json!({ "type": "object", "properties": {} });
     let unit_id = json!({ "type": "object", "properties": { "unitId": { "type": "string", "description": "Unit id (or exact title)." } }, "required": ["unitId"] });
     Some(match name {
@@ -135,7 +185,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
             empty,
         ),
         "unit_detail" => (
-            "One unit: summary, objectives, sources, its cards, checkpoint history, weak objectives, recent mistakes and confident errors, and what priming found (prior level, missed objectives, priming answers, confident misses).",
+            "One unit: summary, objectives, sources, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: every question with their answer, the answer, right or not, how sure, their comment and what to do with it), weak objectives, recent mistakes and confident errors, and what priming found (prior level, missed objectives, priming answers, confident misses).",
             unit_id,
         ),
         "learner_profile" => {
@@ -162,8 +212,12 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
         "update_unit" => {
             let mut props = unit_fields();
             props.insert("unitId".to_owned(), json!({ "type": "string" }));
+            props.insert(
+                "replaceSourceRefs".to_owned(),
+                json!({ "type": "boolean", "description": "Replace the unit's sourceRefs with the ones given instead of adding them (default false: added, existing refs kept)." }),
+            );
             (
-                "Edit a unit; omitted fields stay unchanged.",
+                "Edit a unit; omitted fields stay unchanged. sourceRefs are added to the unit's refs unless replaceSourceRefs is true.",
                 json!({ "type": "object", "properties": props, "required": ["unitId"] }),
             )
         }
@@ -199,12 +253,14 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
             }),
         ),
         "add_link" => (
-            "Add a web page or video as a source of this course. Returns its sourceId for sourceRefs.",
+            "Add a public web page or video as a source of this course. With unitId it is also cited on that unit (added to its sourceRefs, the others kept). Returns its sourceId.",
             json!({
                 "type": "object",
                 "properties": {
-                    "url": { "type": "string", "description": "The http(s) address." },
-                    "title": { "type": "string", "description": "What the learner sees: the page or video title (a video's with its length)." }
+                    "url": { "type": "string", "description": "The public http(s) address (never a file path, localhost or a private network)." },
+                    "title": { "type": "string", "description": "What the learner sees: the page or video title (a video's with its length)." },
+                    "unitId": { "type": "string", "description": "The unit it teaches; it is added to that unit's sourceRefs." },
+                    "locator": { "type": "string", "description": "With unitId: where in it, e.g. \"video, 8 min\" or \"section 2\"." }
                 },
                 "required": ["url", "title"]
             }),
@@ -258,22 +314,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                 "required": ["title", "explanation", "objective"]
             }),
         ),
-        "ask_learner" => (
-            "Show the learner an inline multiple-choice question and wait for their pick. Always multiple choice: never ask for a typed answer. Use it only after teaching. Returns {answer, confidence, thinking, stuck?, correct?, next?}: `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` says whether they picked your right choice (CRAM has already shown them right or wrong, the right choice and your `explanation`, so don't just repeat it); follow `next`. Refused while you owe them teaching, or without choices.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "kind": { "type": "string", "enum": ["choice", "predict"], "description": "predict: they guess the outcome before you explain. Default choice." },
-                    "prompt": { "type": "string", "description": "Markdown + KaTeX." },
-                    "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
-                    "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
-                    "explanation": { "type": "string", "description": "One or two sentences on why the right choice is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
-                    "askConfidence": { "type": "boolean", "description": "Ask how sure they are before answering." },
-                    "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
-                },
-                "required": ["prompt", "choices", "correct"]
-            }),
-        ),
+        "ask_learner" => ask_spec(types),
         "start_unit" => ("Mark a unit as started (learning has begun).", unit_id),
         "make_quiz" => (
             "Create a quiz the learner takes in the Quiz view. Questions are written in the background.",
@@ -284,6 +325,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                     "unitIds": { "type": "array", "items": { "type": "string" }, "description": "Units in scope (ids or titles); empty for a whole-course mock." },
                     "count": { "type": "integer", "minimum": 1, "maximum": 60 },
                     "difficulty": { "type": "string", "enum": ["easier", "mixed", "harder", "adaptive"] },
+                    "kinds": { "type": "array", "items": { "type": "string", "enum": QUESTION_KINDS }, "description": "Question kinds; leave out for the course's question types (multiple choice, or a mix)." },
                     "instructions": { "type": "string" }
                 },
                 "required": ["kind", "unitIds"]
@@ -375,16 +417,36 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                 "required": ["score", "verdict", "feedback"]
             }),
         ),
+        "submit_heard" => {
+            let list = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
+            (
+                "Deliver what the learner said about their new course. Leave out anything they did not say.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "course": { "type": "string", "description": "The course code or short name as they'd title it, code normalised like \"MATH 251\". Empty if not said." },
+                        "subject": { "type": "string", "description": "What the course is about in words (\"Calculus III\"). Empty if not said." },
+                        "examAt": { "type": "string", "description": "Local date of the exam, \"YYYY-MM-DD\", or with the time \"YYYY-MM-DDTHH:MM\" (24-hour). Today or later. Empty if no date was said." },
+                        "examLabel": { "type": "string", "description": "What the exam is called: \"Final exam\", \"Midterm 2\", \"Exam 3\". Empty if not said." },
+                        "minutesPerDay": { "type": "integer", "minimum": 0, "maximum": 600, "description": "Minutes a day they can study; 0 if not said." },
+                        "topics": list("Topics the course or exam covers, each a short noun phrase in their words."),
+                        "worries": list("What they are worried about or struggle with, each a short noun phrase."),
+                        "materialHints": list("Material they mentioned (a textbook and its chapters, slides, notes, a website), each a short phrase.")
+                    },
+                    "required": ["course", "subject", "examAt", "examLabel", "minutesPerDay", "topics", "worries", "materialHints"]
+                }),
+            )
+        }
         _ => return None,
     })
 }
 
-/// `set_host_tools` definitions (essential: never hidden behind discovery).
-pub fn definitions(names: &[&str]) -> Value {
+/// `set_host_tools` definitions (essential: never hidden behind discovery), for a course asking `types`.
+pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     let tools: Vec<Value> = names
         .iter()
         .filter_map(|name| {
-            let (description, parameters) = spec(name)?;
+            let (description, parameters) = spec(name, types)?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),
@@ -492,7 +554,7 @@ fn round2(x: f64) -> f64 {
 async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let id = ctx.course_id.clone();
-    let sources = ctx.app.db.call(move |c| db::sources(c, &id)).await.map_err(api)?;
+    let sources = ctx.app.db.call(move |c| db::agent_sources(c, &id)).await.map_err(api)?;
     let clk = clock();
     let states: HashMap<String, UnitState> =
         graph::unit_states(&s.view(), clk).into_iter().map(|x| (x.unit_id.clone(), x)).collect();
@@ -511,6 +573,7 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
                 "cards": st.map(|x| x.cards_total), "cardsDue": st.map(|x| x.cards_due),
                 "testedOut": u.tested_out, "mastered": u.mastered_at.is_some(), "started": u.started_at.is_some(),
                 "prior": u.prior.as_ref().map(|p| enc(&p.level)),
+                "struggling": u.struggling,
             })
         })
         .collect();
@@ -549,7 +612,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
-    let (logs, overrides, primed) = ctx
+    let (logs, overrides, primed, struggling) = ctx
         .app
         .db
         .call(move |c| {
@@ -561,10 +624,21 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     primed.push((a, q));
                 }
             }
-            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed))
+            let struggling: Vec<cram_core::priming::BankQuestion> = db::bank_rows(c, &id)?
+                .into_iter()
+                .filter(|r| r.struggling && r.question.unit_id == uid)
+                .map(|r| r.question)
+                .collect();
+            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed, struggling))
         })
         .await
         .map_err(api)?;
+    let struggling: Vec<Value> = struggling
+        .iter()
+        .map(|q| {
+            json!({ "prompt": q.prompt, "objective": q.objective, "answer": priming::shown(q, &q.answer), "explanation": q.explanation })
+        })
+        .collect();
     let clk = clock();
     let ins = insights::build(&s.view(), &logs, &s.quizzes, clk);
     let state = graph::unit_states(&s.view(), clk).into_iter().find(|x| x.unit_id == unit.id);
@@ -588,6 +662,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         .map(|q| json!({ "quizId": q.id, "kind": enc(&q.config.kind), "score": q.score.map(round2), "passed": q.passed, "at": q.finished_at.map(day_text) }))
         .collect();
     let mistakes: Vec<&Mistake> = ins.mistakes.iter().filter(|m| m.unit_id == unit.id).take(10).collect();
+    let latest = quiz::latest(&s.quizzes, &unit.id).map(|q| latest_quiz(q, &unit.id));
     let priming_answers: Vec<Value> = primed
         .iter()
         .map(|(a, q)| {
@@ -633,8 +708,10 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             "started": unit.started_at.is_some(), "mastered": unit.mastered_at.is_some(), "testedOut": unit.tested_out,
         },
         "state": state.map(|x| json!({ "status": enc(&x.status), "mastery": round2(x.mastery), "recall": x.recall.map(round2), "blockedBy": x.blocked_by })),
+        "struggling": struggling,
         "cards": cards,
         "checkpoints": checkpoints,
+        "latestQuiz": latest,
         "weakObjectives": ins.weak_objectives.iter().filter(|w| w.unit_id == unit.id).map(|w| json!({ "objective": w.objective, "score": round2(w.score), "attempts": w.attempts })).collect::<Vec<_>>(),
         "recentMistakes": mistakes.iter().map(|m| json!({ "prompt": m.prompt, "response": m.response, "correct": m.correct, "confident": m.confident, "note": m.note, "at": day_text(m.at) })).collect::<Vec<_>>(),
         "confidentErrors": mistakes.iter().filter(|m| m.confident).count(),
@@ -644,6 +721,35 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "crunch": crunch,
     });
     Ok(Outcome::ok(out, format!("Looked at {}", unit.title)))
+}
+
+/// The unit's part of its latest finished quiz, every question in teaching order (`quiz::results`): what they
+/// answered and the answer, right or not, how sure (level and 1–10), their comment and whether it asks something,
+/// the grader's feedback, the focus, and `comesBack` when a sure miss is already a card due within a day.
+fn latest_quiz(q: &Quiz, unit_id: &str) -> Value {
+    let results = quiz::results(q, unit_id);
+    let carded: Vec<&str> = q.answers.iter().filter(|a| a.card_id.is_some()).map(|a| a.question_id.as_str()).collect();
+    let count = |f: quiz::Focus| results.iter().filter(|r| r.focus == f).count();
+    let unit_score = (!results.is_empty())
+        .then(|| results.iter().map(|r| r.score.unwrap_or(0.0)).sum::<f64>() / results.len() as f64);
+    let questions: Vec<Value> = results
+        .iter()
+        .map(|r| {
+            let mut v = json!(r);
+            v["score"] = json!(r.score.map(round2));
+            v["comesBack"] = json!(carded.contains(&r.question_id.as_str()));
+            v
+        })
+        .collect();
+    json!({
+        "quizId": q.id, "kind": enc(&q.config.kind), "title": q.title, "at": q.finished_at.map(day_text),
+        "score": q.score.map(round2), "unitScore": unit_score.map(round2), "passed": q.passed,
+        "passMark": q.config.pass_mark,
+        "fixFirst": count(quiz::Focus::FixFirst), "teach": count(quiz::Focus::Teach),
+        "reinforce": count(quiz::Focus::Reinforce), "skip": count(quiz::Focus::Skip),
+        "asks": results.iter().filter(|r| r.asks).count(),
+        "questions": questions,
+    })
 }
 
 async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
@@ -755,6 +861,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     started_at: None,
                     prior: None,
                     flag: None,
+                    struggling: false,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };
                 db::insert_unit(&tx, &unit)?;
@@ -809,8 +916,21 @@ pub fn plural(n: usize, word: &str) -> String {
 #[serde(rename_all = "camelCase")]
 struct UpdateUnitArg {
     unit_id: String,
+    #[serde(default)]
+    replace_source_refs: bool,
     #[serde(flatten)]
     patch: UnitPatch,
+}
+
+/// Adds the refs `unit` doesn't already have (same source and locator), in order.
+fn add_refs(unit: &Unit, new: Vec<SourceRef>) -> Vec<SourceRef> {
+    let mut refs = unit.source_refs.clone();
+    for r in new {
+        if !refs.iter().any(|x| x.source_id == r.source_id && x.locator == r.locator) {
+            refs.push(r);
+        }
+    }
+    refs
 }
 
 async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
@@ -819,6 +939,10 @@ async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let mut unit = resolve(&s, &a.unit_id)?.clone();
     let mut patch = a.patch;
     patch.weight = patch.weight.map(|w| w.clamp(1, 3));
+    // Agents add sources to a unit; dropping the pages it already cites takes saying so.
+    if !a.replace_source_refs {
+        patch.source_refs = patch.source_refs.map(|new| add_refs(&unit, new));
+    }
     apply_unit_patch(&mut unit, patch).map_err(api)?;
     let u = unit.clone();
     ctx.app.db.call(move |c| db::update_unit(c, &u)).await.map_err(api)?;
@@ -950,10 +1074,37 @@ async fn start_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     Ok(Outcome::ok(json!({ "started": unit.id }), format!("Started {}", unit.title)))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddLinkArg {
+    url: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    unit_id: String,
+    #[serde(default)]
+    locator: String,
+}
+
+/// Checks the address like every link ([`crate::links::check`]); with a unit, cites it there too, keeping its refs.
 async fn add_link(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
-    let a: NewLink = args("add_link", v)?;
-    let s = ctx.app.add_link(ctx.course_id.clone(), a).await.map_err(api)?;
-    Ok(Outcome::ok(json!({ "sourceId": s.id, "name": s.name }), format!("Added a link: {}", s.name)))
+    let a: AddLinkArg = args("add_link", v)?;
+    let unit =
+        if a.unit_id.trim().is_empty() { None } else { Some(resolve(&snapshot(ctx).await?, &a.unit_id)?.clone()) };
+    let s = ctx.app.add_link(ctx.course_id.clone(), NewLink { url: a.url, title: a.title }).await.map_err(api)?;
+    let Some(mut unit) = unit else {
+        return Ok(Outcome::ok(json!({ "sourceId": s.id, "name": s.name }), format!("Added a link: {}", s.name)));
+    };
+    unit.source_refs =
+        add_refs(&unit, vec![SourceRef { source_id: s.id.clone(), locator: a.locator.trim().to_owned() }]);
+    let u = unit.clone();
+    ctx.app.db.call(move |c| db::update_unit(c, &u)).await.map_err(api)?;
+    ctx.app.graph_changed(&ctx.course_id);
+    priming::content_changed(&ctx.app, &ctx.course_id);
+    Ok(Outcome::ok(
+        json!({ "sourceId": s.id, "name": s.name, "unitId": unit.id }),
+        format!("Added a link to {}: {}", unit.title, s.name),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -966,6 +1117,8 @@ struct MakeQuizArg {
     difficulty: Option<Difficulty>,
     #[serde(default)]
     instructions: String,
+    #[serde(default)]
+    kinds: Vec<QuestionKind>,
 }
 
 async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
@@ -979,6 +1132,9 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     if let Some(d) = a.difficulty {
         config.difficulty = d;
     }
+    if !a.kinds.is_empty() {
+        config.kinds = a.kinds;
+    }
     config.instructions = a.instructions;
     let q = workers::create_quiz(&ctx.app, ctx.course_id.clone(), config).await.map_err(api)?;
     let mut out = Outcome::ok(
@@ -988,3 +1144,6 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     out.link = format!("[{}](/c/{}/quiz/{})", q.title, q.course_id, q.id);
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

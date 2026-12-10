@@ -5,7 +5,12 @@
  * editing yourself) go through it so the views follow.
  */
 import { api } from './api/client.ts';
-import type { Account, LocalProfile, Me, MePatch } from './api/bindings.ts';
+import type { Account, LocalProfile, Me, MePatch, SignInStatus } from './api/bindings.ts';
+
+/** How often a waiting sign-in asks whether it finished (the `accountChanged` event usually says so first). */
+const POLL_MS = 2500;
+/** How long "Signed in as …" stays in place of the code before the account view takes over. */
+const DONE_MS = 2800;
 
 /** Remembers, per account, that the learner closed the first-sign-in "Your school" step. */
 const SCHOOL_KEY = 'cram.schoolAsked';
@@ -43,9 +48,21 @@ class AccountStore {
 	 */
 	needsSchool = $derived(!!this.me && !this.me.school && !this.#schoolAsked.includes(this.me.id));
 	#loading: Promise<Account | null> | null = null;
+	/**
+	 * The device sign-in started here: while `waiting` the code and page to show; `expired` or `failed` with the
+	 * reason; `null` when none is under way.
+	 */
+	signin = $state<SignInStatus | null>(null);
+	#poll: number | undefined;
+	#resumed = false;
 
 	/** Reads the account once; later calls reuse it (`refresh` forces a new read). */
 	load(): Promise<Account | null> {
+		// a sign-in still waiting from before a reload shows its code again
+		if (!this.#resumed) {
+			this.#resumed = true;
+			void this.#check();
+		}
 		if (this.current) return Promise.resolve(this.current);
 		return this.refresh();
 	}
@@ -67,17 +84,88 @@ class AccountStore {
 	}
 
 	/**
-	 * Sends the browser to Google; it comes back to `/` (or `/?signinError=…`). Rejects with the server's sentence,
-	 * e.g. that Google sign-in isn't set up yet.
+	 * Starts a device sign-in: CRAM shows a short code, the learner types it on the sign-in page on any device and
+	 * signs in with Google there; this computer collects the session on its own. Rejects with the server's sentence,
+	 * e.g. that sign-in isn't set up yet.
 	 */
 	async signIn(): Promise<void> {
-		const { url } = await api.startSignIn();
-		location.href = url;
+		const start = await api.startSignIn();
+		this.signin = { state: 'waiting', start, message: '' };
+		this.#later();
 	}
 
+	/** Stops waiting for the sign-in; the code stops working. */
+	async cancelSignIn(): Promise<void> {
+		clearTimeout(this.#poll);
+		this.signin = null;
+		await api.cancelSignIn().catch(() => {});
+	}
+
+	/** The server says the account changed (signed in, out, or a sign-in moved on): read both again. */
+	changed(): void {
+		void this.refresh();
+		if (this.signin?.state === 'waiting') void this.#check();
+	}
+
+	#later() {
+		clearTimeout(this.#poll);
+		this.#poll = window.setTimeout(() => void this.#check(), POLL_MS);
+	}
+
+	async #check() {
+		let s: SignInStatus;
+		try {
+			s = await api.signInStatus();
+		} catch {
+			// no answer this time (the server restarting, say): keep waiting if a sign-in is showing
+			if (this.signin?.state === 'waiting') this.#later();
+			return;
+		}
+		if (s.state === 'waiting') {
+			// an answer sent before the finish, arriving after it
+			if (this.signin?.state === 'done') return;
+			this.signin = s;
+			this.#later();
+		} else if (s.state === 'done') {
+			// only a sign-in showing here says so; one finished before a reload just reads the account again. Two checks
+			// can be in flight at once (the poll and the server's event): the second must not clear what the first showed.
+			if (this.signin?.state === 'done') return;
+			const shown = this.signin?.state === 'waiting';
+			void this.refresh();
+			this.signin = shown ? s : null;
+			if (shown) this.#poll = window.setTimeout(() => this.#clearDone(), DONE_MS);
+		} else if (s.state === 'idle') {
+			this.signin = null;
+		} else if (this.signin) {
+			// expired or failed: say why, in place of the code
+			this.signin = s;
+		}
+	}
+
+	#clearDone() {
+		if (this.signin?.state === 'done') this.signin = null;
+	}
+
+	/**
+	 * "Go offline": signs this computer out and remembers the choice, so nothing offers signing in again until the
+	 * learner asks (Settings › Account). Courses, progress and the profile on this computer stay.
+	 */
 	async signOut(): Promise<void> {
 		await api.signOut();
-		this.current = { signedIn: false, me: null, skipped: false, local: this.local };
+		await api.skipAccount().catch(() => {});
+		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
+	}
+
+	/** Deletes the online account and stays offline; courses, progress and the profile on this computer stay. */
+	async deleteAccount(): Promise<void> {
+		await api.deleteAccount();
+		await api.skipAccount().catch(() => {});
+		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
+	}
+
+	/** The first sign-in's question: put the profile made here (name, school, major, photo) online, or not. */
+	async answerProfileOffer(upload: boolean): Promise<void> {
+		this.current = await api.answerProfileOffer({ upload });
 	}
 
 	/** "Use without an account": remembered on this computer, so the sign-in page stops showing. */

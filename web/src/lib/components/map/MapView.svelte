@@ -5,44 +5,38 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import Pin from '@lucide/svelte/icons/pin';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
-	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
-	import { ink } from '#lib/dx/theme.svelte.ts';
+	import { BAYER8, dissolve, reducedMotion } from '#lib/dx/dither.ts';
+	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import { LEVEL_WORD, isOpen } from '#lib/priming.ts';
 	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
-	import { moduleHues } from './hues.ts';
+	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
+	import { GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules as soft glows in the palette's hues, chats as small round nodes tethered under their units. Scroll or drag
-	 * the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open it, Shift-click
-	 * to select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a
-	 * prerequisite. Edges are focusable: Delete removes one.
+	 * modules as soft glows in the palette's hues with an ordered dither through them, chats as small round nodes
+	 * tethered under their units. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit
+	 * frames it. Click a unit to open it, Shift-click to select several, drag to pin it, double-click to unpin,
+	 * Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one. `cover` is how
+	 * much of the map's right side the open unit's panel hides, so opening a unit there brings it into view.
 	 */
-	let { store, open, onopen }: { store: CourseStore; open: string | null; onopen: (id: string) => void } = $props();
+	let { store, open, cover = 0, onopen }: { store: CourseStore; open: string | null; cover?: number; onopen: (id: string) => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
 	const L = $derived(computeLayout(g, moved));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
-	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them. */
-	const hues = $derived(moduleHues(L.bands.length, ink.sweep));
-
-	// Pins saved before the map turned vertical were placed in the old left→right layout and land in nonsense spots
-	// now, so the first time this browser shows a course's vertical map it unpins that course's units once.
-	$effect.pre(() => {
-		const key = `cram.map.vertical.${store.id}`;
-		if (typeof localStorage === 'undefined' || localStorage.getItem(key)) return;
-		localStorage.setItem(key, '1');
-		untrack(() => {
-			for (const u of g.units) if (u.pos) void unpin(u.id);
-		});
-	});
+	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
+	 * your accent when you picked one. */
+	const hues = $derived(moduleHues(L.bands.length, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
 
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
@@ -67,39 +61,35 @@
 		return () => ro.disconnect();
 	});
 
-	/**
-	 * Frames the whole map when it fits at a readable scale (≥ 0.85, labels ≥ 12 px). Otherwise fits the width (never
-	 * below that scale) and starts at the top of the flow: the open unit, else the first unit being learned or ready,
-	 * sits near the top of the view with what it unlocks below it, a scroll away.
-	 */
+	/** Frames the map (view.ts): whole when it fits readably, else from its top, or down at the unit to look at. */
 	function fit(smooth = true) {
 		if (!vw || !vh) return;
-		const b = L.bounds;
-		const pad = 32;
-		const readable = 0.85;
-		const kw = Math.min(1.15, (vw - pad * 2) / Math.max(1, b.w));
-		const whole = Math.min(kw, (vh - pad * 2) / Math.max(1, b.h));
-		animate = smooth && !reducedMotion();
-		if (whole >= readable) {
-			k = whole;
-			tx = (vw - b.w * whole) / 2 - b.x * whole;
-			ty = (vh - b.h * whole) / 2 - b.y * whole;
-			return;
-		}
-		k = Math.max(readable, kw);
 		const first = g.states
 			.filter((s) => s.status === 'learning' || s.status === 'ready')
 			.map((s) => L.units.get(s.unitId))
 			.filter((p) => p !== undefined)
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
-		const p = (open ? L.units.get(open) : undefined) ?? first ?? { x: b.x + b.w / 2, y: b.y + NODE_H / 2 };
-		// centre what fits; otherwise put the focus there without leaving empty ground past the map's edges
-		const minTx = vw - pad - (b.x + b.w) * k;
-		const maxTx = pad - b.x * k;
-		tx = minTx >= maxTx ? (vw - b.w * k) / 2 - b.x * k : Math.min(maxTx, Math.max(minTx, vw / 2 - p.x * k));
-		const minTy = vh - pad - (b.y + b.h) * k;
-		const maxTy = pad - b.y * k;
-		ty = minTy >= maxTy ? (vh - b.h * k) / 2 - b.y * k : Math.min(maxTy, Math.max(minTy, pad + 40 - (p.y - NODE_H / 2) * k));
+		const v = startView(L.bounds, vw, vh, (open ? L.units.get(open) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
+		animate = smooth && !reducedMotion();
+		k = v.k;
+		tx = v.tx;
+		ty = v.ty;
+	}
+	/** Explicit Fit action: zoom out as far as needed to show every card at once. */
+	function fitAll(smooth = true) {
+		if (!vw || !vh) return;
+		const v = fitAllView(L.bounds, vw, vh);
+		animate = smooth && !reducedMotion();
+		k = v.k;
+		tx = v.tx;
+		ty = v.ty;
+	}
+	// rows above the top edge: the map says so, and the cue takes you up
+	const above = $derived(g.units.length > 0 && hiddenAbove(L.bounds, k, ty));
+	function toTop() {
+		touched = true;
+		animate = !reducedMotion();
+		ty = topTy(L.bounds, k);
 	}
 	// frame the map when it first appears and as it grows, until the learner moves it
 	$effect(() => {
@@ -107,6 +97,30 @@
 		void L.bounds.h;
 		void g.units.length;
 		if (!touched && vw && vh) fit(g.units.length > 0);
+	});
+
+	// a unit opened under its own panel slides into the part of the map left showing (only when there is such a part),
+	// also once the map has its size on a first load straight onto a unit
+	$effect(() => {
+		const id = open;
+		const hidden = cover;
+		const room = vw - hidden;
+		void vh;
+		untrack(() => {
+			const p = id ? L.units.get(id) : undefined;
+			if (!p || !hidden || room < NODE_W * k + 48) return;
+			const left = tx + (p.x - NODE_W / 2) * k;
+			const right = tx + (p.x + NODE_W / 2) * k;
+			const top = ty + (p.y - NODE_H / 2) * k;
+			const bottom = ty + (p.y + NODE_H / 2) * k;
+			const dx = right > room - 24 ? room - 24 - right : left < 24 ? 24 - left : 0;
+			const dy = bottom > vh - 64 ? vh - 64 - bottom : top < 56 ? 56 - top : 0;
+			if (!dx && !dy) return;
+			touched = true;
+			animate = !reducedMotion();
+			tx += dx;
+			ty += dy;
+		});
 	});
 
 	function zoomAt(f: number, cx = vw / 2, cy = vh / 2) {
@@ -279,7 +293,10 @@
 		if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 		if (e.key === '+' || e.key === '=') zoomAt(1.2);
 		else if (e.key === '-') zoomAt(1 / 1.2);
-		else if (e.key === '0') fit();
+		else if (e.key === '0') {
+			touched = false;
+			fitAll();
+		}
 		else if (e.key in PAN || e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'Home' || e.key === 'End') {
 			e.preventDefault();
 			touched = true;
@@ -288,8 +305,8 @@
 			if (e.key in PAN) {
 				tx += PAN[e.key][0];
 				ty += PAN[e.key][1];
-			} else if (e.key === 'Home') ty = 32 - b.y * k;
-			else if (e.key === 'End') ty = vh - 32 - (b.y + b.h) * k;
+			} else if (e.key === 'Home') ty = topTy(b, k);
+			else if (e.key === 'End') ty = vh - VIEW_PAD.bottom - (b.y + b.h) * k;
 			else ty += (e.key === 'PageUp' ? 1 : -1) * vh * 0.8;
 		} else if (e.key === 'Escape') {
 			ui.selected = [];
@@ -308,6 +325,18 @@
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
 		!u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
 	const marks = $derived(new Set(g.units.map((u) => priorMark(u, stateOf.get(u.id)?.status)).filter(Boolean)));
+	/**
+	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
+	 * the accent, some of it in a3, new left plain, the one being asked marked; units outside it fade back.
+	 */
+	const session = $derived(isOpen(store.priming.value) ? store.priming.value : null);
+	const asking = $derived(session?.feedback?.question.unitId ?? session?.current?.unitId ?? null);
+	const cells = $derived(
+		session
+			? new Map(session.beliefs.map((b) => [b.unitId, { level: b.level, inferred: b.source === 'inferred', asking: b.unitId === asking }]))
+			: null
+	);
+	const levelTint = (l: Familiarity | null) => (l === 'known' ? ink.accent : l === 'partial' ? ink.a3 : ink.a2);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -329,24 +358,43 @@
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
-				<!-- one blur per module group melts its ellipses into a single cloud -->
-				<filter id="glow-blur" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
-					<feGaussianBlur stdDeviation="36" />
-				</filter>
+				<!-- Each glow is only gradients, a small reusable Bayer pattern, and a mask. No SVG filters: those
+				     rasterized the whole module again while the map was panned or zoomed. -->
 				{#each L.bands as b, i (b.module)}
-					<radialGradient id={`glow-${i}`}>
-						<stop offset="0" style:stop-color={hues[i].glow} />
-						<stop offset="0.45" style:stop-color={hues[i].glow} stop-opacity="0.8" />
-						<stop offset="0.75" style:stop-color={hues[i].glow} stop-opacity="0.35" />
-						<stop offset="1" style:stop-color={hues[i].glow} stop-opacity="0" />
+					{@const t = GLOW_CELL * 8}
+					{@const ox = Math.floor(b.box.x / t) * t}
+					{@const oy = Math.floor(b.box.y / t) * t}
+					<radialGradient id={`glow-color-${i}`}>
+						<stop offset="0" stop-color={hues[i].glow} stop-opacity="0.7" />
+						<stop offset="0.45" stop-color={hues[i].glow} stop-opacity="0.56" />
+						<stop offset="0.75" stop-color={hues[i].glow} stop-opacity="0.24" />
+						<stop offset="1" stop-color={hues[i].glow} stop-opacity="0" />
 					</radialGradient>
+					<radialGradient id={`glow-fade-${i}`}>
+						<stop offset="0" stop-color="white" stop-opacity="0.7" />
+						<stop offset="0.45" stop-color="white" stop-opacity="0.56" />
+						<stop offset="0.75" stop-color="white" stop-opacity="0.24" />
+						<stop offset="1" stop-color="white" stop-opacity="0" />
+					</radialGradient>
+					<mask id={`glow-mask-${i}`} maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
+						<rect width="1" height="1" fill={`url(#glow-fade-${i})`} />
+					</mask>
+					<pattern id={`glow-dots-${i}`} patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x={ox} y={oy} width={t} height={t} shape-rendering="crispEdges">
+						{#each BAYER8 as rank, j}
+							{#if rank < 32}
+								<rect x={(j % 8) * GLOW_CELL} y={Math.floor(j / 8) * GLOW_CELL} width={GLOW_CELL} height={GLOW_CELL} fill={hues[i].glow} />
+							{/if}
+						{/each}
+					</pattern>
 				{/each}
 			</defs>
-			<!-- one gradient ellipse per unit so irregular modules keep their shape; the group's opacity caps a module at its
-			     centre strength however many of its ellipses overlap, and screen blending mixes neighbouring modules -->
+			<!-- Radial gradients create the haze directly; a static half-density Bayer pattern keeps its texture. -->
 			{#each L.bands as b, i (b.module)}
-				<g class="glow" fill={`url(#glow-${i})`} filter="url(#glow-blur)">
-					{#each b.units as p (p.id)}<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} />{/each}
+				<g class="glow">
+					{#each b.units as p (p.id)}
+						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-color-${i})`} />
+						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-dots-${i})`} mask={`url(#glow-mask-${i})`} />
+					{/each}
 				</g>
 			{/each}
 			{#each L.bands as b, i (b.module)}
@@ -395,11 +443,13 @@
 			{@const p = L.units.get(u.id)}
 			{@const s = stateOf.get(u.id)}
 			{@const mark = priorMark(u, s?.status)}
+			{@const c = cells?.get(u.id)}
 			{#if p}
 				<div
-					class="unit {s?.status ?? 'ready'}"
-					class:knew={mark === 'knew'}
-					class:refresh={mark === 'refresh'}
+					class="unit {c ? `prime ${c.asking ? 'asking' : (c.level ?? 'unknown')}` : (s?.status ?? 'ready')}"
+					class:knew={!cells && mark === 'knew'}
+					class:refresh={!cells && mark === 'refresh'}
+					class:outside={!!cells && !c}
 					class:open={open === u.id}
 					class:picked={ui.selected.includes(u.id)}
 					class:dragging={moved.has(u.id)}
@@ -411,7 +461,9 @@
 					role="button"
 					tabindex="0"
 					aria-pressed={ui.selected.includes(u.id)}
-					aria-label={`${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
+					aria-label={c
+						? `${u.title}: ${c.asking ? 'being asked now' : c.level ? LEVEL_WORD[c.level] : 'not known yet'}${c.inferred ? ', from your other answers' : ''}`
+						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -419,19 +471,31 @@
 					onkeydown={(e) => unitKey(e, u.id)}
 					in:dissolve={{ duration: 420, dot: 3 }}
 				>
-					<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
-						<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
-					</div>
+					{#if c}
+						{#if c.level && c.level !== 'new'}
+							<div class="level" style:block-size="100%">
+								<DitherFill ramp="up" from={0.06} to={0.62} cell={3} colors={[levelTint(c.level)]} opacity={c.inferred ? 0.26 : 0.44} />
+							</div>
+						{/if}
+					{:else}
+						<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
+							<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
+						</div>
+					{/if}
 					<div class="body">
 						<span class="status dx-label">
-							{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
-							{s ? STATUS_WORD[s.status] : 'Ready'}
-							{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+							{#if c}
+								{c.asking ? 'asking now' : c.level ? LEVEL_WORD[c.level] : 'not yet'}{c.inferred && !c.asking ? ' · inferred' : ''}
+							{:else}
+								{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
+								{s ? STATUS_WORD[s.status] : 'Ready'}
+								{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+							{/if}
 							{#if u.pos}<Pin size={10} aria-label="Pinned" />{/if}
 						</span>
 						<span class="title">{u.title}</span>
 					</div>
-					{#if s?.cardsDue}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
+					{#if s?.cardsDue && !cells}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
 				</div>
 			{/if}
 		{/each}
@@ -440,33 +504,46 @@
 			<button
 				type="button"
 				class="chat {c.chat.status}"
-				class:on={ui.chatFor[store.id] === c.chat.id}
+				class:on={ui.dock.activeChat(store.id) === c.chat.id}
 				data-chat={c.chat.id}
 				style:left={`${c.x - CHAT_R}px`}
 				style:top={`${c.y - CHAT_R}px`}
 				title={`${ROLE_LABEL[c.chat.role]}: ${c.chat.title}`}
 				aria-label={`Open the ${ROLE_LABEL[c.chat.role]} chat “${c.chat.title}”`}
 				onpointerdown={(e) => e.stopPropagation()}
-				onclick={() => ui.openChat(store.id, c.chat.id)}
+				onclick={() => ui.dock.open({ courseId: store.id, chatId: c.chat.id })}
 				in:dissolve={{ duration: 300 }}
 			></button>
 		{/each}
 	</div>
 
+	{#if above}
+		<button type="button" class="above dx-pane dx-dith" class:low={vw < 760} title="Back to the top of the map (Home)" onpointerdown={(e) => e.stopPropagation()} onclick={toTop} transition:dissolve={{ duration: 160 }}>
+			<ArrowUp aria-hidden="true" />More above
+		</button>
+	{/if}
+
 	<div class="tools dx-pane" role="toolbar" aria-label="Map view">
 		<button type="button" class="dx-icon" aria-label="Zoom in" title="Zoom in (+)" onclick={() => zoomAt(1.2)}><ZoomIn /></button>
 		<button type="button" class="dx-icon" aria-label="Zoom out" title="Zoom out (−)" onclick={() => zoomAt(1 / 1.2)}><ZoomOut /></button>
-		<button type="button" class="dx-icon" aria-label="Fit the map" title="Fit (0)" onclick={() => ((touched = false), fit())}><Maximize /></button>
+		<button type="button" class="dx-icon" aria-label="Fit all cards" title="Fit all cards (0)" onclick={() => ((touched = false), fitAll())}><Maximize /></button>
 	</div>
 
 	<p class="legend dx-label" aria-hidden="true">
-		<span><i class="sw mastered"></i>mastered</span>
-		<span><i class="sw learning"></i>learning</span>
-		<span><i class="sw fading"></i>fading</span>
-		<span><i class="sw ready"></i>ready</span>
-		{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
-		{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
-		<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
+		{#if cells}
+			<span><i class="sw p-known"></i>known</span>
+			<span><i class="sw p-partial"></i>some of it</span>
+			<span><i class="sw p-new"></i>new</span>
+			<span><i class="sw p-asking"></i>asking now</span>
+		{:else}
+			<span><i class="sw mastered"></i>mastered</span>
+			<span><i class="sw learning"></i>learning</span>
+			<span><i class="sw fading"></i>fading</span>
+			<span><i class="sw ready"></i>ready</span>
+			{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
+			{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
+			<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
+		{/if}
 	</p>
 
 	{#if linkError}
@@ -510,7 +587,7 @@
 	}
 	.glow {
 		opacity: 0.22;
-		mix-blend-mode: screen;
+		pointer-events: none;
 	}
 	.module {
 		font-family: var(--dx-sans);
@@ -608,6 +685,29 @@
 	.refresh .mark {
 		color: var(--dx-a3);
 	}
+	/* Find what you know, running in the dock */
+	.unit.prime.known {
+		border-color: var(--dx-accent);
+	}
+	.unit.prime.partial {
+		border-color: var(--dx-a3);
+	}
+	.unit.prime.new {
+		border-color: var(--dx-line-2);
+	}
+	.unit.prime.unknown {
+		border-style: dashed;
+	}
+	.unit.prime.unknown .title {
+		color: var(--dx-ink-2);
+	}
+	.unit.prime.asking {
+		border-color: var(--dx-ink);
+		box-shadow: 0 0 0 1px var(--dx-ink);
+	}
+	.unit.outside {
+		opacity: 0.35;
+	}
 	.level {
 		position: absolute;
 		inset-inline: 0;
@@ -674,6 +774,33 @@
 		border-color: var(--dx-accent-ink);
 		background: var(--dx-accent);
 	}
+	/* rows hidden above the top edge: a quiet cue at the top, under the corner actions when the map is narrow */
+	.above {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-start: 50%;
+		translate: -50% 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		block-size: 28px;
+		padding: 0 10px;
+		border-radius: var(--dx-r);
+		font: 400 11.5px / 1 var(--dx-mono);
+		color: var(--dx-ink-2);
+		background-color: var(--dx-pane-2);
+		cursor: pointer;
+	}
+	.above.low {
+		inset-block-start: 52px;
+	}
+	.above:hover {
+		color: var(--dx-ink);
+	}
+	.above :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
+	}
 	.tools {
 		position: absolute;
 		inset-block-end: 10px;
@@ -721,6 +848,19 @@
 	.sw.refresh {
 		border-color: var(--dx-a3);
 		background: linear-gradient(to top, var(--dx-a3) 50%, transparent 50%);
+	}
+	.sw.p-known {
+		background: var(--dx-accent);
+	}
+	.sw.p-partial {
+		background: var(--dx-a3);
+	}
+	.sw.p-new {
+		border: 1px solid var(--dx-line-3);
+	}
+	.sw.p-asking {
+		border: 1px solid var(--dx-ink);
+		background: var(--dx-pane-solid);
 	}
 	.link-error {
 		position: absolute;

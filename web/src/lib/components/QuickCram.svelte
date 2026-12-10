@@ -6,20 +6,20 @@
 	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import X from '@lucide/svelte/icons/x';
 	import Zap from '@lucide/svelte/icons/zap';
-	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { QuickCram } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { Material, linkOk, type Item } from './newcourse/draft.svelte.ts';
+	import { Material, type Item } from './newcourse/draft.svelte.ts';
 
 	/**
-	 * Quick cram, one short sheet: what to go over, and optionally something to go from (pasted text, files, links,
-	 * sent the way New course sends material). Start makes a light course whose one unit is the topic, sends the
-	 * material, starts the usual Tutor chat on that unit with the topic as the first message, and opens it.
+	 * Quick cram, one short sheet: what to go over, and optionally something to go from (pasted text, files, links).
+	 * Start sends it all in one go: the server checks every link first, makes a light course whose one unit is the
+	 * topic with the material as its sources, starts the usual Tutor chat with the topic as the first message, and
+	 * makes nothing at all when any of that fails. Then the chat opens in the dock, on the course's map. Without omp
+	 * it is made all the same: the chat waits with the topic for when the tutor is back.
 	 */
 	const close = () => (ui.quickCram = false);
 
@@ -28,43 +28,32 @@
 	let pasting = $state(false);
 	let pasted = $state('');
 	let linking = $state(false);
+	let checking = $state(false);
 	let url = $state('');
 	let linkError = $state<string | null>(null);
 	let files = $state<HTMLInputElement>();
 	let pasteField = $state<HTMLTextAreaElement>();
 	let urlField = $state<HTMLInputElement>();
-	let busy = $state<'' | 'make' | 'material' | 'tutor'>('');
+	let busy = $state(false);
 	let error = $state<string | null>(null);
-	let made = $state<QuickCram | null>(null);
 
 	const agentOff = $derived(live.agent.value?.available === false);
-	const ready = $derived(!!topic.trim() && !agentOff);
-	const busyLabel = $derived(busy === 'make' ? 'Setting up…' : busy === 'material' ? 'Sending what you added…' : busy === 'tutor' ? 'Starting the tutor…' : '');
+	const ready = $derived(!!topic.trim());
 
-	/** Pasted text goes in as a notes file, like any other material. */
-	function addPasted(): boolean {
-		const text = pasted.trim();
-		if (!text) return false;
-		const n = material.files.filter((f) => f.file.name.startsWith('Pasted notes')).length;
-		material.addFiles([new File([text], n ? `Pasted notes ${n + 1}.md` : 'Pasted notes.md', { type: 'text/markdown' })]);
+	function addPasted() {
+		material.addPasted(pasted);
 		pasted = '';
 		pasting = false;
-		return true;
 	}
 
-	function withScheme(u: string): string {
-		const t = u.trim();
-		return /^[\w-]+(\.[\w-]+)+/.test(t) && !/^https?:/i.test(t) ? `https://${t}` : t;
-	}
-
-	function addLink(): boolean {
-		if (!url.trim()) return false;
-		if (!material.addLink(withScheme(url))) {
-			linkError = 'That isn’t a web address. Paste a link that starts with https://.';
-			return false;
-		}
+	/** Adds what's in the link field; false when the link can't be a source (the field says why). */
+	async function addLink(): Promise<boolean> {
+		if (!url.trim() || checking) return !url.trim();
+		checking = true;
+		linkError = await material.addLink(url);
+		checking = false;
+		if (linkError) return false;
 		url = '';
-		linkError = null;
 		urlField?.focus();
 		return true;
 	}
@@ -77,32 +66,23 @@
 		if (busy || !ready) return;
 		// what's still in the paste box or the link field comes along
 		addPasted();
-		if (url.trim() && !addLink()) return;
+		if (!(await addLink())) return;
 		error = null;
+		busy = true;
 		try {
-			if (!made) {
-				busy = 'make';
-				made = await api.createQuick({ topic: topic.trim() });
-				void live.courses.load();
-			}
-			const q = made;
-			busy = 'material';
-			const failed = await material.send(q.course.id);
-			if (failed) {
-				error = `${failed === 1 ? 'One thing' : `${failed} things`} didn’t go. Remove ${failed === 1 ? 'it' : 'them'}, or try again.`;
-				busy = '';
-				return;
-			}
-			busy = 'tutor';
-			const chat = await api.createChat({ courseId: q.course.id, role: 'tutor', unitIds: [q.unit.id], message: topic.trim() });
-			live.course(q.course.id).upsertChat(chat);
-			ui.showChat(q.course.id, chat.id);
+			const q = await api.createQuick(
+				{ topic: topic.trim(), links: material.links.map((l) => ({ url: l.url, title: l.title })) },
+				material.files.filter((f) => !f.error).map((f) => f.file)
+			);
+			void live.courses.load();
+			live.course(q.course.id).upsertChat(q.chat);
 			close();
-			await goto(`/c/${q.course.id}/tutor`);
+			if (agentOff) ui.say('Made. omp is off, so the tutor starts on it once omp runs; you can add cards by hand meanwhile.');
+			ui.dock.open({ courseId: q.course.id, chatId: q.chat.id, focus: true });
 		} catch (err) {
 			error = message(err);
 		}
-		busy = '';
+		busy = false;
 	}
 </script>
 
@@ -116,7 +96,7 @@
 				placeholder="Eigenvalues, for tomorrow’s quiz"
 				autocomplete="off"
 				enterkeyhint="go"
-				disabled={!!made}
+				disabled={busy}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
 						e.preventDefault();
@@ -178,42 +158,39 @@
 						onkeydown={(e) => {
 							if (e.key === 'Enter') {
 								e.preventDefault();
-								addLink();
+								void addLink();
 							}
 						}}
 					/>
-					<Button onclick={addLink} disabled={!url.trim()}>Add link</Button>
+					<Button onclick={() => void addLink()} disabled={!url.trim()} busy={checking}>Add link</Button>
 				</div>
-				{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{:else if url.trim() && !linkOk(withScheme(url))}<p class="dx-hint">Starts with https://</p>{/if}
+				{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{/if}
 			</div>
 		{/if}
 
 		{#if material.items.length}
 			<ul class="items" aria-label="Added">
 				{#each material.items as it (it.key)}
-					<li class="dx-chip" class:bad={it.error || it.status === 'failed'} title={it.error || name(it)} transition:dissolve={{ duration: 140 }}>
+					<li class="dx-chip" class:bad={!!it.error} title={it.error || name(it)} transition:dissolve={{ duration: 140 }}>
 						{#if it.kind === 'link'}<Globe size={13} aria-hidden="true" />{:else}<FileText size={13} aria-hidden="true" />{/if}
 						<span class="name">{name(it)}</span>
-						{#if it.status === 'sent'}<span class="dx-faint">added</span>{:else if it.status === 'sending'}<span class="dx-faint">sending…</span>{/if}
-						{#if it.status !== 'sent' && it.status !== 'sending'}
-							<button type="button" class="x" aria-label={`Remove ${name(it)}`} onclick={() => material.remove(it.key)}><X size={12} /></button>
-						{/if}
+						<button type="button" class="x" aria-label={`Remove ${name(it)}`} disabled={busy} onclick={() => material.remove(it.key)}><X size={12} /></button>
 					</li>
 				{/each}
 			</ul>
 		{/if}
 
 		{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
-		{#if agentOff}<p class="dx-hint">The agents are off. A quick cram is all tutor, so start omp first.</p>{/if}
+		{#if agentOff}<p class="dx-hint">omp is off. Start still makes it, and the tutor takes it from there once omp runs.</p>{/if}
 	</div>
 
 	{#snippet footer()}
 		<span class="dx-hint grow">The tutor reads what you add and teaches it in about 20 minutes.</span>
 		<span class="acts">
-			<Button variant="quiet" onclick={close} disabled={!!busy}>Cancel</Button>
-			<Button variant="primary" onclick={start} disabled={!ready} busy={!!busy}>
+			<Button variant="quiet" onclick={close} disabled={busy}>Cancel</Button>
+			<Button variant="primary" onclick={start} disabled={!ready} {busy}>
 				{#snippet icon()}<Zap />{/snippet}
-				{busyLabel || 'Start cramming'}
+				{busy ? 'Setting up…' : 'Start cramming'}
 			</Button>
 		</span>
 	{/snippet}
@@ -280,7 +257,7 @@
 		block-size: 20px;
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: none;
 		color: var(--dx-ink-3);
 		cursor: pointer;

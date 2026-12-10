@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { countdown, fromInputs, minutes } from '#lib/format.ts';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
+	import { live } from '#lib/api/events.svelte.ts';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { MIX, type Draft } from './draft.svelte.ts';
 
 	/**
@@ -16,8 +18,9 @@
 		const part = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : '');
 		return [part(files, 'file', 'files'), part(links, 'link', 'links')].filter(Boolean).join(' and ') || 'Nothing yet';
 	});
-	const videos = $derived(draft.videos === 'off' ? 'None' : draft.videos === 'short' ? 'Short ones from YouTube' : 'From YouTube, any length');
+	const videos = $derived(draft.videos === 'off' ? 'Off' : draft.videos === 'short' ? 'Short ones from YouTube' : 'From YouTube, any length');
 	const mix = $derived(MIX.filter((m) => draft.kinds.includes(m.kind)).map((m) => m.label).join(', '));
+	const daily = $derived(draft.week ? `By weekday, ${minutes(draft.dailyMinutes.reduce((a, b) => a + b, 0))} a week` : minutes(draft.minutes));
 </script>
 
 <section class="sum dx-pane">
@@ -29,7 +32,7 @@
 		<div><dt class="dx-faint">Exam</dt><dd><button type="button" class="dx-link" onclick={() => goto(3)}>{exam}</button></dd></div>
 		<div><dt class="dx-faint">Material</dt><dd><button type="button" class="dx-link" onclick={() => goto(2)}>{material}</button></dd></div>
 		<div><dt class="dx-faint">Videos</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{videos}</button></dd></div>
-		<div><dt class="dx-faint">Each day</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{minutes(draft.minutes)}</button></dd></div>
+		<div><dt class="dx-faint">Each day</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{daily}</button></dd></div>
 		<div><dt class="dx-faint">Quiz mix</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{mix}</button></dd></div>
 	</dl>
 	<div class="who"><PrivacyChoice bind:value={draft.visibility} /></div>
@@ -46,6 +49,8 @@
 	<span class="dx-label">Anything else omp should know <span class="dx-faint">(optional)</span></span>
 	<textarea class="dx-textarea" bind:value={draft.extra} rows="2" placeholder="Only chapters 12–16 are on the final. Lagrange multipliers always show up."></textarea>
 </label>
+
+<EffortSlider bind:value={draft.effort} model="" agent={live.agent.value} />
 
 <style>
 	.sum {

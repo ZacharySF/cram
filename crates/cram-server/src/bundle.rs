@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
+use contract::SourceKind;
 use cram_core::share::{
     self, Bundle, MAX_BUNDLE_BYTES, MAX_UNPACKED_BYTES, Manifest, SharedCard, SharedChat, SharedCourse, SharedPrereq,
     SharedQuiz, SharedSource, SharedUnit,
@@ -15,6 +16,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::{ApiErr, ApiResult};
+use crate::links;
 
 const MB: u64 = 1024 * 1024;
 /// More entries than any real course could need (one per chat and source file plus the JSON).
@@ -28,11 +30,13 @@ pub struct PackFile {
     pub path: PathBuf,
 }
 
-/// A read bundle: its entries, and where each included source file sits in the zip (source key → entry name).
+/// A read bundle: its entries, where each included source file sits in the zip (source key → entry name), and how
+/// many web links were left out for not being public web addresses.
 #[derive(Debug, Clone)]
 pub struct Unpacked {
     pub bundle: Bundle,
     pub files: HashMap<String, String>,
+    pub links_left_out: u32,
 }
 
 fn mb(bytes: u64) -> String {
@@ -70,7 +74,14 @@ pub fn write(b: &Bundle, files: &[PackFile]) -> ApiResult<Vec<u8>> {
     if b.manifest.includes.quizzes {
         put_json(&mut zip, "quizzes.json", &b.quizzes)?;
     }
-    put_json(&mut zip, "sources.json", &b.sources)?;
+    // Web links go in their own entry (format 2): CRAM from before links ignores it, so instead of failing on a
+    // source kind it doesn't know, it reads the manifest's version and says the course is from a newer CRAM.
+    let (links, files_only): (Vec<&SharedSource>, Vec<&SharedSource>) =
+        b.sources.iter().partition(|s| s.kind == SourceKind::Link);
+    put_json(&mut zip, "sources.json", &files_only)?;
+    if !links.is_empty() {
+        put_json(&mut zip, "links.json", &links)?;
+    }
     for c in &b.chats {
         put_json(&mut zip, &format!("chats/{}.json", c.key), c)?;
     }
@@ -134,8 +145,16 @@ enum Entry {
 }
 
 fn classify(name: &str) -> Entry {
-    const JSON: [&str; 7] =
-        ["manifest.json", "course.json", "units.json", "prereqs.json", "cards.json", "quizzes.json", "sources.json"];
+    const JSON: [&str; 8] = [
+        "manifest.json",
+        "course.json",
+        "units.json",
+        "prereqs.json",
+        "cards.json",
+        "quizzes.json",
+        "sources.json",
+        "links.json",
+    ];
     if let Some(known) = JSON.iter().find(|j| **j == name) {
         return Entry::Json(known);
     }
@@ -226,12 +245,39 @@ fn read_limited(bytes: &[u8], unpacked_limit: u64) -> ApiResult<Unpacked> {
     }
     let Some(manifest) = json.get("manifest.json") else { return Err(not_cram("no manifest.json")) };
     let manifest: Manifest = parse("manifest.json", manifest)?;
+    // Before anything else: a newer CRAM's course may hold entries this one can't parse.
+    if manifest.version > share::VERSION {
+        return Err(ApiErr::bad(share::NEWER));
+    }
     let required = |name: &'static str| json.get(name).ok_or_else(|| damaged(format!("{name} is missing")));
     let course: SharedCourse = parse("course.json", required("course.json")?)?;
     let units: Vec<SharedUnit> = parse("units.json", required("units.json")?)?;
     let prereqs: Vec<SharedPrereq> = parse("prereqs.json", required("prereqs.json")?)?;
     let cards: Vec<SharedCard> = parse("cards.json", required("cards.json")?)?;
+    // Version 1 files from CRAM with links had them in sources.json; version 2 has them in links.json.
     let mut sources: Vec<SharedSource> = parse("sources.json", required("sources.json")?)?;
+    if let Some(b) = json.get("links.json") {
+        let links: Vec<SharedSource> = parse("links.json", b)?;
+        if links.iter().any(|l| l.kind != SourceKind::Link) {
+            return Err(damaged("links.json holds something that isn't a link"));
+        }
+        sources.extend(links);
+    }
+    let before = sources.len();
+    sources.retain_mut(|s| {
+        if s.kind != SourceKind::Link {
+            return true;
+        }
+        s.included = false;
+        match links::check(&s.url) {
+            Ok(url) => {
+                s.url = url.to_string();
+                true
+            }
+            Err(_) => false,
+        }
+    });
+    let links_left_out = u32::try_from(before - sources.len()).unwrap_or(u32::MAX);
     let quizzes: Vec<SharedQuiz> = match json.get("quizzes.json") {
         Some(b) => parse("quizzes.json", b)?,
         None => Vec::new(),
@@ -252,7 +298,7 @@ fn read_limited(bytes: &[u8], unpacked_limit: u64) -> ApiResult<Unpacked> {
     files.retain(|key, _| sources.iter().any(|s| &s.key == key && s.included));
     let bundle = Bundle { manifest, course, units, prereqs, cards, quizzes, sources, chats: parsed_chats };
     share::validate(&bundle).map_err(ApiErr::bad)?;
-    Ok(Unpacked { bundle, files })
+    Ok(Unpacked { bundle, files, links_left_out })
 }
 
 /// Creates `dir/name`, or `name (2).ext`, … when taken.

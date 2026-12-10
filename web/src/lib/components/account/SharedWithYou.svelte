@@ -77,16 +77,16 @@
 				<li class="tile dx-pane">
 					<header>
 						<Face person={it.from} size={28} />
-						<span class="dx-hint from">From {firstName(it.from.name)} · {ago(it.at)}</span>
+						<span class="from"><span class="who">{firstName(it.from.name)}</span> sent this · {ago(it.at)}</span>
 						<button type="button" class="dx-icon x" title="Dismiss" aria-label={`Dismiss ${it.code || it.title} from ${it.from.name}`} onclick={() => drop(it.id)}><X /></button>
 					</header>
 					<div class="what">
-						{#if it.code}<span class="code">{it.code}</span>{/if}
-						<span class="dx-soft title">{it.title}</span>
+						<span class="code dx-pixel">{it.code || it.title}</span>
+						{#if it.code}<span class="dx-soft title">{it.title}</span>{/if}
 					</div>
 					{#if it.note}<blockquote class="note">{it.note}</blockquote>{/if}
 					<footer>
-						<Button variant="secondary" busy={opening === it.id} disabled={opening !== null} onclick={() => show(it)}>Open</Button>
+						<Button variant="secondary" busy={opening === it.id} disabled={opening !== null} onclick={() => show(it)}>See what’s inside</Button>
 					</footer>
 				</li>
 			{/each}
@@ -110,8 +110,8 @@
 	}
 	.tiles {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-		gap: 14px;
+		grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+		gap: var(--dx-gap);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -119,8 +119,10 @@
 	.tile {
 		display: grid;
 		align-content: start;
-		gap: 10px;
-		padding: 14px 14px 12px 16px;
+		gap: 12px;
+		padding: 14px 16px 16px;
+		border-color: color-mix(in oklch, var(--dx-accent) 35%, var(--dx-line));
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
 	}
 	header {
 		display: flex;
@@ -130,34 +132,40 @@
 	.from {
 		flex: 1;
 		min-inline-size: 0;
+		font: 400 11.5px / 1.4 var(--dx-mono);
+		color: var(--dx-ink-3);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	.who {
+		color: var(--dx-ink);
+	}
 	.x {
-		margin-inline-end: -4px;
-		color: var(--dx-ink-3);
+		margin-inline-end: -6px;
 	}
 	.what {
 		display: grid;
-		gap: 2px;
+		gap: 4px;
 	}
 	.code {
-		font: 300 24px / 1.1 var(--dx-sans);
-		letter-spacing: -0.01em;
+		font-size: 24px;
+		line-height: 1.1;
 		color: var(--dx-ink);
 		overflow-wrap: anywhere;
 	}
 	.title {
-		font-size: 14px;
+		font-size: 14.5px;
 	}
 	.note {
 		margin: 0;
-		padding: 1px 0 1px 10px;
-		border-inline-start: 2px solid var(--dx-accent);
+		padding: 10px 12px;
+		border: 1px solid var(--dx-line);
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
 		color: var(--dx-ink-2);
 		font-size: 13.5px;
-		line-height: 1.45;
+		line-height: 1.5;
 		display: -webkit-box;
 		-webkit-line-clamp: 3;
 		line-clamp: 3;
@@ -166,6 +174,5 @@
 	}
 	footer {
 		display: flex;
-		justify-content: flex-end;
 	}
 </style>

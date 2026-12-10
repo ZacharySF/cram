@@ -157,7 +157,7 @@
 		display: grid;
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: none;
 		cursor: pointer;
 	}
@@ -181,7 +181,7 @@
 		place-items: center;
 		inline-size: 30px;
 		block-size: 30px;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		background: var(--dx-pane-solid);
 		border: 1px solid var(--dx-line-2);
 		color: var(--dx-ink);
@@ -199,7 +199,7 @@
 		display: grid;
 		place-items: center;
 		color: var(--dx-ink);
-		font: 600 15px / 1 var(--dx-sans);
+		font: 400 15px / 1 var(--dx-pixel);
 		font-variant-numeric: tabular-nums;
 	}
 	.words {

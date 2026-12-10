@@ -15,8 +15,11 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
+	import EffortChip from './EffortChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
+	import Button from '#lib/dx/Button.svelte';
+	import { chooseNext, lessonDone, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
@@ -25,14 +28,13 @@
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * One chat in a Tutor pane, as a centred reading column with the input pinned at the foot: agent text unboxed,
-	 * the learner's in a quiet bubble, tool activity as single muted lines, inline questions as cards, lesson steps as
-	 * cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
-	 * offers "New chat from this" (a branch forked at that message, seeded with the selection, opened beside this one),
-	 * "Quote" (into this chat's input) and "Make a card". `pane` is the Tutor half this chat shows in; `focused`, the
-	 * half that takes `/`.
+	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
+	 * learner's in a bubble of the chat colour, tool activity as single muted lines, inline questions as cards, lesson
+	 * steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a
+	 * message offers "New chat from this" (a branch at that message holding the passage, opened in a new tab with the
+	 * cursor in its box; nothing runs until the learner asks), "Quote" (into this chat's input) and "Make a card".
 	 */
-	let { store, chat, pane = 0, focused = true }: { store: CourseStore; chat: Chat; pane?: number; focused?: boolean } = $props();
+	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
 
 	const res = $derived(store.messagesOf(chat.id));
 	const messages = $derived(res.value ?? []);
@@ -59,6 +61,8 @@
 		const last = messages.findLast((m) => m.lesson)?.lesson;
 		return last && !last.response ? last.id : null;
 	});
+	// the lesson is over (plan done, or the unit mastered): the Tutor offers what to learn next
+	const finished = $derived(chat.role === 'tutor' && !working && chat.status !== 'asking' && lessonDone(store, chat));
 	// the stuck ladder climbs across the tutor's retries of a problem: hint, next step, solution, then afresh
 	const rungs = $derived.by(() => {
 		const out = new Map<string, StuckRung>();
@@ -85,9 +89,11 @@
 		const el = scroller;
 		if (el && pinned) requestAnimationFrame(() => requestAnimationFrame(() => (el.scrollTop = el.scrollHeight)));
 	});
-	// `/` focuses the input of the half the learner was last in
+	// "New chat from this", `/` and anything opened with `focus`: the cursor goes in this chat's box
 	$effect(() => {
-		if (ui.focusComposer && focused) composer?.focus();
+		if (ui.dock.focusTab !== chat.id || !composer) return;
+		composer.focus();
+		ui.dock.focusTab = null;
 	});
 
 	async function send(e?: SubmitEvent) {
@@ -138,7 +144,7 @@
 		sel = { text: t.slice(0, 600), messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
 	}
 
-	/** A real new chat (a branch of this one at that message) seeded with the selection, opened in the other half. */
+	/** A new chat (a branch of this one at that message) holding the selection, in a new tab; the learner asks first. */
 	async function newChatFrom(s: Sel) {
 		if (splitting) return;
 		splitting = true;
@@ -147,7 +153,7 @@
 		try {
 			const c = await api.branch(chat.id, { messageId: s.messageId, excerpt: s.text, message: '' });
 			store.upsertChat(c);
-			ui.splitChat(store.id, c.id, pane);
+			ui.dock.open({ courseId: store.id, chatId: c.id, focus: true });
 		} catch (err) {
 			ui.say(`Couldn’t start a new chat from that: ${message(err)}`);
 		} finally {
@@ -171,14 +177,14 @@
 
 	const branchesAt = (m: ChatMessage) => branches.filter((b) => b.branchMessageId === m.id);
 
-	/** "Why does that work?" under a lesson step: a side thread on that step beside the lesson, which keeps waiting. */
+	/** "Why does that work?" under a lesson step: a side thread on that step in a new tab; the lesson keeps waiting. */
 	async function whyBranch(m: ChatMessage) {
 		const l = m.lesson;
 		if (!l) return;
 		const excerpt = `${l.title}: ${l.explanation}`.slice(0, 600);
 		const c = await api.branch(chat.id, { messageId: m.id, excerpt, message: 'Why does that work?' });
 		store.upsertChat(c);
-		ui.splitChat(store.id, c.id, pane);
+		ui.dock.open({ courseId: store.id, chatId: c.id });
 	}
 </script>
 
@@ -205,10 +211,10 @@
 			{#if chat.excerpt}
 				<blockquote>
 					<Markdown text={chat.excerpt} />
-					{#if parent}<button type="button" class="src dx-link" onclick={() => ui.showChat(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>{/if}
+					{#if parent}<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>{/if}
 				</blockquote>
 			{:else if parent}
-				<button type="button" class="src dx-link" onclick={() => ui.showChat(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
+				<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
 			{/if}
 		</header>
 		{#if outline}<div class="pinned"><LessonPlan {outline} /></div>{/if}
@@ -234,7 +240,7 @@
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === liveLesson} total={outline?.steps.length ?? 0} onwhy={() => whyBranch(m)} />{/if}
 				{#if m.widget}<WidgetCard widget={m.widget} rung={rungs.get(m.widget.id)} />{/if}
 				{#each branchesAt(m) as b (b.id)}
-					<button type="button" class="branch-chip dx-chip" onclick={() => ui.splitChat(store.id, b.id, pane)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
+					<button type="button" class="branch-chip dx-chip" onclick={() => ui.dock.show(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
 				{/each}
 			</article>
 		{/each}
@@ -249,6 +255,16 @@
 			<p class="working dx-label">{lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
+		{/if}
+		{#if finished}
+			{@const next = nextStep(store, chat.id)}
+			<section class="whats-next dx-pane" aria-label="Lesson finished" in:dissolve={{ duration: 200 }}>
+				<p class="dx-label">Lesson finished</p>
+				<div class="next-row">
+					{#if next && !next.chooser}<Button variant="primary" onclick={next.run}>{next.label}</Button>{/if}
+					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next && !next.chooser ? 'Something else' : 'Choose what’s next'}</button>
+				</div>
+			</section>
 		{/if}
 	</div>
 
@@ -267,12 +283,11 @@
 							? 'Or tell the tutor what’s unclear'
 							: working
 								? 'Add a follow-up (sent when it’s done)'
-								: chat.excerpt
-									? 'Ask about this…'
+								: chat.excerpt && !messages.length
+									? 'What do you want to know about this passage?'
 									: `Ask the ${ROLE_LABEL[chat.role].toLowerCase()}…`}
 				aria-label="Message"
 				disabled={locked}
-				onfocus={() => (ui.tutorFocus[store.id] = pane)}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 						e.preventDefault();
@@ -285,7 +300,10 @@
 			{/if}
 			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
 		</div>
-		<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text for a new chat from it</p>
+		<div class="under">
+			{#if !agentOff}<EffortChip {chat} {store} />{/if}
+			<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text to branch</p>
+		</div>
 	</form>
 </section>
 
@@ -358,7 +376,7 @@
 	blockquote {
 		margin: 0;
 		padding: 10px 16px;
-		border-inline-start: 3px solid var(--dx-accent);
+		border-inline-start: 3px solid var(--dx-chat);
 		background: var(--dx-sunk);
 		font-style: italic;
 		color: var(--dx-ink-2);
@@ -380,7 +398,7 @@
 		z-index: 1;
 		background: var(--dx-pane-solid);
 		border: 1px solid var(--dx-line);
-		border-radius: 8px;
+		border-radius: var(--dx-r);
 	}
 	.wait {
 		display: grid;
@@ -393,13 +411,15 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 	}
+	/* your side of the chat: a bubble in the chat colour (Profile → Look; the accent unless chosen), its corner by you
+	   squared; mixed in oklab so the panes' own hue never bends it */
 	.you {
 		justify-self: end;
 		max-inline-size: 78%;
-		padding: 10px 16px;
-		border-radius: 18px;
-		background: var(--dx-pane-2);
-		border: 1px solid var(--dx-line-2);
+		padding: 9px 14px;
+		border-radius: 12px 12px 3px 12px;
+		background: color-mix(in oklab, var(--dx-chat) 18%, var(--dx-pane-2));
+		border: 1px solid color-mix(in oklab, var(--dx-chat) 45%, transparent);
 		color: var(--dx-ink);
 	}
 	.you :global(p:first-child) {
@@ -429,7 +449,21 @@
 	}
 	.branch-chip {
 		justify-self: start;
-		color: var(--dx-accent-ink);
+		color: var(--dx-chat-ink);
+	}
+	.whats-next {
+		display: grid;
+		gap: 10px;
+		padding: 14px;
+	}
+	.whats-next > .dx-label {
+		margin: 0;
+	}
+	.next-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
 	}
 	.working {
 		display: flex;
@@ -446,13 +480,13 @@
 		display: flex;
 		align-items: flex-end;
 		gap: 4px;
-		padding: 6px 6px 6px 16px;
+		padding: 5px 5px 5px 12px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 14px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 	}
 	.field:focus-within {
-		border-color: var(--dx-accent);
+		border-color: var(--dx-chat);
 	}
 	.field:has(textarea:disabled) {
 		opacity: 0.45;
@@ -497,35 +531,43 @@
 		color: var(--dx-ink-3);
 		cursor: default;
 	}
+	.under {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 12px;
+	}
 	.keys {
 		margin: 0;
-		padding-inline: 4px;
+		font-family: var(--dx-mono);
+		font-size: 11px;
 	}
+	/* the selection bar: a square toolbar; New chat from this is the inverted one */
 	.selbar {
 		position: fixed;
 		z-index: 70;
 		display: flex;
-		padding: 4px;
+		padding: 3px;
 		gap: 2px;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 	}
 	.selbar button {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		min-block-size: 34px;
-		padding: 0 12px;
+		gap: 7px;
+		min-block-size: 32px;
+		padding: 0 11px;
 		background: none;
 		border: 0;
-		border-radius: 999px;
-		font: inherit;
-		font-size: 13px;
+		border-radius: 2px;
+		font-family: var(--dx-mono);
+		font-size: 12px;
 		color: var(--dx-ink);
 		white-space: nowrap;
 		cursor: pointer;
 	}
 	.selbar button:hover:not(:disabled) {
-		background: var(--dx-line);
+		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
 	}
 	.selbar button.new {
 		background: var(--dx-ink);
@@ -533,7 +575,7 @@
 		font-weight: 600;
 	}
 	.selbar button.new:hover:not(:disabled) {
-		background: var(--dx-accent);
+		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x, var(--dx-ink);
 	}
 	.selbar button:disabled {
 		opacity: 0.5;

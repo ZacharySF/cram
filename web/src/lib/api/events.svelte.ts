@@ -4,6 +4,7 @@
  * these stores and call `api` for writes; the events keep every open view current.
  */
 import { api, type StreamState } from './client.ts';
+import { account } from '../account.svelte.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -347,6 +348,10 @@ class Live {
 		}
 		if (e.type === 'chatCreated') {
 			this.#stores.get(e.chat.courseId)?.apply(e);
+			return;
+		}
+		if (e.type === 'accountChanged') {
+			account.changed();
 			return;
 		}
 		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;

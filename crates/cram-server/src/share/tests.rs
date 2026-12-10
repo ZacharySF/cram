@@ -23,7 +23,7 @@ use crate::share_client::ShareClient;
 #[derive(Default)]
 pub(crate) struct MockShare {
     pub(crate) token: String,
-    revisions: Vec<Vec<u8>>,
+    pub(crate) revisions: Vec<Vec<u8>>,
     removed: bool,
 }
 
@@ -212,6 +212,7 @@ pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
         path: path.display().to_string(),
         bytes: 30,
         added_at: now_ms(),
+        accepted: true,
     };
     let s = source.clone();
     app.db.call(move |c| db::insert_source(c, &s)).await.expect("source");
@@ -245,6 +246,7 @@ pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
+            effort: contract::Effort::Normal,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now_ms(),
@@ -341,11 +343,11 @@ async fn publish_import_update_round_trip() {
     assert_eq!(preview.author, "Michael");
     assert!(preview.sources_included);
     assert_eq!(preview.existing_course_id, None);
-    let course = bob.import(preview.token.clone()).await.expect("import");
+    let course = bob.import(preview.token.clone(), ImportChoice::default()).await.expect("import");
     let origin = course.origin.clone().expect("origin");
     assert_eq!((origin.share_id.as_str(), origin.revision), (published.share.share_id.as_str(), 1));
     assert_eq!(course.exam_at, Some(1_900_000_000_000));
-    assert!(bob.import(preview.token).await.is_err(), "a preview imports once");
+    assert!(bob.import(preview.token, ImportChoice::default()).await.is_err(), "a preview imports once");
 
     let graph = bob.graph(course.id.clone()).await.expect("graph");
     assert_eq!(graph.units.len(), 3);
@@ -438,7 +440,7 @@ async fn publish_import_update_round_trip() {
     // ── opening the same link again updates the existing course instead of making a second one
     let preview = bob.preview_url(ImportFromUrl { url: second.share.url.clone() }).await.expect("preview again");
     assert_eq!(preview.existing_course_id.as_deref(), Some(course.id.as_str()));
-    let same = bob.import(preview.token).await.expect("merge import");
+    let same = bob.import(preview.token, ImportChoice::default()).await.expect("merge import");
     assert_eq!(same.id, course.id);
     assert_eq!(bob.db.call(|c| db::courses(c)).await.expect("courses").len(), 1);
 
@@ -488,7 +490,7 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     let preview = bob.preview_file(bytes.clone()).await.expect("preview");
     assert_eq!(preview.exam_at, None);
     assert!(!preview.sources_included);
-    let course = bob.import(preview.token).await.expect("import");
+    let course = bob.import(preview.token, ImportChoice::default()).await.expect("import");
     let origin = course.origin.expect("origin");
     assert!(origin.share_id.is_empty() && origin.url.is_empty());
     let graph = bob.graph(course.id.clone()).await.expect("graph");
@@ -497,7 +499,7 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     // A second file import is a separate course.
     let preview = bob.preview_file(bytes).await.expect("preview again");
     assert_eq!(preview.existing_course_id, None);
-    bob.import(preview.token).await.expect("import again");
+    bob.import(preview.token, ImportChoice::default()).await.expect("import again");
     assert_eq!(bob.db.call(|c| db::courses(c)).await.expect("courses").len(), 2);
     // Updates need a link.
     let e = bob.check_update(course.id).await.unwrap_err();

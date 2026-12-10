@@ -13,8 +13,12 @@
 	import { SOURCE_KINDS, guessKind, sourceKindLabel } from '#lib/model.ts';
 	import { bytes, date } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 
-	/** The course's material: open, add, remove, and rebuild the map from it. */
+	/**
+	 * The course's material: open, add (files, or a web page or video by its address), remove, and rebuild the map
+	 * from it. A link that came in an imported course stays closed to the agents until it is allowed here.
+	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const agentOff = $derived(live.agent.value?.available === false);
@@ -26,6 +30,8 @@
 	let picker = $state<HTMLInputElement>();
 	let confirm = $state<string | null>(null);
 	let instructions = $state('');
+	// this run's effort, starting from the course's
+	let effort = $state(live.course(page.params.id ?? '').graph.value?.course.settings.effort ?? 'normal');
 	let building = $state(false);
 	let n = 0;
 
@@ -57,12 +63,46 @@
 			ui.say(`Couldn’t remove it: ${message(e)}`);
 		}
 	}
+
+	let url = $state('');
+	let linking = $state(false);
+	let linkError = $state<string | null>(null);
+	async function addLink(e: SubmitEvent) {
+		e.preventDefault();
+		const raw = url.trim();
+		if (!raw) return;
+		linking = true;
+		linkError = null;
+		try {
+			const s = await api.addLink(store.id, { url: /^https?:\/\//i.test(raw) ? raw : `https://${raw}`, title: '' });
+			if (!g.sources.some((x) => x.id === s.id)) g.sources.push(s);
+			url = '';
+		} catch (err) {
+			linkError = message(err);
+		} finally {
+			linking = false;
+		}
+	}
+
+	let allowing = $state<string | null>(null);
+	async function allow(s: Source) {
+		allowing = s.id;
+		try {
+			const a = await api.acceptSource(s.id);
+			const i = g.sources.findIndex((x) => x.id === s.id);
+			if (i >= 0) g.sources[i] = a;
+		} catch (err) {
+			ui.say(`Couldn’t allow it: ${message(err)}`);
+		} finally {
+			allowing = null;
+		}
+	}
 	async function rebuild() {
 		building = true;
 		try {
-			const c = await api.build(store.id, instructions.trim());
+			const c = await api.build(store.id, instructions.trim(), { effort });
 			store.upsertChat(c);
-			ui.openChat(store.id, c.id);
+			ui.dock.open({ courseId: store.id, chatId: c.id });
 			instructions = '';
 		} catch (e) {
 			ui.say(`Couldn’t start the builder: ${message(e)}`);
@@ -86,7 +126,12 @@
 					<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="name">{s.name} <ExternalLink size={11} aria-hidden="true" /></a>
 					<span class="dx-label">{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added {date(s.addedAt)}</span>
 				</span>
-				<span class="dx-chip">{sourceKindLabel(s.kind)}</span>
+				{#if s.accepted === false}
+					<span class="dx-hint closed" title="It came in an imported course. The agents don't open it until you allow it.">Agents don’t open it yet</span>
+					<Button variant="secondary" busy={allowing === s.id} disabled={allowing !== null} onclick={() => allow(s)}>Allow</Button>
+				{:else}
+					<span class="dx-chip">{sourceKindLabel(s.kind)}</span>
+				{/if}
 				{#if confirm === s.id}
 					<button type="button" class="dx-link warn" onclick={() => remove(s)}>Remove it</button>
 					<button type="button" class="dx-link" onclick={() => (confirm = null)}>Keep</button>
@@ -95,9 +140,26 @@
 				{/if}
 			</li>
 		{:else}
-			<li class="dx-hint">No files yet.</li>
+			<li class="dx-hint">No sources yet.</li>
 		{/each}
 	</ul>
+
+	<form class="link" onsubmit={addLink}>
+		<Globe size={16} aria-hidden="true" />
+		<input
+			class="dx-input"
+			type="text"
+			inputmode="url"
+			bind:value={url}
+			placeholder="Add a web page or video: https://…"
+			aria-label="A web page or video"
+			aria-invalid={linkError ? 'true' : undefined}
+			oninput={() => (linkError = null)}
+			autocomplete="off"
+		/>
+		<Button type="submit" busy={linking} disabled={!url.trim() || linking}>Add link</Button>
+	</form>
+	{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{/if}
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
@@ -141,6 +203,7 @@
 		<h2 class="dx-label">Rebuild the map from sources</h2>
 		<p class="dx-hint">The builder re-reads everything and adds or adjusts units and links. Your progress stays.</p>
 		<textarea class="dx-textarea" bind:value={instructions} rows="2" placeholder="Anything it should know (optional)"></textarea>
+		<EffortSlider bind:value={effort} model={g.course.settings.model} agent={live.agent.value} />
 		<div><Button variant="secondary" busy={building} disabled={agentOff || !g.sources.length} onclick={rebuild}>Rebuild the map</Button></div>
 	</section>
 </section>
@@ -197,6 +260,27 @@
 		gap: 6px;
 	}
 	.warn {
+		color: var(--dx-a2);
+	}
+	.closed {
+		white-space: nowrap;
+	}
+	.link {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		max-inline-size: 900px;
+	}
+	.link :global(svg) {
+		flex: none;
+		color: var(--dx-ink-3);
+	}
+	.link input {
+		flex: 1;
+		min-inline-size: 0;
+	}
+	.bad {
+		margin: -10px 0 0;
 		color: var(--dx-a2);
 	}
 	.drop {

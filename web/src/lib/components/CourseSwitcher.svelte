@@ -96,7 +96,7 @@
 </script>
 
 <div class="switch" class:side class:compact>
-	<button bind:this={button} type="button" class="trigger" aria-haspopup="menu" aria-expanded={open} aria-label={`Course: ${current.title}${sub ? ` · ${sub}` : ''}`} title={sub ? `${current.title} · ${sub}` : current.title} onclick={() => (open = !open)}>
+	<button bind:this={button} type="button" class="trigger dx-dith" aria-haspopup="menu" aria-expanded={open} aria-label={`Course: ${current.title}${sub ? ` · ${sub}` : ''}`} title={sub ? `${current.title} · ${sub}` : current.title} onclick={() => (open = !open)}>
 		{#if side}<span class="avatar" aria-hidden="true">{initials}</span>{/if}
 		<span class="name">
 			<span class="title">{current.title}</span>
@@ -123,17 +123,17 @@
 				transition:dissolve={{ duration: 140 }}
 			>
 				{#each courses as c (c.id)}
-					<button type="button" role="menuitem" class:on={c.id === current.id} onclick={() => go(`/c/${c.id}`)}>
+					<button type="button" role="menuitem" class="dx-dith" class:on={c.id === current.id} onclick={() => go(`/c/${c.id}`)}>
 						<span class="course">{c.title}</span>
 						<span class="dx-label">{c.subject}</span>
 					</button>
 				{/each}
 				<hr />
-				<button type="button" role="menuitem" class="cmd" onclick={() => go('/')}><House size={14} aria-hidden="true" /> All courses</button>
+				<button type="button" role="menuitem" class="cmd dx-dith" onclick={() => go('/')}><House size={14} aria-hidden="true" /> All courses</button>
 				<button
 					type="button"
 					role="menuitem"
-					class="cmd"
+					class="cmd dx-dith"
 					onclick={() => {
 						open = false;
 						ui.newCourse = true;
@@ -156,19 +156,18 @@
 		align-items: center;
 		gap: 8px;
 		min-block-size: 40px;
-		padding: 0 10px 0 12px;
+		padding: 0 8px 0 10px;
 		background: none;
 		border: 1px solid transparent;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink);
 		font: inherit;
 		text-align: start;
 		cursor: pointer;
 		max-inline-size: min(280px, 40vw);
 	}
-	.trigger:hover,
 	.trigger[aria-expanded='true'] {
-		background: var(--dx-line);
+		border-color: var(--dx-line-2);
 	}
 	.trigger :global(svg) {
 		color: var(--dx-ink-3);
@@ -180,21 +179,29 @@
 		line-height: 1.25;
 	}
 	.title,
-	.sub {
+	.sub,
+	.code {
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.title {
-		font-size: 14.5px;
-		font-weight: 600;
+		font-family: var(--dx-pixel);
+		font-size: 17px;
+		line-height: 1.2;
 	}
 	.sub {
-		font-size: 12px;
+		font-family: var(--dx-mono);
+		font-size: 11px;
 		color: var(--dx-ink-3);
 	}
+	.code {
+		font-size: 12.5px;
+		color: var(--dx-ink-2);
+	}
 	.course {
-		font-weight: 600;
+		font-family: var(--dx-pixel);
+		font-size: 15px;
 		color: var(--dx-ink);
 	}
 	.menu {
@@ -203,37 +210,34 @@
 		max-block-size: calc(100dvh - 16px);
 		overflow-y: auto;
 		box-sizing: border-box;
-		padding: 6px;
+		padding: 4px;
 		display: grid;
-		gap: 2px;
-		border-radius: 12px;
+		gap: 1px;
+		border-radius: var(--dx-r);
 	}
 	.menu button {
 		display: grid;
 		gap: 1px;
 		text-align: start;
-		padding: 8px 10px;
+		padding: 7px 10px;
 		min-block-size: var(--dx-tap);
 		background: none;
 		border: 0;
-		border-radius: 8px;
+		border-radius: var(--dx-r);
 		font: inherit;
 		cursor: pointer;
 		color: var(--dx-ink-2);
 	}
 	.menu button:hover,
 	.menu button:focus-visible {
-		background: var(--dx-line);
 		color: var(--dx-ink);
-	}
-	.menu button.on {
-		background: var(--dx-line);
 	}
 	.menu .cmd {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		font-size: 13px;
+		font-family: var(--dx-mono);
+		font-size: 12px;
 	}
 	hr {
 		border: 0;
@@ -243,28 +247,31 @@
 	.avatar {
 		display: none;
 	}
+	/* the block under the logo: the course in pixel type, its subject and the exam line under it, in a hairline box */
 	.side .trigger {
 		inline-size: 100%;
 		max-inline-size: none;
-		border-radius: 0;
+		align-items: flex-start;
 		border: 1px solid var(--dx-line);
-		padding: 8px 8px 8px 10px;
+		padding: 9px 8px 9px 11px;
+		background: var(--dx-sunk);
+	}
+	.side .trigger > :global(svg) {
+		margin-block-start: 3px;
 	}
 	.side .name {
 		flex: 1;
+		gap: 2px;
 	}
-	.code {
-		font-size: 12px;
-		color: var(--dx-ink-2);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+	.side .title {
+		font-size: 19px;
 	}
 	.compact .trigger {
 		justify-content: center;
 		padding: 0;
 		min-block-size: 40px;
 		border: 0;
+		background: none;
 	}
 	.compact .name,
 	.compact .trigger > :global(svg) {
@@ -273,13 +280,13 @@
 	.compact .avatar {
 		display: grid;
 		place-items: center;
-		inline-size: 36px;
-		block-size: 36px;
-		border-radius: 999px;
-		background: var(--dx-line);
+		inline-size: 38px;
+		block-size: 38px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
+		font-family: var(--dx-pixel);
 		font-size: 11px;
-		font-weight: 700;
-		letter-spacing: 0.02em;
 		overflow: hidden;
 	}
 	@media (max-width: 760px) {

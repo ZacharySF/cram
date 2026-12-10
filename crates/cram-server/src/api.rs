@@ -2,14 +2,15 @@
 
 use std::convert::Infallible;
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use contract::*;
 use cram_core::share::MAX_BUNDLE_BYTES;
@@ -25,6 +26,7 @@ use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
+use crate::guard::{self, Guard};
 use crate::priming;
 use crate::share;
 use crate::{cram, quick, scheduler, sheet};
@@ -32,18 +34,21 @@ use crate::{cram, quick, scheduler, sheet};
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
 
-pub fn router(app: AppRef) -> Router {
+/// The API, the SSE stream and the SPA, behind [`guard::check`].
+pub fn router(app: AppRef, guard: Guard) -> Router {
     let api = Router::new()
         .route("/agent", get(agent))
         .route("/courses", get(courses).post(create_course))
         .route("/courses/{id}", patch(patch_course).delete(delete_course))
-        .route("/quick", post(create_quick))
+        .route("/quick", post(create_quick).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/links", post(add_link))
+        .route("/links/check", post(check_link))
         .route("/hear", post(hear))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", axum::routing::delete(delete_source))
+        .route("/sources/{id}/accept", post(accept_source))
         .route("/courses/{id}/build", post(build))
         .route("/courses/{id}/units", post(create_unit))
         .route("/units/{id}", patch(patch_unit).delete(delete_unit))
@@ -70,13 +75,14 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}/priming/skip", post(skip_priming))
         .route("/priming/{id}", get(priming_session))
         .route("/priming/{id}/answer", post(priming_answer))
-        .route("/priming/{id}/confidence", post(priming_confidence))
-        .route("/priming/{id}/flag", post(priming_flag))
+        .route("/priming/{id}/next", post(priming_next))
+        .route("/priming/{id}/struggling", post(priming_struggling))
         .route("/priming/{id}/rate", post(priming_rate))
         .route("/priming/{id}/finish", post(finish_priming))
         .route("/priming/{id}/abandon", post(abandon_priming))
         .route("/units/{id}/prior", patch(patch_prior))
         .route("/units/{id}/flag", axum::routing::put(set_flag))
+        .route("/units/{id}/struggling", axum::routing::put(set_unit_struggling))
         .route("/courses/{id}/cram", get(current_cram).post(start_cram))
         .route("/cram/{id}/block/{i}/start", post(start_block))
         .route("/cram/{id}/block/{i}/done", post(block_done))
@@ -89,8 +95,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/chats/{id}/messages", get(messages).post(send))
         .route("/chats/{id}/stop", post(stop))
         .route("/chats/{id}/branch", post(branch))
+        .route("/chats/{id}/quiz/{quiz}", post(go_over_quiz))
         .route("/widgets/{id}/reply", post(widget_reply))
-        .route("/widgets/{id}/check", post(widget_check))
         .route("/lessons/{id}/reply", post(lesson_reply))
         .route("/courses/{id}/export", post(export))
         .route("/courses/{id}/publish", post(publish).delete(unpublish))
@@ -100,19 +106,26 @@ pub fn router(app: AppRef) -> Router {
             post(import_preview).layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES as usize + 1024 * 1024)),
         )
         .route("/import/{token}", post(import))
-        .route("/account", get(account))
+        .route("/account", get(account).delete(delete_account))
         .route("/account/me", patch(patch_me))
         .route("/account/skip", post(skip_account))
+        .route("/account/profile-offer", post(profile_offer))
         .route("/profile/local", get(local_profile).put(put_local_profile))
         .route("/profile/local/photo", get(local_photo).put(put_local_photo).delete(delete_local_photo))
-        .route("/auth/start", post(auth_start))
-        .route("/auth/callback", get(auth_callback))
+        .route("/profile/courses/{share_id}", axum::routing::delete(remove_from_profile))
+        .route("/auth/start", post(auth_start).delete(auth_cancel))
+        .route("/auth/status", get(auth_status))
         .route("/auth/signout", post(sign_out))
         .route("/users/{id}", get(user))
         .route("/friends", get(friends))
         .route("/friends/requests", post(add_friend))
         .route("/friends/requests/{id}/accept", post(accept_friend))
         .route("/friends/requests/{id}/decline", post(decline_friend))
+        .route("/friends/invites", post(create_invite))
+        .route("/friends/invites/redeem", post(redeem_invite))
+        .route("/friends/invites/{id}", axum::routing::delete(cancel_invite))
+        .route("/friends/blocks", post(block))
+        .route("/friends/blocks/{id}", axum::routing::delete(unblock))
         .route("/friends/{id}", axum::routing::delete(unfriend))
         .route("/inbox", get(inbox))
         .route("/inbox/{id}", axum::routing::delete(dismiss_inbox))
@@ -120,7 +133,8 @@ pub fn router(app: AppRef) -> Router {
         .route("/courses/{id}/send", post(send_course))
         .route("/events", get(events))
         .fallback(|| async { ApiErr::not_found("API route") });
-    Router::new().nest("/api", api).fallback(spa).with_state(app)
+    let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
+    guard::protect(router, guard)
 }
 
 // ───────────────────────────── agent and courses ─────────────────────────────
@@ -141,20 +155,72 @@ async fn create_course(State(app): S, Json(b): Json<NewCourse>) -> J<Course> {
     Ok(Json(app.create_course(b).await?))
 }
 
-async fn create_quick(State(app): S, Json(b): Json<NewQuickCram>) -> J<QuickCram> {
-    Ok(Json(quick::create(&app, b).await?))
-}
-
-async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<CoursePatch>) -> J<Course> {
-    Ok(Json(app.patch_course(id, b).await?))
-}
-
-async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    chat::close_course(&app, &id);
-    let cid = id.clone();
-    if let Ok(course) = app.db.call(move |c| db::course(c, &cid)).await {
-        app.unlist_quietly(&course).await;
+/// `POST /quick` (multipart): the `quick` field (`NewQuickCram` as JSON) and any `file` fields. Files wait in a staging
+/// folder until the course exists; whatever happens, the folder goes.
+async fn create_quick(State(app): S, mut form: Multipart) -> J<QuickCram> {
+    let dir = quick::staging_dir(&app);
+    let made = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        let bad = |e: axum::extract::multipart::MultipartError| ApiErr::bad(format!("The upload broke off: {e}"));
+        let mut input: Option<NewQuickCram> = None;
+        let mut files = Vec::new();
+        while let Some(mut field) = form.next_field().await.map_err(bad)? {
+            match field.name() {
+                Some("quick") => {
+                    let text = field.text().await.map_err(bad)?;
+                    let parsed =
+                        serde_json::from_str(&text).map_err(|e| ApiErr::bad(format!("The quick cram: {e}")))?;
+                    input = Some(parsed);
+                }
+                Some("file") => {
+                    let (name, path, mut file) = create_unique(&dir, &safe_name(field.file_name())).await?;
+                    let mut bytes = 0u64;
+                    while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                        bytes += chunk.len() as u64;
+                        file.write_all(&chunk).await?;
+                    }
+                    file.flush().await?;
+                    files.push(quick::Staged { name, path, bytes });
+                }
+                _ => {}
+            }
+        }
+        let input = input.ok_or_else(|| ApiErr::bad("Say what you want to go over (form field `quick`)."))?;
+        quick::create(&app, input, files).await
     }
+    .await;
+    if let Err(e) = tokio::fs::remove_dir_all(&dir).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("removing {}: {e}", dir.display());
+    }
+    Ok(Json(made?))
+}
+
+/// Switching the course's question types to multiple choice rewrites its unfinished quizzes' typed questions in the
+/// background (`workers::rewrite_as_choices`); nothing else ever rewrites them.
+async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<CoursePatch>) -> J<Course> {
+    let cid = id.clone();
+    let before = app.db.call(move |c| Ok(db::course(c, &cid)?.settings.question_types)).await?;
+    let course = app.patch_course(id, b).await?;
+    if before != course.settings.question_types {
+        if course.settings.question_types == QuestionTypes::MultipleChoice {
+            let (app, id) = (Arc::clone(&app), course.id.clone());
+            tokio::spawn(async move { workers::rewrite_as_choices(&app, &id).await });
+        }
+        // Find what you know asks only the kinds the setting allows.
+        priming::content_changed(&app, &course.id);
+    }
+    Ok(Json(course))
+}
+
+/// Deletes the course and its files. A course on the profile comes off it first; if that can't be done, nothing is
+/// deleted and the error says why.
+async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let cid = id.clone();
+    let course = app.db.call(move |c| db::course(c, &cid)).await?;
+    app.unlist_first(&course).await?;
+    chat::close_course(&app, &id);
     let cid = id.clone();
     app.db.call(move |c| db::delete_course(c, &cid)).await?;
     let dir = app.course_dir(&id);
@@ -281,6 +347,7 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
             path: std::fs::canonicalize(&path).unwrap_or(path).display().to_string(),
             bytes,
             added_at: now,
+            accepted: true,
         })
         .collect();
     let copy = sources.clone();
@@ -302,14 +369,27 @@ async fn add_link(State(app): S, Path(course_id): Path<String>, Json(b): Json<Ne
     Ok(Json(app.add_link(course_id, b).await?))
 }
 
-async fn hear(Json(b): Json<HearRequest>) -> J<Heard> {
-    Ok(Json(cram_core::heard::hear(&b.text, crate::app::clock())))
+async fn accept_source(State(app): S, Path(id): Path<String>) -> J<Source> {
+    Ok(Json(app.accept_source(id).await?))
+}
+
+async fn hear(State(app): S, Json(b): Json<HearRequest>) -> J<Heard> {
+    Ok(Json(crate::hear::hear(&app, &b.text).await?))
+}
+
+/// The one link check (`links::check`), asked before a course exists, so New course can say what's wrong as a link
+/// is added instead of at Build.
+async fn check_link(Json(b): Json<NewLink>) -> J<CheckedLink> {
+    let url = crate::links::check(&b.url).map_err(ApiErr::bad)?;
+    Ok(Json(CheckedLink { host: crate::links::host(&url), url: url.to_string() }))
 }
 
 async fn source_file(State(app): S, Path(id): Path<String>) -> ApiResult<Response> {
     let s = app.db.call(move |c| db::source(c, &id)).await?;
     if s.kind == SourceKind::Link {
-        return Ok(axum::response::Redirect::to(&s.path).into_response());
+        // Only to a public web address, whatever an older row holds.
+        let url = crate::links::check(&s.path).map_err(ApiErr::bad)?;
+        return Ok(axum::response::Redirect::to(url.as_str()).into_response());
     }
     let file = tokio::fs::File::open(&s.path).await.map_err(|_| ApiErr::not_found("The source file"))?;
     let mime = mime_guess::from_path(&s.name).first_or_octet_stream();
@@ -504,16 +584,12 @@ async fn priming_answer(State(app): S, Path(id): Path<String>, Json(b): Json<Pri
     Ok(Json(priming::answer(&app, id, b).await?))
 }
 
-async fn priming_confidence(
-    State(app): S,
-    Path(id): Path<String>,
-    Json(b): Json<PrimingConfidence>,
-) -> J<PrimingSession> {
-    Ok(Json(priming::confidence(&app, id, b).await?))
+async fn priming_next(State(app): S, Path(id): Path<String>, Json(b): Json<PrimingNext>) -> J<PrimingSession> {
+    Ok(Json(priming::next(&app, id, b).await?))
 }
 
-async fn priming_flag(State(app): S, Path(id): Path<String>, Json(b): Json<FlagPrimingQuestion>) -> J<PrimingSession> {
-    Ok(Json(priming::flag(&app, id, b).await?))
+async fn priming_struggling(State(app): S, Path(id): Path<String>, Json(b): Json<StrugglingWith>) -> J<PrimingSession> {
+    Ok(Json(priming::struggling(&app, id, b).await?))
 }
 
 async fn priming_rate(State(app): S, Path(id): Path<String>, Json(b): Json<SelfRating>) -> J<PrimingSession> {
@@ -537,6 +613,10 @@ async fn patch_prior(State(app): S, Path(id): Path<String>, Json(b): Json<PriorP
 
 async fn set_flag(State(app): S, Path(id): Path<String>, Json(b): Json<UnitFlagPatch>) -> J<Unit> {
     Ok(Json(app.set_unit_flag(id, b).await?))
+}
+
+async fn set_unit_struggling(State(app): S, Path(id): Path<String>, Json(b): Json<UnitStruggling>) -> J<Unit> {
+    Ok(Json(app.set_unit_struggling(id, b).await?))
 }
 
 async fn start_cram(State(app): S, Path(id): Path<String>, Json(b): Json<StartCram>) -> J<CramSession> {
@@ -622,8 +702,10 @@ async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>
     Ok(Json(chat::branch(&app, id, b).await?))
 }
 
-async fn widget_check(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetCheck>) -> J<WidgetChecked> {
-    Ok(Json(chat::widget_check(&app, id, &r.answer).await?))
+/// "Learn with the tutor" after a newer quiz: CRAM tells the tutor to go over it (never in the learner's name).
+async fn go_over_quiz(State(app): S, Path((id, quiz)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    chat::go_over_quiz(&app, id, quiz).await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetReply>) -> ApiResult<StatusCode> {
@@ -722,8 +804,14 @@ async fn import_preview(State(app): S, req: Request) -> J<ImportPreview> {
     Err(ApiErr::bad("Attach a .cram file (form field `file`)."))
 }
 
-async fn import(State(app): S, Path(token): Path<String>) -> J<Course> {
-    let course = app.import(token).await?;
+/// The body (`ImportChoice`) may be left out: links then stay closed to agents until allowed.
+async fn import(State(app): S, Path(token): Path<String>, body: axum::body::Bytes) -> J<Course> {
+    let choice: ImportChoice = if body.iter().all(u8::is_ascii_whitespace) {
+        ImportChoice::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| ApiErr::bad(format!("The import choice didn't read: {e}")))?
+    };
+    let course = app.import(token, choice).await?;
     // Importing a share already here merges into that course, which can rewrite units' content.
     priming::content_changed(&app, &course.id);
     Ok(Json(course))
@@ -735,19 +823,32 @@ async fn account(State(app): S) -> J<Account> {
     Ok(Json(app.account().await?))
 }
 
-async fn auth_start(State(app): S, headers: HeaderMap) -> J<AuthStart> {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    Ok(Json(app.auth_start(host).await?))
+async fn delete_account(State(app): S) -> ApiResult<StatusCode> {
+    app.delete_account().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
-/// Where Google's answer comes back (through the share service); the browser lands on the app either way.
-async fn auth_callback(State(app): S, Query(back): Query<account::Callback>) -> Redirect {
-    let to = app.auth_callback(back).await;
-    if to == "/" {
-        let app = AppRef::clone(&app);
-        tokio::spawn(async move { app.sync_all_listings().await });
-    }
-    Redirect::to(&to)
+async fn profile_offer(State(app): S, Json(b): Json<ProfileOffer>) -> J<Account> {
+    Ok(Json(app.answer_profile_offer(b).await?))
+}
+
+async fn remove_from_profile(State(app): S, Path(share_id): Path<String>) -> ApiResult<StatusCode> {
+    app.remove_from_profile(share_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn auth_start(State(app): S) -> J<AuthStart> {
+    Ok(Json(app.auth_start().await?))
+}
+
+async fn auth_status(State(app): S) -> Json<SignInStatus> {
+    Json(app.auth_status())
+}
+
+async fn auth_cancel(State(app): S) -> StatusCode {
+    app.auth_cancel();
+    app.emit(Event::AccountChanged);
+    StatusCode::NO_CONTENT
 }
 
 async fn sign_out(State(app): S) -> ApiResult<StatusCode> {
@@ -814,6 +915,26 @@ async fn decline_friend(State(app): S, Path(id): Path<String>) -> J<Friends> {
 
 async fn unfriend(State(app): S, Path(id): Path<String>) -> J<Friends> {
     Ok(Json(app.unfriend(id).await?))
+}
+
+async fn create_invite(State(app): S) -> J<Invite> {
+    Ok(Json(app.create_invite().await?))
+}
+
+async fn redeem_invite(State(app): S, Json(b): Json<RedeemInvite>) -> J<Friends> {
+    Ok(Json(app.redeem_invite(b).await?))
+}
+
+async fn cancel_invite(State(app): S, Path(id): Path<String>) -> J<Friends> {
+    Ok(Json(app.cancel_invite(id).await?))
+}
+
+async fn block(State(app): S, Json(b): Json<BlockPerson>) -> J<Friends> {
+    Ok(Json(app.block(b).await?))
+}
+
+async fn unblock(State(app): S, Path(id): Path<String>) -> J<Friends> {
+    Ok(Json(app.unblock(id).await?))
 }
 
 async fn inbox(State(app): S) -> J<Vec<InboxItem>> {

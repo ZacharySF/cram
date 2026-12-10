@@ -41,3 +41,36 @@ export async function tokenMatches(token: string, storedHex: string): Promise<bo
 	for (let i = 0; i < 32; i++) stored[i] = parseInt(storedHex.slice(i * 2, i * 2 + 2), 16);
 	return crypto.subtle.timingSafeEqual(await sha256(token), stored);
 }
+
+/** Letters people read off one screen and type on another: consonants only (no words, no 0/O or 1/I mix-ups). */
+const CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
+const CODE_LEN = 8;
+
+/** "KQTM-BXPD"-style short code: 8 letters from a 20-letter alphabet (about 34 bits), shown as two groups of four. */
+export function newCode(): string {
+	const bytes = crypto.getRandomValues(new Uint32Array(CODE_LEN));
+	let code = '';
+	for (const b of bytes) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+	return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+/** A code as typed (any case, spaces or dashes), canonical "ABCD-EFGH", or null. */
+export function normalizeCode(raw: string): string | null {
+	const letters = raw.toUpperCase().replace(/[^A-Z]/g, '');
+	if (letters.length !== CODE_LEN || [...letters].some((c) => !CODE_ALPHABET.includes(c))) return null;
+	return `${letters.slice(0, 4)}-${letters.slice(4)}`;
+}
+
+/** base64url (no padding) SHA-256 of a sign-in verifier: what the local CRAM sends as its challenge. */
+export async function challengeOf(verifier: string): Promise<string> {
+	const bytes = await sha256(verifier);
+	return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Constant-time comparison of two short ASCII strings. */
+export function sameText(a: string, b: string): boolean {
+	const x = new TextEncoder().encode(a);
+	const y = new TextEncoder().encode(b);
+	if (x.length !== y.length) return false;
+	return crypto.subtle.timingSafeEqual(x, y);
+}

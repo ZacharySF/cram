@@ -28,12 +28,12 @@
 		align-items: center;
 		gap: 6px;
 		color: var(--dx-ink-3);
-		font: 500 12.5px / 1 var(--dx-sans);
+		font: 400 11px / 1 var(--dx-mono);
 		white-space: nowrap;
 	}
 	.seen :global(svg) {
-		inline-size: 14px;
-		block-size: 14px;
+		inline-size: 13px;
+		block-size: 13px;
 	}
 	.private {
 		color: var(--dx-ink-2);

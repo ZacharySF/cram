@@ -16,7 +16,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import { newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { PRIME_KEY, isOpen, primeEntry } from '#lib/priming.ts';
+	import { PRIME_KEY, isOpen, primable, primeEntry } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -26,7 +26,7 @@
 	const agentOff = $derived(live.agent.value?.available === false);
 
 	// offered on a course that was never primed, once the builder is done and no session is open; Not now hides it
-	// until an import or update brings it back. Finding what you know itself runs full screen (/c/[id]/prime).
+	// until an import or update brings it back. Finding what you know itself runs in the dock (PrimingDock.svelte).
 	const offer = $derived(
 		!isOpen(store.priming.value) &&
 			!ui.offerClosed[store.id] &&
@@ -55,6 +55,8 @@
 		u.searchParams.delete('part');
 		void goto(`${u.pathname}${u.search}`, { replace: true, reset: false });
 	}
+	// how much of the map's right side the open unit's panel hides, so the map can bring the unit out from under it
+	let cover = $state(0);
 
 	// add a unit by hand
 	let adding = $state(false);
@@ -97,7 +99,7 @@
 		try {
 			const c = await api.build(store.id, '');
 			store.upsertChat(c);
-			ui.showChat(store.id, c.id);
+			ui.dock.open({ courseId: store.id, chatId: c.id });
 		} catch (err) {
 			ui.say(`Couldn’t start the builder: ${message(err)}`);
 		} finally {
@@ -110,14 +112,14 @@
 <section class="stage dx-pane" aria-label="Map">
 	{#if g.units.length}
 		<div class="field">
-			<MapView {store} {open} onopen={(id) => show(id)} />
+			<MapView {store} {open} {cover} onopen={(id) => show(id)} />
 		</div>
 	{:else}
 		<div class="empty">
 			<div class="band" aria-hidden="true"><DotField energy={building ? 0.9 : 0.1} /></div>
 			{#if building}
 				<h2 class="dx-title">Reading your sources</h2>
-				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the <a href={`/c/${store.id}/tutor`}>Tutor</a>.</p>
+				<p class="dx-soft">Units appear here as the builder finds them. Its notes are in the dock on the right.</p>
 			{:else}
 				<h2 class="dx-title">No units yet</h2>
 				<p class="dx-soft">
@@ -139,9 +141,11 @@
 		</div>
 		{#if g.units.length}
 			<div class="corner">
-				<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
-					{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
-				</Button>
+				{#if primable(g.course)}
+					<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
+						{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
+					</Button>
+				{/if}
 				<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
 			</div>
 		{/if}
@@ -158,7 +162,7 @@
 	{/if}
 
 	{#if open}
-		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} onclose={() => show(null)} />{/key}
+		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} bind:cover onopen={(id) => show(id)} onclose={() => show(null)} />{/key}
 	{/if}
 </section>
 
@@ -203,6 +207,8 @@
 		inset: 0;
 		overflow: hidden;
 		background: oklch(0.1 var(--dx-c) var(--dx-h) / 0.88);
+		/* the unit panel fills a narrow map (the dock at half, a small window) */
+		container-type: inline-size;
 	}
 	.field {
 		position: absolute;

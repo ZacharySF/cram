@@ -180,7 +180,7 @@
 	{/if}
 	{#if step === LAST && agentOff}<p class="dx-hint">The agents are off: the course and your material are saved, and you add units by hand until omp runs.</p>{/if}
 
-	<footer class="foot">
+	<div data-footer class="foot">
 		{#if step > first}
 			<Button variant="quiet" size="lg" onclick={() => go(step - 1)} disabled={!!busy}>
 				{#snippet icon()}<ArrowLeft />{/snippet}
@@ -199,7 +199,7 @@
 				<ArrowRight />
 			</Button>
 		{/if}
-	</footer>
+	</div>
 </div>
 
 <style>

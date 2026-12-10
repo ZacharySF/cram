@@ -85,9 +85,9 @@
 						{#if it.code}<span class="dx-soft title">{it.title}</span>{/if}
 					</div>
 					{#if it.note}<blockquote class="note">{it.note}</blockquote>{/if}
-					<footer>
+					<div data-footer>
 						<Button variant="secondary" busy={opening === it.id} disabled={opening !== null} onclick={() => show(it)}>See what’s inside</Button>
-					</footer>
+					</div>
 				</li>
 			{/each}
 		</ul>
@@ -172,7 +172,7 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 	}
 </style>

@@ -634,10 +634,10 @@
 								/>
 							</div>
 							{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-							<footer class="end">
+							<div data-footer class="end">
 								<Button variant="quiet" onclick={() => (editing = false)}>Cancel</Button>
 								<Button variant="secondary" type="submit" busy={saving}>Save</Button>
-							</footer>
+							</div>
 						</form>
 					{:else}
 						{#if status === 'locked' && blockers.length}
@@ -779,11 +779,11 @@
 
 		{#if !editing}
 			<!-- always there: the step that makes sense for this unit now, on every tab -->
-			<footer class="foot">
+			<div data-footer class="foot">
 				{@render way(ways.main, 'main')}
 				{#if ways.also}{@render way(ways.also, 'also')}{/if}
 				{#if at !== 2 && (ways.main.key === 'check' || ways.also?.key === 'check')}{@render scope()}{/if}
-			</footer>
+			</div>
 		{/if}
 	{/if}
 </aside>

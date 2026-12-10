@@ -4,7 +4,8 @@
  * blur of their union), a faint haze of the module's colour follows the cloud, and the cloud is ordered-dithered
  * against the 8×8 Bayer matrix into dots of the same colour: a dot wherever half the cloud's strength beats the cell's
  * threshold. Modules screen-blend where they meet. One canvas pixel is one dither cell (`GLOW_CELL` world units); the
- * dots canvas is scaled with `image-rendering: pixelated`, so panning and zooming only move two bitmaps.
+ * dots canvas is scaled with `image-rendering: pixelated`, so panning and zooming only move two bitmaps. Painting
+ * runs in a worker (glow.worker.ts) on transferred canvases, so dragging a card never waits on it.
  */
 import { BAYER8 } from '../../dx/dither.ts';
 import { GLOW_CELL } from './hues.ts';
@@ -45,15 +46,28 @@ function falloff(r: number): number {
 	return 0;
 }
 
-/** Any CSS colour (oklch included) as sRGB bytes, resolved by the browser. */
-function bytes(color: string): [number, number, number] {
+export type Rgb = [number, number, number];
+type Surface = HTMLCanvasElement | OffscreenCanvas;
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/** Any CSS colour (oklch included) as sRGB bytes, resolved by the browser (main thread only). */
+export function rgbOf(color: string): Rgb {
 	const c = document.createElement('canvas');
 	c.width = c.height = 1;
-	const x = c.getContext('2d')!;
+	const x = c.getContext('2d', { willReadFrequently: true })!;
 	x.fillStyle = color;
 	x.fillRect(0, 0, 1, 1);
 	const d = x.getImageData(0, 0, 1, 1).data;
 	return [d[0], d[1], d[2]];
+}
+
+/** Sizes a canvas only when it changes (resizing reallocates it); otherwise just clears it. */
+function reset(c: Surface, x: Ctx, w: number, h: number) {
+	if (c.width !== w || c.height !== h) {
+		c.width = w;
+		c.height = h;
+	} else x.clearRect(0, 0, w, h);
+	x.globalCompositeOperation = 'screen';
 }
 
 /** One box-blur pass of radius `r` along rows (`step` 1) or columns (`step` = width), in place via `tmp`. */
@@ -88,19 +102,16 @@ function blur(a: Float32Array, w: number, h: number) {
 }
 
 /** Paints every module's glow into `haze` and `dots`; returns where the canvases sit in world units. */
-export function paintGlows(haze: HTMLCanvasElement, dots: HTMLCanvasElement, bands: readonly Band[], colors: readonly string[], bounds: Box): GlowFrame {
+export function paintGlows(haze: Surface, dots: Surface, bands: readonly Band[], colors: readonly Rgb[], bounds: Box): GlowFrame {
 	const x0 = Math.floor((bounds.x - PAD * GLOW_CELL) / TILE) * TILE;
 	const y0 = Math.floor((bounds.y - PAD * GLOW_CELL) / TILE) * TILE;
 	const cw = Math.ceil((bounds.x + bounds.w - x0) / GLOW_CELL) + PAD;
 	const ch = Math.ceil((bounds.y + bounds.h - y0) / GLOW_CELL) + PAD;
-	const hx = haze.getContext('2d')!;
-	const dx = dots.getContext('2d')!;
-	haze.width = cw;
-	haze.height = ch;
-	dots.width = cw * SUB;
-	dots.height = ch * SUB;
-	hx.globalCompositeOperation = dx.globalCompositeOperation = 'screen';
-	const scratch = document.createElement('canvas');
+	const hx = haze.getContext('2d') as Ctx;
+	const dx = dots.getContext('2d') as Ctx;
+	reset(haze, hx, cw, ch);
+	reset(dots, dx, cw * SUB, ch * SUB);
+	const scratch = new OffscreenCanvas(1, 1);
 	const sx = scratch.getContext('2d')!;
 
 	bands.forEach((band, i) => {
@@ -138,7 +149,7 @@ export function paintGlows(haze: HTMLCanvasElement, dots: HTMLCanvasElement, ban
 		for (let j = 0; j < cloud.length; j++) cloud[j] = 1 - cloud[j];
 		blur(cloud, w, h);
 
-		const [r, g, b] = bytes(colors[i]);
+		const [r, g, b] = colors[i];
 		const hazeImg = new ImageData(w, h);
 		const dotImg = new ImageData(w * SUB, h * SUB);
 		// a dot covers a quarter of its cell, so it is drawn brighter than the haze to read as strongly as the old cells

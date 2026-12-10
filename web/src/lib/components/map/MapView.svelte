@@ -16,10 +16,10 @@
 	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
+	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
 	import { glowSweep, moduleHues } from './hues.ts';
-	import { paintGlows, type GlowFrame } from './glow.ts';
+	import { paintGlows, rgbOf, type GlowFrame } from './glow.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
@@ -33,23 +33,47 @@
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
-	const L = $derived(computeLayout(g, moved));
+	// dagre runs only when units or prerequisites change; a drag just re-places cards on top of it
+	const ranked = $derived(rankLayout(g));
+	const L = $derived(computeLayout(g, moved, ranked));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
 	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
 	 * your accent when you picked one. */
-	const hues = $derived(moduleHues(L.bands.length, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
-	// the glows are baked into two bitmaps whenever the layout or colours change; panning and zooming only move them
+	const bandCount = $derived(L.bands.length);
+	const hues = $derived(moduleHues(bandCount, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
+	// the glows are baked into two bitmaps whenever the layout or colours change; panning and zooming only move them.
+	// A worker paints them on the transferred canvases, so a drag never waits on a repaint.
+	const glowColors = $derived(hues.map((h) => rgbOf(h.glow)));
 	let hazeCanvas = $state<HTMLCanvasElement>();
 	let dotCanvas = $state<HTMLCanvasElement>();
 	let glowAt = $state<GlowFrame | null>(null);
+	let glowWorker = $state<Worker | null>(null);
 	$effect(() => {
 		const haze = hazeCanvas;
 		const dots = dotCanvas;
-		const bands = L.bands;
-		const bounds = L.bounds;
-		const colors = hues.map((h) => h.glow);
+		if (!haze || !dots || !('transferControlToOffscreen' in haze)) return;
+		const w = new Worker(new URL('./glow.worker.ts', import.meta.url), { type: 'module' });
+		const a = haze.transferControlToOffscreen();
+		const b = dots.transferControlToOffscreen();
+		w.postMessage({ canvases: [a, b] }, [a, b]);
+		w.onmessage = (e: MessageEvent<GlowFrame>) => (glowAt = e.data);
+		glowWorker = w;
+		return () => {
+			w.terminate();
+			glowWorker = null;
+		};
+	});
+	$effect(() => {
+		const job = { bands: L.bands, colors: glowColors, bounds: L.bounds };
+		if (glowWorker) {
+			glowWorker.postMessage(job);
+			return;
+		}
+		// no OffscreenCanvas: paint here, once per frame at most
+		const haze = hazeCanvas;
+		const dots = dotCanvas;
 		if (!haze || !dots) return;
-		const id = requestAnimationFrame(() => (glowAt = paintGlows(haze, dots, bands, colors, bounds)));
+		const id = requestAnimationFrame(() => (glowAt = paintGlows(haze, dots, job.bands, job.colors, job.bounds)));
 		return () => cancelAnimationFrame(id);
 	});
 

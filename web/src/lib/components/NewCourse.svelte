@@ -15,7 +15,8 @@
 	import NameStep from './newcourse/NameStep.svelte';
 	import StudyStep from './newcourse/StudyStep.svelte';
 	import TellStep from './newcourse/TellStep.svelte';
-	import { buildPath, estimate, watchBuild } from './newcourse/building.svelte.ts';
+	import { buildPath, watchBuild } from './newcourse/building.svelte.ts';
+	import { estimate } from './newcourse/build-state.ts';
 	import { Draft } from './newcourse/draft.svelte.ts';
 
 	/**

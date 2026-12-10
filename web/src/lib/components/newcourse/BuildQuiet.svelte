@@ -9,7 +9,8 @@
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { buildState, watchBuild } from './building.svelte.ts';
+	import { watchBuild } from './building.svelte.ts';
+	import { buildState } from './build-state.ts';
 
 	/**
 	 * While omp builds: full screen and quiet. The dithered field with a living band of dots across the middle, one
@@ -39,9 +40,8 @@
 	let failed = $state<string | null>(null);
 	/** Stop was pressed once: the button asks to be pressed again. */
 	let sure = $state(false);
-	let stopped = $state(false);
-	/** Stopped by the learner and not going again: a stop, not a finished map. */
-	const halted = $derived(stopped && chat?.status !== 'working');
+	/** Stopped by the learner and not told to go on since (the server keeps the stop in the chat, so a reload agrees). */
+	const halted = $derived(st.phase === 'stopped');
 	$effect(() => {
 		if (!sure) return;
 		const t = setTimeout(() => (sure = false), 4000);
@@ -83,7 +83,6 @@
 		failed = null;
 		try {
 			await api.stop(chat.id);
-			stopped = true;
 		} catch (err) {
 			failed = message(err);
 		}
@@ -91,7 +90,6 @@
 
 	async function goOn() {
 		if (!chat || !(await say('Go on building the map from where you stopped.'))) return;
-		stopped = false;
 		// "We'll let you know" again for this run
 		watchBuild(store.id, chat.id, course?.title ?? 'Your course');
 	}
@@ -111,7 +109,7 @@
 	<main class="centre">
 		{#if course}<span class="dx-label">{course.title}{course.subject ? ` · ${course.subject}` : ''}</span>{/if}
 		{#if halted}
-			<p class="status" aria-live="polite">You stopped the build{st.units ? `: ${st.units} units${st.cards ? `, ${st.cards} cards` : ''} so far` : ''}.</p>
+			<p class="status" aria-live="polite">{st.line}</p>
 			<div class="acts">
 				<Button variant="primary" size="lg" onclick={goOn} busy={sending}>Go on building</Button>
 				<Button variant="quiet" size="lg" onclick={() => goto(`/c/${store.id}`)}>Open the map</Button>

@@ -990,6 +990,10 @@ async fn branch_opening(app: &AppRef, row: &db::ChatRow, text: &str) -> ApiResul
     Ok(with_transcript(&messages[..=upto], &asked, shared))
 }
 
+/// The tool line `stop` leaves in the chat (web `STOP_NOTE`): the stop is part of the chat, so it survives a reload
+/// and a stopped build stays stopped until the learner writes to it again.
+const STOP_NOTE: &str = "stop";
+
 pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
     let live = lock(&app.agents.pool).get(chat_id).cloned();
     let Some(live) = live else {
@@ -997,11 +1001,15 @@ pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
         app.db.call(move |c| db::chat(c, &id)).await?;
         return Ok(());
     };
+    let running = matches!(live.status(), ChatStatus::Working | ChatStatus::Asking);
     live.omp.request("abort", json!({}), COMMAND_TIMEOUT).await.map_err(ApiErr::internal)?;
     {
         let mut st = lock(&live.st);
         st.outstanding = 0;
         st.asks.clear();
+    }
+    if running {
+        tool_line(app, chat_id, STOP_NOTE, "You stopped it here".into(), true, String::new()).await;
     }
     set_status(app, chat_id, ChatStatus::Ready, "").await;
     Ok(())

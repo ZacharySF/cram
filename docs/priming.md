@@ -180,9 +180,10 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
   dates when there's an exam), "You were sure about these and they were off" with answer + explanation, **Change a
   unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is on your plan for today/tomorrow".
   The map keeps showing the priors (knew it / refresher).
-- **Unit drawer**: shows the prior in words ("You knew most of this; the refresher covers: …") with a control to
-  change it, and a "struggling" chip on a marked unit; "Check what I still know" on a unit or branch starts a
-  scoped session.
+- **Unit panel**: its head carries a "knew it" or "struggling" mark next to the status; Your level shows the prior in
+  words ("You knew most of this; the refresher covers: …") with a control to change it; a unit you knew offers
+  **Prove it** as its next step; "Check what I still know" (Study, or the foot of a mastered unit) on the unit or its
+  branch starts a scoped session.
 - **Question types** (Settings › Questions, and the quiz sheet's type picker): Multiple choice (default) or Mixed.
   Find what you know, quizzes and the tutor's questions follow it.
 - Fixture: every screen works on `?fixture=1`.

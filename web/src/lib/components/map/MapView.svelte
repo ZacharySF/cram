@@ -7,7 +7,7 @@
 	import Pin from '@lucide/svelte/icons/pin';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
-	import { ink } from '#lib/dx/theme.svelte.ts';
+	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
@@ -16,34 +16,25 @@
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
-	import { moduleHues } from './hues.ts';
+	import { BAYER_TILE, GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules as soft glows in the palette's hues, chats as small round nodes tethered under their units. Scroll or drag
-	 * the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open it, Shift-click
-	 * to select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a
-	 * prerequisite. Edges are focusable: Delete removes one.
+	 * modules as soft glows in the palette's hues with an ordered dither through them, chats as small round nodes
+	 * tethered under their units. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit
+	 * frames it. Click a unit to open it, Shift-click to select several, drag to pin it, double-click to unpin,
+	 * Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one. `cover` is how
+	 * much of the map's right side the open unit's panel hides, so opening a unit there brings it into view.
 	 */
-	let { store, open, onopen }: { store: CourseStore; open: string | null; onopen: (id: string) => void } = $props();
+	let { store, open, cover = 0, onopen }: { store: CourseStore; open: string | null; cover?: number; onopen: (id: string) => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
 	const L = $derived(computeLayout(g, moved));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
-	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them. */
-	const hues = $derived(moduleHues(L.bands.length, ink.sweep));
-
-	// Pins saved before the map turned vertical were placed in the old left→right layout and land in nonsense spots
-	// now, so the first time this browser shows a course's vertical map it unpins that course's units once.
-	$effect.pre(() => {
-		const key = `cram.map.vertical.${store.id}`;
-		if (typeof localStorage === 'undefined' || localStorage.getItem(key)) return;
-		localStorage.setItem(key, '1');
-		untrack(() => {
-			for (const u of g.units) if (u.pos) void unpin(u.id);
-		});
-	});
+	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
+	 * your accent when you picked one. */
+	const hues = $derived(moduleHues(L.bands.length, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
 
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
@@ -108,6 +99,30 @@
 		void L.bounds.h;
 		void g.units.length;
 		if (!touched && vw && vh) fit(g.units.length > 0);
+	});
+
+	// a unit opened under its own panel slides into the part of the map left showing (only when there is such a part),
+	// also once the map has its size on a first load straight onto a unit
+	$effect(() => {
+		const id = open;
+		const hidden = cover;
+		const room = vw - hidden;
+		void vh;
+		untrack(() => {
+			const p = id ? L.units.get(id) : undefined;
+			if (!p || !hidden || room < NODE_W * k + 48) return;
+			const left = tx + (p.x - NODE_W / 2) * k;
+			const right = tx + (p.x + NODE_W / 2) * k;
+			const top = ty + (p.y - NODE_H / 2) * k;
+			const bottom = ty + (p.y + NODE_H / 2) * k;
+			const dx = right > room - 24 ? room - 24 - right : left < 24 ? 24 - left : 0;
+			const dy = bottom > vh - 64 ? vh - 64 - bottom : top < 56 ? 56 - top : 0;
+			if (!dx && !dy) return;
+			touched = true;
+			animate = !reducedMotion();
+			tx += dx;
+			ty += dy;
+		});
 	});
 
 	function zoomAt(f: number, cx = vw / 2, cy = vh / 2) {
@@ -342,23 +357,39 @@
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
-				<!-- one blur per module group melts its ellipses into a single cloud -->
-				<filter id="glow-blur" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
-					<feGaussianBlur stdDeviation="36" />
-				</filter>
+				<!-- a module's ellipses as one shape: full in the middle of each unit, gone at its rim -->
+				<radialGradient id="glow-shape">
+					<stop offset="0" stop-color="#fff" />
+					<stop offset="0.45" stop-color="#fff" stop-opacity="0.8" />
+					<stop offset="0.75" stop-color="#fff" stop-opacity="0.35" />
+					<stop offset="1" stop-color="#fff" stop-opacity="0" />
+				</radialGradient>
+				<!--
+				  One filter per module: the blur melts its ellipses into one cloud (its strength the cloud's alpha), a faint
+				  haze of the module's colour follows the cloud, and the cloud is ordered-dithered against the Bayer tile
+				  (a dot wherever the strength beats the cell's threshold) into dots of the same colour on top.
+				-->
 				{#each L.bands as b, i (b.module)}
-					<radialGradient id={`glow-${i}`}>
-						<stop offset="0" style:stop-color={hues[i].glow} />
-						<stop offset="0.45" style:stop-color={hues[i].glow} stop-opacity="0.8" />
-						<stop offset="0.75" style:stop-color={hues[i].glow} stop-opacity="0.35" />
-						<stop offset="1" style:stop-color={hues[i].glow} stop-opacity="0" />
-					</radialGradient>
+					{@const t = GLOW_CELL * 8}
+					<!-- the tile starts on the 24-unit grid just inside the module, so every module's dots line up -->
+					<filter id={`glow-${i}`} x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+						<feGaussianBlur in="SourceGraphic" stdDeviation="36" result="cloud" />
+						<feFlood flood-color={hues[i].glow} result="hue" />
+						<feComposite in="hue" in2="cloud" operator="in" result="tinted" />
+						<feComponentTransfer in="tinted" result="haze"><feFuncA type="linear" slope="0.7" /></feComponentTransfer>
+						<feImage href={BAYER_TILE} x={Math.floor(b.box.x / t) * t} y={Math.floor(b.box.y / t) * t} width={t} height={t} preserveAspectRatio="none" result="cell" />
+						<feTile in="cell" result="bayer" />
+						<feComposite in="cloud" in2="bayer" operator="arithmetic" k2="0.5" k3="-1" result="over" />
+						<feComponentTransfer in="over" result="mask"><feFuncA type="linear" slope="255" /></feComponentTransfer>
+						<feComposite in="hue" in2="mask" operator="in" result="dots" />
+						<feMerge><feMergeNode in="haze" /><feMergeNode in="dots" /></feMerge>
+					</filter>
 				{/each}
 			</defs>
-			<!-- one gradient ellipse per unit so irregular modules keep their shape; the group's opacity caps a module at its
-			     centre strength however many of its ellipses overlap, and screen blending mixes neighbouring modules -->
+			<!-- one gradient ellipse per unit so irregular modules keep their shape; screen blending mixes neighbouring
+			     modules where their glows meet -->
 			{#each L.bands as b, i (b.module)}
-				<g class="glow" fill={`url(#glow-${i})`} filter="url(#glow-blur)">
+				<g class="glow" fill="url(#glow-shape)" filter={`url(#glow-${i})`}>
 					{#each b.units as p (p.id)}<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} />{/each}
 				</g>
 			{/each}

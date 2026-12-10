@@ -55,6 +55,8 @@
 		u.searchParams.delete('part');
 		void goto(`${u.pathname}${u.search}`, { replace: true, reset: false });
 	}
+	// how much of the map's right side the open unit's panel hides, so the map can bring the unit out from under it
+	let cover = $state(0);
 
 	// add a unit by hand
 	let adding = $state(false);
@@ -110,7 +112,7 @@
 <section class="stage dx-pane" aria-label="Map">
 	{#if g.units.length}
 		<div class="field">
-			<MapView {store} {open} onopen={(id) => show(id)} />
+			<MapView {store} {open} {cover} onopen={(id) => show(id)} />
 		</div>
 	{:else}
 		<div class="empty">
@@ -158,7 +160,7 @@
 	{/if}
 
 	{#if open}
-		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} onclose={() => show(null)} />{/key}
+		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} bind:cover onopen={(id) => show(id)} onclose={() => show(null)} />{/key}
 	{/if}
 </section>
 
@@ -203,6 +205,8 @@
 		inset: 0;
 		overflow: hidden;
 		background: oklch(0.1 var(--dx-c) var(--dx-h) / 0.88);
+		/* the unit panel fills a narrow map (the dock at half, a small window) */
+		container-type: inline-size;
 	}
 	.field {
 		position: absolute;

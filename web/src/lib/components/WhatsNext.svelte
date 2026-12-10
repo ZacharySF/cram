@@ -36,9 +36,10 @@
 		const n = play?.verb === 'Continue' ? nextStep(store, here) : null;
 		return n && !n.chooser ? n : null;
 	});
-	// the units Begin (and the planned step under it) already offer are not listed again
+	// what Begin (and the planned step under it) already offers is not listed again: its units, and Review
 	const offered = $derived(new Set([...(play?.step.unitIds ?? []), ...(planned?.unitIds ?? [])]));
 	const ready = $derived(map?.now.filter((n) => !offered.has(n.unit.id)) ?? []);
+	const reviewOffered = $derived(play?.step.label === 'Review' || planned?.label === 'Review');
 
 	let panel = $state<HTMLElement>();
 	let place = $state({ top: 0, left: 0, width: 420, max: 600, phone: false });
@@ -166,7 +167,7 @@
 				<p class="done dx-soft">Nothing is open to learn yet. Finish what’s under way first.</p>
 			{/if}
 
-			{#if map.review}
+			{#if map.review && !reviewOffered}
 				<button type="button" class="row dx-dith" data-item onclick={() => run(() => reviewUnits(store.id))}>
 					<span class="glyph" aria-hidden="true"><Layers /></span>
 					<span class="body">

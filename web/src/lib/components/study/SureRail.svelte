@@ -147,14 +147,12 @@
 </div>
 
 <style>
+	/* the rail spans its whole column (full width on the fullscreen quiz, review and Find what you know screens) */
 	.sure {
 		display: grid;
 		gap: 8px;
-		max-inline-size: 460px;
+		inline-size: 100%;
 		user-select: none;
-	}
-	.sure.large {
-		max-inline-size: none;
 	}
 	.head {
 		display: flex;

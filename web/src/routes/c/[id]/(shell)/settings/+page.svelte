@@ -8,17 +8,23 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
-	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
+	import LookSettings from '#lib/components/settings/LookSettings.svelte';
+	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
+	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
+	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { CourseSettings, Gating, QuestionTypes, Visibility } from '#lib/api/bindings.ts';
-	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
+	import type { CourseSettings, Gating, QuestionTypes } from '#lib/api/bindings.ts';
+	import { WEEKDAYS, countdown, fromInputs, minutes, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import EffortSlider from '#lib/components/EffortSlider.svelte';
 
-	/** The few things people change up top; every other setting under one "More settings"; deleting the course last. */
+	/**
+	 * A course's settings as a short page: the name, the exam, the time each day, sharing, and the look; every other
+	 * setting under one "More settings", saved with the same Save; deleting the course last. Who can see it and the
+	 * look save on their own as soon as they change (they say so); the rest waits for Save.
+	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 
@@ -31,14 +37,25 @@
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
 	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', ...structuredClone($state.snapshot(init.settings)) });
+
+	// one number for every day, or (Different by weekday) the seven
+	let byDay = $state(new Set(init.settings.dailyMinutes).size > 1);
+	const everyDay = (m: number) => s.dailyMinutes.map(() => m) as CourseSettings['dailyMinutes'];
+	function sameEveryDay() {
+		const on = s.dailyMinutes.filter((m) => m > 0);
+		s.dailyMinutes = everyDay(on.length ? Math.round(on.reduce((a, b) => a + b, 0) / on.length / 5) * 5 : 60);
+		byDay = false;
+	}
+	const week = $derived(s.dailyMinutes.reduce((a, b) => a + Math.max(0, b || 0), 0));
+
 	const TYPES_HINT: Record<QuestionTypes, string> = {
-		multipleChoice: 'Pick one of four: quick, and what most college exams ask. Quizzes can still ask other kinds when you choose them.',
-		mixed: 'Also typed answers, numbers, fill in the blank, explain it in your own words and worked problems.'
+		multipleChoice: 'Pick one of four: quick, and what most college exams ask. A quiz can still ask other kinds when you choose them for it.',
+		mixed: 'Also typed answers, numbers, fill in the blank, explaining it in your own words, and worked problems.'
 	};
 	const GATING_HINT: Record<Gating, string> = {
-		auto: 'Locked until mastered; when time is short a planned unit opens with a refresher.',
-		strict: 'Locked until everything it needs is mastered.',
-		soft: 'Always open; says what it’s waiting on.'
+		auto: 'Locked until mastered while the plan fits with 4 or more days left. When time is short, a planned unit always opens, and what it builds on comes as a short refresher inside its lesson.',
+		strict: 'A unit stays locked until everything it needs is mastered.',
+		soft: 'Every unit opens; the ones that aren’t ready say what they’re waiting on.'
 	};
 	let saving = $state(false);
 	let error = $state<string | null>(null);
@@ -57,8 +74,10 @@
 	const tradeoff = $derived.by(() => {
 		const x = load(s.targetRetention);
 		const forget = pct(1 - s.targetRetention);
-		if (Math.abs(x - 1) < 0.08) return `Balanced: you’d forget about ${forget} before each review.`;
-		return x > 1 ? `${x.toFixed(1)}× the reviews of 90%; you’d forget ${forget}.` : `${Math.round((1 - x) * 100)}% fewer reviews than 90%; you’d forget ${forget}.`;
+		if (Math.abs(x - 1) < 0.08) return `Balanced: you’d forget about ${forget} of cards before each review.`;
+		return x > 1
+			? `${x.toFixed(1)}× the reviews of 90%, and you’d forget about ${forget} before each one.`
+			: `${Math.round((1 - x) * 100)}% fewer reviews than 90%, and you’d forget about ${forget} before each one.`;
 	});
 
 	// a field that fails validation inside the closed disclosure opens it, so the browser can show it
@@ -79,7 +98,7 @@
 				subject: subject.trim(),
 				examLabel: examLabel.trim(),
 				...(noExam ? { clearExam: true } : { examAt }),
-				settings: { ...$state.snapshot(s), dailyMinutes: s.dailyMinutes.map((m) => Math.max(0, Math.round(m))) as CourseSettings['dailyMinutes'] }
+				settings: { ...$state.snapshot(s), dailyMinutes: s.dailyMinutes.map((m) => Math.max(0, Math.round(m || 0))) as CourseSettings['dailyMinutes'] }
 			});
 			g.course = c;
 			baseline = sent;
@@ -90,22 +109,6 @@
 			error = message(err);
 		} finally {
 			saving = false;
-		}
-	}
-
-	// who can see it saves on its own, right away, like the palette
-	let visibility = $state<Visibility>(init.visibility ?? 'private');
-	let privacy = $state<{ busy: boolean; error: string | null; saved: boolean }>({ busy: false, error: null, saved: false });
-	async function savePrivacy(v: Visibility) {
-		const was = g.course.visibility ?? 'private';
-		privacy = { busy: true, error: null, saved: false };
-		try {
-			g.course = await api.patchCourse(store.id, { visibility: v });
-			privacy = { busy: false, error: null, saved: true };
-			void live.courses.load();
-		} catch (err) {
-			visibility = was;
-			privacy = { busy: false, error: message(err), saved: false };
 		}
 	}
 
@@ -136,79 +139,97 @@
 		</div>
 
 		<fieldset>
-			<legend class="dx-label">Sharing</legend>
-			<PrivacyChoice bind:value={visibility} disabled={privacy.busy} onchange={savePrivacy} />
-			{#if !g.course.share}<p class="dx-hint">Friends and Everyone see it on your profile once it’s shared.</p>{/if}
-			{#if privacy.error}
-				<div class="dx-error" role="alert"><span>Couldn’t change who can see it: {privacy.error}</span></div>
-			{:else if privacy.saved}
-				<p class="dx-hint" role="status">Saved.</p>
-			{/if}
-		</fieldset>
-
-		<fieldset>
-			<legend class="dx-label">Exam</legend>
+			<legend>Exam</legend>
 			{#if !noExam}
 				<div class="three">
 					<label class="dx-field"><span class="dx-label">Called</span><input class="dx-input" bind:value={examLabel} placeholder="Final exam" /></label>
-					<label class="dx-field"><span class="dx-label">Day</span><input class="dx-input" type="date" bind:value={examDay} /></label>
-					<label class="dx-field"><span class="dx-label">Time</span><input class="dx-input" type="time" bind:value={examTime} /></label>
+					<label class="dx-field"><span class="dx-label">Day</span><input class="dx-input" type="date" bind:value={examDay} required /></label>
+					<label class="dx-field"><span class="dx-label">Time</span><input class="dx-input" type="time" bind:value={examTime} required /></label>
 				</div>
-				<p class="dx-hint">{countdown(examAt).words}.</p>
+				<p class="dx-hint">{countdown(examAt).words}. Reviews are spaced so every card comes back in the 36 hours before it.</p>
 			{/if}
-			<Toggle bind:checked={noExam} label="No exam, just keep it fresh" hint="Plans a rolling two weeks instead." />
+			<Toggle bind:checked={noExam} label="No exam, just keep it fresh" hint="Plans a rolling two weeks instead of counting down." />
 		</fieldset>
 
 		<fieldset>
-			<legend class="dx-label">Time each day</legend>
-			<div class="week">
-				{#each WEEKDAYS as d, i (d)}
-					<label class="day"><span class="dx-label">{d}</span><input class="dx-input num" type="number" min="0" max="720" step="5" bind:value={s.dailyMinutes[i]} aria-label={`${d} minutes`} /></label>
-				{/each}
-			</div>
-			<p class="dx-hint">Minutes; 0 is a rest day.</p>
+			<legend>Time each day</legend>
+			{#if byDay}
+				<div class="week">
+					{#each WEEKDAYS as d, i (d)}
+						<label class="day"><span class="dx-label">{d}</span><input class="dx-input num" type="number" min="0" max="720" step="5" bind:value={s.dailyMinutes[i]} aria-label={`${d}, minutes`} /></label>
+					{/each}
+				</div>
+				<p class="dx-hint">
+					Minutes each weekday, {minutes(week)} a week; 0 is a rest day. Change a single day from the Plan.
+					<button type="button" class="dx-link" onclick={sameEveryDay}>Same every day</button>
+				</p>
+			{:else}
+				<div class="daily">
+					<input
+						class="dx-input num"
+						type="number"
+						min="0"
+						max="720"
+						step="5"
+						aria-label="Minutes each day"
+						bind:value={() => s.dailyMinutes[0], (m) => (s.dailyMinutes = everyDay(m))}
+					/>
+					<span class="dx-soft">minutes a day</span>
+					<button type="button" class="dx-link" onclick={() => (byDay = true)}>Different by weekday</button>
+				</div>
+				<p class="dx-hint">What you can give it on a normal day. Change a single day from the Plan.</p>
+			{/if}
 		</fieldset>
 
-		<p class="look"><a href="/profile#look">Colours are in your profile →</a></p>
+		<fieldset>
+			<legend>Sharing</legend>
+			<CourseVisibility {store} />
+			<SharingSettings {store} />
+		</fieldset>
+
+		<LookSettings compact />
 
 		<details class="more" bind:this={more}>
 			<summary>
 				<ChevronRight class="chev" />
 				<span class="sum">
 					<span>More settings</span>
-					<span class="dx-hint">Sessions, memory, unlocking, agents, sharing, this device</span>
+					<span class="dx-hint">Sessions, questions, memory, unlocking, agents, this device, account</span>
 				</span>
 			</summary>
 
 			<div class="groups">
 				<fieldset>
-					<legend class="dx-label">Sessions</legend>
+					<legend>Sessions</legend>
 					<div class="two">
 						<label class="dx-field"><span class="dx-label">Bedtime</span><input class="dx-input num" type="time" bind:value={s.bedtime} required /></label>
 						<label class="dx-field"><span class="dx-label">Wake</span><input class="dx-input num" type="time" bind:value={s.wake} required /></label>
 					</div>
-					<p class="dx-hint">Nothing is planned from {hmWords(s.bedtime || BEDTIME)} to {hmWords(s.wake || WAKE)}.</p>
+					<p class="dx-hint">
+						Nothing is planned between {hmWords(s.bedtime || BEDTIME)} and {hmWords(s.wake || WAKE)}, and the night before the exam stays a full night. “Until
+						bed”, when you say how long you have, counts to your bedtime.
+					</p>
 					<div class="two">
 						<label class="dx-field">
 							<span class="dx-label">One session, minutes</span>
 							<input class="dx-input num" type="number" min="5" max="180" step="5" bind:value={s.sessionMinutes} />
-							<span class="dx-hint">A review stops here.</span>
+							<span class="dx-hint">A review ends here with a clear stop, even if more is due.</span>
 						</label>
 						<label class="dx-field">
 							<span class="dx-label">New cards a day</span>
 							<input class="dx-input num" type="number" min="0" max="200" bind:value={s.newCardsPerDay} />
-							<span class="dx-hint">More now, more reviews later.</span>
+							<span class="dx-hint">More learns faster today and means more reviews later.</span>
 						</label>
 						<label class="dx-field">
 							<span class="dx-label">Mock exam, days before</span>
 							<input class="dx-input num" type="number" min="0" max="30" bind:value={s.mockExamDaysBefore} />
-							<span class="dx-hint">0 skips it.</span>
+							<span class="dx-hint">Leaves time to fix what it finds. 0 skips it.</span>
 						</label>
 					</div>
 				</fieldset>
 
 				<fieldset>
-					<legend class="dx-label">Questions</legend>
+					<legend>Questions</legend>
 					<div class="dx-field">
 						<span class="dx-label">Question types</span>
 						<Segmented
@@ -219,28 +240,32 @@
 							bind:value={() => s.questionTypes ?? 'multipleChoice', (v) => (s.questionTypes = v)}
 							label="Question types"
 						/>
-						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, quizzes and Find what you know follow it.</span>
+						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, new quizzes and Find what you know follow it.</span>
 					</div>
 				</fieldset>
 
 				<fieldset>
-					<legend class="dx-label">Memory</legend>
+					<legend>Memory</legend>
 					<div class="dx-field">
 						<span class="dx-label">Target recall</span>
 						<Slider bind:value={s.targetRetention} min={0.7} max={0.97} step={0.01} label="Target recall" format={pct} />
-						<span class="dx-hint">{tradeoff}</span>
+						<span class="dx-hint">How likely you are to remember a card when it comes back. {tradeoff}</span>
 					</div>
-					<Toggle bind:checked={s.askConfidence} label="Ask how sure I am before the answer" hint="Sure-but-wrong answers come back within a day." />
-					<Toggle bind:checked={s.typedAnswers} label="Type my answers" hint="Slower, but sticks better. Explain and problem cards are always typed." />
+					<Toggle
+						bind:checked={s.askConfidence}
+						label="Ask how sure I am before showing the answer"
+						hint="Sure-but-wrong answers come back within a day, and you see how well you know what you think you know."
+					/>
+					<Toggle bind:checked={s.typedAnswers} label="Type my answers in review" hint="Slower, but recalling in words sticks better than recognizing. Explain and problem cards are always typed." />
 					<SchedulerSettings />
 				</fieldset>
 
 				<fieldset>
-					<legend class="dx-label">Unlocking</legend>
+					<legend>Unlocking</legend>
 					<div class="dx-field">
 						<span class="dx-label">Checkpoint pass mark</span>
-						<Slider bind:value={s.masteryThreshold} min={0.5} max={1} step={0.05} label="Pass mark" format={pct} />
-						<span class="dx-hint">What a checkpoint needs to master its unit.</span>
+						<Slider bind:value={s.masteryThreshold} min={0.5} max={1} step={0.05} label="Checkpoint pass mark" format={pct} />
+						<span class="dx-hint">The score a checkpoint needs to master its unit and open what builds on it.</span>
 					</div>
 					<div class="dx-field">
 						<span class="dx-label">Prerequisites</span>
@@ -251,14 +276,14 @@
 								{ value: 'soft' as Gating, label: 'Open, with a note' }
 							]}
 							bind:value={s.gating}
-							label="Gating"
+							label="Prerequisites"
 						/>
 						<span class="dx-hint">{GATING_HINT[s.gating]}</span>
 					</div>
 				</fieldset>
 
 				<fieldset>
-					<legend class="dx-label">Agents</legend>
+					<legend>Agents</legend>
 					<label class="dx-field">
 						<span class="dx-label">Model</span>
 						<select class="dx-select" bind:value={s.model}>
@@ -266,37 +291,30 @@
 							{#each models as m (m)}<option value={m}>{m}</option>{/each}
 							{#if s.model && !models.includes(s.model)}<option value={s.model}>{s.model}</option>{/if}
 						</select>
-						<span class="dx-hint">Used by every agent in this course.</span>
+						<span class="dx-hint">Used by every agent in this course: the builder, the tutor, quizzes and grading.</span>
 					</label>
-					<EffortSlider
-						bind:value={s.effort}
-						model={s.model}
-						agent={live.agent.value}
-						hint="How much effort agents put in unless you pick otherwise for a run. More is slower and uses more of your plan."
-					/>
+					<EffortSlider bind:value={s.effort} model={s.model} agent={live.agent.value} hint="The usual for this course; a chat, a quiz or a build can pick its own." />
 				</fieldset>
 
 				<fieldset>
-					<legend class="dx-label">Sharing</legend>
-					<SharingSettings {store} />
-				</fieldset>
-
-				<fieldset>
-					<legend class="dx-label">This device</legend>
+					<legend>This device</legend>
 					<div class="dx-field">
 						<span class="dx-label">Dots</span>
 						<Segmented options={dots} bind:value={theme.dots} onchange={() => theme.save()} label="Dot style" />
+						<span class="dx-hint">The dither’s grain, in the field and on what you point at. Saved on this computer.</span>
 					</div>
 					<Toggle
 						checked={theme.motion === 'reduce'}
 						label="Reduce motion"
-						hint="Your system setting is followed either way."
+						hint="Dissolves become instant. Your system setting is followed either way."
 						onchange={(v) => {
 							theme.motion = v ? 'reduce' : 'system';
 							theme.save();
 						}}
 					/>
 				</fieldset>
+
+				<div class="group"><AccountSettings /></div>
 			</div>
 		</details>
 
@@ -346,9 +364,9 @@
 	}
 	.col {
 		display: grid;
-		gap: 22px;
+		gap: 30px;
 		inline-size: 100%;
-		max-inline-size: 600px;
+		max-inline-size: 680px;
 	}
 	fieldset {
 		margin: 0;
@@ -358,14 +376,24 @@
 		gap: 10px;
 		min-inline-size: 0;
 	}
-	/* floated, so the legend lays out as a plain first row of the grid */
+	/* floated, so the legend lays out as a plain first row of the grid; a section name, like Look's */
 	legend {
 		float: left;
 		inline-size: 100%;
 		padding: 0;
-		margin-block-end: 2px;
+		margin-block-end: 4px;
+		font-family: var(--dx-pixel);
+		font-size: 18px;
+		line-height: 1.2;
 		color: var(--dx-ink);
-		font-size: 13.5px;
+	}
+	.groups legend {
+		font-family: var(--dx-mono);
+		font-size: 12.5px;
+		color: var(--dx-ink);
+	}
+	.dx-hint {
+		margin: 0;
 	}
 	.two {
 		display: grid;
@@ -376,6 +404,19 @@
 		display: grid;
 		grid-template-columns: 1.4fr 1fr 0.8fr;
 		gap: 10px;
+	}
+	.daily {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.daily input {
+		inline-size: 88px;
+		text-align: center;
+	}
+	.daily .dx-link {
+		margin-inline-start: auto;
 	}
 	.week {
 		display: grid;
@@ -390,19 +431,23 @@
 		text-align: center;
 		padding: 0 4px;
 	}
-	.look {
-		margin: 0;
-		font-size: 14px;
+	/* Look is a section of its own (LookSettings); its heading matches the legends here */
+	.col > :global(.look) {
+		padding-block-start: 26px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.col > :global(.look .h2) {
+		font-size: 18px;
 	}
 	.more {
-		border-block: 1px solid var(--dx-line);
+		border-block-start: 1px solid var(--dx-line);
 	}
 	.more summary {
 		display: flex;
 		align-items: center;
 		gap: 10px;
 		min-block-size: var(--dx-tap);
-		padding-block: 12px;
+		padding-block: 14px;
 		cursor: pointer;
 		list-style: none;
 		font-size: 14px;
@@ -414,6 +459,10 @@
 	}
 	.more summary:hover :global(.chev) {
 		color: var(--dx-ink);
+	}
+	.more summary:focus-visible {
+		outline: 1px solid var(--dx-accent);
+		outline-offset: 2px;
 	}
 	.more :global(.chev) {
 		flex: none;
@@ -433,7 +482,8 @@
 		display: grid;
 		padding-block: 6px 22px;
 	}
-	.groups fieldset {
+	.groups fieldset,
+	.groups .group {
 		padding-block: 18px;
 		border-block-start: 1px solid var(--dx-line);
 	}
@@ -441,10 +491,7 @@
 		border-block-start: 0;
 		padding-block-start: 4px;
 	}
-	.groups legend {
-		font-size: 14px;
-	}
-	/* stays in reach while More settings is open */
+	/* stays in reach as the page scrolls: a solid bar, so nothing reads through it */
 	.save {
 		position: sticky;
 		inset-block-end: 0;
@@ -452,9 +499,8 @@
 		display: grid;
 		gap: 10px;
 		padding-block: 12px;
-	}
-	.more[open] ~ .save {
 		background: var(--dx-pane-solid);
+		border-block-start: 1px solid var(--dx-line);
 	}
 	.row {
 		display: flex;

@@ -10,10 +10,12 @@
 	 * Profile → Look: the world (Dusk, Ember or Tide: grounds, hairlines and the sweep), its accent (the world's own, a
 	 * swatch, or any colour picked by hand; it shows through the dither and the accent ink), and the chat colour (your
 	 * side of a chat; the accent unless chosen), beside a small live preview. Every pick applies everywhere at once and
-	 * is saved on this computer.
+	 * is saved on this computer. `compact` (a course's settings): the palette and the accent only, with the way to
+	 * the rest in your profile.
 	 */
 	/** a swatch: `name` under it, `label` (when longer) read out */
 	type Option = { id: string; name: string; label?: string; colors: string[] };
+	let { compact = false }: { compact?: boolean } = $props();
 
 	const worlds: Option[] = PALETTE_IDS.map((id) => ({ id, name: PALETTES[id].name, label: `${PALETTES[id].name}: ${PALETTES[id].about}`, colors: [PALETTES[id].a1, PALETTES[id].a2, PALETTES[id].a3] }));
 	const accents = $derived<Option[]>([
@@ -142,7 +144,7 @@
 		<span class="dx-faint hint">Saved on this computer; applies everywhere right away.</span>
 	</div>
 
-	<div class="body">
+	<div class="body" class:compact>
 		<div class="controls">
 			<fieldset>
 				<legend><span class="dx-label">Palette</span> <span class="now">{PALETTES[theme.world].name}</span></legend>
@@ -157,12 +159,16 @@
 				<p class="dx-hint">What you have chosen, links and the dither on what you point at.</p>
 			</fieldset>
 
-			<fieldset>
-				<legend><span class="dx-label">Chat colour</span> <span class="now">{chatName}</span></legend>
-				{@render row('Chat colour', chats, theme.chat, setChat, 'chat')}
-				{#if grey === 'chat'}<p class="dx-hint" role="status">That’s a grey, with no colour to follow. Pick one with a bit of colour in it.</p>{/if}
-				<p class="dx-hint">Your messages to the tutor and what you pick in its questions.</p>
-			</fieldset>
+			{#if compact}
+				<p class="dx-hint">The chat colour and a preview are in <a href="/profile#look">your profile</a>.</p>
+			{:else}
+				<fieldset>
+					<legend><span class="dx-label">Chat colour</span> <span class="now">{chatName}</span></legend>
+					{@render row('Chat colour', chats, theme.chat, setChat, 'chat')}
+					{#if grey === 'chat'}<p class="dx-hint" role="status">That’s a grey, with no colour to follow. Pick one with a bit of colour in it.</p>{/if}
+					<p class="dx-hint">Your messages to the tutor and what you pick in its questions.</p>
+				</fieldset>
+			{/if}
 
 			<div>
 				<Button variant="quiet" disabled={isDefault} onclick={() => theme.reset()}>
@@ -172,6 +178,7 @@
 			</div>
 		</div>
 
+		{#if !compact}
 		<div class="preview dx-pane" inert role="group" aria-label="Preview">
 			<span class="dx-label">Preview</span>
 			<div class="strip"><DitherFill ramp="up" from={0.2} to={1} cell={3} colors={ink.sweep} /></div>
@@ -192,6 +199,7 @@
 				<span class="dx-chip mark wrong">Not quite</span>
 			</div>
 		</div>
+		{/if}
 	</div>
 </section>
 
@@ -220,6 +228,9 @@
 		grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
 		gap: 24px;
 		align-items: start;
+	}
+	.body.compact {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.controls {
 		display: grid;

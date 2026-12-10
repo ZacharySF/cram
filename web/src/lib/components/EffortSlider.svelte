@@ -3,6 +3,12 @@
 
 	export const EFFORTS: Effort[] = ['normal', 'more', 'max'];
 	export const EFFORT_LABEL: Record<Effort, string> = { normal: 'Normal', more: 'More', max: 'Max' };
+	/** What each step means, said once under the rail. */
+	const EFFORT_ABOUT: Record<Effort, string> = {
+		normal: 'omp’s usual depth. Quick, and right for most things.',
+		more: 'Thinks longer before it answers or writes.',
+		max: 'The longest thinking omp allows. Slowest.'
+	};
 
 	/** Whether omp can make `model` put in more effort ('' = omp's default model, which it decides). */
 	export function canThink(agent: AgentInfo | null | undefined, model: string): boolean {
@@ -11,11 +17,13 @@
 </script>
 
 <script lang="ts">
-	import Slider from '#lib/dx/Slider.svelte';
+	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import { ink } from '#lib/dx/theme.svelte.ts';
 
 	/**
-	 * How much effort the agent puts in: Normal (omp's own level) — More — Max. Each step thinks longer than the one
-	 * before. Disabled, with why, when the model can't.
+	 * How much effort the agent puts in, as a stepped dithered rail: Normal (omp's own level), More, Max. The steps up
+	 * to the pick fill with the accent dither, denser the higher they are, so each step reads as more. A radio group:
+	 * arrow keys move it, a click picks. Disabled, with why, when the model can't think longer.
 	 */
 	let {
 		value = $bindable(),
@@ -25,27 +33,45 @@
 	}: { value?: Effort; model: string; agent: AgentInfo | null | undefined; hint?: string } = $props();
 
 	const able = $derived(canThink(agent, model));
-	let i = $state(0);
-	$effect.pre(() => {
-		i = Math.max(0, EFFORTS.indexOf(value ?? 'normal'));
-	});
+	const uid = $props.id();
+	const at = $derived(Math.max(0, EFFORTS.indexOf(value ?? 'normal')));
+
+	function key(e: KeyboardEvent) {
+		const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+		if (!d) return;
+		e.preventDefault();
+		const n = Math.min(EFFORTS.length - 1, Math.max(0, at + d));
+		value = EFFORTS[n];
+		(e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>(`[data-n="${n}"]`)?.focus();
+	}
 </script>
 
 <div class="effort" class:off={!able}>
-	<span class="dx-label">Effort</span>
+	<span class="dx-label" id={`${uid}-effort`}>Effort</span>
 	{#if able}
-		<Slider
-			bind:value={i}
-			min={0}
-			max={2}
-			label="Effort"
-			format={(v) => EFFORT_LABEL[EFFORTS[v] ?? 'normal']}
-			onchange={(v) => (value = EFFORTS[v] ?? 'normal')}
-		/>
-		<div class="stops" aria-hidden="true">
-			{#each EFFORTS as e, n (e)}<span class:on={e === (value ?? 'normal')} style:--at={n / 2} style:--pull={n === 0 ? 0 : n === 2 ? 2 : 1}>{EFFORT_LABEL[e]}</span>{/each}
+		<div class="rail" role="radiogroup" aria-labelledby={`${uid}-effort`}>
+			{#each EFFORTS as e, n (e)}
+				{@const lit = n <= at}
+				<button
+					type="button"
+					class="step"
+					class:lit
+					class:on={n === at}
+					role="radio"
+					aria-checked={n === at}
+					data-n={n}
+					tabindex={n === at ? 0 : -1}
+					onclick={() => (value = e)}
+					onkeydown={key}
+				>
+					<span class="bar" aria-hidden="true">
+						{#if lit}<DitherFill ramp="up" from={0.15 + n * 0.25} to={0.7 + n * 0.2} cell={2} colors={[ink.accent]} />{/if}
+					</span>
+					<span class="name">{EFFORT_LABEL[e]}</span>
+				</button>
+			{/each}
 		</div>
-		<span class="dx-hint">{hint}</span>
+		<span class="dx-hint">{EFFORT_ABOUT[value ?? 'normal']} {hint}</span>
 	{:else}
 		<span class="dx-hint">{model} always works at its normal level.</span>
 	{/if}
@@ -54,26 +80,64 @@
 <style>
 	.effort {
 		display: grid;
-		gap: 4px;
+		gap: 6px;
 		min-inline-size: 0;
-		max-inline-size: 520px;
+		max-inline-size: 420px;
 	}
-	.stops {
+	.rail {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 4px;
+	}
+	.step {
+		display: grid;
+		gap: 6px;
+		padding: 0;
+		background: none;
+		border: 0;
+		color: var(--dx-ink-3);
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.bar {
 		position: relative;
-		block-size: 16px;
-		margin-inline-end: 56px;
+		display: block;
+		overflow: hidden;
+		block-size: 12px;
+		background: var(--dx-sunk);
+		border: 1px solid var(--dx-line-2);
+		border-radius: 2px;
+		transition: border-color 120ms var(--dx-ease);
+	}
+	.step:hover .bar {
+		border-color: var(--dx-line-3);
+	}
+	.lit .bar {
+		border-color: color-mix(in oklch, var(--dx-accent) 55%, transparent);
+	}
+	.on .bar {
+		border-color: var(--dx-accent);
+	}
+	.step:focus-visible {
+		outline: none;
+	}
+	.step:focus-visible .bar {
+		outline: 1px solid var(--dx-ink);
+		outline-offset: 2px;
+	}
+	.name {
 		font-family: var(--dx-mono);
 		font-size: 11px;
-		color: var(--dx-ink-3);
 	}
-	/* under each knob stop: the knob's centre runs from 6px to 100% − 6px */
-	.stops span {
-		position: absolute;
-		inset-inline-start: calc(6px + (100% - 12px) * var(--at));
-		transform: translateX(calc(-50% * var(--pull)));
-		white-space: nowrap;
-	}
-	.stops .on {
+	.step:hover .name,
+	.on .name {
 		color: var(--dx-ink);
+	}
+	@media (pointer: coarse) {
+		.step {
+			min-block-size: 44px;
+			align-content: center;
+		}
 	}
 </style>

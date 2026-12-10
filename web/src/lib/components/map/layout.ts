@@ -22,7 +22,11 @@ export type ChatDot = { chat: Chat; x: number; y: number; tether: { x: number; y
 export type Port = { out: number; in: number };
 export type MapLayout = { units: Map<string, Placed>; bands: Band[]; chats: ChatDot[]; ports: Map<string, Port>; bounds: Box };
 
-export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: number; y: number }>): MapLayout {
+/**
+ * Where dagre puts each unit. This is the expensive part, and it depends only on the units, their modules and the
+ * prerequisites, so callers keep it while a card is dragged and pass it to `computeLayout`.
+ */
+export function rankLayout(g: CourseGraph): Map<string, { x: number; y: number }> {
 	const dg = new Graph({ compound: true, multigraph: false });
 	// The map is vertical by decision: prerequisites on top, what they unlock below. scripts/check-map-direction.mjs
 	// fails `pnpm check` if this stops being 'TB'. nodesep is the gap between cards in a rank, ranksep the vertical gap
@@ -39,11 +43,20 @@ export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: nu
 	const ids = new Set(g.units.map((u) => u.id));
 	for (const p of g.prereqs) if (ids.has(p.from) && ids.has(p.to)) dg.setEdge(p.from, p.to);
 	if (g.units.length) layout(dg);
-
-	const units = new Map<string, Placed>();
+	const ranked = new Map<string, { x: number; y: number }>();
 	for (const u of g.units) {
 		const n = dg.node(u.id) as { x: number; y: number } | undefined;
-		const at = moved.get(u.id) ?? u.pos ?? (n ? { x: n.x, y: n.y } : { x: 0, y: 0 });
+		if (n) ranked.set(u.id, { x: n.x, y: n.y });
+	}
+	return ranked;
+}
+
+export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: number; y: number }>, ranked = rankLayout(g)): MapLayout {
+	const modules = [...new Set(g.units.map((u) => u.module || 'Unsorted'))];
+	const many = modules.length > 1;
+	const units = new Map<string, Placed>();
+	for (const u of g.units) {
+		const at = moved.get(u.id) ?? u.pos ?? ranked.get(u.id) ?? { x: 0, y: 0 };
 		units.set(u.id, { id: u.id, x: at.x, y: at.y });
 	}
 

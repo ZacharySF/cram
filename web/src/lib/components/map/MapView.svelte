@@ -7,7 +7,7 @@
 	import Pin from '@lucide/svelte/icons/pin';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
-	import { BAYER8, dissolve, reducedMotion } from '#lib/dx/dither.ts';
+	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
 	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
@@ -16,9 +16,10 @@
 	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
+	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
-	import { GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
+	import { glowSweep, moduleHues } from './hues.ts';
+	import { paintGlows, rgbOf, type GlowFrame } from './glow.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
@@ -32,11 +33,49 @@
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
-	const L = $derived(computeLayout(g, moved));
+	// dagre runs only when units or prerequisites change; a drag just re-places cards on top of it
+	const ranked = $derived(rankLayout(g));
+	const L = $derived(computeLayout(g, moved, ranked));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
 	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
 	 * your accent when you picked one. */
-	const hues = $derived(moduleHues(L.bands.length, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
+	const bandCount = $derived(L.bands.length);
+	const hues = $derived(moduleHues(bandCount, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
+	// the glows are baked into two bitmaps whenever the layout or colours change; panning and zooming only move them.
+	// A worker paints them on the transferred canvases, so a drag never waits on a repaint.
+	const glowColors = $derived(hues.map((h) => rgbOf(h.glow)));
+	let hazeCanvas = $state<HTMLCanvasElement>();
+	let dotCanvas = $state<HTMLCanvasElement>();
+	let glowAt = $state<GlowFrame | null>(null);
+	let glowWorker = $state<Worker | null>(null);
+	$effect(() => {
+		const haze = hazeCanvas;
+		const dots = dotCanvas;
+		if (!haze || !dots || !('transferControlToOffscreen' in haze)) return;
+		const w = new Worker(new URL('./glow.worker.ts', import.meta.url), { type: 'module' });
+		const a = haze.transferControlToOffscreen();
+		const b = dots.transferControlToOffscreen();
+		w.postMessage({ canvases: [a, b] }, [a, b]);
+		w.onmessage = (e: MessageEvent<GlowFrame>) => (glowAt = e.data);
+		glowWorker = w;
+		return () => {
+			w.terminate();
+			glowWorker = null;
+		};
+	});
+	$effect(() => {
+		const job = { bands: L.bands, colors: glowColors, bounds: L.bounds };
+		if (glowWorker) {
+			glowWorker.postMessage(job);
+			return;
+		}
+		// no OffscreenCanvas: paint here, once per frame at most
+		const haze = hazeCanvas;
+		const dots = dotCanvas;
+		if (!haze || !dots) return;
+		const id = requestAnimationFrame(() => (glowAt = paintGlows(haze, dots, job.bands, job.colors, job.bounds)));
+		return () => cancelAnimationFrame(id);
+	});
 
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
@@ -354,49 +393,13 @@
 	tabindex="0"
 >
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
+		<canvas class="glow" aria-hidden="true" bind:this={hazeCanvas} style:left={`${glowAt?.x ?? 0}px`} style:top={`${glowAt?.y ?? 0}px`} style:width={`${glowAt?.w ?? 0}px`} style:height={`${glowAt?.h ?? 0}px`}></canvas>
+		<canvas class="glow dots" aria-hidden="true" bind:this={dotCanvas} style:left={`${glowAt?.x ?? 0}px`} style:top={`${glowAt?.y ?? 0}px`} style:width={`${glowAt?.w ?? 0}px`} style:height={`${glowAt?.h ?? 0}px`}></canvas>
 		<svg class="lines" style:left={`${L.bounds.x - 40}px`} style:top={`${L.bounds.y - 40}px`} width={L.bounds.w + 80} height={L.bounds.h + 80} viewBox={`${L.bounds.x - 40} ${L.bounds.y - 40} ${L.bounds.w + 80} ${L.bounds.h + 80}`}>
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
-				<!-- Each glow is only gradients, a small reusable Bayer pattern, and a mask. No SVG filters: those
-				     rasterized the whole module again while the map was panned or zoomed. -->
-				{#each L.bands as b, i (b.module)}
-					{@const t = GLOW_CELL * 8}
-					{@const ox = Math.floor(b.box.x / t) * t}
-					{@const oy = Math.floor(b.box.y / t) * t}
-					<radialGradient id={`glow-color-${i}`}>
-						<stop offset="0" stop-color={hues[i].glow} stop-opacity="0.7" />
-						<stop offset="0.45" stop-color={hues[i].glow} stop-opacity="0.56" />
-						<stop offset="0.75" stop-color={hues[i].glow} stop-opacity="0.24" />
-						<stop offset="1" stop-color={hues[i].glow} stop-opacity="0" />
-					</radialGradient>
-					<radialGradient id={`glow-fade-${i}`}>
-						<stop offset="0" stop-color="white" stop-opacity="0.7" />
-						<stop offset="0.45" stop-color="white" stop-opacity="0.56" />
-						<stop offset="0.75" stop-color="white" stop-opacity="0.24" />
-						<stop offset="1" stop-color="white" stop-opacity="0" />
-					</radialGradient>
-					<mask id={`glow-mask-${i}`} maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
-						<rect width="1" height="1" fill={`url(#glow-fade-${i})`} />
-					</mask>
-					<pattern id={`glow-dots-${i}`} patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x={ox} y={oy} width={t} height={t} shape-rendering="crispEdges">
-						{#each BAYER8 as rank, j}
-							{#if rank < 32}
-								<rect x={(j % 8) * GLOW_CELL} y={Math.floor(j / 8) * GLOW_CELL} width={GLOW_CELL} height={GLOW_CELL} fill={hues[i].glow} />
-							{/if}
-						{/each}
-					</pattern>
-				{/each}
 			</defs>
-			<!-- Radial gradients create the haze directly; a static half-density Bayer pattern keeps its texture. -->
-			{#each L.bands as b, i (b.module)}
-				<g class="glow">
-					{#each b.units as p (p.id)}
-						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-color-${i})`} />
-						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-dots-${i})`} mask={`url(#glow-mask-${i})`} />
-					{/each}
-				</g>
-			{/each}
 			{#each L.bands as b, i (b.module)}
 				<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{b.module}</text>
 			{/each}
@@ -586,8 +589,11 @@
 		overflow: visible;
 	}
 	.glow {
-		opacity: 0.22;
+		position: absolute;
 		pointer-events: none;
+	}
+	.glow.dots {
+		image-rendering: pixelated;
 	}
 	.module {
 		font-family: var(--dx-sans);

@@ -4,7 +4,6 @@
  * (Ember's sweep spans ~70°), the path is extended past both ends by the same amount, so a big course still reads as
  * one family with distinct members. The glows are dithered through the same 8×8 Bayer matrix as everything else.
  */
-import { BAYER8 } from '../../dx/dither.ts';
 
 type Lch = { l: number; c: number; h: number };
 export type ModuleHue = { glow: string; label: string };
@@ -21,7 +20,6 @@ const parse = (s: string): Lch => {
 
 /** Map units (world px) per dither cell in a glow. */
 export const GLOW_CELL = 3;
-
 
 /** The sweep the glows walk: the world's own, or your accent first and then the world's stops at least 25° from it. */
 export function glowSweep(sweep: readonly string[], accent: string | null): string[] {

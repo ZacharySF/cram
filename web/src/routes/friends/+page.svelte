@@ -3,16 +3,19 @@
 	import Mail from '@lucide/svelte/icons/mail';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Toggle from '#lib/dx/Toggle.svelte';
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
 	import Face from '#lib/components/account/Face.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
-	import type { Friends } from '#lib/api/bindings.ts';
+	import type { Friends, Invite } from '#lib/api/bindings.ts';
 
 	/**
-	 * Friends: add one by email on top, the requests waiting for you (Accept / Ignore) and the ones you sent, then
-	 * each friend with their school and how many courses they share with you, opening their profile.
+	 * Friends: add one by email or with an invite code on top, the requests waiting for you (Accept / Ignore / Block)
+	 * and the ones you sent (only the address you typed, until they accept), then each friend with their school and
+	 * how many courses they share with you, and the people you blocked. A request by email reads the same whether or
+	 * not anyone has that address; "Let people find me by email" is off until turned on here.
 	 */
 	const signedIn = $derived(account.current?.signedIn ?? false);
 
@@ -69,10 +72,11 @@
 		try {
 			const before = friends;
 			const after = await api.addFriend({ email: to });
-			const asked = after.outgoing.find((r) => !before?.outgoing.some((o) => o.id === r.id));
 			const met = after.friends.find((p) => !before?.friends.some((o) => o.id === p.id));
 			friends = after;
-			addDone = asked ? `Asked ${asked.person.name}. They’ll show up here once they accept.` : met ? `You and ${met.name} are friends now.` : 'Already asked.';
+			addDone = met
+				? `You and ${met.name} are friends now.`
+				: `Sent to ${to}. If they use CRAM and let people find them by email, they’ll see it. An invite code always works.`;
 			email = '';
 		} catch (err) {
 			addError = message(err);
@@ -81,21 +85,84 @@
 		}
 	}
 
+	// invite codes: make one to send, or use one a friend sent
+	let invite = $state<Invite | null>(null);
+	let inviting = $state(false);
+	let inviteError = $state<string | null>(null);
+	let copied = $state(false);
+	async function makeInvite() {
+		inviting = true;
+		inviteError = null;
+		try {
+			invite = await api.createInvite();
+			friends = await api.friends();
+		} catch (err) {
+			inviteError = message(err);
+		} finally {
+			inviting = false;
+		}
+	}
+	async function copyInvite() {
+		if (!invite) return;
+		try {
+			await navigator.clipboard.writeText(invite.url);
+			copied = true;
+			setTimeout(() => (copied = false), 1600);
+		} catch {
+			// no clipboard here: the link is on screen to copy by hand
+		}
+	}
+	let code = $state('');
+	let redeeming = $state(false);
+	async function redeem(e: SubmitEvent) {
+		e.preventDefault();
+		if (!code.trim()) return;
+		redeeming = true;
+		inviteError = null;
+		try {
+			const before = friends;
+			friends = await api.redeemInvite(code.trim());
+			const met = friends.friends.find((p) => !before?.friends.some((o) => o.id === p.id));
+			addDone = met ? `You and ${met.name} are friends now.` : 'Code used.';
+			code = '';
+			void account.refresh();
+		} catch (err) {
+			inviteError = message(err);
+		} finally {
+			redeeming = false;
+		}
+	}
+
+	const findable = $derived(account.me?.findable ?? false);
+	let findError = $state<string | null>(null);
+	async function setFindable(on: boolean) {
+		findError = null;
+		try {
+			await account.patchMe({ findable: on });
+		} catch (err) {
+			findError = message(err);
+		}
+	}
+
 	let busy = $state<string | null>(null);
 	let rowError = $state<string | null>(null);
-	async function answer(requestId: string, yes: boolean) {
-		busy = requestId;
+	/** Runs one row's action (accept, ignore, block, unblock, cancel an invite) and shows the lists it returns. */
+	async function act(key: string, run: () => Promise<Friends>, refresh = false) {
+		busy = key;
 		rowError = null;
 		try {
-			friends = yes ? await api.acceptFriend(requestId) : await api.declineFriend(requestId);
+			friends = await run();
 			// the friends count on the profile
-			if (yes) void account.refresh();
+			if (refresh) void account.refresh();
 		} catch (err) {
 			rowError = message(err);
 		} finally {
 			busy = null;
 		}
 	}
+	const answer = (requestId: string, yes: boolean) =>
+		act(requestId, () => (yes ? api.acceptFriend(requestId) : api.declineFriend(requestId)), yes);
+	const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 	const sharesWords = (n: number | undefined) => (n == null || n < 0 ? '' : n === 0 ? 'No courses shared' : `Shares ${n} ${n === 1 ? 'course' : 'courses'}`);
 </script>
@@ -130,6 +197,25 @@
 		{/if}
 	</section>
 
+	<section class="add dx-pane">
+		<h2 class="h3">Or with an invite code</h2>
+		<p class="dx-soft said">A code works once, for a week, and doesn’t need their email.</p>
+		<div class="add-row">
+			<Button busy={inviting} disabled={inviting || !signedIn} onclick={makeInvite}>Make an invite</Button>
+			{#if invite}
+				<output class="code">{invite.code}</output>
+				<Button variant="quiet" onclick={copyInvite}>{copied ? 'Copied' : 'Copy link'}</Button>
+			{/if}
+		</div>
+		<form class="add-row" onsubmit={redeem}>
+			<input class="dx-input" bind:value={code} placeholder="Have a code? KQTM-BXPD" aria-label="Invite code" autocomplete="off" />
+			<Button type="submit" busy={redeeming} disabled={!code.trim()}>Use code</Button>
+		</form>
+		{#if inviteError}<p class="dx-soft said" role="alert">{inviteError}</p>{/if}
+		<Toggle checked={findable} label="Let people find me by email" hint="Off: only people with an invite code can add you." onchange={setFindable} />
+		{#if findError}<p class="dx-soft said" role="alert">{findError}</p>{/if}
+	</section>
+
 	{#if error}
 		<p class="dx-error" role="alert">
 			{error}
@@ -157,6 +243,7 @@
 							<span class="acts">
 								<Button variant="primary" busy={busy === r.id} disabled={busy !== null} onclick={() => answer(r.id, true)}>Accept</Button>
 								<Button variant="quiet" disabled={busy !== null} onclick={() => answer(r.id, false)}>Ignore</Button>
+								<Button variant="quiet" disabled={busy !== null} onclick={() => act(r.id, () => api.block(r.person.id))}>Block</Button>
 							</span>
 						</div>
 					{/each}
@@ -170,14 +257,13 @@
 				<div class="list dx-pane">
 					{#each friends.outgoing as r (r.id)}
 						<div class="row">
-							<a class="who-link" href={`/u/${r.person.id}`}>
-								<Face person={r.person} size={44} />
+							<span class="who-link">
 								<span class="who">
-									<span class="name">{r.person.name}</span>
-									{#if r.person.school}<span class="dx-faint">{r.person.school}</span>{/if}
+									<span class="name">{r.label}</span>
+									<span class="dx-faint">Asked {date(r.at)}</span>
 								</span>
-							</a>
-							<span class="dx-faint note">Asked</span>
+							</span>
+							<span class="dx-faint note">Shows here until they accept</span>
 							<span></span>
 						</div>
 					{/each}
@@ -207,12 +293,50 @@
 				<p class="dx-soft empty">No friends yet. Add one by their email above.</p>
 			{/if}
 		</section>
+
+		{#if friends.invites.length}
+			<section class="block">
+				<h2 class="dx-label head">Open invites · {friends.invites.length}</h2>
+				<div class="list dx-pane">
+					{#each friends.invites as i (i.id)}
+						<div class="row">
+							<span class="who"><span class="name">Made {date(i.at)}</span></span>
+							<span class="dx-faint note">Works until {date(i.expiresAt)}</span>
+							<span class="acts"><Button variant="quiet" busy={busy === i.id} disabled={busy !== null} onclick={() => act(i.id, () => api.cancelInvite(i.id))}>Cancel</Button></span>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/if}
+
+		{#if friends.blocked.length}
+			<section class="block">
+				<h2 class="dx-label head">Blocked · {friends.blocked.length}</h2>
+				<div class="list dx-pane">
+					{#each friends.blocked as p (p.id)}
+						<div class="row">
+							<span class="who-link">
+								<Face person={p} size={44} />
+								<span class="who"><span class="name">{p.name}</span></span>
+							</span>
+							<span class="dx-faint note">Can’t ask you or see your courses</span>
+							<span class="acts"><Button variant="quiet" busy={busy === p.id} disabled={busy !== null} onclick={() => act(p.id, () => api.unblock(p.id))}>Unblock</Button></span>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/if}
 	{/if}
 </AccountPage>
 
 <style>
 	.title {
 		margin: 0;
+	}
+	.code {
+		font: 400 22px / 1 var(--dx-pixel);
+		letter-spacing: 0.08em;
+		user-select: all;
 	}
 	.add {
 		display: grid;

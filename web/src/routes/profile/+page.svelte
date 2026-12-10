@@ -9,6 +9,7 @@
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import PhotoSlot from '#lib/components/account/PhotoSlot.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
+	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
 	import LookSettings from '#lib/components/settings/LookSettings.svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -20,8 +21,10 @@
 	 * Your profile: the header (edit name, school and major in place, and the photo: uploaded to this computer and
 	 * shown in place of Google's), your courses and who sees each, sign out, and the Look (main and chat colours, on
 	 * this computer; shown with no profile too).
-	 * Signed in with Google, the courses are the ones listed online. With only the profile made on this computer, every
-	 * course here shows with who can see it (changeable), and a quiet line says what an online account adds.
+	 * Signed in with Google, the courses are the ones listed online, each with "Remove from profile", and a line says
+	 * when profile changes are still waiting to reach the account service; at the bottom, Delete my online account.
+	 * With only the profile made on this computer, every course here shows with who can see it (changeable), and a
+	 * quiet line says what an online account adds.
 	 */
 	const me = $derived(account.current?.signedIn ? (account.current.me ?? null) : null);
 	const meId = $derived(me?.id);
@@ -119,6 +122,34 @@
 		}
 	}
 
+	/** Per listing: being taken off, or why it couldn't be (the course then stays as it was). */
+	let removing = $state<Record<string, { busy: boolean; error: string | null }>>({});
+	async function removeListing(shareId: string) {
+		removing[shareId] = { busy: true, error: null };
+		try {
+			await api.removeFromProfile(shareId);
+			if (meId) profile = await api.user(meId);
+			void live.courses.load();
+			delete removing[shareId];
+		} catch (err) {
+			removing[shareId] = { busy: false, error: message(err) };
+		}
+	}
+
+	let deleting = $state<'' | 'ask' | 'busy'>('');
+	let deleteError = $state<string | null>(null);
+	async function deleteAccount() {
+		deleting = 'busy';
+		deleteError = null;
+		try {
+			await account.deleteAccount();
+			await goto('/');
+		} catch (err) {
+			deleteError = message(err);
+			deleting = 'ask';
+		}
+	}
+
 	// the header reads the account (fresh after an edit), the courses come from the profile; on this computer only,
 	// no friends count
 	const head = $derived(
@@ -175,8 +206,15 @@
 			{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
 		{/if}
 
+		<ProfileOffer />
+		{#if me && account.current?.pendingListings}
+			<p class="dx-faint pending" role="status">
+				{account.current.pendingListings === 1 ? 'One profile change is' : `${account.current.pendingListings} profile changes are`} waiting to reach the account service. CRAM keeps trying in the background.
+			</p>
+		{/if}
+
 		{#if !me}
-			<div class="online dx-soft"><span>Friends and sharing to friends need an online account —</span> <GoogleSignIn quiet /></div>
+			<div class="online dx-soft"><span>Friends and sending courses to friends need an online account.</span> <GoogleSignIn quiet /></div>
 		{/if}
 
 		<section class="block">
@@ -196,7 +234,13 @@
 					<p class="dx-soft empty">No courses on your profile yet. Choose who can see a course in its settings.</p>
 				{:else}
 					<div class="grid">
-						{#each courses as c (c.shareId)}<ProfileCourseTile course={c} />{/each}
+						{#each courses as c (c.shareId)}
+							{@const r = removing[c.shareId]}
+							<ProfileCourseTile course={c}>
+								<button type="button" class="dx-link remove" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
+								{#if r?.error}<p class="dx-error" role="alert">{r.error}</p>{/if}
+							</ProfileCourseTile>
+						{/each}
 					</div>
 				{/if}
 			{:else if live.courses.error && !live.courses.value}
@@ -222,6 +266,26 @@
 				</div>
 			{/if}
 		</section>
+
+		{#if me}
+			<section class="block danger">
+				<h2 class="h2">Online account</h2>
+				{#if deleting}
+					<p class="dx-soft">
+						This deletes your online profile, friends, invites, sent courses and listings on CRAM's share service. Your courses and progress on this computer stay.
+					</p>
+					{#if deleteError}<p class="dx-error" role="alert">{deleteError}</p>{/if}
+					<div class="row">
+						<Button variant="primary" busy={deleting === 'busy'} onclick={deleteAccount}>Delete my online account</Button>
+						<Button variant="quiet" disabled={deleting === 'busy'} onclick={() => (deleting = '')}>Keep it</Button>
+					</div>
+				{:else}
+					<div class="row">
+						<Button variant="quiet" onclick={() => (deleting = 'ask')}>Delete my online account…</Button>
+					</div>
+				{/if}
+			</section>
+		{/if}
 	{/if}
 	{#snippet foot()}<LookSettings />{/snippet}
 </AccountPage>
@@ -282,8 +346,13 @@
 	.wait {
 		padding-block: 24px;
 	}
-	.empty {
+	.empty,
+	.pending {
 		margin: 0;
+	}
+	.remove {
+		justify-self: start;
+		font-size: 13.5px;
 	}
 	@media (max-width: 600px) {
 		.pair {

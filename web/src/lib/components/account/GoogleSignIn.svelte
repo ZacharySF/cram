@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { account } from '#lib/account.svelte.ts';
+	import DeviceCode from './DeviceCode.svelte';
 	import GoogleButton from './GoogleButton.svelte';
 
 	/**
-	 * Sign in with Google from inside the app: Google's button, or with `quiet` a plain link. When it can't start
-	 * (Google sign-in not set up yet, no connection) the server's sentence shows beneath, calmly, in place.
+	 * Sign in with Google from inside the app: Google's button, or with `quiet` a plain link. Pressing it shows the
+	 * device code in place (see DeviceCode). When it can't start (sign-in not set up yet, no connection) the server's
+	 * sentence shows beneath, calmly, in place.
 	 */
 	let { quiet = false }: { quiet?: boolean } = $props();
 
@@ -18,12 +20,14 @@
 			await account.signIn();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
-			going = false;
 		}
+		going = false;
 	}
 </script>
 
-{#if quiet}
+{#if account.signin}
+	<DeviceCode />
+{:else if quiet}
 	<button type="button" class="dx-link" disabled={going} onclick={go}>Sign in with Google</button>
 {:else}
 	<GoogleButton busy={going} disabled={going} onclick={go} />

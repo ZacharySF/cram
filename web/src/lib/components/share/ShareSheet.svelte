@@ -64,7 +64,16 @@
 	const scopeOk = $derived(scope === 'all' ? g.units.length > 0 : unitIds.length > 0);
 	const inScope = $derived(scope === 'all' ? g.units.map((u) => u.id) : unitIds);
 	const cardCount = $derived(g.states.filter((s) => inScope.includes(s.unitId)).reduce((n, s) => n + s.cardsTotal, 0));
-	const sourceBytes = $derived(g.sources.reduce((n, s) => n + s.bytes, 0));
+	const sourceFiles = $derived(g.sources.filter((s) => s.kind !== 'link'));
+	const sourceLinks = $derived(g.sources.filter((s) => s.kind === 'link'));
+	const sourceBytes = $derived(sourceFiles.reduce((n, s) => n + s.bytes, 0));
+	const host = (url: string) => {
+		try {
+			return new URL(url).host;
+		} catch {
+			return url;
+		}
+	};
 	const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 	const options = $derived<ShareOptions>({
@@ -85,7 +94,7 @@
 			share?.options.includeQuizzes && 'quizzes',
 			share?.options.includeChats && 'chats',
 			share?.options.includeExamDate && 'exam date',
-			share?.options.includeSources && 'source files',
+			share?.options.includeSources && 'sources and links',
 			share?.options.author && `from ${share.options.author}`
 		]
 			.filter(Boolean)
@@ -164,12 +173,14 @@
 		}
 	}
 
-	// friends on top, when signed in and there are any; the note is the form's note
+	// friends on top, when signed in and there are any. The note to them is theirs only (never the share's public
+	// note); a course not shared yet is published with the choices below first, which the sheet says before sending.
 	void account.load();
 	const signedIn = $derived(!!account.current?.signedIn);
 	let friends = $state<Person[]>([]);
 	let ticked = $state<string[]>([]);
 	let sending = $state(false);
+	let friendNote = $state('');
 	let sendError = $state<string | null>(null);
 	let sentTo = $state('');
 	$effect(() => {
@@ -207,7 +218,11 @@
 		sendError = null;
 		sentTo = '';
 		try {
-			const r = await api.sendCourse(store.id, { to: to.map((f) => f.id), note: note.trim() });
+			const r = await api.sendCourse(store.id, {
+				to: to.map((f) => f.id),
+				note: friendNote.trim(),
+				publish: share ? undefined : $state.snapshot(options)
+			});
 			const published = !share && r.course.share;
 			g.course.share = r.course.share;
 			// sending published it: the form now shows what went out, as after Get a link
@@ -225,6 +240,7 @@
 			}
 			ticked = [];
 			sentTo = `Sent to ${names(to)}`;
+			friendNote = '';
 			void live.courses.load();
 		} catch (e) {
 			sendError = `Couldn’t send it: ${message(e)}`;
@@ -251,13 +267,16 @@
 						</button>
 					{/each}
 				</div>
+				{#if ticked.length}
+					<textarea class="dx-textarea" bind:value={friendNote} rows="2" maxlength="600" aria-label="A note just for them" placeholder="A note just for them (optional)"></textarea>
+				{/if}
 				<div class="send">
 					{#if sendError}
 						<span class="line dx-error" role="alert">{sendError}</span>
 					{:else if sentTo}
 						<span class="line dx-hint sent" role="status"><Check size={14} aria-hidden="true" />{sentTo}</span>
-					{:else if ticked.length && note.trim() && showOptions}
-						<span class="line dx-hint">Your note below goes with it.</span>
+					{:else if ticked.length && !share}
+						<span class="line dx-hint">Sending makes a link with the choices below first.</span>
 					{/if}
 					<Button variant="secondary" busy={sending} disabled={!ticked.length || sending} onclick={send}>
 						{#snippet icon()}<Send />{/snippet}
@@ -346,11 +365,23 @@
 						<Toggle
 							bind:checked={includeSources}
 							disabled={!g.sources.length}
-							label="Source files"
+							label="Sources and links"
 							hint={g.sources.length
-								? `${plural(g.sources.length, 'file')}, ${bytes(sourceBytes)}. Only if you may share them: textbooks are usually copyrighted. Page references go either way.`
-								: 'This course has no source files.'}
+								? [
+										sourceFiles.length &&
+											`${plural(sourceFiles.length, 'file')}, ${bytes(sourceBytes)}. Only if you may share them: textbooks are usually copyrighted.`,
+										sourceLinks.length && `${plural(sourceLinks.length, 'link')} with their addresses.`,
+										'Page references go either way.'
+									]
+										.filter(Boolean)
+										.join(' ')
+								: 'This course has no sources.'}
 						/>
+						{#if includeSources && sourceLinks.length}
+							<ul class="links dx-hint" aria-label="Links that will be shared">
+								{#each sourceLinks as l (l.id)}<li>{l.name} · {host(l.path)}</li>{/each}
+							</ul>
+						{/if}
 					</div>
 				</div>
 
@@ -407,6 +438,12 @@
 </Sheet>
 
 <style>
+	.links {
+		display: grid;
+		gap: 2px;
+		margin: -4px 0 0;
+		padding-inline-start: 18px;
+	}
 	.body {
 		display: grid;
 		gap: 20px;

@@ -16,21 +16,27 @@
 	import CoursePane from '#lib/components/CoursePane.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
+	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
 	import SignIn from '#lib/components/account/SignIn.svelte';
 	import Face from '#lib/components/account/Face.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	// the sign-in page (and right after the first sign-in, its "Nice to meet you" step) comes first until the learner
-	// signs in, makes a profile on this computer or chooses to go on without an account (`/?signin` brings it back
-	// then); an account that can't be read (an older server, say) never blocks home
+	// On a first launch (no courses yet) the sign-in page offers itself once, with "Use without an account" beside
+	// Google, until the learner signs in, makes a profile on this computer or goes on without an account (`/?signin`
+	// brings it back). A library that already has courses opens straight to Home: signing in waits in the profile
+	// until asked for. Right after the first sign-in its "Nice to meet you" step shows. An account that can't be read
+	// (an older server, say) never blocks home.
 	void account.load();
+	live.courses.ensure();
 	const gate = $derived.by(() => {
 		const a = account.current;
 		if (!a) return account.error ? 'home' : 'wait';
-		const chose = a.skipped || !!a.local;
-		return (!a.signedIn && (!chose || page.url.searchParams.has('signin'))) || account.needsSchool ? 'signin' : 'home';
+		if (account.needsSchool || (!a.signedIn && page.url.searchParams.has('signin'))) return 'signin';
+		if (a.signedIn || a.skipped || a.local) return 'home';
+		if (live.courses.value === undefined) return live.courses.error ? 'home' : 'wait';
+		return live.courses.value.length ? 'home' : 'signin';
 	});
 
 	// courses by exam (soonest first), then quick crams, newest first
@@ -118,6 +124,7 @@
 	</header>
 
 	<AgentBanner />
+	<ProfileOffer />
 	<SharedWithYou />
 
 	{#if live.courses.value === undefined && !live.courses.error}

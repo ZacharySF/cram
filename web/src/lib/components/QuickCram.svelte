@@ -12,14 +12,14 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { QuickCram } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { Material, linkOk, type Item } from './newcourse/draft.svelte.ts';
 
 	/**
-	 * Quick cram, one short sheet: what to go over, and optionally something to go from (pasted text, files, links,
-	 * sent the way New course sends material). Start makes a light course whose one unit is the topic, sends the
-	 * material, starts the usual Tutor chat on that unit with the topic as the first message, and opens it.
+	 * Quick cram, one short sheet: what to go over, and optionally something to go from (pasted text, files, links).
+	 * Start sends it all in one go: the server checks every link first, makes a light course whose one unit is the
+	 * topic with the material as its sources, starts the usual Tutor chat with the topic as the first message, and
+	 * makes nothing at all when any of that fails. Then the chat opens in the dock.
 	 */
 	const close = () => (ui.quickCram = false);
 
@@ -33,13 +33,11 @@
 	let files = $state<HTMLInputElement>();
 	let pasteField = $state<HTMLTextAreaElement>();
 	let urlField = $state<HTMLInputElement>();
-	let busy = $state<'' | 'make' | 'material' | 'tutor'>('');
+	let busy = $state(false);
 	let error = $state<string | null>(null);
-	let made = $state<QuickCram | null>(null);
 
 	const agentOff = $derived(live.agent.value?.available === false);
 	const ready = $derived(!!topic.trim() && !agentOff);
-	const busyLabel = $derived(busy === 'make' ? 'Setting up…' : busy === 'material' ? 'Sending what you added…' : busy === 'tutor' ? 'Starting the tutor…' : '');
 
 	/** Pasted text goes in as a notes file, like any other material. */
 	function addPasted(): boolean {
@@ -79,29 +77,20 @@
 		addPasted();
 		if (url.trim() && !addLink()) return;
 		error = null;
+		busy = true;
 		try {
-			if (!made) {
-				busy = 'make';
-				made = await api.createQuick({ topic: topic.trim() });
-				void live.courses.load();
-			}
-			const q = made;
-			busy = 'material';
-			const failed = await material.send(q.course.id);
-			if (failed) {
-				error = `${failed === 1 ? 'One thing' : `${failed} things`} didn’t go. Remove ${failed === 1 ? 'it' : 'them'}, or try again.`;
-				busy = '';
-				return;
-			}
-			busy = 'tutor';
-			const chat = await api.createChat({ courseId: q.course.id, role: 'tutor', unitIds: [q.unit.id], message: topic.trim() });
-			live.course(q.course.id).upsertChat(chat);
+			const q = await api.createQuick(
+				{ topic: topic.trim(), links: material.links.map((l) => ({ url: l.url, title: l.title })) },
+				material.files.filter((f) => !f.error).map((f) => f.file)
+			);
+			void live.courses.load();
+			live.course(q.course.id).upsertChat(q.chat);
 			close();
-			ui.dock.open({ courseId: q.course.id, chatId: chat.id, focus: true });
+			ui.dock.open({ courseId: q.course.id, chatId: q.chat.id, focus: true });
 		} catch (err) {
 			error = message(err);
 		}
-		busy = '';
+		busy = false;
 	}
 </script>
 
@@ -115,7 +104,7 @@
 				placeholder="Eigenvalues, for tomorrow’s quiz"
 				autocomplete="off"
 				enterkeyhint="go"
-				disabled={!!made}
+				disabled={busy}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
 						e.preventDefault();
@@ -190,13 +179,10 @@
 		{#if material.items.length}
 			<ul class="items" aria-label="Added">
 				{#each material.items as it (it.key)}
-					<li class="dx-chip" class:bad={it.error || it.status === 'failed'} title={it.error || name(it)} transition:dissolve={{ duration: 140 }}>
+					<li class="dx-chip" class:bad={!!it.error} title={it.error || name(it)} transition:dissolve={{ duration: 140 }}>
 						{#if it.kind === 'link'}<Globe size={13} aria-hidden="true" />{:else}<FileText size={13} aria-hidden="true" />{/if}
 						<span class="name">{name(it)}</span>
-						{#if it.status === 'sent'}<span class="dx-faint">added</span>{:else if it.status === 'sending'}<span class="dx-faint">sending…</span>{/if}
-						{#if it.status !== 'sent' && it.status !== 'sending'}
-							<button type="button" class="x" aria-label={`Remove ${name(it)}`} onclick={() => material.remove(it.key)}><X size={12} /></button>
-						{/if}
+						<button type="button" class="x" aria-label={`Remove ${name(it)}`} disabled={busy} onclick={() => material.remove(it.key)}><X size={12} /></button>
 					</li>
 				{/each}
 			</ul>
@@ -209,10 +195,10 @@
 	{#snippet footer()}
 		<span class="dx-hint grow">The tutor reads what you add and teaches it in about 20 minutes.</span>
 		<span class="acts">
-			<Button variant="quiet" onclick={close} disabled={!!busy}>Cancel</Button>
-			<Button variant="primary" onclick={start} disabled={!ready} busy={!!busy}>
+			<Button variant="quiet" onclick={close} disabled={busy}>Cancel</Button>
+			<Button variant="primary" onclick={start} disabled={!ready} {busy}>
 				{#snippet icon()}<Zap />{/snippet}
-				{busyLabel || 'Start cramming'}
+				{busy ? 'Setting up…' : 'Start cramming'}
 			</Button>
 		</span>
 	{/snippet}

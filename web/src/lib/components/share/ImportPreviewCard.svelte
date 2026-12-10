@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
+	import Check from '#lib/dx/Check.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -13,9 +14,10 @@
 
 	/**
 	 * What a `.cram` file or share link holds, before anything is added: title, author, note, exam, modules, counts and
-	 * size, and one action. When the same share was imported before, the action updates that copy and says what
-	 * changes; the import then opens the course on its map, where a course never primed offers "Find what you know"
-	 * (the notice carries the same action).
+	 * size, the web links in it, and one action. Agents open those links only when the learner ticks "Let the agents
+	 * open these links" here (or allows each later on the Sources page). When the same share was imported before, the
+	 * action updates that copy and says what changes; the import then opens the course on its map, where a course
+	 * never primed offers "Find what you know" (the notice carries the same action).
 	 */
 	let { preview, oncancel, ondone }: { preview: ImportPreview; oncancel?: () => void; ondone?: () => void } = $props();
 
@@ -60,12 +62,14 @@
 
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	let acceptLinks = $state(false);
+	const links = $derived(p.links ?? []);
 
 	async function add() {
 		busy = true;
 		error = null;
 		try {
-			const c = await api.importCourse(p.token);
+			const c = await api.importCourse(p.token, { acceptLinks: links.length > 0 && acceptLinks });
 			await live.courses.load();
 			const store = live.course(c.id);
 			if (p.existingCourseId) {
@@ -126,6 +130,22 @@
 		</div>
 	{/if}
 
+	{#if links.length || p.linksLeftOut}
+		<div class="dx-field">
+			<span class="dx-label">Links</span>
+			{#if links.length}
+				<ul class="links">
+					{#each links as l (l.url)}<li><span>{l.name}</span> <span class="dx-faint">{l.host}</span></li>{/each}
+				</ul>
+				<Check bind:checked={acceptLinks} label="Let the agents open these links" />
+				<p class="dx-hint">Off: the links come along, and you can allow each one later on the Sources page.</p>
+			{/if}
+			{#if p.linksLeftOut}
+				<p class="dx-hint">{plural(p.linksLeftOut, 'link')} left out: not public web addresses.</p>
+			{/if}
+		</div>
+	{/if}
+
 	{#if p.existingCourseId}
 		<div class="existing" role="status">
 			<p><strong>You already have this course{existing ? ` as ${existing.title}` : ''}.</strong></p>
@@ -158,6 +178,13 @@
 </article>
 
 <style>
+	.links {
+		display: grid;
+		gap: 4px;
+		margin: 0;
+		padding-inline-start: 18px;
+		font-size: 14px;
+	}
 	.card {
 		display: grid;
 		gap: 16px;

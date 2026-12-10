@@ -28,9 +28,9 @@ export const MIX: readonly { kind: CardKind; label: string }[] = [
 
 const CODE = /^([A-Za-z]{2,5}\s?\d{3,4}[A-Za-z]?)\b[\s,:—–-]*(.*)$/;
 
-/** A web address the server takes: `http(s)://` and a dotted host, no spaces. */
+/** Looks like a web address: `http(s)://` and a dotted host, no spaces. The server checks the rest (public only). */
 export function linkOk(url: string): boolean {
-	return /^https?:\/\/[^\s/?#]+\.[^\s/?#]+([/?#]\S*)?$/.test(url.trim()) || /^https?:\/\/localhost(:\d+)?(\/\S*)?$/.test(url.trim());
+	return /^https?:\/\/[^\s/?#]+\.[^\s/?#]+([/?#]\S*)?$/.test(url.trim());
 }
 
 let keys = 0;

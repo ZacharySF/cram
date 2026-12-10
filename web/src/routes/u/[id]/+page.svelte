@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
-	import Clock from '@lucide/svelte/icons/clock';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
@@ -55,7 +54,6 @@
 	});
 
 	const incoming = $derived(friends?.incoming.find((r) => r.person.id === id) ?? null);
-	const asked = $derived(friends?.outgoing.some((r) => r.person.id === id) ?? false);
 	const first = $derived(profile?.name.split(/\s+/)[0] ?? '');
 	const similar = $derived(profile?.courses.filter((c) => c.similarTo && c.overlap != null) ?? []);
 	const rest = $derived(profile?.courses.filter((c) => !(c.similarTo && c.overlap != null)) ?? []);
@@ -74,6 +72,21 @@
 			acceptError = message(e);
 		} finally {
 			accepting = false;
+		}
+	}
+
+	let blocking = $state(false);
+	async function block() {
+		if (!profile) return;
+		blocking = true;
+		acceptError = null;
+		try {
+			await api.block(profile.id);
+			await goto('/friends');
+		} catch (e) {
+			acceptError = message(e);
+		} finally {
+			blocking = false;
 		}
 	}
 
@@ -99,10 +112,11 @@
 				{:else if incoming}
 					<span class="dx-soft ask">wants to be friends</span>
 					<Button variant="primary" busy={accepting} onclick={accept}>Accept</Button>
-				{:else if asked}
-					<span class="dx-chip state"><Clock aria-hidden="true" />Asked</span>
 				{:else}
-					<span class="dx-faint ask">Ask them for their email to <a href="/friends">add them</a></span>
+					<span class="dx-faint ask">Send them an invite code from <a href="/friends">Friends</a> to add them</span>
+				{/if}
+				{#if !profile?.isMe}
+					<Button variant="quiet" busy={blocking} disabled={blocking} onclick={block}>Block</Button>
 				{/if}
 			{/snippet}
 		</ProfileHeader>

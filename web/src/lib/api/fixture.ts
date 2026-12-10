@@ -33,6 +33,10 @@ import type {
 	Depth,
 	FriendRequest,
 	Friends,
+	AuthStart,
+	OpenInvite,
+	OutgoingRequest,
+	SignInStatus,
 	Event,
 	Familiarity,
 	ImportPreview,
@@ -2152,6 +2156,11 @@ export function createFixture(): Api {
 	const runs = new Map<string, Run>();
 	/** Questions the learner said they're struggling with: the question stays; its unit moves up the plan. */
 	const strugglingQuestions = new Set<string>();
+	/** A unit is marked when any of its questions is. */
+	const unitStruggling = (unitId: string) => {
+		const u = db.units.find((x) => x.id === unitId);
+		return !!u && bankFor(u).some((x) => strugglingQuestions.has(x.id));
+	};
 	const run = (sid: string) => {
 		const r = runs.get(sid);
 		if (!r) throw new Error('That session no longer exists.');
@@ -2254,7 +2263,7 @@ export function createFixture(): Api {
 		const q = s.status === 'ready' && s.mode === 'questions' ? nextQuestion(r) : null;
 		const unit = q ? db.units.find((u) => u.id === q.unitId) : undefined;
 		s.current = q
-			? { id: q.id, unitId: q.unitId, unitTitle: unit?.title ?? '', tier: q.tier, kind: q.kind, prompt: q.prompt, choices: q.choices, struggling: strugglingQuestions.has(q.id) }
+			? { id: q.id, unitId: q.unitId, unitTitle: unit?.title ?? '', tier: q.tier, kind: q.kind, prompt: q.prompt, choices: q.choices, struggling: unitStruggling(q.unitId) }
 			: null;
 		const open = s.beliefs.filter((b) => !b.settled && !!r.bank.some((x) => x.unitId === b.unitId)).length;
 		s.remainingEstimate = q ? Math.max(1, Math.min(questionCap(s.unitIds.length) - s.answered, r.stage.size + Math.ceil(open * 0.55))) : 0;
@@ -2423,15 +2432,23 @@ export function createFixture(): Api {
 		return clone(r.s);
 	}
 
-	/** "I'm struggling with this": the question stays; its unit moves up the plan and the tutor starts there. */
+	/**
+	 * "I'm struggling with this": the question stays; its unit moves up the plan and the tutor starts there. The mark
+	 * is the unit's: every question of it shows it, and taking it back clears the whole unit.
+	 */
 	function strugglingRun(sid: string, f: StrugglingWith): PrimingSession {
 		const r = run(sid);
 		const ours = r.s.current?.id === f.questionId || r.asked.has(f.questionId) || r.waiting?.q.id === f.questionId;
 		if (!ours) throw new Error('That question isn’t part of this session.');
+		const unitId = r.bank.find((x) => x.id === f.questionId)?.unitId ?? r.waiting?.q.unitId ?? r.s.current?.unitId ?? '';
+		const unit = db.units.find((u) => u.id === unitId);
 		if (f.struggling) strugglingQuestions.add(f.questionId);
-		else strugglingQuestions.delete(f.questionId);
-		if (r.s.current?.id === f.questionId) r.s.current.struggling = f.struggling;
-		if (r.s.feedback?.question.id === f.questionId) r.s.feedback.question.struggling = f.struggling;
+		else {
+			strugglingQuestions.delete(f.questionId);
+			for (const x of unit ? bankFor(unit) : []) strugglingQuestions.delete(x.id);
+		}
+		if (r.s.current?.unitId === unitId) r.s.current.struggling = f.struggling;
+		if (r.s.feedback?.question.unitId === unitId) r.s.feedback.question.struggling = f.struggling;
 		changed(r);
 		emit({ type: 'graphChanged', courseId: r.s.courseId });
 		return clone(r.s);
@@ -3050,7 +3067,14 @@ export function createFixture(): Api {
 	const googleOff = accountParam === 'local' || new URLSearchParams(location.search).get('google') === 'off';
 	let friendIds = [PRIYA.id, MARCUS.id, ANA.id];
 	let incoming: FriendRequest[] = [{ id: 'fr_sam', person: personOf(SAM), at: now() - 2 * HOUR }];
-	let outgoing: FriendRequest[] = [];
+	/** Requests sent by email: only the address typed shows, whoever has it. */
+	let outgoing: OutgoingRequest[] = [];
+	let blocked: Person[] = [];
+	let invites: (OpenInvite & { code: string })[] = [];
+	let findable = false;
+	/** The device sign-in waiting: it finishes on its own a few seconds after it starts, as if done on a phone. */
+	let pendingSignIn: AuthStart | null = null;
+	let signInStartedAt = 0;
 	let inbox: InboxItem[] = [
 		{
 			id: 'in_priya_chem',
@@ -3081,9 +3105,15 @@ export function createFixture(): Api {
 	};
 	/** How much of a listed course matches the learner's course with the same code. */
 	const OVERLAP: Record<string, number> = { [MARCUS_CALC]: 0.82 };
-	const meNow = (): Me => ({ ...me, friends: friendIds.length });
+	const meNow = (): Me => ({ ...me, friends: friendIds.length, findable });
 	const friendsNow = (): Friends =>
-		clone({ friends: friendIds.map((uid) => personOf(PEOPLE.find((p) => p.id === uid)!)), incoming, outgoing });
+		clone({
+			friends: friendIds.map((uid) => personOf(PEOPLE.find((p) => p.id === uid)!)),
+			incoming,
+			outgoing,
+			blocked,
+			invites: invites.map(({ id, at, expiresAt }) => ({ id, at, expiresAt }))
+		});
 	const needAccount = () => {
 		if (!signedIn) throw new Error('Sign in to CRAM first.');
 	};
@@ -3337,7 +3367,7 @@ export function createFixture(): Api {
 			await tick();
 			db.courses = db.courses.filter((c) => c.id !== cid);
 		},
-		async createQuick(b) {
+		async createQuick(b, files) {
 			await tick();
 			const topic = (b.topic ?? '').split(/\s+/).filter(Boolean).join(' ');
 			if (!topic) throw new Error('Say what you want to go over.');
@@ -3373,11 +3403,23 @@ export function createFixture(): Api {
 				prior: null,
 				createdAt: now()
 			};
+			const links = (b.links ?? []).map((l) => {
+				const url = (l.url ?? '').trim();
+				if (!/^https?:\/\/[^\s/]+\.[^\s]*$/.test(url) || /\/\/(localhost|127\.|10\.|192\.168\.)/.test(url))
+					throw new Error(`That isn’t a public web address (${url.slice(0, 60)}).`);
+				return url;
+			});
 			db.courses.push(c);
 			db.units.push(u);
+			for (const url of links)
+				db.sources.push({ id: id('src'), courseId: c.id, name: url.replace(/^https?:\/\//, ''), kind: 'link', path: url, bytes: 0, addedAt: now(), accepted: true });
+			for (const f of files)
+				db.sources.push({ id: id('src'), courseId: c.id, name: f.name, kind: 'notes', path: `/demo/${f.name}`, bytes: f.size, addedAt: now(), accepted: true });
+			u.startedAt = now();
+			const chat = await api.createChat({ courseId: c.id, role: 'tutor', unitIds: [u.id], message: topic });
 			emit({ type: 'courseChanged', courseId: c.id });
 			emit({ type: 'graphChanged', courseId: c.id });
-			return { course: clone(c), unit: clone(u) };
+			return { course: clone(c), unit: clone(u), chat };
 		},
 		async graph(cid) {
 			await tick();
@@ -3414,6 +3456,14 @@ export function createFixture(): Api {
 			const s = db.sources.find((x) => x.id === sid);
 			db.sources = db.sources.filter((x) => x.id !== sid);
 			if (s) emit({ type: 'graphChanged', courseId: s.courseId });
+		},
+		async acceptSource(sid) {
+			await tick();
+			const s = db.sources.find((x) => x.id === sid);
+			if (!s) throw new Error('That source is gone.');
+			s.accepted = true;
+			emit({ type: 'graphChanged', courseId: s.courseId });
+			return clone(s);
 		},
 		async build(cid, instructions, choices) {
 			await tick();
@@ -3787,6 +3837,15 @@ export function createFixture(): Api {
 			learner(c, b.text);
 			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
 			void (quiz ? quizTutor(c, quiz) : reply(c, cannedReply(c, b.text)));
+		},
+		async goOverQuiz(cid, qid) {
+			await tick();
+			const c = chat(cid);
+			const quiz = db.quizzes.find((q) => q.id === qid);
+			if (!quiz) throw new Error('That quiz is gone.');
+			// CRAM tells the tutor in its own voice, never as the learner
+			note(c, `Took ${quiz.title}`, 'quiz');
+			void quizTutor(c, quiz);
 		},
 		async stop(cid) {
 			await tick();
@@ -4224,12 +4283,49 @@ export function createFixture(): Api {
 		async startSignIn() {
 			await tick();
 			if (googleOff) throw new Error('Google sign-in isn’t set up yet. Make a profile on this computer for now.');
+			pendingSignIn = { code: 'KQTM-BXPD', url: `${SHARE_BASE}/link`, expiresAt: now() + 10 * 60_000 };
+			signInStartedAt = now();
+			return clone(pendingSignIn);
+		},
+		async signInStatus(): Promise<SignInStatus> {
+			await tick();
+			if (!pendingSignIn) return { state: signedIn ? 'done' : 'idle', start: null, message: '' };
+			if (now() - signInStartedAt < 6000) return { state: 'waiting', start: clone(pendingSignIn), message: '' };
 			// Google comes back with only a name, email and photo: the first sign-in asks for the school
+			pendingSignIn = null;
 			signedIn = true;
 			skipped = false;
 			me.school = '';
 			me.major = '';
-			return { url: '/?account=new' };
+			emit({ type: 'accountChanged' });
+			return { state: 'done', start: null, message: '' };
+		},
+		async cancelSignIn() {
+			await tick();
+			pendingSignIn = null;
+		},
+		async deleteAccount() {
+			await wait(400);
+			needAccount();
+			signedIn = false;
+			friendIds = [];
+			incoming = [];
+			outgoing = [];
+			invites = [];
+			inbox = [];
+		},
+		async answerProfileOffer() {
+			await tick();
+			return api.account();
+		},
+		async removeFromProfile(shareId) {
+			await tick();
+			needAccount();
+			const c = db.courses.find((x) => x.share?.shareId === shareId);
+			if (c) {
+				c.visibility = 'private';
+				emit({ type: 'courseChanged', courseId: c.id });
+			}
 		},
 		async localProfile() {
 			await tick();
@@ -4288,6 +4384,7 @@ export function createFixture(): Api {
 			}
 			if (b.school != null) me.school = b.school.trim();
 			if (b.major != null) me.major = b.major.trim();
+			if (b.findable != null) findable = b.findable;
 			return meNow();
 		},
 		async user(uid) {
@@ -4325,15 +4422,16 @@ export function createFixture(): Api {
 			const email = (b.email ?? '').trim().toLowerCase();
 			if (!email) throw new Error('Type their email first.');
 			if (email === me.email) throw new Error('That’s your own email.');
+			// the same answer whoever has the address: only what was typed shows until they accept
 			const s = PEOPLE.find((p) => p.email === email);
-			if (!s) throw new Error('No one with that email uses CRAM yet');
-			if (friendIds.includes(s.id) || outgoing.some((r) => r.person.id === s.id)) return friendsNow();
-			// they already asked: asking back makes you friends
-			const theirs = incoming.find((r) => r.person.id === s.id);
-			if (theirs) {
+			const theirs = s && incoming.find((r) => r.person.id === s.id);
+			if (s && theirs) {
+				// they already asked: asking back makes you friends
 				incoming = incoming.filter((r) => r !== theirs);
 				friendIds = [...friendIds, s.id];
-			} else outgoing = [...outgoing, { id: id('fr'), person: personOf(s), at: now() }];
+			} else if (!outgoing.some((r) => r.label === email) && !(s && friendIds.includes(s.id))) {
+				outgoing = [...outgoing, { id: id('fr'), label: email, at: now() }];
+			}
 			return friendsNow();
 		},
 		async acceptFriend(rid) {
@@ -4356,6 +4454,44 @@ export function createFixture(): Api {
 			await tick();
 			needAccount();
 			friendIds = friendIds.filter((x) => x !== uid);
+			return friendsNow();
+		},
+		async createInvite() {
+			await tick();
+			needAccount();
+			if (invites.length >= 5) throw new Error('You have 5 open invites. Cancel one first.');
+			const code = Array.from({ length: 8 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('').replace(/^(.{4})/, '$1-');
+			const inv = { id: id('inv'), code, at: now(), expiresAt: now() + 7 * DAY };
+			invites = [...invites, inv];
+			return { id: inv.id, code, url: `${SHARE_BASE}/f/${code}`, expiresAt: inv.expiresAt };
+		},
+		async redeemInvite(code) {
+			await wait(300);
+			needAccount();
+			if (!/^[A-Z]{4}-?[A-Z]{4}$/i.test(code.trim())) throw new Error('That code didn’t work. Check it, or ask for a new one.');
+			// the demo's code always belongs to Jordan
+			if (!friendIds.includes(JORDAN.id)) friendIds = [...friendIds, JORDAN.id];
+			return friendsNow();
+		},
+		async cancelInvite(iid) {
+			await tick();
+			needAccount();
+			invites = invites.filter((x) => x.id !== iid);
+			return friendsNow();
+		},
+		async block(uid) {
+			await tick();
+			needAccount();
+			const s = PEOPLE.find((p) => p.id === uid);
+			if (s && !blocked.some((p) => p.id === uid)) blocked = [...blocked, personOf(s)];
+			friendIds = friendIds.filter((x) => x !== uid);
+			incoming = incoming.filter((r) => r.person.id !== uid);
+			return friendsNow();
+		},
+		async unblock(uid) {
+			await tick();
+			needAccount();
+			blocked = blocked.filter((p) => p.id !== uid);
 			return friendsNow();
 		},
 		async inbox() {
@@ -4382,9 +4518,9 @@ export function createFixture(): Api {
 			if (!to.length) throw new Error('Pick a friend to send it to.');
 			if (to.some((u) => !friendIds.includes(u))) throw new Error('You can only send courses to friends.');
 			if (!c.share) {
+				if (!b.publish) throw new Error('Share it first: sending needs a link.');
 				const sid = newShareId();
-				const options: ShareOptions = { unitIds: [], includeQuizzes: true, includeSources: false, includeChats: false, includeExamDate: true, author: me.name.split(' ')[0], note: b.note ?? '' };
-				c.share = { shareId: sid, url: `${SHARE_BASE}/s/${sid}`, revision: 1, publishedAt: now(), options, stale: false };
+				c.share = { shareId: sid, url: `${SHARE_BASE}/s/${sid}`, revision: 1, publishedAt: now(), options: clone(b.publish), stale: false };
 				emit({ type: 'courseChanged', courseId: cid });
 			}
 			const sent: SentCourse = { sent: to.length, course: clone(c) };

@@ -15,6 +15,7 @@
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Play from '@lucide/svelte/icons/play';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
@@ -29,9 +30,9 @@
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
-	import WhatsNextSheet from '#lib/components/WhatsNextSheet.svelte';
+	import WhatsNext from '#lib/components/WhatsNext.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { playStep, startPriming } from '#lib/actions.ts';
+	import { playStep, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { PRIME_KEY } from '#lib/priming.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -49,7 +50,8 @@
 	let { children }: { children: Snippet } = $props();
 
 	const id = $derived(page.params.id ?? '');
-	const store = $derived(live.course(id));
+	// with what Begin's Continue reads (actions.ts, withResumeSources)
+	const store = $derived(withResumeSources(live.course(id)));
 	const g = $derived(store.graph.value!);
 	const when = $derived(countdown(g.course.examAt));
 	const today = $derived(store.plan.value?.days[0]);
@@ -153,10 +155,13 @@
 		localStorage.setItem(RAIL_KEY, railPick);
 	}
 
-	// Begin: the accent outline thickens and the dither rises while pointed at; pressed, it fills
+	// Begin: the accent outline thickens and the dither rises while pointed at; pressed, it fills. The arrow beside it
+	// opens What's next (its chooser), hung off whichever Begin shows: the sidebar's, or the phone's top row.
 	let beginHot = $state(false);
 	let beginDown = $state(false);
 	const beginLift = $derived(beginDown ? 1 : beginHot ? 0.5 : 0);
+	let anchors = $state<{ top?: HTMLElement; rail?: HTMLElement }>({});
+	const choosing = $derived(ui.whatsNext === id);
 
 	let area = $state<HTMLElement>();
 
@@ -182,32 +187,46 @@
 
 <svelte:window onkeydown={key} />
 
-{#snippet begin(compact: boolean)}
+{#snippet begin(compact: boolean, where: 'top' | 'rail')}
 	{#if play}
-		<button
-			type="button"
-			class="begin"
-			class:compact
-			title={play.title}
-			aria-label={`${play.verb}: ${play.step.label}`}
-			onclick={play.step.run}
-			onpointerenter={() => (beginHot = true)}
-			onpointerleave={() => ((beginHot = false), (beginDown = false))}
-			onpointerdown={() => (beginDown = true)}
-			onpointerup={() => (beginDown = false)}
-			onfocus={() => (beginHot = true)}
-			onblur={() => (beginHot = false)}
-			data-tip={`${play.verb} · ${play.step.label}`}
-		>
-			<DitherFill ramp="up" from={-0.85} to={0.34} lift={beginLift} cell={3} colors={[ink.accent]} />
-			<span class="play" aria-hidden="true"><Play /></span>
-			{#if !compact}
-				<span class="go-text">
-					<span class="go-line"><b>{play.verb}</b>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
-					<span class="go-detail">{play.step.detail}</span>
-				</span>
-			{/if}
-		</button>
+		<div class="begin-wrap" class:compact bind:this={anchors[where]}>
+			<button
+				type="button"
+				class="begin"
+				class:compact
+				title={play.title}
+				aria-label={`${play.verb}: ${play.step.label}`}
+				onclick={play.step.run}
+				onpointerenter={() => (beginHot = true)}
+				onpointerleave={() => ((beginHot = false), (beginDown = false))}
+				onpointerdown={() => (beginDown = true)}
+				onpointerup={() => (beginDown = false)}
+				onfocus={() => (beginHot = true)}
+				onblur={() => (beginHot = false)}
+				data-tip={`${play.verb} · ${play.step.label}`}
+			>
+				<DitherFill ramp="up" from={-0.85} to={0.34} lift={beginLift} cell={3} colors={[ink.accent]} />
+				<span class="play" aria-hidden="true"><Play /></span>
+				{#if !compact}
+					<span class="go-text">
+						<span class="go-line"><b>{play.verb}</b>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
+						<span class="go-detail">{play.step.detail}</span>
+					</span>
+				{/if}
+			</button>
+			<button
+				type="button"
+				class="choose dx-dith"
+				class:on={choosing}
+				data-choose
+				aria-haspopup="dialog"
+				aria-expanded={choosing}
+				aria-label="What’s next: choose something else"
+				title="What’s next: choose something else"
+				data-tip="What’s next"
+				onclick={() => (ui.whatsNext = choosing ? null : id)}><ChevronDown aria-hidden="true" /></button
+			>
+		</div>
 	{/if}
 {/snippet}
 
@@ -216,7 +235,7 @@
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
 		<CourseSwitcher current={g.course} {sub} />
 		<span class="grow"></span>
-		{@render begin(true)}
+		{@render begin(true, 'top')}
 	</header>
 
 	<aside class="rail dx-pane" aria-label="Course sidebar">
@@ -239,7 +258,7 @@
 			</div>
 		</div>
 		<CourseSwitcher current={g.course} {sub} side compact={strip} />
-		<div class="go">{@render begin(strip)}</div>
+		<div class="go">{@render begin(strip, 'rail')}</div>
 		<nav class="places" aria-label="Course">
 			{#each GROUPS as group (group)}
 				<div class="group">
@@ -329,7 +348,7 @@
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
 {#if ui.newChat && ui.newChat.courseId === id}<NewChatSheet {store} />{/if}
 {#if ui.howLong === id}<HowLong {store} />{/if}
-{#if ui.whatsNext === id}<WhatsNextSheet {store} />{/if}
+{#if choosing}<WhatsNext {store} here={onScreen} anchor={ui.dock.phone ? anchors.top : anchors.rail} onclose={() => (ui.whatsNext = null)} />{/if}
 
 <style>
 	.shell {
@@ -430,39 +449,81 @@
 		background: var(--dx-accent-ink);
 	}
 
-	/* Begin: square, a thin accent outline that thickens on hover while the accent dither rises from its foot */
+	/*
+	 * Begin: square, a thin accent outline that thickens on hover while the accent dither rises from its foot. The
+	 * arrow for What's next sits inside the same outline, past a hairline; folded, it hangs under the play square.
+	 */
 	.go {
 		display: grid;
+	}
+	.begin-wrap {
+		position: relative;
+		display: flex;
+		min-inline-size: 0;
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
+		outline: 1px solid color-mix(in oklch, var(--dx-accent) 70%, transparent);
+		outline-offset: -1px;
+		transition:
+			outline-width 160ms var(--dx-ease),
+			outline-color 160ms var(--dx-ease);
+	}
+	.begin-wrap:hover,
+	.begin-wrap:focus-within {
+		outline: 2px solid var(--dx-accent);
+		outline-offset: -2px;
 	}
 	.begin {
 		position: relative;
 		isolation: isolate;
 		overflow: hidden;
+		flex: 1;
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		inline-size: 100%;
+		min-inline-size: 0;
 		min-block-size: 50px;
-		padding: 7px 12px 7px 10px;
-		background: var(--dx-sunk);
+		padding: 7px 10px;
+		background: none;
 		border: 0;
-		border-radius: var(--dx-r);
-		outline: 1px solid color-mix(in oklch, var(--dx-accent) 70%, transparent);
-		outline-offset: -1px;
+		border-radius: var(--dx-r) 0 0 var(--dx-r);
 		color: var(--dx-ink);
+		font: inherit;
 		text-align: start;
 		cursor: pointer;
-		transition:
-			outline-width 160ms var(--dx-ease),
-			outline-color 160ms var(--dx-ease);
 	}
-	.begin:hover,
-	.begin:focus-visible {
-		outline: 2px solid var(--dx-accent);
-		outline-offset: -2px;
+	.begin:focus-visible,
+	.choose:focus-visible {
+		outline: 1px solid var(--dx-ink);
+		outline-offset: -4px;
 	}
 	.begin > :not(:global(canvas)) {
 		position: relative;
+	}
+	.choose {
+		flex: none;
+		display: grid;
+		place-items: center;
+		inline-size: 30px;
+		padding: 0;
+		background: none;
+		border: 0;
+		border-inline-start: 1px solid color-mix(in oklch, var(--dx-accent) 35%, transparent);
+		border-radius: 0 var(--dx-r) var(--dx-r) 0;
+		color: var(--dx-ink-2);
+		cursor: pointer;
+	}
+	.choose:hover,
+	.choose.on {
+		color: var(--dx-ink);
+	}
+	.choose :global(svg) {
+		inline-size: 15px;
+		block-size: 15px;
+		transition: rotate 160ms var(--dx-ease);
+	}
+	.choose.on :global(svg) {
+		rotate: 180deg;
 	}
 	.play {
 		display: grid;
@@ -508,10 +569,28 @@
 		text-overflow: ellipsis;
 	}
 	.begin.compact {
-		inline-size: auto;
+		flex: none;
 		min-block-size: 40px;
 		padding: 5px;
 		justify-content: center;
+	}
+	/* folded: the arrow is a short strip under the play square */
+	.strip .begin-wrap {
+		flex-direction: column;
+	}
+	.strip .begin {
+		border-radius: var(--dx-r) var(--dx-r) 0 0;
+	}
+	.strip .choose {
+		inline-size: auto;
+		block-size: 18px;
+		border-inline-start: 0;
+		border-block-start: 1px solid color-mix(in oklch, var(--dx-accent) 35%, transparent);
+		border-radius: 0 0 var(--dx-r) var(--dx-r);
+	}
+	.strip .choose :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
 	}
 
 	.places {
@@ -739,10 +818,24 @@
 			padding: 0 6px 0 10px;
 			min-block-size: 52px;
 		}
-		.top .begin {
+		.top .begin-wrap,
+		.strip .top .begin-wrap {
 			flex: none;
+			flex-direction: row;
+		}
+		.top .begin,
+		.strip .top .begin {
 			min-block-size: 40px;
 			min-inline-size: 44px;
+			border-radius: var(--dx-r) 0 0 var(--dx-r);
+		}
+		.top .choose,
+		.strip .top .choose {
+			inline-size: 32px;
+			block-size: auto;
+			border-block-start: 0;
+			border-inline-start: 1px solid color-mix(in oklch, var(--dx-accent) 35%, transparent);
+			border-radius: 0 var(--dx-r) var(--dx-r) 0;
 		}
 		.rail {
 			display: none;

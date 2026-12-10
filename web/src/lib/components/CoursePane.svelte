@@ -5,7 +5,6 @@
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { resumeStep } from '#lib/actions.ts';
 	import type { Course } from '#lib/api/bindings.ts';
 	import { daysUntil, minutes, pct, recallWords, shortDate, time } from '#lib/format.ts';
 
@@ -13,9 +12,9 @@
 	 * A course on Home as one of CRAM's panes, a little see-through so the field shows: the course in pixel type with
 	 * its subject, the exam and today's time, and recall as a dithered bar against the target. Marks where it came
 	 * from, whether it's shared, and whether its share has an update waiting. No count of cards due: Begin in the
-	 * course says what to do. The pane opens the course (a quick cram opens on its tutor chat); under it, Continue goes
-	 * back to what the learner was last on there, while it is unfinished. On a phone the exam line becomes the
-	 * eyebrow over the name.
+	 * course says what to do, and Home's one Continue (HomeContinue.svelte) takes you back to what you were last on.
+	 * The pane opens the course (a quick cram opens on its tutor chat). On a phone the exam line becomes the eyebrow
+	 * over the name.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -51,8 +50,6 @@
 	const todayMin = $derived(today ? today.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0) : null);
 
 	const update = $derived(store.update.value?.available ? store.update.value : null);
-	// what the learner was last on in this course, while it is unfinished (the course's Begin says the same)
-	const resume = $derived(resumeStep(store));
 </script>
 
 <div class="wrap">
@@ -95,9 +92,6 @@
 			<Meter value={recall ?? 0} mark={course.settings.targetRetention} label={`Recall ${recall === null ? 'not measured yet' : pct(recall)}; target ${pct(course.settings.targetRetention)}`} />
 		</div>
 	</a>
-	{#if resume}
-		<button type="button" class="continue dx-link" title={`Continue where you left off: ${resume.label} · ${resume.detail}`} onclick={resume.run}>Continue · {resume.label}</button>
-	{/if}
 </div>
 
 <style>
@@ -196,14 +190,6 @@
 		display: flex;
 		justify-content: space-between;
 		gap: 8px;
-	}
-	.continue {
-		justify-self: start;
-		max-inline-size: 100%;
-		padding-inline: 2px;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 	@media (max-width: 760px) {
 		/* on a phone the exam line is the eyebrow over the name; the cell for it goes */

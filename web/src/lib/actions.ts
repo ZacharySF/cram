@@ -156,6 +156,16 @@ export async function askHowLong(courseId: string): Promise<void> {
 	ui.howLong = courseId;
 }
 
+/**
+ * Opens Begin's chooser, What's next. It hangs off Begin in the course shell, so from a focus screen (review, quiz,
+ * the cram sheet) it opens over the map.
+ */
+export async function chooseNext(courseId: string): Promise<void> {
+	const path = page.url.pathname;
+	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}`);
+	ui.whatsNext = courseId;
+}
+
 /** Must cover, Not on my exam, or neither (`null`). The plan is recomputed by the server. */
 export async function setFlag(store: CourseStore, unitId: string, flag: UnitFlag | null): Promise<void> {
 	const unit = store.graph.value?.units.find((u) => u.id === unitId);
@@ -332,14 +342,27 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 	}
 	if (due > 0) return { label: 'Review', detail: 'what’s due', run: () => reviewUnits(store.id) };
 	if (!g.units.length) return null;
-	return { label: 'What’s next', detail: 'pick what to learn', run: () => (ui.whatsNext = store.id) };
+	return { label: 'What’s next', detail: 'pick what to learn', run: () => void chooseNext(store.id) };
+}
+
+/**
+ * Makes the quiz or chat messages `resumeStep` reads for the course's last thing, and returns the store. State a
+ * Svelte derived creates is not tracked by that same derived, so a derived calling `resumeStep` on its own would
+ * never see that quiz or chat arrive; call this in a derived of its own and read the result in the next.
+ */
+export function withResumeSources(store: CourseStore): CourseStore {
+	const last = lastSeen.of(store.id);
+	if (last?.kind === 'quiz') store.quizOf(last.quizId);
+	else if (last?.kind === 'chat') store.messagesOf(last.chatId);
+	return store;
 }
 
 /**
  * The last thing the learner was on (`lastSeen`) while it is still unfinished, by the server's state: a tutor lesson
  * still teaching or waiting on them, a builder or guide chat only while a question it asked waits on them (a
  * finished build is not resumable), a quiz not handed in, an open "Find what you know" or cram session, a review with
- * cards left. `null` once it is finished or gone, and while that state is still loading.
+ * cards left. `null` once it is finished or gone, and while that state is still loading. Inside a `$derived`, pass
+ * the store through `withResumeSources` in a derived of its own first, or the quiz or chat it loads is never seen.
  */
 export function resumeStep(store: CourseStore): Step | null {
 	const g = store.graph.value;
@@ -402,8 +425,9 @@ export function resumeStep(store: CourseStore): Step | null {
 			const due = g.states.filter((s) => !units.length || units.includes(s.unitId)).reduce((n, s) => n + s.cardsDue, 0);
 			const left = last.left ?? due;
 			if (left <= 0 || (q.get('extra') !== '1' && due === 0)) return null;
-			const scope = units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : units.length ? `${units.length} units` : 'everything due';
-			return { label: `Review, ${left} left`, detail: scope, run: () => void goto(`/c/${store.id}/review${last.query}`) };
+			// no count of cards left: Begin never says how many are waiting
+			const scope = units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : units.length ? `${units.length} units` : 'pick up where you left off';
+			return { label: 'Review', detail: scope, run: () => void goto(`/c/${store.id}/review${last.query}`) };
 		}
 	}
 }

@@ -18,8 +18,8 @@
 	import EffortChip from './EffortChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
-	import WhatsNext from '#lib/components/WhatsNext.svelte';
-	import { lessonDone } from '#lib/actions.ts';
+	import Button from '#lib/dx/Button.svelte';
+	import { chooseNext, lessonDone, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
@@ -257,9 +257,13 @@
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
 		{/if}
 		{#if finished}
-			<section class="whats-next dx-pane" aria-label="What’s next" in:dissolve={{ duration: 200 }}>
-				<p class="dx-label">Lesson finished · What’s next</p>
-				<WhatsNext {store} />
+			{@const next = nextStep(store, chat.id)}
+			<section class="whats-next dx-pane" aria-label="Lesson finished" in:dissolve={{ duration: 200 }}>
+				<p class="dx-label">Lesson finished</p>
+				<div class="next-row">
+					{#if next}<Button variant="primary" onclick={next.run}>{next.label}</Button>{/if}
+					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next ? 'Something else' : 'Choose what’s next'}</button>
+				</div>
 			</section>
 		{/if}
 	</div>
@@ -454,6 +458,12 @@
 	}
 	.whats-next > .dx-label {
 		margin: 0;
+	}
+	.next-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
 	}
 	.working {
 		display: flex;

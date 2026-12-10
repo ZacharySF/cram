@@ -14,7 +14,7 @@
 	import type { CheckResult, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
 	import { RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
 	import { until } from '#lib/format.ts';
-	import { learnWithTutor, nextUnit } from '#lib/actions.ts';
+	import { chooseNext, learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -232,7 +232,8 @@
 				message: `I was sure about these and got them wrong. Help me see why:\n\n${lines.join('\n')}`
 			});
 			store.upsertChat(chat);
-			ui.dock.open({ courseId: id, chatId: chat.id });
+			// the dock lives in the course shell, not on this focus screen
+			await goto(`/c/${id}?chat=${chat.id}`);
 		} catch (e) {
 			ui.say(`Couldn’t start the chat: ${message(e)}`);
 		} finally {
@@ -267,7 +268,7 @@
 					<p class="dx-soft">
 						{scopeCards === 0
 							? 'Cards come from learning: the tutor writes them as you go through a unit, and they come back here when they’re due.'
-							: `None of your ${scopeCards === 1 ? 'one card' : `${scopeCards} cards`} is due. Reviewing now would be early; CRAM asks again right before you’d forget${course.examAt ? ', and before the exam' : ''}.`}
+							: `Reviewing now would be early: CRAM asks again right before you’d forget${course.examAt ? ', and before the exam' : ''}.`}
 						{#if !fromCram && learnNext}The best use of this time is learning the next unit.{/if}
 					</p>
 				{:else}
@@ -289,14 +290,23 @@
 				{/if}
 				<div class="row">
 					{#if seen === 0 && !fromCram && learnNext}
-						<Button variant="primary" disabled={agentOff} onclick={() => learnWithTutor(store, learnNext.id)} title={agentOff ? 'The agents are off' : `Learn ${learnNext.title} with the tutor`}>
+						<Button
+							variant="primary"
+							disabled={agentOff}
+							onclick={async () => {
+								await goto(`/c/${id}`);
+								void learnWithTutor(store, learnNext.id);
+							}}
+							title={agentOff ? 'The agents are off' : `Learn ${learnNext.title} with the tutor`}
+						>
 							Learn the next unit: {learnNext.title}
 						</Button>
-						<Button variant="secondary" onclick={() => goto(leave)}>Back to the map</Button>
+						<Button variant="secondary" onclick={() => void chooseNext(id)}>Choose what’s next</Button>
 					{:else}
 						<Button variant="primary" onclick={() => goto(leave)}>{fromCram ? 'Back to the session' : 'Back to the map'}</Button>
+						{#if !fromCram && seen === 0}<Button variant="secondary" onclick={() => void chooseNext(id)}>Choose what’s next</Button>{/if}
 					{/if}
-					{#if scopeCards > 0}<Button variant="quiet" onclick={() => load(true)}>A few more</Button>{/if}
+					{#if scopeCards > 0}<Button variant="quiet" onclick={() => load(true)}>Practice a few early</Button>{/if}
 				</div>
 			</section>
 		{:else if item && card}

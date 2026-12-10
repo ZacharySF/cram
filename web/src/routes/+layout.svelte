@@ -18,7 +18,7 @@
 	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { askHowLong, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
@@ -37,7 +37,8 @@
 	});
 
 	const courseId = $derived(page.params.id);
-	const store = $derived(courseId ? live.course(courseId) : null);
+	// with what the palette's Continue reads (actions.ts, withResumeSources)
+	const store = $derived(courseId ? withResumeSources(live.course(courseId)) : null);
 
 	const items = $derived.by((): PaletteItem[] => {
 		const out: PaletteItem[] = [];
@@ -46,6 +47,7 @@
 			const s = store;
 			out.push(
 				{ id: 'cmd-review', kind: 'command', label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) },
+				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
 				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },

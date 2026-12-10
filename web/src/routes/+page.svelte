@@ -14,6 +14,7 @@
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
+	import HomeContinue from '#lib/components/HomeContinue.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
 	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
@@ -150,6 +151,7 @@
 			<div class="dx-pane form"><NewCourse embedded /></div>
 		</section>
 	{:else}
+		<HomeContinue {courses} />
 		<!-- on a phone the header has no room for Quick cram: it sits over the courses -->
 		<button type="button" class="quick dx-pane narrow" onclick={() => (ui.quickCram = true)}>
 			<span class="zap" aria-hidden="true"><Zap /></span>

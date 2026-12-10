@@ -21,8 +21,7 @@
 	import { clozeHide, quizKindLabel } from '#lib/model.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { learnWithTutor } from '#lib/actions.ts';
-	import WhatsNextSheet from '#lib/components/WhatsNextSheet.svelte';
+	import { chooseNext, learnWithTutor } from '#lib/actions.ts';
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import Compass from '@lucide/svelte/icons/compass';
 
@@ -539,7 +538,7 @@
 							{#if quiz.passed === false && missUnit}
 								<Button variant="primary" size="lg" busy={tutoring} disabled={live.agent.value?.available === false} onclick={tutor}>{#snippet icon()}<GraduationCap />{/snippet}Learn what you missed with the tutor</Button>
 							{:else}
-								<Button variant="primary" size="lg" onclick={() => (ui.whatsNext = courseId)}>{#snippet icon()}<Compass />{/snippet}Choose what’s next</Button>
+								<Button variant="primary" size="lg" onclick={() => void chooseNext(courseId)}>{#snippet icon()}<Compass />{/snippet}Choose what’s next</Button>
 							{/if}
 						</div>
 					{/if}
@@ -588,8 +587,6 @@
 		{/if}
 	</main>
 </div>
-
-{#if ui.whatsNext === courseId}<WhatsNextSheet {store} />{/if}
 
 <style>
 	.focus {

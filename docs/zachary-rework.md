@@ -145,6 +145,42 @@ Dead CSS/fonts, the `components/dock/` naming made true again, duplicate "Sharin
 data without real names or emails, docs/architecture.md and README updated (accounts are optional, links,
 dock, priming), PRODUCT.md updated with the decisions (optional accounts, the new logo, rounded-square controls).
 
+### J. Decisions from the #6-onward review (`~/Downloads/cram-review-6-on-decisions.json`, 2026-12-10)
+PRs #6–#22 are on main; #23–#25 (open) are merged into `rework` (a5b0866, incl. two later #25 commits: custom
+theme colour + chat colour, start flow). Migrations 010–014 stay; ours start at **015**.
+
+- **Confidence before the reveal everywhere** (priming, chat questions, quizzes incl. end-feedback modes), with
+  **Michael's slider look** (the dithered rail), 1–10 resolution. Supersedes his after-the-answer flow.
+- **Answering a choice question**: click (or 1–9) selects, the slider sets how sure, Enter / Check reveals; a
+  mis-click is changeable until revealed. "Not sure" / "I don't know" stay as answers (count as not known, no
+  confidence asked). The optional note the tutor reads stays. Chat questions graded on the card right away,
+  bugs fixed.
+- **Question types**: multiple choice by default for learning (fast, college-like); a course setting
+  "Question types: Multiple choice / Mixed" and the quiz sheet's type picker restored so typed, numeric, cloze,
+  explain and problem questions are available. Tutor and prompts follow the setting. Never delete a question:
+  the #23 rewrite keeps the original on failure, only rewrites when the setting changes, and no "rewriting"
+  status can strand an older build.
+- **Tutoring from the latest quiz + sure-but-wrong cards**: keep, built well (cards include their choices,
+  marked as tutor-made, fix the "already a card" claim on old quizzes, never post in the learner's name).
+- **Thinking slider**: keep, renamed **Effort** (no clash with "Your thinking"); levels mapped correctly against
+  omp's default (`high`), so each step really does more; in our look.
+- **Map**: vertical, kept; module glows kept, slightly dithered and theme-aware; pins are converted (not wiped)
+  when the direction changes; the direction check script stays.
+- **Unit panel**: pages (About / Your level / Study), decluttered; prerequisites come back as a compact
+  "Needs first / Unlocks" row on About with add/remove (keyboard + phone), and a locked unit says why; recall and
+  mastery always visible.
+- **What to do now**: ONE entry point. Begin = Continue (picks up the last unfinished thing, else the next
+  planned step); "What's next" becomes Begin's chooser (roadmap of units whose prerequisites are met, Auto
+  unlocking respected); no due counts next to it.
+- **Folded sidebar**: keep it floating when folded, redesigned completely in our look (part of A).
+- **Quick cram**: keep, built well (links validated, lands in the dock, no half-made courses left behind).
+- **Local profile + photo**: keep, made intuitive; never uploaded without asking on first sign-in; photo
+  metadata stripped server-side.
+- **build.rs**: keep the "never serve a stale UI" goal; no rebuild loop when `web/build` is missing.
+- **Design lab**: his to change; the app's look is Michael's.
+- **Custom theme colour (#25, after review)**: kept only as an accent choice inside the Dusk/Ember/Tide world,
+  rendered through our dither; shown in the final review.
+
 ### I. Graphs and diagrams in chat (queued: after the #6-onward dedupe review is decided)
 Agents currently fall back to ASCII drawings (seen in a real tutor chat). Build a real drawing engine for every
 chat (tutor, guide, branches, builder) and anywhere else agents write: function plots (with KaTeX labels), vectors

@@ -72,7 +72,8 @@
 		<button type="button" class="dx-icon close" aria-label="Close" title="Close (Esc)" onclick={onclose}><X /></button>
 	</header>
 	<div class="body">{@render children()}</div>
-	{#if footer}<footer>{@render footer()}</footer>{/if}
+	<!-- a plain div, not <footer>: content blockers' cosmetic filters can hide footers, and these are the sheet's actions -->
+	{#if footer}<div class="actions" role="group" aria-label="Actions">{@render footer()}</div>{/if}
 </div>
 
 <style>
@@ -81,18 +82,24 @@
 		inset: 0;
 		z-index: 60;
 	}
+	/* A flex column capped at the window: the body scrolls and the header and footer always stay in view. (A grid
+	   with `block-size: fit-content` let Firefox push the footer, with its buttons, off the bottom of the screen.) */
 	.sheet {
 		position: fixed;
 		z-index: 61;
-		inset-block: 6vh;
+		inset-block-start: 6vh;
 		inset-inline: 0;
 		margin-inline: auto;
-		block-size: fit-content;
 		max-block-size: 88vh;
+		max-block-size: calc(100dvh - 12vh);
 		inline-size: min(var(--w), calc(100% - 24px));
-		display: grid;
-		grid-template-rows: auto minmax(0, 1fr) auto;
+		display: flex;
+		flex-direction: column;
 		outline: none;
+	}
+	header,
+	.actions {
+		flex: none;
 	}
 	header {
 		display: flex;
@@ -107,11 +114,12 @@
 		max-inline-size: 60ch;
 	}
 	.body {
+		flex: 1 1 auto;
 		overflow: auto;
 		padding: 18px 22px 22px;
 		min-block-size: 0;
 	}
-	footer {
+	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-end;

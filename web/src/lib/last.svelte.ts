@@ -72,6 +72,18 @@ class LastSeen {
 			// not persisted; fine for this tab
 		}
 	}
+
+	/** Forgets the course's last thing when it is one of these chats (deleted): Continue no longer offers it. */
+	forgetChats(courseId: string, chatIds: string[]): void {
+		const l = this.#by[courseId];
+		if (l?.kind !== 'chat' || !chatIds.includes(l.chatId)) return;
+		delete this.#by[courseId];
+		try {
+			localStorage.removeItem(PREFIX + courseId);
+		} catch {
+			// gone for this tab anyway
+		}
+	}
 }
 
 export const lastSeen = new LastSeen();

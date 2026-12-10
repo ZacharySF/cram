@@ -146,6 +146,7 @@ export interface Api {
 	chats(courseId: string): Promise<Chat[]>;
 	createChat(body: NewChat): Promise<Chat>;
 	patchChat(id: string, body: ChatPatch): Promise<Chat>;
+	/** Deletes the chat with every branch under it; their agents stop. */
 	deleteChat(id: string): Promise<void>;
 	messages(chatId: string): Promise<ChatMessage[]>;
 	send(chatId: string, body: SendMessage): Promise<void>;

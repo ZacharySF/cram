@@ -27,8 +27,18 @@
 
 	$effect(() => store.plan.ensure());
 	const map = $derived(store.graph.value ? roadmap(store.graph.value, store.plan.value) : null);
-	const play = $derived(playStep(store, here));
-	const planned = $derived(play?.verb === 'Continue' ? nextStep(store, here) : null);
+	// Begin's own action, unless it is just "What's next" (this list)
+	const play = $derived.by(() => {
+		const p = playStep(store, here);
+		return p && !p.step.chooser ? p : null;
+	});
+	const planned = $derived.by(() => {
+		const n = play?.verb === 'Continue' ? nextStep(store, here) : null;
+		return n && !n.chooser ? n : null;
+	});
+	// the units Begin (and the planned step under it) already offer are not listed again
+	const offered = $derived(new Set([...(play?.step.unitIds ?? []), ...(planned?.unitIds ?? [])]));
+	const ready = $derived(map?.now.filter((n) => !offered.has(n.unit.id)) ?? []);
 
 	let panel = $state<HTMLElement>();
 	let place = $state({ top: 0, left: 0, width: 420, max: 600, phone: false });
@@ -134,10 +144,10 @@
 
 	{#if map}
 		<div class="scroll">
-			{#if map.now.length}
+			{#if ready.length}
 				<p class="dx-label sec">Ready to learn</p>
 				<ol class="road">
-					{#each map.now as n (n.unit.id)}
+					{#each ready as n (n.unit.id)}
 						<li>
 							<button type="button" class="row dx-dith" class:top={n.top} data-item onclick={() => run(() => void learnWithTutor(store, n.unit.id))} title={`Learn ${n.unit.title} with the tutor`}>
 								<span class="dot" aria-hidden="true"></span>
@@ -152,7 +162,7 @@
 				</ol>
 			{:else if map.left === 0}
 				<p class="done">Every unit is learned. Keep it fresh with reviews and a mock exam.</p>
-			{:else}
+			{:else if !map.now.length}
 				<p class="done dx-soft">Nothing is open to learn yet. Finish what’s under way first.</p>
 			{/if}
 

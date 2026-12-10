@@ -258,7 +258,11 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 	}
 }
 
-export type Step = { label: string; detail: string; run: () => void };
+/**
+ * One thing to do. `unitIds`: the units it teaches (What's next leaves them out of its list, since Begin already
+ * offers them); `chooser`: it only opens What's next.
+ */
+export type Step = { label: string; detail: string; run: () => void; unitIds?: string[]; chooser?: boolean };
 
 /**
  * The unit to learn next: today's first planned Learn (or once-over) not yet done, else the first unit in learning
@@ -313,7 +317,7 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 			case 'learn':
 			case 'onceOver':
 				if (uid && !g.chats.some((c) => c.id === here && c.role === 'tutor' && c.unitIds.includes(uid)))
-					return { label: `Learn: ${title(uid)}`, detail: `about ${minutes(item.minutes)} with the tutor`, run: () => void learnWithTutor(store, uid) };
+					return { label: `Learn: ${title(uid)}`, detail: `about ${minutes(item.minutes)} with the tutor`, run: () => void learnWithTutor(store, uid), unitIds: [uid] };
 				break;
 			case 'review':
 			case 'recap':
@@ -342,7 +346,7 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 	}
 	if (due > 0) return { label: 'Review', detail: 'what’s due', run: () => reviewUnits(store.id) };
 	if (!g.units.length) return null;
-	return { label: 'What’s next', detail: 'pick what to learn', run: () => void chooseNext(store.id) };
+	return { label: 'What’s next', detail: 'pick what to learn', run: () => void chooseNext(store.id), chooser: true };
 }
 
 /**
@@ -389,7 +393,7 @@ export function resumeStep(store: CourseStore): Step | null {
 					: outline
 						? `step ${Math.min(outline.current + 1, outline.steps.length)} of ${outline.steps.length}`
 						: 'pick up where you left off';
-			return { label, detail, run: () => ui.dock.open({ courseId: store.id, chatId: c.id }) };
+			return { label, detail, run: () => ui.dock.open({ courseId: store.id, chatId: c.id }), unitIds: c.unitIds };
 		}
 		case 'quiz': {
 			const q = store.quizOf(last.quizId).value;

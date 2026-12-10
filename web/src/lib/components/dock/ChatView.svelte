@@ -261,8 +261,8 @@
 			<section class="whats-next dx-pane" aria-label="Lesson finished" in:dissolve={{ duration: 200 }}>
 				<p class="dx-label">Lesson finished</p>
 				<div class="next-row">
-					{#if next}<Button variant="primary" onclick={next.run}>{next.label}</Button>{/if}
-					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next ? 'Something else' : 'Choose what’s next'}</button>
+					{#if next && !next.chooser}<Button variant="primary" onclick={next.run}>{next.label}</Button>{/if}
+					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next && !next.chooser ? 'Something else' : 'Choose what’s next'}</button>
 				</div>
 			</section>
 		{/if}

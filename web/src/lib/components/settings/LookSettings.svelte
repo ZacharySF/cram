@@ -179,26 +179,26 @@
 		</div>
 
 		{#if !compact}
-		<div class="preview dx-pane" inert role="group" aria-label="Preview">
-			<span class="dx-label">Preview</span>
-			<div class="strip"><DitherFill ramp="up" from={0.2} to={1} cell={3} colors={ink.sweep} /></div>
-			<div class="line">
-				<Button variant="primary">Begin</Button>
-				<span class="dx-chip" style:--tone="var(--dx-accent-ink)"><span class="dx-dot"></span>ready</span>
+			<div class="preview dx-pane" inert role="group" aria-label="Preview">
+				<span class="dx-label">Preview</span>
+				<div class="strip"><DitherFill ramp="up" from={0.2} to={1} cell={3} colors={ink.sweep} /></div>
+				<div class="line">
+					<Button variant="primary">Begin</Button>
+					<span class="dx-chip" style:--tone="var(--dx-accent-ink)"><span class="dx-dot"></span>ready</span>
+				</div>
+				<div class="rows">
+					<span class="r dx-dith on">Map</span>
+					<span class="r dx-dith">Plan</span>
+				</div>
+				<div class="chat">
+					<p class="agent">Want to try the first step together?</p>
+					<p class="you">Yes, show me how it starts.</p>
+				</div>
+				<div class="line">
+					<span class="dx-chip mark right">Right</span>
+					<span class="dx-chip mark wrong">Not quite</span>
+				</div>
 			</div>
-			<div class="rows">
-				<span class="r dx-dith on">Map</span>
-				<span class="r dx-dith">Plan</span>
-			</div>
-			<div class="chat">
-				<p class="agent">Want to try the first step together?</p>
-				<p class="you">Yes, show me how it starts.</p>
-			</div>
-			<div class="line">
-				<span class="dx-chip mark right">Right</span>
-				<span class="dx-chip mark wrong">Not quite</span>
-			</div>
-		</div>
 		{/if}
 	</div>
 </section>

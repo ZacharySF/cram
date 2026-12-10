@@ -7,7 +7,8 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && node scripts/check-map-direction.mjs"
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && node scripts/check-map-direction.mjs",
+		"test": "node --test 'src/**/*.test.ts'"
 	},
 	"devDependencies": {
 		"@fontsource-variable/bricolage-grotesque": "^5.3.1",
@@ -25,6 +26,7 @@
 		"@sveltejs/adapter-static": "4.0.0",
 		"@sveltejs/kit": "3.0.1",
 		"@sveltejs/vite-plugin-svelte": "7.3.1",
+		"@types/node": "^24.19.4",
 		"svelte": "5.57.2",
 		"svelte-check": "4.7.7",
 		"typescript": "^6.0.3",

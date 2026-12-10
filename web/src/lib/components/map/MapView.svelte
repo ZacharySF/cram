@@ -5,6 +5,7 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import Pin from '@lucide/svelte/icons/pin';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
 	import { ink, theme } from '#lib/dx/theme.svelte.ts';
@@ -16,6 +17,7 @@
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
+	import { VIEW_PAD, hiddenAbove, startView, topTy } from './view.ts';
 	import { BAYER_TILE, GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
 
 	/**
@@ -59,39 +61,26 @@
 		return () => ro.disconnect();
 	});
 
-	/**
-	 * Frames the whole map when it fits at a readable scale (≥ 0.85, labels ≥ 12 px). Otherwise fits the width (never
-	 * below that scale) and starts at the top of the flow: the open unit, else the first unit being learned or ready,
-	 * sits near the top of the view with what it unlocks below it, a scroll away.
-	 */
+	/** Frames the map (view.ts): whole when it fits readably, else from its top, or down at the unit to look at. */
 	function fit(smooth = true) {
 		if (!vw || !vh) return;
-		const b = L.bounds;
-		const pad = 32;
-		const readable = 0.85;
-		const kw = Math.min(1.15, (vw - pad * 2) / Math.max(1, b.w));
-		const whole = Math.min(kw, (vh - pad * 2) / Math.max(1, b.h));
-		animate = smooth && !reducedMotion();
-		if (whole >= readable) {
-			k = whole;
-			tx = (vw - b.w * whole) / 2 - b.x * whole;
-			ty = (vh - b.h * whole) / 2 - b.y * whole;
-			return;
-		}
-		k = Math.max(readable, kw);
 		const first = g.states
 			.filter((s) => s.status === 'learning' || s.status === 'ready')
 			.map((s) => L.units.get(s.unitId))
 			.filter((p) => p !== undefined)
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
-		const p = (open ? L.units.get(open) : undefined) ?? first ?? { x: b.x + b.w / 2, y: b.y + NODE_H / 2 };
-		// centre what fits; otherwise put the focus there without leaving empty ground past the map's edges
-		const minTx = vw - pad - (b.x + b.w) * k;
-		const maxTx = pad - b.x * k;
-		tx = minTx >= maxTx ? (vw - b.w * k) / 2 - b.x * k : Math.min(maxTx, Math.max(minTx, vw / 2 - p.x * k));
-		const minTy = vh - pad - (b.y + b.h) * k;
-		const maxTy = pad - b.y * k;
-		ty = minTy >= maxTy ? (vh - b.h * k) / 2 - b.y * k : Math.min(maxTy, Math.max(minTy, pad + 40 - (p.y - NODE_H / 2) * k));
+		const v = startView(L.bounds, vw, vh, (open ? L.units.get(open) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
+		animate = smooth && !reducedMotion();
+		k = v.k;
+		tx = v.tx;
+		ty = v.ty;
+	}
+	// rows above the top edge: the map says so, and the cue takes you up
+	const above = $derived(g.units.length > 0 && hiddenAbove(L.bounds, k, ty));
+	function toTop() {
+		touched = true;
+		animate = !reducedMotion();
+		ty = topTy(L.bounds, k);
 	}
 	// frame the map when it first appears and as it grows, until the learner moves it
 	$effect(() => {
@@ -304,8 +293,8 @@
 			if (e.key in PAN) {
 				tx += PAN[e.key][0];
 				ty += PAN[e.key][1];
-			} else if (e.key === 'Home') ty = 32 - b.y * k;
-			else if (e.key === 'End') ty = vh - 32 - (b.y + b.h) * k;
+			} else if (e.key === 'Home') ty = topTy(b, k);
+			else if (e.key === 'End') ty = vh - VIEW_PAD.bottom - (b.y + b.h) * k;
 			else ty += (e.key === 'PageUp' ? 1 : -1) * vh * 0.8;
 		} else if (e.key === 'Escape') {
 			ui.selected = [];
@@ -512,6 +501,12 @@
 			></button>
 		{/each}
 	</div>
+
+	{#if above}
+		<button type="button" class="above dx-pane dx-dith" class:low={vw < 760} title="Back to the top of the map (Home)" onpointerdown={(e) => e.stopPropagation()} onclick={toTop} transition:dissolve={{ duration: 160 }}>
+			<ArrowUp aria-hidden="true" />More above
+		</button>
+	{/if}
 
 	<div class="tools dx-pane" role="toolbar" aria-label="Map view">
 		<button type="button" class="dx-icon" aria-label="Zoom in" title="Zoom in (+)" onclick={() => zoomAt(1.2)}><ZoomIn /></button>
@@ -763,6 +758,33 @@
 	.chat.asking {
 		border-color: var(--dx-accent-ink);
 		background: var(--dx-accent);
+	}
+	/* rows hidden above the top edge: a quiet cue at the top, under the corner actions when the map is narrow */
+	.above {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-start: 50%;
+		translate: -50% 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		block-size: 28px;
+		padding: 0 10px;
+		border-radius: var(--dx-r);
+		font: 400 11.5px / 1 var(--dx-mono);
+		color: var(--dx-ink-2);
+		background-color: var(--dx-pane-2);
+		cursor: pointer;
+	}
+	.above.low {
+		inset-block-start: 52px;
+	}
+	.above:hover {
+		color: var(--dx-ink);
+	}
+	.above :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
 	}
 	.tools {
 		position: absolute;

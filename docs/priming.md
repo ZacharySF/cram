@@ -1,8 +1,10 @@
 # Priming: "Find what you know"
 
-A short adaptive session, run full screen from the map, that finds what the learner already knows so teaching and the plan are
-sized to them. Contract types: `Familiarity`, `Prior`, `PriorSource`, `PrimingStatus`, `PrimingSession`, … in
-`crates/contract/src/lib.rs` (§ priming); `Unit.prior`, `Course.priming`, `PlanItemKind::{Prime, ProveIt}`,
+A short adaptive session that finds what the learner already knows so teaching and the plan are sized to them. It
+runs in the agent dock beside the map, which colours itself as the answers come in; dragging the dock to full screen
+gives the focused layout. Contract types: `Familiarity`, `Prior`, `PriorSource`, `PrimingStatus`, `PrimingSession`,
+`PrimingAnswer`, `PrimingNext`, `StrugglingWith`, … in `crates/contract/src/lib.rs` (§ priming); `Unit.prior`,
+`Unit.struggling`, `Course.priming`, `CourseSettings.questionTypes`, `PlanItemKind::{Prime, ProveIt}`,
 `Event::PrimingChanged`.
 
 ## Backwards compatibility (hard requirement)
@@ -47,7 +49,8 @@ pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32;
 pub fn finish(beliefs: &[UnitBelief], now: Ms) -> Vec<(Id, Prior)>;
 /// Plan learning minutes for a set of priors (used for plan_minutes_before/now).
 pub fn learning_minutes(view: &CourseView, priors: &[(Id, Option<Familiarity>)]) -> u32;
-/// "How confident were you?" (1–10) read as the three levels the rules use: 1–3 Guess, 4–6 Unsure, 7–10 Sure.
+/// "How sure are you?" (1–10, set before the reveal) read as the three levels the rules use: 1–4 Guess, 5–7 Unsure,
+/// 8–10 Sure. `sure_level` checks the range and maps an optional rating.
 pub fn confidence(sure: u8) -> Confidence;
 ```
 
@@ -84,51 +87,61 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 ## Server
 
 Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not given) and
-`priming_questions.flagged`; 010 adds `priming_answers.note` ('' when none). Endpoints (`/api`):
+`priming_questions.flagged`; 010 adds `priming_answers.note` ('' when none); 015 renames `flagged` to `struggling`
+(the data is kept: a flag was the same learner signal). Endpoints (`/api`):
 
 | Method & path | Body → Response |
 |---|---|
 | POST `/courses/:id/priming` | `StartPriming` → `PrimingSession` (Preparing while the bank is written, then Ready with `current`) |
 | GET `/courses/:id/priming` | → `PrimingSession \| null` (the open session, for resuming after reload) |
 | GET `/priming/:id` | → `PrimingSession` |
-| POST `/priming/:id/answer` | `PrimingAnswer` → `PrimingSession` with `feedback` (right or wrong, the answer key, the explanation); not counted yet, and no other answer is taken until its confidence |
-| POST `/priming/:id/confidence` | `PrimingConfidence` (`sure` 1–10 or null, optional `note` up to 2000 characters, trimmed) → `PrimingSession` (the answer counts with that confidence; next `current`) |
-| POST `/priming/:id/flag` | `FlagPrimingQuestion` → `PrimingSession` (the question is withdrawn and never asked again; an answer to it still waiting is dropped) |
+| POST `/priming/:id/answer` | `PrimingAnswer` (the pick and `sure` 1–10, required unless `dontKnow` or `notSure`) → `PrimingSession` with `feedback` (right or wrong, the answer key, the explanation, the `sure` given); not counted yet, and a second answer to the same question returns the first |
+| POST `/priming/:id/next` | `PrimingNext` (`questionId` of the answer on screen, optional `note` up to 2000 characters, trimmed) → `PrimingSession` (the answer counts; next `current`); sent twice it counts once |
+| POST `/priming/:id/struggling` | `StrugglingWith` (`questionId`, `struggling`) → `PrimingSession` |
 | POST `/priming/:id/rate` | `SelfRating` → `PrimingSession` (self-sort, or correcting a unit before finishing) |
-| POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done) |
+| POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done); an answer still on screen counts first |
 | POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
 | POST `/courses/:id/priming/skip` | → `Course` (priming Skipped) |
 | PATCH `/units/:id/prior` | `PriorPatch` → `Unit` (map override; Known by hand → source SelfRated, still needs Prove it) |
 
-- **Question bank**: a `priming_writer` worker (new prompt `prompts/priming_writer.md`, host tool
-  `submit_priming_questions`) writes, per unit, one Recall, one Core and one Stretch question (Mcq, TrueFalse or
-  Numeric; Mcq preferred; distractors are real misconceptions; objective verbatim; explanation). Units are batched
-  ~8 per worker, at most 2 workers at once (respect the 3-process pool), using the unit's objectives and source refs.
-  The session becomes Ready as soon as the first batch lands; `next` only considers units whose bank exists; later
-  batches arrive while the learner answers (`PrimingChanged`). Validation + one retry, like the quiz writer.
+- **Question bank**: a `priming_writer` worker (prompt `prompts/priming_writer.md`, host tool
+  `submit_priming_questions`) writes, per unit, one Recall, one Core and one Stretch question with distractors that are
+  real misconceptions, the objective verbatim and an explanation. The kinds follow the course's **Question types**
+  setting: Multiple choice (the default) asks Mcq only; Mixed allows Mcq, TrueFalse and Numeric. Changing the
+  setting marks the bank stale so the next session asks the allowed kinds. Units are batched ~8 per worker, at most 2
+  workers at once (respect the 3-process pool). The session becomes Ready as soon as the first batch lands; `next`
+  only considers units whose bank exists; later batches arrive while the learner answers (`PrimingChanged`).
+  Validation + one retry, like the quiz writer.
 - **New courses**: when a Builder chat finishes its turn and the course is NotStarted, prefetch the bank in the
   background (the "your map's ready" card then starts instantly). Existing courses: written on Start.
-- **Confidence after the feedback**: an answer is stored at once (graded, `sure` NULL) but moves no belief until
-  `confidence` arrives; until then it is the session's `feedback` (a reload shows it again). **Good enough** while it
-  shows counts it with no confidence. Stored `confidence` is `cram_core::priming::confidence(sure)`, so confident
-  misses and the rules above read Sure as 7–10.
-- **Flags**: a flagged question stays in the bank (`flagged = 1`) but is never fresh, so no session asks it again.
-  When it was its unit's last fresh question and the session still needs the unit, the unit is rewritten at once,
-  and every writer sees the unit's flagged prompts as "don't repeat these".
+- **How sure, before the reveal**: confidence after seeing the result is distorted and erases sure-but-wrong answers,
+  which are the most valuable signal. So `answer` carries `sure` with the pick; the answer is graded and stored at
+  once and shown back as `feedback` (a reload shows it again), and it moves beliefs only on `next`. **Good enough**
+  while feedback shows counts that answer. Stored `confidence` is `cram_core::priming::confidence(sure)`, so the
+  rules above read Sure as 8–10 and a sure miss is a confident miss. "Not sure" and "I haven't learned this yet"
+  have no `sure`.
+- **Struggling**: "I'm struggling with this" is the learner's signal, not a judgement on the question: the question
+  stays in the bank and can be asked again. Marking stores `struggling = 1` on the question it was said on (the
+  tutor sees where it got hard); the mark belongs to the unit, so every question of a marked unit comes back with
+  `struggling: true`, and taking it back on any of them clears the whole unit. `Unit.struggling` is true while any
+  question of the unit is marked: the plan moves the unit as early as its prerequisites allow, crunch takes it
+  first, and `unit_detail` lists the marked questions under `struggling` so the tutor starts there.
 - **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
 - **Finish**: write priors for units in scope (skipping mastered/tested-out ones; a unit this session never reached
   keeps the level an earlier session or the learner gave it, so stopping a second session early never wipes the
   first), seed Known units' never-reviewed cards, create a `Placement`-kind quiz titled "Prove it" over the Known
-  units (2 questions per unit, Mcq/Numeric/Short, Immediate feedback off, pass mark = course mastery threshold) via
-  the existing quiz writer, and return the result.
-- **Prove it grading is per unit**: on finish of a quiz titled/flagged Prove it, each unit with score ≥ threshold →
-  `tested_out = true`, prior source Proven; below → prior Partial with the missed objectives, its seeded cards that
-  are still unreviewed since seeding reset to New. (Add a `prove_it` boolean column on quizzes rather than matching the title.)
-- **Tutor**: `unit_detail` includes `prior` (level, missed objectives) and the unit's confident misses; tutor prompt:
-  Partial → teach only the missed objectives, then the checkpoint; New with a priming answer → skip the opening probe
-  (it's done); confident misses → start there.
+  units (2 questions per unit, Immediate feedback off, pass mark = course mastery threshold) via the existing quiz
+  writer, and return the result.
+- **Prove it grading is per unit**: on finish of a Prove it quiz (`quizzes.prove_it`), each unit with score ≥
+  threshold → `tested_out = true`, prior source Proven; below → prior Partial with the missed objectives, its seeded
+  cards that are still unreviewed since seeding reset to New.
+- **Tutor**: `unit_detail` includes `prior` (level, missed objectives), the unit's confident misses, the priming
+  answers with their notes, and the struggling questions; tutor prompt: Partial → teach only the missed objectives,
+  then the checkpoint; New with a priming answer → skip the opening probe (it's done); struggling or confident misses
+  → start there.
 - **Builder**: after `create_units` on a NotStarted course, its final message ends with the offer (the UI shows the card).
-- Events: `PrimingChanged` on every session change; `GraphChanged`/`PlanChanged`/`CardsChanged` on finish and prior patches.
+- Events: `PrimingChanged` on every session change; `GraphChanged`/`PlanChanged`/`CardsChanged` on finish, prior
+  patches and struggling.
 
 ## UI
 
@@ -139,30 +152,37 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
   **Find what you know** action) or an applied share update brings it back. Begin's first step is the `Prime` plan
   item.
 - **Always there**: the map's top-right actions hold **Find what you know** (resumes an open session) or, once
-  priming is Done, **Check what I still know**, next to Add unit. Key `F` on any course screen; the palette lists it
-  with the key.
-- **Session**: full screen at `/c/[id]/prime`, a focus mode like Review: no course chrome, a thin progress line
-  with the count, **×** or Esc back to the map (an open session keeps going and resumes there from any way in). One
-  centred column with the question large, on two slides. Slide 1: the question alone, **Flag** top right, keys 1–4
-  choose (choices as large rows; a number answer is one big field), Enter answers, and side by side, the same size,
-  **Not sure** (key N; `PrimingAnswer.notSure`) and **I haven't learned this yet** (key 0); no confidence yet. Slide
-  2: right or wrong (or Not sure / Not learned yet), the answer and why, and in the same section "How confident were
-  you?" on a 1–10 slider (`SureSlider`: the palette's a1 → a2 → a3 sweep, keys 1–9 and 0 = 10, "7 / 10"; not after
-  Not sure or not learned), and under it "What did you know, and what didn't you?" (after "I haven't learned this
-  yet": "What have you seen of this?"; after Not sure: "What part were you unsure about?"), an optional note the
-  tutor reads in `unit_detail` (`note` and `notSure` on `primingAnswers`, `note` on
-  `primingConfidentMisses`); while typing in it digits and Enter are text, Ctrl/Cmd Enter is Next, Esc leaves it.
-  Then **Next** (Enter). Flag on either slide marks it Flagged and holds it on screen until Next. The foot:
-  "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any time, and
-  **Stop** (drops the session). Preparing: a Loader and "Writing questions for 26 units…", first question as soon as
-  ready. Reload resumes the open session (on slide 2 if an answer waits for its confidence). Once nothing is left
-  to ask, the units in scope are listed with their levels to change any before planning.
-- **Self-sort**: the same screen; each unit with its objectives and Know it / Some / New buttons, in topo order,
+  priming is Done, **Check what I still know**. Key `F` on any course screen; the palette lists it with the key.
+- **Where it runs**: a `priming` view in the agent dock (`components/priming/PrimingDock.svelte`), opened at half
+  width so the map shows on the left. The map colours its units by the open session (known, some of it, new, being
+  asked now) and fades the units outside it, with its own legend. The dock's sizes all work: side (compact layout),
+  half, and full screen, which gives the focused one-column layout. There is no separate `/c/[id]/prime` page any
+  more. Closing the dock keeps the session; Find what you know or Continue resumes it.
+- **Question slide** (`PrimingQuestion.svelte`): the unit's name and **I'm struggling with this** (a toggle, on for
+  every question of a marked unit, "Struggling with this unit"; pressed again it takes the unit's mark off), the
+  question large, then the choices as rows (`ChoiceList`: click or keys 1–9 pick, and the pick can change until the
+  reveal; a number answer is one big field), then **How sure are you?** on the dithered 1–10 rail (`SureRail`: ← →
+  or a click; 1–4 reads as a guess, 5–7 unsure, 8–10 sure), then **Check** (Enter). Side by side, the same size:
+  **Not sure** (key N) and **I haven't learned this yet** (key 0), which answer at once with no how-sure.
+- **Feedback slide**: right or not quite (or Not sure / Not learned yet) with "you said 9 / 10", the choices again
+  with the right one in the accent and a wrong pick dashed, why, "You were sure about this one: the tutor starts
+  here" after a sure miss, and an optional note: "What did you know, and what didn't you?" (after "I haven't learned
+  this yet": "What have you seen of this?"; after Not sure: "What part were you unsure about?"), which the tutor reads
+  in `unit_detail`. While typing in it digits and Enter are text, Ctrl/Cmd Enter is Next, Esc leaves it. Then
+  **Next** (Enter).
+- **Foot**: "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any
+  time, and **Stop** (drops the session). Preparing: a Loader and "Writing questions for 26 units…", first question
+  as soon as ready. Once nothing is left to ask, the units in scope are listed with their levels to change any before
+  planning.
+- **Self-sort**: the same dock view; each unit with its objectives and Know it / Some / New buttons, in topo order,
   with the same foot.
-- **Result**: the same screen: how the units sorted, the plan change in one line (+ ready-by dates when there's an
-  exam), "You were sure about these and they were off" with answer + explanation, **Change a unit's level** (the
-  list again), **Go to my plan** / **Back to the map**, and, if any Known, "Prove it is on your plan for
-  today/tomorrow". Back on the map, units show their priors (knew it / refresher).
-- **Unit drawer**: shows the prior in words ("You knew most of this; the refresher covers: …") and a control to change
-  it; "Check what I still know" on a unit or branch starts a scoped session.
-- Fixture: every route works on `?fixture=1`.
+- **Result**: in the dock, big numbers in Geist Pixel: how the units sorted, the plan change in one line (+ ready-by
+  dates when there's an exam), "You were sure about these and they were off" with answer + explanation, **Change a
+  unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is on your plan for today/tomorrow".
+  The map keeps showing the priors (knew it / refresher).
+- **Unit drawer**: shows the prior in words ("You knew most of this; the refresher covers: …") with a control to
+  change it, and a "struggling" chip on a marked unit; "Check what I still know" on a unit or branch starts a
+  scoped session.
+- **Question types** (Settings › Questions, and the quiz sheet's type picker): Multiple choice (default) or Mixed.
+  Find what you know, quizzes and the tutor's questions follow it.
+- Fixture: every screen works on `?fixture=1`.

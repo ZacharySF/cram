@@ -122,10 +122,14 @@ class AccountStore {
 			return;
 		}
 		if (s.state === 'waiting') {
+			// an answer sent before the finish, arriving after it
+			if (this.signin?.state === 'done') return;
 			this.signin = s;
 			this.#later();
 		} else if (s.state === 'done') {
-			// only a sign-in showing here says so; one finished before a reload just reads the account again
+			// only a sign-in showing here says so; one finished before a reload just reads the account again. Two checks
+			// can be in flight at once (the poll and the server's event): the second must not clear what the first showed.
+			if (this.signin?.state === 'done') return;
 			const shown = this.signin?.state === 'waiting';
 			void this.refresh();
 			this.signin = shown ? s : null;

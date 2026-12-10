@@ -1,5 +1,6 @@
 <script lang="ts">
 	import CloudOff from '@lucide/svelte/icons/cloud-off';
+	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -16,6 +17,7 @@
 	 */
 	void account.load();
 	const me = $derived(account.current?.signedIn ? (account.me ?? null) : null);
+	const onProfile = $derived(page.url.pathname === '/profile');
 
 	let leaving = $state(false);
 	let error = $state('');
@@ -46,7 +48,11 @@
 				<span class="dx-faint mail">{me.email}</span>
 			</span>
 		</div>
-		<p class="dx-soft line">Signed in. Friends, your profile and sending courses work. <a class="dx-link" href="/profile">Profile</a> · <a class="dx-link" href="/friends">Friends</a></p>
+		<p class="dx-soft line">
+			Signed in. Friends, your profile and sending courses work.
+			{#if !onProfile}<a class="dx-link" href="/profile">Profile</a> ·{/if}
+			<a class="dx-link" href="/friends">Friends</a>
+		</p>
 		<div class="acts">
 			<Button busy={leaving} disabled={leaving} onclick={offline}>
 				{#snippet icon()}<CloudOff aria-hidden="true" />{/snippet}

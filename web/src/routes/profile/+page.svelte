@@ -19,10 +19,10 @@
 
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
-	 * no profile, a line and "Make a profile"), then your courses with who sees each beside Settings › Account (sign in,
-	 * or Go offline), then the Look. Signed in, the courses are the ones listed online, each with "Remove from profile",
-	 * a line says when profile changes are still waiting to go out, and Delete my online account sits at the end of the
-	 * account side. Offline, every course here shows who can see it (changeable).
+	 * no profile, a line and "Make a profile"), then every course here with who can see it (changeable) beside
+	 * Settings › Account (sign in, or Go offline), then the Look. Signed in, "On your profile" shows what others see,
+	 * each with "Remove from profile", a line says when profile changes are still waiting to go out, and Delete my
+	 * online account sits at the end of the account side.
 	 */
 	const me = $derived(account.current?.signedIn ? (account.me ?? null) : null);
 	const meId = $derived(me?.id);
@@ -51,9 +51,9 @@
 		};
 	});
 
-	// offline: the courses here, read from the live list
+	// the courses here, read from the live list
 	$effect(() => {
-		if (!me) live.courses.ensure();
+		live.courses.ensure();
 	});
 	const here = $derived(
 		[...(live.courses.value ?? [])]
@@ -68,6 +68,8 @@
 			await api.patchCourse(id, { visibility: v });
 			await live.courses.load();
 			privacy[id] = { error: null };
+			// the listing follows through the queue; read the profile again so the change shows when it already went out
+			if (meId) attempt++;
 		} catch (err) {
 			privacy[id] = { error: message(err) };
 		}
@@ -202,63 +204,77 @@
 	<ProfileOffer />
 
 	<div class="split">
-		<section class="block" aria-labelledby="courses-title">
-			<div class="bar">
-				<h2 class="h2" id="courses-title">{me ? 'On your profile' : 'Your courses'}</h2>
-				<span class="dx-hint">{me ? 'Shared courses set to Friends or Everyone. Change who sees one in its settings.' : 'Friends and Everyone show a course on your profile once you share it and sign in. Until then only you see it.'}</span>
-			</div>
-			{#if me}
-				{#if account.current?.pendingListings}
-					<p class="dx-hint pending" role="status">
-						{account.current.pendingListings === 1 ? 'One change is' : `${account.current.pendingListings} changes are`} still on the way to your profile. CRAM keeps trying in the background.
-					</p>
-				{/if}
-				{#if error}
+		<div class="main">
+			<section class="block" aria-labelledby="courses-title">
+				<div class="bar">
+					<h2 class="h2" id="courses-title">Your courses</h2>
+					<span class="dx-hint">
+						{me
+							? 'Who can see each one. Friends and Everyone show a course on your profile once it’s shared.'
+							: 'Who can see each one. Friends and Everyone show a course on your profile once you share it and sign in; until then only you see it.'}
+					</span>
+				</div>
+				{#if live.courses.error && !live.courses.value}
 					<p class="dx-error" role="alert">
-						{error}
-						<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+						Couldn’t load your courses: {live.courses.error}
+						<button type="button" class="dx-link" onclick={() => live.courses.load()}>Try again</button>
 					</p>
-				{:else if !profile}
-					<div class="wait"><Loader kind="breathe" size={16} label="Loading your profile" /></div>
-				{:else if !courses.length}
-					<p class="dx-soft empty">Nothing on your profile yet. Share a course and pick Friends or Everyone in its settings to show it here.</p>
+				{:else if !live.courses.value}
+					<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
+				{:else if !here.length}
+					<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
 				{:else}
-					<div class="grid">
-						{#each courses as c (c.shareId)}
-							{@const r = removing[c.shareId]}
-							<ProfileCourseTile course={c}>
-								<button type="button" class="dx-link" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
-								{#if r?.error}<p class="dx-error" role="alert">Couldn’t remove it, so it stays. {r.error}</p>{/if}
-							</ProfileCourseTile>
+					<ul class="rows dx-pane">
+						{#each here as c (c.id)}
+							{@const p = privacy[c.id]}
+							{@const subject = c.subject.trim()}
+							<li>
+								<a class="what" href={`/c/${c.id}`}>
+									<span class="code dx-pixel">{c.title}</span>
+									{#if subject}<span class="dx-soft sub">{subject}</span>{/if}
+								</a>
+								<PrivacyChoice bare label={`Who can see ${c.title}`} value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
+								{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it, so it stays as it was. {p.error}</p>{/if}
+							</li>
 						{/each}
-					</div>
+					</ul>
 				{/if}
-			{:else if live.courses.error && !live.courses.value}
-				<p class="dx-error" role="alert">
-					Couldn’t load your courses: {live.courses.error}
-					<button type="button" class="dx-link" onclick={() => live.courses.load()}>Try again</button>
-				</p>
-			{:else if !live.courses.value}
-				<div class="wait"><Loader kind="breathe" size={16} label="Loading your courses" /></div>
-			{:else if !here.length}
-				<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
-			{:else}
-				<ul class="rows dx-pane">
-					{#each here as c (c.id)}
-						{@const p = privacy[c.id]}
-						{@const subject = c.subject.trim()}
-						<li>
-							<a class="what" href={`/c/${c.id}`}>
-								<span class="code dx-pixel">{c.title}</span>
-								{#if subject}<span class="dx-soft sub">{subject}</span>{/if}
-							</a>
-							<PrivacyChoice bare label={`Who can see ${c.title}`} value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
-							{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it, so it stays as it was. {p.error}</p>{/if}
-						</li>
-					{/each}
-				</ul>
+			</section>
+
+			{#if me}
+				<section class="block" aria-labelledby="listed-title">
+					<div class="bar">
+						<h2 class="h2" id="listed-title">On your profile</h2>
+						<span class="dx-hint">What friends{courses.some((c) => c.visibility === 'public') ? ' and everyone' : ''} see when they open your profile.</span>
+					</div>
+					{#if account.current?.pendingListings}
+						<p class="dx-hint pending" role="status">
+							{account.current.pendingListings === 1 ? 'One change is' : `${account.current.pendingListings} changes are`} still on the way to your profile. CRAM keeps trying in the background.
+						</p>
+					{/if}
+					{#if error}
+						<p class="dx-error" role="alert">
+							{error}
+							<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+						</p>
+					{:else if !profile}
+						<div class="wait"><Loader kind="breathe" size={16} label="Loading your profile" /></div>
+					{:else if !courses.length}
+						<p class="dx-soft empty">Nothing yet. Share a course and pick Friends or Everyone above to show it here.</p>
+					{:else}
+						<div class="grid">
+							{#each courses as c (c.shareId)}
+								{@const r = removing[c.shareId]}
+								<ProfileCourseTile course={c}>
+									<button type="button" class="dx-link" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
+									{#if r?.error}<p class="dx-error" role="alert">Couldn’t remove it, so it stays. {r.error}</p>{/if}
+								</ProfileCourseTile>
+							{/each}
+						</div>
+					{/if}
+				</section>
 			{/if}
-		</section>
+		</div>
 
 		<aside class="side">
 			<div class="dx-pane pane"><AccountSettings /></div>
@@ -332,6 +348,11 @@
 		grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
 		gap: 28px;
 		align-items: start;
+	}
+	.main {
+		display: grid;
+		gap: 36px;
+		min-inline-size: 0;
 	}
 	.block {
 		display: grid;

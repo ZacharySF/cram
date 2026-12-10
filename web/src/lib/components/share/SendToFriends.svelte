@@ -125,7 +125,8 @@
 				{:else if sentTo}
 					<p class="sent" role="status"><Check aria-hidden="true" />{sentTo}</p>
 				{/if}
-				<Button variant={chosen.length ? 'primary' : 'secondary'} busy={sending} disabled={!chosen.length || sending} onclick={send}>
+				<!-- secondary: the sheet's own Get a link / Publish is its one primary -->
+				<Button busy={sending} disabled={!chosen.length || sending} onclick={send}>
 					{#snippet icon()}<Send />{/snippet}
 					{chosen.length ? `${share ? 'Send' : 'Share and send'} to ${names(chosen)}` : 'Pick who to send it to'}
 				</Button>

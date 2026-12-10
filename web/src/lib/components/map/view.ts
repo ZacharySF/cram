@@ -42,6 +42,19 @@ export function startView(b: Box, vw: number, vh: number, focus: { x: number; y:
 	else ty = clamp(top + (vh - top - bottom) * 0.4 - p.y * k, minTy, maxTy);
 	return { k, tx, ty };
 }
+/** Fit the complete map within the viewport, even when that means going below the readable starting scale. */
+export function fitAllView(b: Box, vw: number, vh: number): View {
+	const { top, side, bottom } = VIEW_PAD;
+	const width = Math.max(1, vw - side * 2);
+	const height = Math.max(1, vh - top - bottom);
+	const k = Math.min(1.15, width / Math.max(1, b.w), height / Math.max(1, b.h));
+	return {
+		k,
+		tx: (vw - b.w * k) / 2 - b.x * k,
+		ty: top + (height - b.h * k) / 2 - b.y * k,
+	};
+}
+
 
 /** Rows of the map sit above the top edge (more than a sliver), so the map shows its "More above" cue. */
 export function hiddenAbove(b: Box, k: number, ty: number): boolean {

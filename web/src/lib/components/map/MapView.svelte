@@ -7,7 +7,7 @@
 	import Pin from '@lucide/svelte/icons/pin';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
-	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
+	import { BAYER8, dissolve, reducedMotion } from '#lib/dx/dither.ts';
 	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
@@ -17,8 +17,8 @@
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath } from './layout.ts';
-	import { VIEW_PAD, hiddenAbove, startView, topTy } from './view.ts';
-	import { BAYER_TILE, GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
+	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
+	import { GLOW_CELL, glowSweep, moduleHues } from './hues.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
@@ -70,6 +70,15 @@
 			.filter((p) => p !== undefined)
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
 		const v = startView(L.bounds, vw, vh, (open ? L.units.get(open) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
+		animate = smooth && !reducedMotion();
+		k = v.k;
+		tx = v.tx;
+		ty = v.ty;
+	}
+	/** Explicit Fit action: zoom out as far as needed to show every card at once. */
+	function fitAll(smooth = true) {
+		if (!vw || !vh) return;
+		const v = fitAllView(L.bounds, vw, vh);
 		animate = smooth && !reducedMotion();
 		k = v.k;
 		tx = v.tx;
@@ -284,7 +293,10 @@
 		if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
 		if (e.key === '+' || e.key === '=') zoomAt(1.2);
 		else if (e.key === '-') zoomAt(1 / 1.2);
-		else if (e.key === '0') fit();
+		else if (e.key === '0') {
+			touched = false;
+			fitAll();
+		}
 		else if (e.key in PAN || e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'Home' || e.key === 'End') {
 			e.preventDefault();
 			touched = true;
@@ -346,40 +358,43 @@
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
-				<!-- a module's ellipses as one shape: full in the middle of each unit, gone at its rim -->
-				<radialGradient id="glow-shape">
-					<stop offset="0" stop-color="#fff" />
-					<stop offset="0.45" stop-color="#fff" stop-opacity="0.8" />
-					<stop offset="0.75" stop-color="#fff" stop-opacity="0.35" />
-					<stop offset="1" stop-color="#fff" stop-opacity="0" />
-				</radialGradient>
-				<!--
-				  One filter per module: the blur melts its ellipses into one cloud (its strength the cloud's alpha), a faint
-				  haze of the module's colour follows the cloud, and the cloud is ordered-dithered against the Bayer tile
-				  (a dot wherever the strength beats the cell's threshold) into dots of the same colour on top.
-				-->
+				<!-- Each glow is only gradients, a small reusable Bayer pattern, and a mask. No SVG filters: those
+				     rasterized the whole module again while the map was panned or zoomed. -->
 				{#each L.bands as b, i (b.module)}
 					{@const t = GLOW_CELL * 8}
-					<!-- the tile starts on the 24-unit grid just inside the module, so every module's dots line up -->
-					<filter id={`glow-${i}`} x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
-						<feGaussianBlur in="SourceGraphic" stdDeviation="36" result="cloud" />
-						<feFlood flood-color={hues[i].glow} result="hue" />
-						<feComposite in="hue" in2="cloud" operator="in" result="tinted" />
-						<feComponentTransfer in="tinted" result="haze"><feFuncA type="linear" slope="0.7" /></feComponentTransfer>
-						<feImage href={BAYER_TILE} x={Math.floor(b.box.x / t) * t} y={Math.floor(b.box.y / t) * t} width={t} height={t} preserveAspectRatio="none" result="cell" />
-						<feTile in="cell" result="bayer" />
-						<feComposite in="cloud" in2="bayer" operator="arithmetic" k2="0.5" k3="-1" result="over" />
-						<feComponentTransfer in="over" result="mask"><feFuncA type="linear" slope="255" /></feComponentTransfer>
-						<feComposite in="hue" in2="mask" operator="in" result="dots" />
-						<feMerge><feMergeNode in="haze" /><feMergeNode in="dots" /></feMerge>
-					</filter>
+					{@const ox = Math.floor(b.box.x / t) * t}
+					{@const oy = Math.floor(b.box.y / t) * t}
+					<radialGradient id={`glow-color-${i}`}>
+						<stop offset="0" stop-color={hues[i].glow} stop-opacity="0.7" />
+						<stop offset="0.45" stop-color={hues[i].glow} stop-opacity="0.56" />
+						<stop offset="0.75" stop-color={hues[i].glow} stop-opacity="0.24" />
+						<stop offset="1" stop-color={hues[i].glow} stop-opacity="0" />
+					</radialGradient>
+					<radialGradient id={`glow-fade-${i}`}>
+						<stop offset="0" stop-color="white" stop-opacity="0.7" />
+						<stop offset="0.45" stop-color="white" stop-opacity="0.56" />
+						<stop offset="0.75" stop-color="white" stop-opacity="0.24" />
+						<stop offset="1" stop-color="white" stop-opacity="0" />
+					</radialGradient>
+					<mask id={`glow-mask-${i}`} maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox">
+						<rect width="1" height="1" fill={`url(#glow-fade-${i})`} />
+					</mask>
+					<pattern id={`glow-dots-${i}`} patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x={ox} y={oy} width={t} height={t} shape-rendering="crispEdges">
+						{#each BAYER8 as rank, j}
+							{#if rank < 32}
+								<rect x={(j % 8) * GLOW_CELL} y={Math.floor(j / 8) * GLOW_CELL} width={GLOW_CELL} height={GLOW_CELL} fill={hues[i].glow} />
+							{/if}
+						{/each}
+					</pattern>
 				{/each}
 			</defs>
-			<!-- one gradient ellipse per unit so irregular modules keep their shape; screen blending mixes neighbouring
-			     modules where their glows meet -->
+			<!-- Radial gradients create the haze directly; a static half-density Bayer pattern keeps its texture. -->
 			{#each L.bands as b, i (b.module)}
-				<g class="glow" fill="url(#glow-shape)" filter={`url(#glow-${i})`}>
-					{#each b.units as p (p.id)}<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} />{/each}
+				<g class="glow">
+					{#each b.units as p (p.id)}
+						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-color-${i})`} />
+						<ellipse cx={p.x} cy={p.y} rx={NODE_W * 1.3} ry={NODE_H * 2} fill={`url(#glow-dots-${i})`} mask={`url(#glow-mask-${i})`} />
+					{/each}
 				</g>
 			{/each}
 			{#each L.bands as b, i (b.module)}
@@ -511,7 +526,7 @@
 	<div class="tools dx-pane" role="toolbar" aria-label="Map view">
 		<button type="button" class="dx-icon" aria-label="Zoom in" title="Zoom in (+)" onclick={() => zoomAt(1.2)}><ZoomIn /></button>
 		<button type="button" class="dx-icon" aria-label="Zoom out" title="Zoom out (−)" onclick={() => zoomAt(1 / 1.2)}><ZoomOut /></button>
-		<button type="button" class="dx-icon" aria-label="Fit the map" title="Fit (0)" onclick={() => ((touched = false), fit())}><Maximize /></button>
+		<button type="button" class="dx-icon" aria-label="Fit all cards" title="Fit all cards (0)" onclick={() => ((touched = false), fitAll())}><Maximize /></button>
 	</div>
 
 	<p class="legend dx-label" aria-hidden="true">
@@ -572,7 +587,7 @@
 	}
 	.glow {
 		opacity: 0.22;
-		mix-blend-mode: screen;
+		pointer-events: none;
 	}
 	.module {
 		font-family: var(--dx-sans);

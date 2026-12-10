@@ -22,16 +22,6 @@ const parse = (s: string): Lch => {
 /** Map units (world px) per dither cell in a glow. */
 export const GLOW_CELL = 3;
 
-/**
- * The Bayer matrix as an SVG image for the glow filter's threshold: one `GLOW_CELL` square per cell, its opacity the
- * cell's threshold, so the filter can compare a glow's strength against it pixel by pixel.
- */
-export const BAYER_TILE = (() => {
-	const s = GLOW_CELL;
-	const cells = BAYER8.map((v, i) => `<rect x="${(i % 8) * s}" y="${Math.floor(i / 8) * s}" width="${s}" height="${s}" fill-opacity="${((v + 0.5) / 64).toFixed(4)}"/>`).join('');
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${8 * s}" height="${8 * s}" shape-rendering="crispEdges">${cells}</svg>`;
-	return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-})();
 
 /** The sweep the glows walk: the world's own, or your accent first and then the world's stops at least 25° from it. */
 export function glowSweep(sweep: readonly string[], accent: string | null): string[] {

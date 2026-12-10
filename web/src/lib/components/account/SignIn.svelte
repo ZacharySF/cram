@@ -1,32 +1,25 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { goto, replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import { account } from '#lib/account.svelte.ts';
+	import DeviceCode from './DeviceCode.svelte';
 	import GoogleButton from './GoogleButton.svelte';
 	import ProfileStep from './ProfileStep.svelte';
 
 	/**
 	 * The first page: the wordmark, one line, Continue with Google, making a profile on this computer (no online
 	 * account needed) and a quiet way to go on without either. Right after the first sign-in it holds the one "Nice to
-	 * meet you" step instead. A failed sign-in comes back as `/?signinError=…` and shows here in plain words, as does
-	 * Google sign-in not being set up yet; `/?signin=1` opens it for someone who went on without an account.
+	 * meet you" step instead. Continue with Google shows a short code to type on the sign-in page, on this or any
+	 * device; why it couldn't start (sign-in not set up yet, no connection) shows here in plain words. `/?signin=1`
+	 * opens it for someone who went on without an account.
 	 */
-	let error = $state(page.url.searchParams.get('signinError') ?? '');
+	let error = $state('');
 	let going = $state(false);
 	let skipping = $state(false);
 	let making = $state(false);
-
-	onMount(() => {
-		// keep the message, drop it from the address so a reload doesn't show it again
-		if (!page.url.searchParams.has('signinError')) return;
-		const url = new URL(page.url.href);
-		url.searchParams.delete('signinError');
-		replaceState(url, {});
-	});
 
 	// a saved profile on this computer opens home (the gate follows); `/?signin=1` is left behind
 	$effect(() => {
@@ -40,8 +33,8 @@
 			await account.signIn();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
-			going = false;
 		}
+		going = false;
 	}
 
 	async function skip() {
@@ -68,10 +61,14 @@
 			<h1 class="word" id="signin-title"><Logo size={44} /></h1>
 			<p class="what dx-soft">Your classes, turned into courses that teach you a little every day.</p>
 			{#if error}<p class="oops" role="alert">{error}</p>{/if}
-			<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
+			{#if account.signin}
+				<DeviceCode />
+			{:else}
+				<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
+			{/if}
 			<Button variant="secondary" size="lg" wide disabled={going || skipping} onclick={() => ((making = true), (error = ''))}>Make a profile on this computer</Button>
 			<button type="button" class="skip" disabled={going || skipping} onclick={skip}>Use without an account</button>
-			<p class="privacy dx-faint">We only use your Google name, email and photo. A profile on this computer stays on it.</p>
+			<p class="privacy dx-faint">Signing in sends your Google name, email and photo to CRAM's share service. Courses go online only when you share them. A profile on this computer stays on it.</p>
 		</section>
 	{/if}
 </main>

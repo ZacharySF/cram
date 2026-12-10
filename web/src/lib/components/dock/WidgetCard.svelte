@@ -90,16 +90,19 @@
 			return;
 		}
 		const t = e.target as HTMLElement;
-		if (/^(TEXTAREA|INPUT)$/.test(t.tagName) || t.getAttribute('role') === 'slider') return;
-		if (picks && /^[1-9]$/.test(e.key) && Number(e.key) <= widget.choices.length) {
+		if (/^(TEXTAREA|INPUT)$/.test(t.tagName)) return;
+		if (e.key === 'Enter' && picks) {
+			// also from the sure rail: pick, set how sure, Enter checks
+			e.preventDefault();
+			submit();
+		} else if (t.getAttribute('role') === 'slider') {
+			return;
+		} else if (picks && /^[1-9]$/.test(e.key) && Number(e.key) <= widget.choices.length) {
 			e.preventDefault();
 			picked = Number(e.key) - 1;
 		} else if (needsSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 			e.preventDefault();
 			sure = nudge(sure, e.key === 'ArrowRight' ? 1 : -1);
-		} else if (e.key === 'Enter' && picks) {
-			e.preventDefault();
-			submit();
 		}
 	}
 </script>

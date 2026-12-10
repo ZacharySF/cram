@@ -223,14 +223,15 @@
 			void next();
 			return;
 		}
-		if (typing || e.ctrlKey || e.altKey || e.metaKey || t.getAttribute('role') === 'slider') return;
+		if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
 		if (e.key === 'Enter') {
-			// Enter on a focused button clicks it, like any button.
+			// Enter on a focused button clicks it, like any button; on the sure rail it goes on.
 			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
 			e.preventDefault();
 			void next();
 			return;
 		}
+		if (t.getAttribute('role') === 'slider') return;
 		if (feedbackFor) return;
 		if (askSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 			e.preventDefault();

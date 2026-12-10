@@ -50,6 +50,7 @@
 	const at = (n: number) => (n - 1) / 9;
 	const zone = $derived(value === null ? null : ZONES.find((z) => value! >= z.from && value! <= z.to));
 	let track = $state<HTMLElement>();
+	let rail = $state<HTMLElement>();
 	let dragging = false;
 
 	function set(n: number) {
@@ -96,6 +97,7 @@
 	</div>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
+		bind:this={rail}
 		class="rail"
 		role="slider"
 		tabindex={readonly || disabled ? -1 : 0}
@@ -132,7 +134,11 @@
 				style:inset-inline-start={`${at(z.from) * 100}%`}
 				style:inline-size={`${(at(z.to) - at(z.from)) * 100}%`}
 				disabled={readonly || disabled}
-				onclick={() => set(z.level === 'guess' ? 3 : z.level === 'unsure' ? 6 : 9)}
+				onclick={() => {
+					set(z.level === 'guess' ? 3 : z.level === 'unsure' ? 6 : 9);
+					// focus lands on the rail, as a click on it would, so Enter checks and the arrows move it
+					rail?.focus();
+				}}
 			>
 				{z.label}
 			</button>

@@ -18,6 +18,7 @@
 	import type { Chat } from '#lib/api/bindings.ts';
 	import { DOCK_MIN, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
 	import { ROLE_ABOUT, ROLE_LABEL } from '#lib/model.ts';
+	import { deleteChat } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -172,7 +173,7 @@
 	<div class="body">
 		{#if listOpen}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="list dx-raised" bind:this={listEl} transition:dissolve={{ duration: 120 }} onkeydown={(e) => e.key === 'Escape' && (listOpen = false)}>
+			<div class="list" bind:this={listEl} transition:dissolve={{ duration: 120 }} onkeydown={(e) => e.key === 'Escape' && (listOpen = false)}>
 				<div class="list-head">
 					<span class="dx-label">Every chat in this course</span>
 					<Button variant="quiet" onclick={() => ((listOpen = false), newChat())}>
@@ -187,6 +188,7 @@
 						ui.dock.show(store.id, id);
 						listOpen = false;
 					}}
+					ondelete={(id) => deleteChat(store, id)}
 				/>
 			</div>
 		{/if}
@@ -399,6 +401,7 @@
 		min-block-size: 0;
 		display: grid;
 	}
+	/* over the chat: solid, so nothing of it shows through */
 	.list {
 		position: absolute;
 		z-index: 20;
@@ -406,7 +409,9 @@
 		inset-inline: 0;
 		max-block-size: min(70%, 520px);
 		overflow: auto;
-		border-block-end: 1px solid var(--dx-line-2);
+		background: var(--dx-pane-solid);
+		border: 1px solid var(--dx-line-2);
+		border-block-start: 0;
 		box-shadow: 0 24px 40px -16px oklch(0 0 0 / 0.7);
 	}
 	.list-head {

@@ -1077,10 +1077,17 @@ pub fn set_session_file(c: &Connection, id: &str, file: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn delete_chat(c: &Connection, id: &str) -> ApiResult<()> {
-    c.execute("UPDATE chats SET parent_id = NULL WHERE parent_id = ?1", [id])?;
-    c.execute("DELETE FROM chats WHERE id = ?1", [id])?;
-    Ok(())
+/// Deletes the chat and every branch under it; answers the deleted rows (the chat first).
+pub fn delete_chat(c: &Connection, id: &str) -> ApiResult<Vec<ChatRow>> {
+    const TREE: &str = "WITH RECURSIVE tree(id) AS (SELECT id FROM chats WHERE id = ?1 \
+                        UNION SELECT chats.id FROM chats JOIN tree ON chats.parent_id = tree.id)";
+    let rows =
+        all(c, &format!("{TREE} SELECT * FROM chats WHERE id IN tree ORDER BY id != ?1, created_at"), [id], chat_row)?;
+    if rows.is_empty() {
+        return Err(ApiErr::not_found("Chat"));
+    }
+    c.execute(&format!("{TREE} DELETE FROM chats WHERE id IN tree"), [id])?;
+    Ok(rows)
 }
 
 /// No process survives a restart: every chat starts Idle (errors are kept).

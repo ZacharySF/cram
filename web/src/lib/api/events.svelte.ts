@@ -194,6 +194,13 @@ export class CourseStore {
 		else g.chats.push(chat);
 	}
 
+	/** Takes deleted chats out of the graph's list and drops their messages, without waiting for a refetch. */
+	removeChats(ids: string[]): void {
+		const g = this.graph.value;
+		if (g) g.chats = g.chats.filter((c) => !ids.includes(c.id));
+		for (const id of ids) this.messages.delete(id);
+	}
+
 	/** Puts a quiz into the list and the single-quiz cache. */
 	upsertQuiz(q: Quiz): void {
 		const list = this.quizzes.value;

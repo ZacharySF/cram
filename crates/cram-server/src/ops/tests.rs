@@ -68,7 +68,8 @@ async fn a_link_is_a_source_with_its_address() {
     assert_eq!(graph.sources.len(), 2);
     for bad in ["", "khanacademy.org", "ftp://files.edu/x", "https://", "https://exa mple.com", "javascript:alert(1)"] {
         let e = app.add_link(c.id.clone(), link(bad, "x")).await.unwrap_err();
-        assert!(e.message.contains("web address"), "{bad}: {}", e.message);
+        // "That isn't a web address…" or, for another scheme, "Only web links (http or https)…"
+        assert!(e.message.contains("web"), "{bad}: {}", e.message);
     }
     assert!(app.add_link("nope".into(), link("https://example.com", "")).await.is_err());
     std::fs::remove_dir_all(&app.data).ok();
@@ -98,7 +99,8 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
     let (shown, prompt) = build_prompt("MATH 251", &[], &short);
     assert_eq!(shown, "Build the map from my sources.\nVideos: short ones from YouTube.");
     assert!(prompt.contains("short YouTube videos (under about ten minutes)"));
-    assert!(prompt.contains("`web_search`") && prompt.contains("`add_link`") && prompt.contains("sourceRefs"));
+    // the unit's `unitId` cites the video on it, next to the sources it already has
+    assert!(prompt.contains("`web_search`") && prompt.contains("`add_link`") && prompt.contains("`unitId`"));
 
     let any = BuildRequest { videos: Videos::Any, ..BuildRequest::default() };
     let (_, prompt) = build_prompt("MATH 251", &[], &any);

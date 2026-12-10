@@ -567,12 +567,16 @@ async fn listings_follow_visibility_in_the_background_and_unlisting_fails_closed
     assert!(app.unpublish(id.clone()).await.is_err());
     assert!(app.db.call(move |c| db::course(c, &cid)).await.expect("course").share.is_some(), "still published");
 
+    // The attempts above reached the service and were refused; count what happens once it is back.
+    let deletes = || w.calls(Method::DELETE, &format!("/v1/me/courses/{sid}")).len();
+    let puts = || w.calls(Method::PUT, "/v1/me/courses").len();
+    let (deletes_before, puts_before) = (deletes(), puts());
     w.set(&w.listings_down, false);
     app.patch_course(id.clone(), patch(Visibility::Private)).await.expect("private");
-    assert_eq!(w.calls(Method::DELETE, &format!("/v1/me/courses/{sid}")).len(), 1);
+    assert_eq!(deletes() - deletes_before, 1, "taken off once");
     assert_eq!(app.account().await.expect("account").pending_listings, 0, "the waiting rename is dropped");
     app.drain_listings().await.expect("drain");
-    assert_eq!(w.calls(Method::PUT, "/v1/me/courses").len(), 1, "a private course is never listed again");
+    assert_eq!(puts(), puts_before, "a private course is never listed again");
     cleanup(&app);
 }
 

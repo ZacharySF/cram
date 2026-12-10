@@ -124,7 +124,7 @@ async fn after_a_checkpoint_the_tutor_sees_every_answer_and_sure_misses_come_bac
     take(&app, &q.id, "q2", "0", Some(2), "Why is the inner derivative outside the cosine?").await;
     take(&app, &q.id, "q3", "0", Some(10), "").await;
     take(&app, &q.id, "q4", "1", Some(5), "").await;
-    take(&app, &q.id, "q5", "0", None, "").await;
+    take(&app, &q.id, "q5", "0", Some(8), "").await;
     let done = workers::finish(&app, q.id.clone()).await.expect("finish");
     assert_eq!((done.status, done.score, done.passed), (QuizStatus::Done, Some(0.6), Some(true)));
     assert_eq!(done.answers.iter().find(|a| a.question_id == "q1").and_then(|a| a.sure), Some(9), "1–10 kept");
@@ -136,7 +136,11 @@ async fn after_a_checkpoint_the_tutor_sees_every_answer_and_sure_misses_come_bac
     assert!(unit.mastered_at.is_some());
     assert_eq!(cards.len(), 1, "only the one they were sure about and got wrong: {cards:?}");
     let card = &cards[0];
-    assert_eq!((card.front.as_str(), card.back.as_str()), ("Question 1: d/dx sin(x^1)?", "1x^0 cos(x^1)"));
+    // the card carries the choices, so it reads like the question did
+    assert_eq!(
+        (card.front.as_str(), card.back.as_str()),
+        ("Question 1: d/dx sin(x^1)?\n\n- A. 1x^0 cos(x^1)\n- B. cos(x^1)\n- C. -1x^0 cos(x^1)", "A. 1x^0 cos(x^1)")
+    );
     assert!(card.memory.phase != Phase::New && card.memory.due <= now_ms() + DAY);
     assert_eq!(card.memory.reps, 1, "in learning steps, like a lapse in review (session tests show it is queued)");
 

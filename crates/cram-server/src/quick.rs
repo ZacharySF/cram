@@ -87,7 +87,7 @@ pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> Ap
         created_at: now,
     };
     match make(app, &course, &unit, sources, files, &topic).await {
-        Ok(chat) => {
+        Ok((unit, chat)) => {
             app.emit(Event::CourseChanged { course_id: course.id.clone() });
             app.graph_changed(&course.id);
             Ok(QuickCram { course, unit, chat })
@@ -107,7 +107,8 @@ pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> Ap
     }
 }
 
-/// The course, its unit and material in one transaction, then the Tutor chat with the topic as the first message.
+/// The course, its unit and material in one transaction, then the Tutor chat (which starts the unit), and the unit
+/// as it is stored after that.
 async fn make(
     app: &AppRef,
     course: &Course,
@@ -115,7 +116,7 @@ async fn make(
     mut sources: Vec<Source>,
     files: Vec<Staged>,
     topic: &str,
-) -> ApiResult<Chat> {
+) -> ApiResult<(Unit, Chat)> {
     for dir in [app.sources_dir(&course.id), app.chats_dir(&course.id), app.prompts_dir(&course.id)] {
         tokio::fs::create_dir_all(dir).await?;
     }
@@ -147,17 +148,23 @@ async fn make(
             Ok(())
         })
         .await?;
-    chat::create(
+    // The topic is the chat's first message when an agent can answer it; without one the chat waits, and the topic
+    // stays in the unit's summary for when the tutor is back.
+    let message = if app.agents.info(app).await.available { topic.to_owned() } else { String::new() };
+    let chat = chat::create(
         app,
         NewChat {
             course_id: course.id.clone(),
             role: ChatRole::Tutor,
             unit_ids: vec![unit.id.clone()],
-            message: topic.to_owned(),
+            message,
             effort: None,
         },
     )
-    .await
+    .await?;
+    let id = unit.id.clone();
+    let unit = app.db.call(move |c| db::unit(c, &id)).await?;
+    Ok((unit, chat))
 }
 
 #[cfg(test)]

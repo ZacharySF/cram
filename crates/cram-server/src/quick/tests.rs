@@ -124,7 +124,7 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
         role: ChatRole::Tutor,
         unit_ids: vec![q.unit.id.clone()],
         message: String::new(),
-        thinking: None,
+        effort: None,
     };
     let tutor = chat::create(&app, new).await.expect("tutor chat");
     assert_eq!((tutor.role, tutor.unit_ids.clone()), (ChatRole::Tutor, vec![q.unit.id.clone()]));
@@ -162,7 +162,7 @@ async fn a_quick_cram_deletes_like_a_course() {
         role: ChatRole::Tutor,
         unit_ids: vec![q.unit.id.clone()],
         message: String::new(),
-        thinking: None,
+        effort: None,
     };
     chat::create(&app, new).await.expect("tutor chat");
     let cid = q.course.id.clone();

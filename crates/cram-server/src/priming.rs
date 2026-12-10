@@ -68,9 +68,17 @@ pub fn shown(q: &BankQuestion, raw: &str) -> String {
     }
 }
 
-/// Answered Sure and got it wrong.
+/// Answered sure (8–10, before the reveal) and got it wrong.
 pub fn confident_miss(a: &PrimingAnswerRow) -> bool {
-    !a.correct && !a.dont_know && a.confidence == Some(Confidence::Sure)
+    !a.correct && !a.dont_know && !a.not_sure && a.confidence == Some(Confidence::Sure)
+}
+
+/// The question kinds Find what you know asks under the course's question types: always graded instantly.
+pub fn kinds(types: QuestionTypes) -> HashSet<QuestionKind> {
+    match types {
+        QuestionTypes::MultipleChoice => [QuestionKind::Mcq, QuestionKind::TrueFalse].into(),
+        QuestionTypes::Mixed => [QuestionKind::Mcq, QuestionKind::TrueFalse, QuestionKind::Numeric].into(),
+    }
 }
 
 fn open(status: PrimingSessionStatus) -> bool {
@@ -119,7 +127,7 @@ fn advance(row: &mut SessionRow, s: &Snapshot, bank: &[BankQuestion], pending: b
     row.status = if waiting { PrimingSessionStatus::Preparing } else { PrimingSessionStatus::Ready };
 }
 
-fn question_out(s: &Snapshot, q: &BankQuestion) -> PrimingQuestion {
+fn question_out(s: &Snapshot, q: &BankQuestion, struggling: &HashSet<Id>) -> PrimingQuestion {
     PrimingQuestion {
         id: q.id.clone(),
         unit_id: q.unit_id.clone(),
@@ -128,10 +136,11 @@ fn question_out(s: &Snapshot, q: &BankQuestion) -> PrimingQuestion {
         kind: q.kind,
         prompt: q.prompt.clone(),
         choices: q.choices.clone(),
+        struggling: struggling.contains(&q.id),
     }
 }
 
-/// The answer of an open session still waiting for "How confident were you?": given, but not counted yet.
+/// The answer of an open session still shown as feedback: given and graded, but not counted until they go on.
 fn waiting_answer(c: &Connection, row: &SessionRow) -> ApiResult<Option<PrimingAnswerRow>> {
     if row.mode != PrimingMode::Questions || !open(row.status) {
         return Ok(None);
@@ -143,14 +152,20 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
     let view = s.view();
     let exists = |id: &str| s.unit(id).is_some();
     let beliefs: Vec<UnitBelief> = row.beliefs.iter().filter(|b| exists(&b.unit_id)).cloned().collect();
-    let current = row.current_id.as_ref().and_then(|id| bank.iter().find(|q| &q.id == id)).map(|q| question_out(s, q));
+    let struggling = db::struggling_questions(c, &row.course_id)?;
+    let current = row
+        .current_id
+        .as_ref()
+        .and_then(|id| bank.iter().find(|q| &q.id == id))
+        .map(|q| question_out(s, q, &struggling));
     // The answered question may have gone stale since, so it comes from the whole bank.
     let feedback = match waiting_answer(c, row)? {
         Some(a) => {
             let q = db::bank_question(c, &a.question_id)?;
             Some(PrimingFeedback {
-                question: question_out(s, &q),
+                question: question_out(s, &q, &struggling),
                 response: a.response,
+                sure: a.sure,
                 correct: a.correct,
                 dont_know: a.dont_know,
                 not_sure: a.not_sure,
@@ -179,20 +194,16 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
     })
 }
 
-/// Makes a graded answer count, with how confident the learner was (1–10, read as guess/unsure/sure; none after "I
-/// haven't learned this yet" or "Not sure") and their note on what they knew: moves the beliefs and records the
-/// question as asked.
+/// Makes a graded answer count, with the how-sure it was given with and the learner's note on what they knew: moves
+/// the beliefs and records the question as asked.
 fn count_answer(
     c: &Connection,
     row: &mut SessionRow,
     s: &Snapshot,
     mut a: PrimingAnswerRow,
-    sure: Option<u8>,
     note: String,
 ) -> ApiResult<()> {
     let q = db::bank_question(c, &a.question_id)?;
-    a.sure = if a.dont_know || a.not_sure { None } else { sure };
-    a.confidence = a.sure.map(core::confidence);
     a.note = note;
     let outcome = Outcome {
         question_id: q.id.clone(),
@@ -253,10 +264,6 @@ pub fn content_hash(u: &Unit) -> String {
 /// Whether a bank question no longer fits its unit. Questions written before hashes existed (`unit_hash` '') are
 /// judged by what is known: stale when their objective left the unit or an agent edited the unit after them.
 fn is_stale(row: &db::BankRow, unit: Option<&Unit>, agent_edits: &[(Ms, String)]) -> bool {
-    // Questions are multiple choice only: older type-in ones are rewritten.
-    if row.question.kind != QuestionKind::Mcq {
-        return true;
-    }
     let Some(unit) = unit else { return true };
     if !row.unit_hash.is_empty() {
         return row.unit_hash != content_hash(unit);
@@ -279,9 +286,16 @@ fn judged_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<(db::BankRow, bool
         .collect())
 }
 
-/// The questions that may still be asked: stale and flagged ones never are.
+/// The questions that may be asked now: fresh ones of a kind the course's question types allow. A question of
+/// another kind (a number question while the course asks multiple choice) stays in the bank, unasked, and comes
+/// back when the setting allows it.
 fn fresh_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<BankQuestion>> {
-    Ok(judged_bank(c, s)?.into_iter().filter(|(r, stale)| !stale && !r.flagged).map(|(r, _)| r.question).collect())
+    let allowed = kinds(s.course.settings.question_types);
+    Ok(judged_bank(c, s)?
+        .into_iter()
+        .filter(|(r, stale)| !stale && allowed.contains(&r.question.kind))
+        .map(|(r, _)| r.question)
+        .collect())
 }
 
 /// Deletes stale questions nobody answered (answered ones stay: their answers still count) and stamps fresh
@@ -452,11 +466,18 @@ pub async fn get(app: &AppRef, session_id: String) -> ApiResult<PrimingSession> 
     Ok(out)
 }
 
-/// Grades an answer and shows it back (`feedback`); it counts once the learner says how confident they were
-/// (`confidence`).
+/// Grades an answer, with how sure the learner was before seeing it, and shows it back (`feedback`); it counts once
+/// they go on (`next`). "I haven't learned this yet" and "Not sure" come without a how-sure; any other answer needs
+/// one, since the rules read it.
 pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> ApiResult<PrimingSession> {
     if input.dont_know && input.not_sure {
         return Err(ApiErr::bad("Answer either \"I haven't learned this yet\" or \"Not sure\", not both."));
+    }
+    let passed = input.dont_know || input.not_sure;
+    let sure = if passed { None } else { input.sure };
+    let confidence = core::sure_level(sure).map_err(ApiErr::bad)?;
+    if !passed && sure.is_none() {
+        return Err(ApiErr::bad("Set how sure you are, from 1 to 10, before checking."));
     }
     let out = app
         .db
@@ -474,7 +495,7 @@ pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> A
                     // Sent twice: the first one stands.
                     return session_out(c, &s, &row, &bank);
                 }
-                return Err(ApiErr::conflict("Say how confident you were in the last answer first."));
+                return Err(ApiErr::conflict("Go on from the last answer first."));
             }
             match row.status {
                 PrimingSessionStatus::Ready => {}
@@ -493,10 +514,10 @@ pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> A
                     session_id: row.id.clone(),
                     question_id: q.id.clone(),
                     unit_id: q.unit_id.clone(),
-                    correct: !input.dont_know && !input.not_sure && core::grade(q, &input.response),
-                    response: if input.dont_know || input.not_sure { String::new() } else { input.response },
-                    confidence: None,
-                    sure: None,
+                    correct: !passed && core::grade(q, &input.response),
+                    response: if passed { String::new() } else { input.response },
+                    confidence,
+                    sure,
                     note: String::new(),
                     dont_know: input.dont_know,
                     not_sure: input.not_sure,
@@ -511,12 +532,9 @@ pub async fn answer(app: &AppRef, session_id: String, input: PrimingAnswer) -> A
     Ok(out)
 }
 
-/// "How confident were you?" (and what they knew, in their words) for the answer waiting after its feedback: it
-/// counts, and the next question comes.
-pub async fn confidence(app: &AppRef, session_id: String, mut input: PrimingConfidence) -> ApiResult<PrimingSession> {
-    if input.sure.is_some_and(|n| !(1..=10).contains(&n)) {
-        return Err(ApiErr::bad("How confident is a number from 1 to 10."));
-    }
+/// Going on from an answer's feedback, with what they knew and didn't in their words: the answer counts, and the next
+/// question comes.
+pub async fn next(app: &AppRef, session_id: String, mut input: PrimingNext) -> ApiResult<PrimingSession> {
     input.note = input.note.trim().to_owned();
     if input.note.chars().count() > NOTE_MAX {
         return Err(ApiErr::bad(format!("Keep the note under {NOTE_MAX} characters.")));
@@ -533,10 +551,10 @@ pub async fn confidence(app: &AppRef, session_id: String, mut input: PrimingConf
             if !open(row.status) {
                 return Err(ApiErr::conflict("This session is over."));
             }
-            let a = waiting_answer(&tx, &row)?.filter(|a| a.question_id == input.question_id).ok_or_else(|| {
-                ApiErr::conflict("That answer isn't waiting for how confident you were. Reload to see where you are.")
-            })?;
-            count_answer(&tx, &mut row, &s, a, input.sure, input.note)?;
+            let a = waiting_answer(&tx, &row)?
+                .filter(|a| a.question_id == input.question_id)
+                .ok_or_else(|| ApiErr::conflict("That answer isn't the one on screen. Reload to see where you are."))?;
+            count_answer(&tx, &mut row, &s, a, input.note)?;
             let pending = writing(&row.course_id);
             advance(&mut row, &s, &bank, pending);
             db::update_session(&tx, &row)?;
@@ -549,61 +567,29 @@ pub async fn confidence(app: &AppRef, session_id: String, mut input: PrimingConf
     Ok(out)
 }
 
-/// Flags a question of this session as wrong or unclear: it is never asked again (in any session), an answer to it
-/// still waiting for its confidence is dropped, and when its unit has no question left that the session still
-/// needs, the unit's questions are written again (the writer is shown what was flagged).
-pub async fn flag(app: &AppRef, session_id: String, input: FlagPrimingQuestion) -> ApiResult<PrimingSession> {
-    let writer = app.agents.info(app).await.available.then_some(agent_writer as BatchWriter);
-    flag_with(app, session_id, input, writer).await
-}
-
-/// `flag` with the writer for the rewrite (`None`: nobody can write questions).
-async fn flag_with(
-    app: &AppRef,
-    session_id: String,
-    input: FlagPrimingQuestion,
-    writer: Option<BatchWriter>,
-) -> ApiResult<PrimingSession> {
-    let available = writer.is_some();
-    let (out, rewrite) = app
+/// "I'm struggling with this" on a question of this session (being asked, on its feedback, or answered earlier), or
+/// taking it back. The question is fine and stays in the bank; the session goes on as before. Its unit moves up the
+/// plan and the tutor starts there.
+pub async fn struggling(app: &AppRef, session_id: String, input: StrugglingWith) -> ApiResult<PrimingSession> {
+    let out = app
         .db
         .call(move |c| {
             let tx = c.transaction()?;
-            let mut row = db::session(&tx, &session_id)?;
+            let (row, s, bank) = load(&tx, &session_id)?;
             let qid = input.question_id.as_str();
-            let waiting = waiting_answer(&tx, &row)?.filter(|a| a.question_id == qid);
-            let ours =
-                row.current_id.as_deref() == Some(qid) || row.asked.iter().any(|id| id == qid) || waiting.is_some();
+            let waiting = waiting_answer(&tx, &row)?.is_some_and(|a| a.question_id == qid);
+            let ours = row.current_id.as_deref() == Some(qid) || row.asked.iter().any(|id| id == qid) || waiting;
             if !ours {
                 return Err(ApiErr::bad("That question isn't part of this session."));
             }
-            let unit_id = db::bank_question(&tx, qid)?.unit_id;
-            db::flag_bank_question(&tx, qid)?;
-            if waiting.is_some() {
-                db::delete_priming_answer(&tx, &row.id, qid)?;
-            }
-            let s = Snapshot::load(&tx, &row.course_id)?;
-            let bank = fresh_bank(&tx, &s)?;
-            let mut rewrite = Vec::new();
-            if open(row.status) && row.mode == PrimingMode::Questions {
-                if available && missing_units(&row, &bank).contains(&unit_id) {
-                    rewrite.push(unit_id);
-                }
-                let pending = writing(&row.course_id) || !rewrite.is_empty();
-                advance(&mut row, &s, &bank, pending);
-                db::update_session(&tx, &row)?;
-            }
+            db::set_struggling(&tx, qid, input.struggling)?;
             let out = session_out(&tx, &s, &row, &bank)?;
             tx.commit()?;
-            Ok((out, rewrite))
+            Ok(out)
         })
         .await?;
-    if let Some(writer) = writer
-        && !rewrite.is_empty()
-    {
-        write_bank_with(app, &out.course_id, rewrite, writer);
-    }
     changed(app, &out.course_id, &out.id);
+    app.graph_changed(&out.course_id);
     Ok(out)
 }
 
@@ -706,9 +692,9 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
             if !open(row.status) {
                 return Err(ApiErr::conflict("This session is already over."));
             }
-            // "Good enough" while an answer's feedback shows: it counts, without a confidence.
+            // "Good enough" while an answer's feedback shows: it counts, with the how-sure it was given with.
             if let Some(a) = waiting_answer(&tx, &row)? {
-                count_answer(&tx, &mut row, &s, a, None, String::new())?;
+                count_answer(&tx, &mut row, &s, a, String::new())?;
             }
             let ready_before = ready_day(&plan_of(&tx, &s)?, &s.course);
             let now = now_ms();
@@ -896,11 +882,7 @@ enum ProveItPlan {
 }
 
 fn prove_it_plan(unproven: Vec<Id>, unfinished: &[Quiz]) -> ProveItPlan {
-    let taken = |q: &Quiz| match q.status {
-        QuizStatus::InProgress | QuizStatus::Grading => true,
-        QuizStatus::Rewriting => q.started_at.is_some(),
-        _ => false,
-    };
+    let taken = |q: &Quiz| matches!(q.status, QuizStatus::InProgress | QuizStatus::Grading);
     if let Some(q) = unfinished.iter().find(|q| taken(q)) {
         return ProveItPlan::Keep(q.id.clone());
     }
@@ -1304,28 +1286,30 @@ struct BankArgs {
 
 async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<Vec<BankQuestion>, String> {
     let id = course_id.to_owned();
-    let (snap, sources, bank) = app
-        .db
-        .call(move |c| Ok((Snapshot::load(c, &id)?, db::sources(c, &id)?, db::bank_rows(c, &id)?)))
-        .await
-        .map_err(|e| e.message)?;
+    let (snap, sources) =
+        app.db.call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?))).await.map_err(|e| e.message)?;
     let units: Vec<Unit> = unit_ids.iter().filter_map(|u| snap.unit(u)).cloned().collect();
     if units.is_empty() {
         return Ok(Vec::new());
     }
-    let flagged: Vec<BankQuestion> = bank.into_iter().filter(|r| r.flagged).map(|r| r.question).collect();
-    let message = writer_message(&units, &sources, &flagged);
+    let types = snap.course.settings.question_types;
+    let message = writer_message(&units, &sources, types);
     let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL, None).await?;
-    let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units)).await;
+    let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units, types)).await;
     worker.close();
     result
 }
 
-/// What a bank writer is asked: each unit with its objectives and sources, and the questions of it the learner
-/// flagged as wrong or unclear, so the new ones don't repeat them.
-fn writer_message(units: &[Unit], sources: &[Source], flagged: &[BankQuestion]) -> String {
+/// What a bank writer is asked: each unit with its objectives and sources, in the kinds the course's question
+/// types allow.
+fn writer_message(units: &[Unit], sources: &[Source], types: QuestionTypes) -> String {
+    let kinds = match types {
+        QuestionTypes::MultipleChoice => "mcq (trueFalse only where a statement is the natural check)",
+        QuestionTypes::Mixed => "mcq, trueFalse or numeric (prefer mcq; numeric for a single computed result)",
+    };
     let mut message = format!(
-        "Write the priming questions for these {} units: exactly 3 per unit (recall, core, stretch), {} in total.\n",
+        "Write the priming questions for these {} units: exactly 3 per unit (recall, core, stretch), {} in total.\n\
+         Allowed question kinds: {kinds}.\n",
         units.len(),
         units.len() * 3
     );
@@ -1340,23 +1324,16 @@ fn writer_message(units: &[Unit], sources: &[Source], flagged: &[BankQuestion]) 
                 message.push_str(&format!("Source: {} ({path}), {}\n", s.name, r.locator));
             }
         }
-        let bad: Vec<&BankQuestion> = flagged.iter().filter(|q| q.unit_id == u.id).collect();
-        if !bad.is_empty() {
-            message.push_str("The learner flagged these earlier questions as wrong or unclear; don't repeat them:\n");
-            for q in bad {
-                message.push_str(&format!("- {}\n", q.prompt.replace('\n', " ")));
-            }
-        }
     }
     message.push_str(&format!("\nCall `{TOOL}` once with all questions."));
     message
 }
 
-/// Checks a `submit_priming_questions` call: every unit gets one question per tier, multiple choice, each
-/// tied to one of its unit's objectives (normalized to the verbatim text).
-fn validate_bank(v: Value, units: &[Unit]) -> Result<Vec<BankQuestion>, String> {
+/// Checks a `submit_priming_questions` call: every unit gets one question per tier, of a kind the course's
+/// question types allow, each tied to one of its unit's objectives (normalized to the verbatim text).
+fn validate_bank(v: Value, units: &[Unit], types: QuestionTypes) -> Result<Vec<BankQuestion>, String> {
     let a: BankArgs = args(TOOL, v)?;
-    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
+    let allowed = kinds(types);
     let ids: HashSet<String> = units.iter().map(|u| u.id.clone()).collect();
     let mut seen: HashSet<(Id, PrimingTier)> = HashSet::new();
     let mut out = Vec::with_capacity(a.questions.len());

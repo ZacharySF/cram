@@ -107,11 +107,12 @@ async fn checkpoint(app: &Arc<App>) -> (Course, Unit, Quiz) {
     (course, unit, q)
 }
 
-/// Answers, then says how sure and adds a comment on the feedback, as the quiz page does.
+/// Sets how sure, answers, then adds a comment on the feedback, as the quiz page does.
 async fn take(app: &Arc<App>, quiz_id: &str, question: &str, pick: &str, sure: Option<u8>, note: &str) {
-    let input = AnswerInput { question_id: question.into(), response: pick.into(), elapsed_ms: 20_000, pass: None };
+    let input =
+        AnswerInput { question_id: question.into(), response: pick.into(), elapsed_ms: 20_000, sure, pass: None };
     workers::answer(app, quiz_id.to_owned(), input).await.expect("answer");
-    let r = AnswerReflection { question_id: question.into(), sure, note: note.into() };
+    let r = AnswerReflection { question_id: question.into(), note: note.into() };
     workers::reflect(app, quiz_id.to_owned(), r).await.expect("reflect");
 }
 

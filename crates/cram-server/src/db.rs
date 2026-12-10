@@ -1,6 +1,7 @@
 //! SQLite storage: one WAL connection behind a mutex, used only from blocking threads (`Db::call`). Rows map to
 //! contract types here and nowhere else.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,7 +15,7 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_sharing.sql"),
     include_str!("../migrations/003_priming.sql"),
@@ -29,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/012_profile_photo.sql"),
     include_str!("../migrations/013_quick_cram.sql"),
     include_str!("../migrations/014_chat_thinking.sql"),
+    include_str!("../migrations/015_answering.sql"),
 ];
 
 #[derive(Clone)]
@@ -156,6 +158,7 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         started_at: r.get("started_at")?,
         prior: opt_json(r.get("prior_json")?)?,
         flag: r.get::<_, Option<String>>("flag")?.map(dec).transpose()?,
+        struggling: r.get("struggling")?,
         created_at: r.get("created_at")?,
     })
 }
@@ -231,7 +234,7 @@ fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
             parent_id: r.get("parent_id")?,
             excerpt: r.get("excerpt")?,
             branch_message_id: r.get("branch_message_id")?,
-            thinking: dec(r.get("thinking")?)?,
+            effort: dec(r.get("effort")?)?,
             status: dec(r.get("status")?)?,
             error: r.get("error")?,
             created_at: r.get("created_at")?,
@@ -534,8 +537,10 @@ pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {
 
 // ───────────────────────────── units and prereqs ─────────────────────────────
 
-/// Units with their local flag (Must cover / Not on my exam).
-const UNITS: &str = "SELECT u.*, f.flag AS flag FROM units u LEFT JOIN course_unit_flags f ON f.unit_id = u.id";
+/// Units with their local flag (Must cover / Not on my exam) and whether the learner is struggling with one of its
+/// Find what you know questions.
+const UNITS: &str = "SELECT u.*, f.flag AS flag, EXISTS (SELECT 1 FROM priming_questions p WHERE p.unit_id = u.id \
+     AND p.struggling = 1) AS struggling FROM units u LEFT JOIN course_unit_flags f ON f.unit_id = u.id";
 
 pub fn units(c: &Connection, course_id: &str) -> ApiResult<Vec<Unit>> {
     all(c, &format!("{UNITS} WHERE u.course_id = ?1 ORDER BY u.created_at, u.rowid"), [course_id], unit_row)
@@ -804,11 +809,6 @@ pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
     one(c, "SELECT * FROM quizzes WHERE id = ?1", [id], quiz_row, "Quiz")
 }
 
-/// Every quiz not yet finished (Ready, InProgress, or left Rewriting), across courses.
-pub fn open_quizzes(c: &Connection) -> ApiResult<Vec<Quiz>> {
-    all(c, "SELECT * FROM quizzes WHERE status IN ('ready', 'inProgress', 'rewriting')", [], quiz_row)
-}
-
 pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \
@@ -884,7 +884,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
     let x = &row.chat;
     c.execute(
         "INSERT INTO chats (id, course_id, title, role, unit_ids, parent_id, excerpt, branch_message_id, status, error, \
-         session_file, created_at, updated_at, thinking) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+         session_file, created_at, updated_at, effort) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             x.id,
             x.course_id,
@@ -899,7 +899,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
             row.session_file,
             x.created_at,
             x.updated_at,
-            enc(&x.thinking)
+            enc(&x.effort)
         ],
     )?;
     Ok(())
@@ -907,8 +907,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, thinking=?7 WHERE id=?1",
-        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at, enc(&x.thinking)],
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7 WHERE id=?1",
+        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at, enc(&x.effort)],
     )?;
     Ok(())
 }
@@ -1002,6 +1002,25 @@ pub fn update_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
         ],
     )?;
     Ok(())
+}
+
+/// Keeps a chat question's right choice and why with it, so it can be graded whenever the answer comes.
+pub fn set_widget_key(c: &Connection, widget_id: &str, key: &str, why: &str) -> ApiResult<()> {
+    c.execute(
+        "UPDATE chat_messages SET widget_key = ?2, widget_why = ?3 WHERE widget_id = ?1",
+        params![widget_id, key, why],
+    )?;
+    Ok(())
+}
+
+/// A chat question's right choice and why; `None` when it has no key (free text, or asked before keys were kept).
+pub fn widget_key(c: &Connection, widget_id: &str) -> ApiResult<Option<(String, String)>> {
+    let row: Option<(String, String)> = c
+        .query_row("SELECT widget_key, widget_why FROM chat_messages WHERE widget_id = ?1", [widget_id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    Ok(row.filter(|(key, _)| !key.trim().is_empty()))
 }
 
 pub fn set_entry_id(c: &Connection, message_id: &str, entry_id: &str) -> ApiResult<()> {
@@ -1141,8 +1160,8 @@ pub struct BankRow {
     pub created_at: Ms,
     /// Some session has an answer to it (then it is kept even when stale: the answer still counts).
     pub answered: bool,
-    /// The learner flagged it as wrong or unclear: never asked again, kept to show the writer what not to write.
-    pub flagged: bool,
+    /// The learner said they're struggling with it. The question is fine and can be asked again.
+    pub struggling: bool,
 }
 
 fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
@@ -1151,7 +1170,7 @@ fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
         unit_hash: r.get("unit_hash")?,
         created_at: r.get("created_at")?,
         answered: r.get("answered")?,
-        flagged: r.get("flagged")?,
+        struggling: r.get("struggling")?,
     })
 }
 
@@ -1204,9 +1223,17 @@ pub fn set_bank_hash(c: &Connection, id: &str, unit_hash: &str) -> ApiResult<()>
     Ok(())
 }
 
-pub fn flag_bank_question(c: &Connection, id: &str) -> ApiResult<()> {
-    c.execute("UPDATE priming_questions SET flagged = 1 WHERE id = ?1", [id])?;
+/// "I'm struggling with this" on a question, or taking it back.
+pub fn set_struggling(c: &Connection, id: &str, struggling: bool) -> ApiResult<()> {
+    c.execute("UPDATE priming_questions SET struggling = ?2 WHERE id = ?1", params![id, struggling])?;
     Ok(())
+}
+
+/// The course's questions the learner said they're struggling with.
+pub fn struggling_questions(c: &Connection, course_id: &str) -> ApiResult<HashSet<Id>> {
+    let mut stmt = c.prepare_cached("SELECT id FROM priming_questions WHERE course_id = ?1 AND struggling = 1")?;
+    let ids = stmt.query_map([course_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
+    Ok(ids)
 }
 
 /// When agents edited units by title, from the chats' tool lines ("Updated <title>"): (at, title).
@@ -1231,7 +1258,7 @@ pub struct PrimingAnswerRow {
     pub response: String,
     pub correct: bool,
     pub confidence: Option<Confidence>,
-    /// "How confident were you?", 1–10; `confidence` is its three-level reading.
+    /// How sure, 1–10, set before the reveal; `confidence` is its three-level reading.
     pub sure: Option<u8>,
     /// What they knew and what they didn't, in their words; '' when not given.
     pub note: String,
@@ -1278,11 +1305,6 @@ pub fn insert_priming_answer(c: &Connection, a: &PrimingAnswerRow) -> ApiResult<
             a.not_sure
         ],
     )?;
-    Ok(())
-}
-
-pub fn delete_priming_answer(c: &Connection, session_id: &str, question_id: &str) -> ApiResult<()> {
-    c.execute("DELETE FROM priming_answers WHERE session_id = ?1 AND question_id = ?2", [session_id, question_id])?;
     Ok(())
 }
 

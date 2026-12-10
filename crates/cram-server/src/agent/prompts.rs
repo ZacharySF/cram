@@ -1,7 +1,7 @@
 //! System prompts: `common.md` + the role's file, rendered by plain placeholder replacement.
 
 use chrono::{Local, TimeZone};
-use contract::{ChatRole, Course, Source, SourceKind, Unit};
+use contract::{ChatRole, Course, QuestionTypes, Source, SourceKind, Unit};
 use cram_core::Clock;
 
 use crate::db::enc;
@@ -78,6 +78,42 @@ pub fn source_lines(sources: &[Source]) -> String {
         .join("\n")
 }
 
+/// The lines about asking the learner, by the course's question types: (common rule, how the tutor asks, how it
+/// checks the why).
+fn asking(types: QuestionTypes) -> (&'static str, &'static str, &'static str) {
+    match types {
+        QuestionTypes::MultipleChoice => (
+            "- The learner chose multiple choice questions: every question you put to them (inline questions, \
+             quizzes, priming) has 4 options, one right, the others plausible distractors built from common \
+             mistakes. Don't ask them to type an answer unless a quiz explicitly allows other kinds.",
+            "Every `ask_learner` question is multiple choice. Give 4 distinct `choices` (the right one plus \
+             distractors built from the typical mistakes for this step, e.g. a sign slip, a forgotten factor, the \
+             indeterminate form taken at face value), in varied order, and `correct`: the 1-based number of the right \
+             one, so CRAM can tell you whether they got it right. Also give a short `explanation` (why the right \
+             choice is right and the tempting wrong one wrong): the moment they answer, CRAM shows them right or \
+             wrong, the right choice and that explanation, so your next message builds on it instead of repeating it. \
+             A question without choices is refused. To check a computation, put candidate results in the choices; to \
+             check understanding, put competing explanations in them.",
+            "- Every few ideas, check the why with `ask_learner`: choices are competing explanations of the idea (one \
+             right, the others common misreadings), then say precisely what the wrong ones miss.",
+        ),
+        QuestionTypes::Mixed => (
+            "- The learner chose mixed question types: besides multiple choice (4 options built from common \
+             mistakes), ask for typed answers, numbers, fill-in-the-blank, explanations in their own words and worked \
+             problems wherever those test the idea better than picking.",
+            "Pick the `ask_learner` kind that tests the step best. `choice`: 4 distinct `choices` (the right one plus \
+             distractors from the typical mistakes for this step) and `correct`, the 1-based number of the right one. \
+             `text`: they type the result (a number, an expression, a short phrase); give the expected `answer` so \
+             CRAM can tell you whether a number or exact match is right. Mix them: a computation is usually better \
+             typed, a concept check as choices. Always give a short `explanation` (why the right answer is right): \
+             the moment they answer, CRAM shows right or wrong, the answer and that explanation, so your next \
+             message builds on it instead of repeating it.",
+            "- Every few ideas, ask them to explain it back in their own words (`ask_learner` kind `explainBack`), \
+             then say precisely what was missing.",
+        ),
+    }
+}
+
 pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Source], clock: Clock) -> String {
     let unit_list = if units.is_empty() {
         "none".to_owned()
@@ -89,9 +125,13 @@ pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Sourc
     } else {
         format!("{COMMON}\n\n{}", prompt.body())
     };
+    let (questions, ask, check_why) = asking(course.settings.question_types);
     text.replace("{{course}}", &course.title)
         .replace("{{subject}}", &course.subject)
         .replace("{{exam}}", &exam_line(course, clock))
         .replace("{{units}}", &unit_list)
         .replace("{{sources}}", &source_lines(sources))
+        .replace("{{questions}}", questions)
+        .replace("{{ask}}", ask)
+        .replace("{{check_why}}", check_why)
 }

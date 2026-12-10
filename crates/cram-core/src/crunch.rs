@@ -483,7 +483,8 @@ fn candidates<'a>(view: &CourseView<'a>, clock: Clock) -> Vec<Cand<'a>> {
                 unit: u,
                 level,
                 points,
-                worth: points * (1.0 + 0.5 * dependents as f64 / others),
+                // Struggling with it (said during Find what you know): it counts for more, like a weak spot.
+                worth: points * (1.0 + 0.5 * dependents as f64 / others) * if u.struggling { 1.5 } else { 1.0 },
                 pinned: u.flag == Some(UnitFlag::Pinned),
                 floor: if seen { 0 } else { once },
                 condensed,
@@ -575,14 +576,16 @@ fn choose(cands: &[Cand], budget: i64, max_depth: Depth) -> Vec<Option<Depth>> {
     depths
 }
 
-/// Candidate ids in learning order: prerequisites first, then pinned units, once-overs before deeper lessons (a deeper
-/// lesson moves up when a once-over needs it), then the course order.
+/// Candidate ids in learning order: prerequisites first, then pinned units, then the ones the learner is struggling
+/// with, once-overs before deeper lessons (a deeper lesson moves up when a once-over needs it), then the course order.
 fn learning_order(view: &CourseView, cands: &[Cand], ids: &[Id], deep: &HashSet<&str>) -> Vec<Id> {
     let topo: HashMap<Id, usize> =
         topo_order(view.units, view.prereqs).into_iter().enumerate().map(|(i, id)| (id, i)).collect();
     let pinned: HashSet<&str> = cands.iter().filter(|c| c.pinned).map(|c| c.unit.id.as_str()).collect();
     let units: Vec<Unit> = view.units.iter().filter(|u| ids.contains(&u.id)).cloned().collect();
-    order_by(&units, view.prereqs, |u| (!pinned.contains(u.id.as_str()), deep.contains(u.id.as_str()), topo[&u.id]))
+    order_by(&units, view.prereqs, |u| {
+        (!pinned.contains(u.id.as_str()), !u.struggling, deep.contains(u.id.as_str()), topo[&u.id])
+    })
 }
 
 fn selection_of(view: &CourseView, cands: &[Cand], depths: &[Option<Depth>]) -> (Vec<UnitCoverage>, f64, Vec<Id>) {

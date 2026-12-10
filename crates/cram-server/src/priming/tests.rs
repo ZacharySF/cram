@@ -127,21 +127,27 @@ fn reply(question_id: &str, response: &str) -> PrimingAnswer {
     PrimingAnswer {
         question_id: question_id.into(),
         response: response.into(),
+        sure: None,
         dont_know: false,
         not_sure: false,
         elapsed_ms: 1000,
     }
 }
 
-fn sure(question_id: &str, sure: Option<u8>) -> PrimingConfidence {
-    PrimingConfidence { question_id: question_id.into(), sure, note: String::new() }
+/// An answer with how sure the learner is, set before the reveal.
+fn sure_reply(question_id: &str, response: &str, n: u8) -> PrimingAnswer {
+    PrimingAnswer { sure: Some(n), ..reply(question_id, response) }
 }
 
-/// Answers, then says how confident: the two steps that make an answer count.
+fn go_on(question_id: &str) -> PrimingNext {
+    PrimingNext { question_id: question_id.into(), note: String::new() }
+}
+
+/// Answers with how sure, then goes on from the feedback: the two steps that make an answer count.
 async fn answer_sure(app: &Arc<App>, session_id: &str, question_id: &str, response: &str, n: u8) -> PrimingSession {
-    let s = answer(app, session_id.to_owned(), reply(question_id, response)).await.expect("answer");
+    let s = answer(app, session_id.to_owned(), sure_reply(question_id, response, n)).await.expect("answer");
     assert_eq!(s.feedback.as_ref().map(|f| f.question.id.as_str()), Some(question_id), "feedback first");
-    confidence(app, session_id.to_owned(), sure(question_id, Some(n))).await.expect("confidence")
+    next(app, session_id.to_owned(), go_on(question_id)).await.expect("next")
 }
 
 async fn answers_of(app: &Arc<App>, session_id: &str) -> Vec<PrimingAnswerRow> {
@@ -276,30 +282,31 @@ async fn question_session_over_a_stored_bank() {
     let q = s.current.clone().expect("a question");
     assert!(s.remaining_estimate > 0);
 
-    // A confident miss first. The answer is graded and shown back, and counts only once the learner says how
-    // confident they were.
-    let s = answer(&app, s.id.clone(), reply(&q.id, "1")).await.expect("answer");
+    // A confident miss first. How sure comes with the answer, before the reveal; the answer is graded and shown
+    // back, and counts once the learner goes on.
+    assert!(answer(&app, s.id.clone(), reply(&q.id, "1")).await.is_err(), "how sure is needed with an answer");
+    assert!(answer(&app, s.id.clone(), sure_reply(&q.id, "1", 11)).await.is_err());
+    assert!(answer(&app, s.id.clone(), sure_reply(&q.id, "1", 0)).await.is_err());
+    let s = answer(&app, s.id.clone(), sure_reply(&q.id, "1", 9)).await.expect("answer");
     let fb = s.feedback.clone().expect("feedback");
     assert_eq!(fb.question.id, q.id);
-    assert_eq!((fb.correct, fb.dont_know), (false, false));
+    assert_eq!((fb.correct, fb.dont_know, fb.sure), (false, false, Some(9)));
     assert_eq!((fb.response.as_str(), fb.answer.as_str(), fb.explanation.as_str()), ("1", "0", "Because."));
     assert_eq!(s.answered, 0, "not counted yet");
     assert!(s.beliefs.iter().all(|b| b.asked == 0));
-    // Sent twice: still the first answer waiting.
-    let again = answer(&app, s.id.clone(), reply(&q.id, "0")).await.expect("repeat");
-    assert_eq!(again.feedback.map(|f| f.response), Some("1".to_owned()));
+    // Sent twice: still the first answer waiting, how sure included.
+    let again = answer(&app, s.id.clone(), sure_reply(&q.id, "0", 2)).await.expect("repeat");
+    assert_eq!(again.feedback.map(|f| (f.response, f.sure)), Some(("1".to_owned(), Some(9))));
     // A reload shows the same feedback.
     assert_eq!(get(&app, s.id.clone()).await.expect("get").feedback, Some(fb));
-    // How confident is 1–10, and only for the answer waiting.
-    assert!(confidence(&app, s.id.clone(), sure(&q.id, Some(11))).await.is_err());
-    assert!(confidence(&app, s.id.clone(), sure(&q.id, Some(0))).await.is_err());
-    assert!(confidence(&app, s.id.clone(), sure("not-this-one", Some(5))).await.is_err());
-    let mut s = confidence(&app, s.id.clone(), sure(&q.id, Some(9))).await.expect("confidence");
+    // Going on is only for the answer on screen.
+    assert!(next(&app, s.id.clone(), go_on("not-this-one")).await.is_err());
+    let mut s = next(&app, s.id.clone(), go_on(&q.id)).await.expect("next");
     assert_eq!(s.answered, 1);
     assert!(s.feedback.is_none());
     assert_ne!(s.current.as_ref().map(|c| c.id.clone()), Some(q.id.clone()));
     // Sent twice: counted once.
-    let again = confidence(&app, s.id.clone(), sure(&q.id, Some(9))).await.expect("repeat");
+    let again = next(&app, s.id.clone(), go_on(&q.id)).await.expect("repeat");
     assert_eq!(again.answered, 1);
     let stored = answers_of(&app, &s.id).await;
     assert_eq!((stored[0].sure, stored[0].confidence), (Some(9), Some(Confidence::Sure)), "9 / 10 reads as sure");
@@ -327,31 +334,26 @@ async fn a_note_on_what_they_knew_is_kept_and_reaches_the_tutor() {
     bank_for(&app, &course.id, &units).await;
     let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
     let q = s.current.clone().expect("a question");
-    let s = answer(&app, s.id.clone(), reply(&q.id, "1")).await.expect("answer");
-    let with_note = |note: String| PrimingConfidence { question_id: q.id.clone(), sure: Some(9), note };
+    let s = answer(&app, s.id.clone(), sure_reply(&q.id, "1", 9)).await.expect("answer");
+    let with_note = |note: String| PrimingNext { question_id: q.id.clone(), note };
 
     // Too long is refused, and the answer still waits.
-    let err = confidence(&app, s.id.clone(), with_note("x".repeat(NOTE_MAX + 1))).await.expect_err("too long");
+    let err = next(&app, s.id.clone(), with_note("x".repeat(NOTE_MAX + 1))).await.expect_err("too long");
     assert!(err.message.contains("note"), "{}", err.message);
     assert_eq!(get(&app, s.id.clone()).await.expect("get").answered, 0);
 
     // Stored trimmed.
-    let mut s =
-        confidence(&app, s.id.clone(), with_note("  I knew the rule\nbut mixed up the order 2 vs 3  \n".into()))
-            .await
-            .expect("confidence");
+    let mut s = next(&app, s.id.clone(), with_note("  I knew the rule\nbut mixed up the order 2 vs 3  \n".into()))
+        .await
+        .expect("next");
     let stored = answers_of(&app, &s.id).await;
     assert_eq!(stored[0].note, "I knew the rule\nbut mixed up the order 2 vs 3");
     // A blank note is no note.
-    let next = s.current.clone().expect("next question");
-    s = answer(&app, s.id.clone(), reply(&next.id, "0")).await.expect("answer");
-    s = confidence(
-        &app,
-        s.id.clone(),
-        PrimingConfidence { question_id: next.id.clone(), sure: Some(10), note: " \n ".into() },
-    )
-    .await
-    .expect("confidence");
+    let then = s.current.clone().expect("next question");
+    s = answer(&app, s.id.clone(), sure_reply(&then.id, "0", 10)).await.expect("answer");
+    s = next(&app, s.id.clone(), PrimingNext { question_id: then.id.clone(), note: " \n ".into() })
+        .await
+        .expect("next");
     assert_eq!(answers_of(&app, &s.id).await[1].note, "");
 
     while let Some(q) = s.current.clone() {
@@ -418,6 +420,7 @@ async fn prove_it_grades_each_unit_on_its_own() {
             elapsed_ms: 0,
             note: String::new(),
             pass: None,
+            card_id: None,
         })
         .collect();
     let mut config =
@@ -520,6 +523,7 @@ fn bank_validation_needs_every_tier_and_verbatim_objectives() {
         started_at: None,
         prior: None,
         flag: None,
+        struggling: false,
         created_at: 0,
     };
     let q = |tier: &str, objective: &str| {
@@ -527,25 +531,25 @@ fn bank_validation_needs_every_tier_and_verbatim_objectives() {
                 "answer": "2", "explanation": "why", "objective": objective })
     };
     let all = json!({ "questions": [q("recall", "compute a limit"), q("core", "Compute a limit"), q("stretch", "Compute a limit")] });
-    let bank = validate_bank(all, std::slice::from_ref(&unit)).expect("valid");
+    let mc = QuestionTypes::MultipleChoice;
+    let bank = validate_bank(all, std::slice::from_ref(&unit), mc).expect("valid");
     assert_eq!(bank.len(), 3);
     assert!(bank.iter().all(|b| b.objective == "Compute a limit" && b.answer == "2"));
 
     let missing = json!({ "questions": [q("recall", "Compute a limit"), q("core", "Compute a limit")] });
-    assert!(validate_bank(missing, std::slice::from_ref(&unit)).expect_err("stretch missing").contains("stretch"));
+    assert!(validate_bank(missing, std::slice::from_ref(&unit), mc).expect_err("stretch missing").contains("stretch"));
     let invented = json!({ "questions": [q("recall", "Something else"), q("core", "Compute a limit"), q("stretch", "Compute a limit")] });
-    assert!(validate_bank(invented, std::slice::from_ref(&unit)).is_err());
+    assert!(validate_bank(invented, std::slice::from_ref(&unit), mc).is_err());
     let short = json!({ "questions": [
         { "unitId": "u", "tier": "recall", "kind": "short", "prompt": "?", "answer": "x", "explanation": "", "objective": "Compute a limit" }
     ] });
-    assert!(validate_bank(short, std::slice::from_ref(&unit)).is_err(), "only multiple choice");
-    for kind in ["numeric", "trueFalse"] {
-        let typed = json!({ "questions": [
-            { "unitId": "u", "tier": "recall", "kind": kind, "prompt": "?", "answer": "1", "explanation": "", "objective": "Compute a limit" },
-            q("core", "Compute a limit"), q("stretch", "Compute a limit")
-        ] });
-        assert!(validate_bank(typed, std::slice::from_ref(&unit)).is_err(), "{kind}: only multiple choice");
-    }
+    assert!(validate_bank(short, std::slice::from_ref(&unit), QuestionTypes::Mixed).is_err(), "never typed text");
+    let numeric = json!({ "questions": [
+        { "unitId": "u", "tier": "recall", "kind": "numeric", "prompt": "?", "answer": "1", "explanation": "", "objective": "Compute a limit" },
+        q("core", "Compute a limit"), q("stretch", "Compute a limit")
+    ] });
+    assert!(validate_bank(numeric.clone(), std::slice::from_ref(&unit), mc).is_err(), "multiple choice: no numbers");
+    assert!(validate_bank(numeric, std::slice::from_ref(&unit), QuestionTypes::Mixed).is_ok(), "mixed: numbers too");
 }
 
 fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
@@ -861,7 +865,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     parent_id: None,
                     excerpt: String::new(),
                     branch_message_id: None,
-                    thinking: contract::Thinking::Normal,
+                    effort: contract::Effort::Normal,
                     status: ChatStatus::Idle,
                     error: String::new(),
                     created_at: before,
@@ -913,20 +917,20 @@ async fn limits_session(tag: &str) -> (Arc<App>, Vec<Unit>, PrimingSession) {
 }
 
 #[tokio::test]
-async fn how_confident_decides_between_known_and_a_stretch_question() {
+async fn how_sure_decides_between_known_and_a_stretch_question() {
     let (app, units, s) = limits_session("sure").await;
     let core = s.current.clone().expect("core");
     assert_eq!(core.tier, PrimingTier::Core);
-    // Right at 6 / 10 (unsure): a Stretch question decides.
-    let s = answer_sure(&app, &s.id, &core.id, "0", 6).await;
+    // Right at 7 / 10 (unsure): a Stretch question decides.
+    let s = answer_sure(&app, &s.id, &core.id, "0", 7).await;
     let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
     assert_eq!((b.level, b.settled), (Some(Familiarity::Partial), false));
     assert_eq!(s.current.as_ref().map(|q| q.tier), Some(PrimingTier::Stretch));
 
-    // Right at 7 / 10 (sure) on another session's Core: Known at once.
-    let (app, units, s) = limits_session("sure7").await;
+    // Right at 8 / 10 (sure) on another session's Core: Known at once.
+    let (app, units, s) = limits_session("sure8").await;
     let core = s.current.clone().expect("core");
-    let s = answer_sure(&app, &s.id, &core.id, "0", 7).await;
+    let s = answer_sure(&app, &s.id, &core.id, "0", 8).await;
     let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
     assert_eq!((b.level, b.settled), (Some(Familiarity::Known), true));
     assert!(s.current.is_none());
@@ -936,22 +940,12 @@ async fn how_confident_decides_between_known_and_a_stretch_question() {
 async fn not_learned_yet_shows_the_answer_and_takes_no_confidence() {
     let (app, units, s) = limits_session("notyet").await;
     let core = s.current.clone().expect("core");
-    let s = answer(
-        &app,
-        s.id.clone(),
-        PrimingAnswer {
-            question_id: core.id.clone(),
-            response: String::new(),
-            dont_know: true,
-            not_sure: false,
-            elapsed_ms: 500,
-        },
-    )
-    .await
-    .expect("not yet");
+    // A how-sure sent with it anyway is dropped.
+    let not_yet = PrimingAnswer { dont_know: true, ..sure_reply(&core.id, "", 9) };
+    let s = answer(&app, s.id.clone(), not_yet).await.expect("not yet");
     let fb = s.feedback.clone().expect("feedback");
-    assert_eq!((fb.dont_know, fb.correct, fb.answer.as_str()), (true, false, "0"));
-    let s = confidence(&app, s.id.clone(), sure(&core.id, Some(9))).await.expect("next");
+    assert_eq!((fb.dont_know, fb.correct, fb.answer.as_str(), fb.sure), (true, false, "0", None));
+    let s = next(&app, s.id.clone(), go_on(&core.id)).await.expect("next");
     assert_eq!(s.answered, 1);
     let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
     assert_eq!((b.level, b.settled), (Some(Familiarity::New), true));
@@ -971,11 +965,10 @@ async fn not_sure_shows_the_answer_takes_no_confidence_and_leans_partial() {
     assert_eq!((fb.not_sure, fb.dont_know, fb.correct), (true, false, false));
     assert_eq!((fb.response.as_str(), fb.answer.as_str()), ("", "0"), "no response kept, the answer shown");
 
-    // A confidence sent anyway is dropped; the note stays.
-    let s = confidence(
+    let s = next(
         &app,
         s.id.clone(),
-        PrimingConfidence { question_id: core.id.clone(), sure: Some(9), note: "Which side the limit is from".into() },
+        PrimingNext { question_id: core.id.clone(), note: "Which side the limit is from".into() },
     )
     .await
     .expect("next");
@@ -997,108 +990,111 @@ async fn not_sure_shows_the_answer_takes_no_confidence_and_leans_partial() {
 }
 
 #[tokio::test]
-async fn good_enough_while_the_feedback_shows_counts_that_answer() {
+async fn good_enough_while_the_feedback_shows_counts_that_answer_with_its_how_sure() {
     let (app, units, s) = limits_session("enough").await;
     let core = s.current.clone().expect("core");
-    let s = answer(&app, s.id.clone(), reply(&core.id, "0")).await.expect("answer");
+    let s = answer(&app, s.id.clone(), sure_reply(&core.id, "0", 9)).await.expect("answer");
     assert!(s.feedback.is_some());
     let r = finish(&app, s.id.clone()).await.expect("finish");
-    // Right on Core with no confidence given: Partial, as a tentative right answer always is.
-    assert_eq!((r.known, r.partial, r.new), (0, 1, 0));
+    // Right and sure on Core: Known, as if they had gone on.
+    assert_eq!((r.known, r.partial, r.new), (1, 0, 0));
     assert!(r.session.feedback.is_none());
-    assert_eq!(level(&units_of(&app, &units[0].course_id).await, &units[0].id), Some(Familiarity::Partial));
+    assert_eq!(level(&units_of(&app, &units[0].course_id).await, &units[0].id), Some(Familiarity::Known));
     assert_eq!(answers_of(&app, &s.id).await.len(), 1);
 }
 
 #[tokio::test]
-async fn a_flagged_question_never_counts_and_its_unit_is_rewritten_once_it_runs_out() {
-    let (app, units, s) = limits_session("flag").await;
+async fn struggling_raises_the_unit_keeps_the_question_and_reaches_the_tutor() {
+    let (app, units, s) = limits_session("struggling").await;
     let course_id = units[0].course_id.clone();
     let core = s.current.clone().expect("core");
-    // Answered, then flagged from its feedback: the answer is dropped and the question withdrawn.
-    let s = answer(&app, s.id.clone(), reply(&core.id, "1")).await.expect("answer");
-    assert!(s.feedback.is_some());
-    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: core.id.clone() }, Some(fake_writer))
-        .await
-        .expect("flag");
-    assert!(s.feedback.is_none());
-    assert_eq!(s.answered, 0);
-    assert!(answers_of(&app, &s.id).await.is_empty(), "a flagged question's answer never counts");
-    let b = s.beliefs.iter().find(|b| b.unit_id == units[0].id).expect("belief");
-    assert_eq!((b.level, b.asked), (None, 0));
-    let next = s.current.clone().expect("another question on the same unit");
-    assert_ne!(next.id, core.id);
-    let rows = bank_rows_of(&app, &course_id).await;
-    assert!(rows.iter().any(|r| r.question.id == core.id && r.flagged), "kept, flagged");
-    // A question not in this session can't be flagged from it.
-    assert!(flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: "nope".into() }, None).await.is_err());
+    assert!(!core.struggling);
+    let mark = |q: &str, on| StrugglingWith { question_id: q.into(), struggling: on };
+    // On the question slide: the session goes on as before.
+    let s = struggling(&app, s.id.clone(), mark(&core.id, true)).await.expect("struggling");
+    assert_eq!(s.current.as_ref().map(|q| (q.id.as_str(), q.struggling)), Some((core.id.as_str(), true)));
+    // Answering and the feedback carry it.
+    let s = answer(&app, s.id.clone(), sure_reply(&core.id, "1", 3)).await.expect("answer");
+    assert!(s.feedback.as_ref().is_some_and(|f| f.question.struggling));
+    assert!(struggling(&app, s.id.clone(), mark("nope", true)).await.is_err(), "only this session's questions");
 
-    // Flagging the unit's other two leaves it without questions: they are written again.
-    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: next.id.clone() }, Some(fake_writer))
-        .await
-        .expect("flag");
-    let last = s.current.clone().expect("the last one");
-    let s = flag_with(&app, s.id.clone(), FlagPrimingQuestion { question_id: last.id.clone() }, Some(fake_writer))
-        .await
-        .expect("flag");
-    assert!(s.current.is_none());
-    assert_eq!(s.status, PrimingSessionStatus::Preparing, "waiting for the rewrite");
-    for _ in 0..100 {
-        if !writing(&course_id) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let s = get(&app, s.id).await.expect("get");
-    assert_eq!(s.status, PrimingSessionStatus::Ready);
-    let fresh = s.current.expect("asking again");
-    assert!(![core.id, next.id, last.id].contains(&fresh.id), "a flagged question is never asked again");
-
-    // Nothing that may still be asked, in this session or a later one, is flagged.
+    // The question isn't bad: it stays askable. The unit is marked, and the plan teaches it first.
     let rows = bank_rows_of(&app, &course_id).await;
-    let flagged: HashSet<Id> = rows.iter().filter(|r| r.flagged).map(|r| r.question.id.clone()).collect();
-    assert_eq!(flagged.len(), 3);
-    let bank = app.db.call(move |c| fresh_bank(c, &Snapshot::load(c, &course_id)?)).await.expect("bank");
-    assert!(!bank.is_empty() && bank.iter().all(|q| !flagged.contains(&q.id)));
+    assert!(rows.iter().any(|r| r.question.id == core.id && r.struggling));
+    let cid = course_id.clone();
+    let bank = app.db.call(move |c| fresh_bank(c, &Snapshot::load(c, &cid)?)).await.expect("bank");
+    assert!(bank.iter().any(|q| q.id == core.id), "still in the bank");
+    let all = units_of(&app, &course_id).await;
+    assert_eq!(all.iter().filter(|u| u.struggling).map(|u| u.id.as_str()).collect::<Vec<_>>(), [units[0].id.as_str()]);
+
+    let ctx = crate::agent::tools::Ctx { app: Arc::clone(&app), course_id: course_id.clone() };
+    let out = crate::agent::tools::run(&ctx, "unit_detail", json!({ "unitId": units[0].id })).await;
+    let detail: serde_json::Value = serde_json::from_str(&out.text).expect("json");
+    assert_eq!(
+        detail["struggling"][0]["prompt"],
+        json!(core.prompt),
+        "the tutor starts there: {}",
+        detail["struggling"]
+    );
+
+    // Taking it back.
+    struggling(&app, s.id.clone(), mark(&core.id, false)).await.expect("back");
+    assert!(!units_of(&app, &course_id).await.iter().any(|u| u.struggling));
 }
 
 #[tokio::test]
-async fn the_writer_is_told_which_questions_were_flagged() {
-    let app = app("flagwriter");
-    let (_, units) = course(&app).await;
-    let flagged =
-        BankQuestion { prompt: "What is lim 1/x at 0?".into(), ..fake_question(&units[0].id, PrimingTier::Core, "") };
-    let message = writer_message(&units[..1], &[], &[flagged]);
-    assert!(message.contains("What is lim 1/x at 0?"), "{message}");
-    let plain = writer_message(&units[..1], &[], &[]);
-    assert!(plain.contains("Compute Limits") && !plain.contains("flagged"), "{plain}");
-}
-
-#[tokio::test]
-async fn stored_type_in_questions_are_stale_and_rewritten() {
-    let app = app("typein");
-    let (_, units) = course(&app).await;
-    let u = &units[0];
-    let row = |kind| db::BankRow {
-        question: BankQuestion {
-            id: new_id(),
-            unit_id: u.id.clone(),
-            tier: PrimingTier::Core,
-            kind,
-            prompt: "?".into(),
-            choices: if kind == QuestionKind::Mcq { vec!["a".into(), "b".into(), "c".into()] } else { Vec::new() },
-            answer: "0".into(),
-            tolerance: 0.01,
-            explanation: String::new(),
-            objective: u.objectives[0].clone(),
-        },
-        unit_hash: content_hash(u),
-        created_at: 0,
-        answered: false,
-        flagged: false,
+async fn a_struggling_unit_comes_first_in_the_plan_when_its_prerequisites_allow() {
+    let app = app("struggleplan");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    let plan_order = |app: Arc<App>, id: Id| async move {
+        let p = app.db.call(move |c| crate::ops::plan_in(c, &id)).await.expect("plan");
+        p.days.iter().flat_map(|d| d.items.iter()).filter_map(|i| i.unit_id.clone()).collect::<Vec<_>>()
     };
-    assert!(!is_stale(&row(QuestionKind::Mcq), Some(u), &[]));
-    for kind in [QuestionKind::Numeric, QuestionKind::Short, QuestionKind::TrueFalse] {
-        assert!(is_stale(&row(kind), Some(u), &[]), "{kind:?}");
-    }
+    let before = plan_order(Arc::clone(&app), course.id.clone()).await;
+    let last = units.last().expect("units").clone();
+    let q = bank_rows_of(&app, &course.id).await.into_iter().find(|r| r.question.unit_id == last.id).expect("question");
+    let qid = q.question.id.clone();
+    app.db.call(move |c| db::set_struggling(c, &qid, true)).await.expect("struggling");
+    let after = plan_order(Arc::clone(&app), course.id.clone()).await;
+    let at = |order: &[Id]| order.iter().position(|u| u == &last.id).expect("planned");
+    assert!(at(&after) <= at(&before), "{before:?} → {after:?}");
+}
+
+#[tokio::test]
+async fn the_writer_is_told_the_kinds_the_course_asks() {
+    let app = app("kindswriter");
+    let (_, units) = course(&app).await;
+    let mc = writer_message(&units[..1], &[], QuestionTypes::MultipleChoice);
+    assert!(mc.contains("Allowed question kinds: mcq") && !mc.contains("numeric"), "{mc}");
+    let mixed = writer_message(&units[..1], &[], QuestionTypes::Mixed);
+    assert!(mixed.contains("numeric"), "{mixed}");
+}
+
+#[tokio::test]
+async fn number_questions_are_kept_and_asked_only_when_the_course_asks_mixed_types() {
+    let app = app("typein");
+    let (course, units) = course(&app).await;
+    let u = units[0].clone();
+    let numeric = BankQuestion {
+        kind: QuestionKind::Numeric,
+        choices: Vec::new(),
+        answer: "2".into(),
+        tolerance: 0.01,
+        ..fake_question(&u.id, PrimingTier::Core, &u.objectives[0])
+    };
+    let (q, hash) = (numeric.clone(), content_hash(&u));
+    let cid = course.id.clone();
+    app.db.call(move |c| db::insert_bank_question(c, &cid, &q, &hash, now_ms())).await.expect("insert");
+    let fresh = |app: Arc<App>, id: Id| async move {
+        app.db.call(move |c| fresh_bank(c, &Snapshot::load(c, &id)?)).await.expect("bank")
+    };
+    assert!(!fresh(Arc::clone(&app), course.id.clone()).await.iter().any(|q| q.id == numeric.id), "not asked");
+    assert!(bank_rows_of(&app, &course.id).await.iter().any(|r| r.question.id == numeric.id), "but kept");
+    let mut settings = course.settings.clone();
+    settings.question_types = QuestionTypes::Mixed;
+    app.patch_course(course.id.clone(), CoursePatch { settings: Some(settings), ..Default::default() })
+        .await
+        .expect("mixed");
+    assert!(fresh(Arc::clone(&app), course.id.clone()).await.iter().any(|q| q.id == numeric.id), "asked again");
 }

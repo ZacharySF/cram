@@ -108,7 +108,7 @@ fn the_build_prompt_carries_videos_and_card_kinds() {
         instructions: "  Only chapters 12–16. I'm worried about Lagrange multipliers.  ".into(),
         videos: Videos::Off,
         card_kinds: vec![CardKind::Problem, CardKind::Basic, CardKind::Problem],
-        thinking: None,
+        effort: None,
     };
     let (shown, prompt) = build_prompt("MATH 251", &[], &picked);
     assert_eq!(shown, "Only chapters 12–16. I'm worried about Lagrange multipliers.\nCards: basic, problem.");

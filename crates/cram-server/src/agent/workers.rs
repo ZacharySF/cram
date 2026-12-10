@@ -33,13 +33,13 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// `thinking`: the run's override of the course's thinking level.
+    /// `effort`: the run's override of the course's effort level.
     pub async fn spawn(
         app: &AppRef,
         course_id: &str,
         prompt: Prompt,
         tool: &str,
-        thinking: Option<Thinking>,
+        effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
         let (snap, sources) =
@@ -48,13 +48,14 @@ impl Worker {
         let file = app.prompts_dir(course_id).join(format!("{}-{}.md", tool, new_id()));
         tokio::fs::create_dir_all(app.prompts_dir(course_id)).await.map_err(|e| e.to_string())?;
         tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
-        let thinking = thinking.unwrap_or(snap.course.settings.thinking);
-        let spec = app.agents.spawn_spec(app, &snap.course, &file, None, true, thinking)?;
+        let effort = effort.unwrap_or(snap.course.settings.effort);
+        let spec = app.agents.spawn_spec(app, &snap.course, &file, None, true, effort)?;
         let spawned = Omp::spawn(spec, app.agents.running()).await;
         let _ = tokio::fs::remove_file(&file).await;
         let (omp, rx) = spawned?;
         app.agents.track(&omp);
-        omp.request("set_host_tools", definitions(&[tool]), COMMAND_TIMEOUT).await?;
+        omp.request("set_host_tools", definitions(&[tool], snap.course.settings.question_types), COMMAND_TIMEOUT)
+            .await?;
         Ok(Worker { course_id: course_id.to_owned(), omp, rx, used: false, open: 0 })
     }
 
@@ -227,8 +228,10 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                     return Err(ApiErr::not_found("Unit"));
                 }
             }
-            // Every question is multiple choice, whatever kinds were asked for.
-            config.kinds = vec![QuestionKind::Mcq];
+            // The kinds asked for, or the course's question types when none are.
+            if config.kinds.is_empty() {
+                config.kinds = quiz::default_config(config.kind, Vec::new(), &s.course).kinds;
+            }
             let scope: Vec<&Unit> = config.unit_ids.iter().filter_map(|u| s.unit(u)).collect();
             let q = Quiz {
                 id: new_id(),
@@ -334,9 +337,9 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
     }
     message.push_str("\nCall `submit_questions` once with all questions.");
 
-    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
+    let allowed: HashSet<QuestionKind> = quiz.config.kinds.iter().copied().collect();
     let units: HashSet<String> = allocation.iter().map(|(u, _)| u.clone()).collect();
-    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.thinking).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.effort).await?;
     let questions = worker
         .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| validate_questions(v, total, &allowed, &units))
         .await;
@@ -518,126 +521,98 @@ fn shuffle(questions: &mut [Question], seed: u64) {
 
 // ───────────────────────────── typed questions → multiple choice ─────────────────────────────
 
-/// Older quizzes asked for typed answers; the learner never types. When an unfinished quiz still has unanswered
-/// questions that aren't multiple choice ([`quiz::to_mcq`]), it goes Rewriting while the quiz writer turns just
-/// those into mcq (without an agent: [`quiz::fallback_mcq`], else the question is skipped), then back to Ready or
-/// InProgress. Answered questions are untouched. Idempotent per quiz; answers the quiz as it now stands.
-pub async fn ensure_mcq(app: &AppRef, quiz: Quiz) -> ApiResult<Quiz> {
-    if quiz::to_mcq(&quiz).is_empty() && quiz.status != QuizStatus::Rewriting {
-        return Ok(quiz);
-    }
-    if !app.agents.begin_rewriting(&quiz.id) {
-        return Ok(quiz);
-    }
-    let id = quiz.id.clone();
-    let marked = app
-        .db
-        .call(move |c| {
-            let mut q = db::quiz(c, &id)?;
-            let targets: Vec<Question> = quiz::to_mcq(&q).into_iter().cloned().collect();
-            if targets.is_empty() {
-                // Left Rewriting by a CRAM that closed mid-rewrite, with nothing left to do.
-                if q.status == QuizStatus::Rewriting {
-                    q.status = resumed(&q);
-                    db::update_quiz(c, &q)?;
-                }
-                return Ok((q, targets));
-            }
-            q.status = QuizStatus::Rewriting;
-            db::update_quiz(c, &q)?;
-            Ok((q, targets))
-        })
-        .await;
-    let (quiz, targets) = match marked {
-        Ok(m) => m,
-        Err(e) => {
-            app.agents.end_rewriting(&quiz.id);
-            return Err(e);
-        }
-    };
-    app.emit(Event::QuizChanged { course_id: quiz.course_id.clone(), quiz_id: quiz.id.clone() });
-    if targets.is_empty() {
-        app.agents.end_rewriting(&quiz.id);
-        return Ok(quiz);
-    }
-    let app2 = Arc::clone(app);
-    let (course_id, quiz_id) = (quiz.course_id.clone(), quiz.id.clone());
-    tokio::spawn(async move {
-        let rewritten = rewrite_as_mcq(&app2, &course_id, &targets).await;
-        let id = quiz_id.clone();
-        let stored = app2
-            .db
-            .call(move |c| {
-                let mut q = db::quiz(c, &id)?;
-                quiz::swap_in(&mut q, rewritten);
-                q.status = resumed(&q);
-                if q.questions.is_empty() {
-                    q.status = QuizStatus::Failed;
-                    q.error = "None of its questions could be turned into multiple choice.".to_owned();
-                }
-                db::update_quiz(c, &q)?;
-                Ok(q)
+/// Writes one quiz's rewrite: `targets` as mcq, in order. Swapped out in tests.
+pub(crate) type RewriteWriter = fn(AppRef, Id, Vec<Question>) -> BoxFuture<'static, Result<Vec<Question>, String>>;
+
+fn agent_rewriter(
+    app: AppRef,
+    course_id: Id,
+    targets: Vec<Question>,
+) -> BoxFuture<'static, Result<Vec<Question>, String>> {
+    Box::pin(async move {
+        let message = quiz::rewrite_request(&targets.iter().collect::<Vec<_>>());
+        let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
+        let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
+        let mut worker = Worker::spawn(&app, &course_id, Prompt::QuizWriter, "submit_questions", None).await?;
+        let written = worker
+            .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| {
+                validate_questions(v, targets.len(), &allowed, &units)
             })
             .await;
-        app2.agents.end_rewriting(&quiz_id);
-        match stored {
-            Ok(q) => app2.emit(Event::QuizChanged { course_id: q.course_id, quiz_id: q.id }),
-            Err(e) => tracing::warn!("rewriting a quiz as multiple choice (deleted meanwhile?): {e}"),
-        }
-    });
-    Ok(quiz)
+        worker.close();
+        written
+    })
 }
 
-/// Where a quiz goes after Rewriting: InProgress once started, else Ready.
-fn resumed(q: &Quiz) -> QuizStatus {
-    if q.started_at.is_some() { QuizStatus::InProgress } else { QuizStatus::Ready }
-}
-
-/// The quiz writer rewrites `targets` as mcq; when there's no agent or it fails, each falls back on its own.
-async fn rewrite_as_mcq(app: &AppRef, course_id: &str, targets: &[Question]) -> Vec<(Id, Option<Question>)> {
-    let fallback = || targets.iter().map(|t| (t.id.clone(), quiz::fallback_mcq(t))).collect();
+/// The course's question types just changed to multiple choice: each unfinished quiz's unanswered questions of other
+/// kinds are rewritten as multiple choice by the quiz writer, in the background. Only then, and only with an agent.
+/// A quiz keeps its status the whole time (it can be taken meanwhile; a question answered before the rewrite lands
+/// keeps its kind), and a question the writer doesn't deliver, or a writer that fails, leaves the original as it
+/// was. Nothing is ever deleted.
+pub async fn rewrite_as_choices(app: &AppRef, course_id: &str) {
     if !app.agents.info(app).await.available {
-        return fallback();
+        return;
     }
-    let message = quiz::rewrite_request(&targets.iter().collect::<Vec<_>>());
-    let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
-    let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
-    let written = match Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", None).await {
-        Ok(mut worker) => {
-            let written = worker
-                .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| {
-                    validate_questions(v, targets.len(), &allowed, &units)
-                })
-                .await;
-            worker.close();
-            written
-        }
-        Err(e) => Err(e),
+    rewrite_with(app, course_id, agent_rewriter).await;
+}
+
+/// `rewrite_as_choices` with the writer.
+pub(crate) async fn rewrite_with(app: &AppRef, course_id: &str, writer: RewriteWriter) {
+    let id = course_id.to_owned();
+    let quizzes = match app.db.call(move |c| db::quizzes(c, &id)).await {
+        Ok(q) => q,
+        Err(e) => return tracing::warn!("listing quizzes to rewrite as multiple choice: {e}"),
     };
-    match written {
-        Ok(written) => quiz::adopt_rewrite(targets, written),
-        Err(e) => {
-            tracing::warn!("rewriting typed questions as multiple choice: {e}; falling back");
-            fallback()
+    for q in quizzes {
+        let targets: Vec<Question> = quiz::to_mcq(&q).into_iter().cloned().collect();
+        if targets.is_empty() || !app.agents.begin_rewriting(&q.id) {
+            continue;
+        }
+        let written = writer(Arc::clone(app), q.course_id.clone(), targets.clone()).await;
+        let rewritten = match written {
+            Ok(written) => quiz::adopt_rewrite(&targets, written),
+            Err(e) => {
+                tracing::warn!("rewriting a quiz's typed questions as multiple choice: {e}; they stay as they were");
+                Vec::new()
+            }
+        };
+        let quiz_id = q.id.clone();
+        let stored = app
+            .db
+            .call(move |c| {
+                let mut q = db::quiz(c, &quiz_id)?;
+                // Finished meanwhile: its questions are what was answered.
+                if !matches!(q.status, QuizStatus::Ready | QuizStatus::InProgress) {
+                    return Ok(None);
+                }
+                if quiz::swap_in(&mut q, rewritten) == 0 {
+                    return Ok(None);
+                }
+                db::update_quiz(c, &q)?;
+                Ok(Some(q))
+            })
+            .await;
+        app.agents.end_rewriting(&q.id);
+        match stored {
+            Ok(Some(q)) => app.emit(Event::QuizChanged { course_id: q.course_id, quiz_id: q.id }),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("rewriting a quiz as multiple choice (deleted meanwhile?): {e}"),
         }
     }
 }
 
 // ───────────────────────────── answering and grading ─────────────────────────────
 
-/// Sets how sure the learner was, and what they added, on an answer they already gave (said on its feedback).
+/// What the learner adds on an answer's feedback: a comment the tutor reads.
 pub async fn reflect(app: &AppRef, quiz_id: String, input: AnswerReflection) -> ApiResult<Answer> {
     let (quiz, answer) = app
         .db
         .call(move |c| {
             let mut q = db::quiz(c, &quiz_id)?;
-            // Rewriting only touches unanswered questions, so a given answer can still be rated.
-            if !matches!(q.status, QuizStatus::InProgress | QuizStatus::Rewriting) {
+            if q.status != QuizStatus::InProgress {
                 return Err(ApiErr::conflict("This quiz is finished; answers can't change."));
             }
-            let answer = quiz::reflect(&mut q.answers, &input.question_id, input.sure, &input.note)
-                .map_err(ApiErr::bad)?
-                .clone();
+            let answer = quiz::reflect(&mut q.answers, &input.question_id, &input.note).map_err(ApiErr::bad)?.clone();
             db::update_quiz(c, &q)?;
             Ok((q, answer))
         })
@@ -646,7 +621,12 @@ pub async fn reflect(app: &AppRef, quiz_id: String, input: AnswerReflection) -> 
     Ok(answer)
 }
 
+/// An answer, with how sure the learner was before it is revealed. With feedback after each question an answer is
+/// final once given (the reveal follows it); with feedback at the end it can be changed until the quiz is finished.
+/// A quiz that asks how sure needs it with every answer but "Not sure" / "I don't know", which have none.
 pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiResult<Answer> {
+    let sure = if input.pass.is_some() { None } else { input.sure };
+    let confidence = cram_core::priming::sure_level(sure).map_err(ApiErr::bad)?;
     let (quiz, answer) = app
         .db
         .call(move |c| {
@@ -658,10 +638,16 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
                 }
                 QuizStatus::InProgress => {}
                 QuizStatus::Writing => return Err(ApiErr::conflict("The questions are still being written.")),
-                QuizStatus::Rewriting => {
-                    return Err(ApiErr::conflict("Some questions are being turned into multiple choice; one moment."));
-                }
                 _ => return Err(ApiErr::conflict("This quiz is finished; answers can't change.")),
+            }
+            if q.config.feedback == FeedbackTiming::Immediate
+                && let Some(given) = q.answers.iter().find(|a| a.question_id == input.question_id)
+            {
+                // Sent twice (a double press): the first one stands.
+                return Ok((q.clone(), given.clone()));
+            }
+            if q.config.ask_confidence && input.pass.is_none() && sure.is_none() {
+                return Err(ApiErr::bad("Set how sure you are, from 1 to 10, before checking."));
             }
             let question =
                 q.questions.iter().find(|x| x.id == input.question_id).ok_or_else(|| ApiErr::not_found("Question"))?;
@@ -676,14 +662,15 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
             let answer = Answer {
                 question_id: input.question_id.clone(),
                 response,
-                confidence: None,
-                sure: None,
+                confidence,
+                sure,
                 score,
                 feedback: String::new(),
                 graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },
                 elapsed_ms: input.elapsed_ms,
                 note: String::new(),
                 pass: input.pass,
+                card_id: None,
             };
             q.answers.retain(|a| a.question_id != answer.question_id);
             q.answers.push(answer.clone());
@@ -713,9 +700,6 @@ pub async fn finish(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
                 }
                 QuizStatus::Grading | QuizStatus::Done => {}
                 QuizStatus::Writing => return Err(ApiErr::conflict("The questions are still being written.")),
-                QuizStatus::Rewriting => {
-                    return Err(ApiErr::conflict("Some questions are being turned into multiple choice; one moment."));
-                }
                 QuizStatus::Failed => return Err(ApiErr::conflict("This quiz could not be written.")),
             }
             Ok(q)
@@ -1026,6 +1010,7 @@ mod tests {
                     elapsed_ms: 1000,
                     note: String::new(),
                     pass: None,
+                    card_id: None,
                 })
                 .collect(),
             score: None,
@@ -1040,108 +1025,91 @@ mod tests {
         q
     }
 
-    /// The quiz once its rewrite is done.
-    async fn settled(app: &Arc<App>, id: &str) -> Quiz {
-        for _ in 0..500 {
-            let id = id.to_owned();
-            let q = app.db.call(move |c| db::quiz(c, &id)).await.expect("quiz");
-            if q.status != QuizStatus::Rewriting {
-                return q;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the quiz stayed Rewriting");
+    fn writes_choices(_: AppRef, _: Id, targets: Vec<Question>) -> BoxFuture<'static, Result<Vec<Question>, String>> {
+        // Rewrites only the first one, as a writer that sent too few would.
+        let first = targets.into_iter().next().map(|t| Question {
+            kind: QuestionKind::Mcq,
+            choices: vec!["0.8333".into(), "1.2".into(), "-0.8333".into(), "1.6666".into()],
+            answer: "0".into(),
+            ..t
+        });
+        Box::pin(async move { Ok(first.into_iter().collect()) })
+    }
+
+    fn fails(_: AppRef, _: Id, _: Vec<Question>) -> BoxFuture<'static, Result<Vec<Question>, String>> {
+        Box::pin(async { Err("the model failed".to_owned()) })
+    }
+
+    fn typed_quiz() -> Vec<Question> {
+        vec![
+            question("m", "", QuestionKind::Mcq, &["No value", "k=2", "k=1", "k=0"], "2"),
+            question("n", "", QuestionKind::Numeric, &[], "0.8333"),
+            question("s", "", QuestionKind::Short, &[], "$-1$; the limit does not exist"),
+            question("p", "", QuestionKind::Problem, &[], "The limit is 1/4."),
+        ]
+    }
+
+    async fn stored(app: &Arc<App>, id: &str) -> Quiz {
+        let id = id.to_owned();
+        app.db.call(move |c| db::quiz(c, &id)).await.expect("quiz")
     }
 
     #[tokio::test]
-    async fn opening_a_legacy_quiz_without_an_agent_converts_numbers_and_skips_typed_questions() {
+    async fn switching_to_multiple_choice_rewrites_unanswered_typed_questions_and_keeps_the_rest() {
         let app = app();
-        let q = legacy(
-            &app,
-            vec![
-                question("m", "", QuestionKind::Mcq, &["No value", "k=2", "k=1", "k=0"], "2"),
-                question("n", "", QuestionKind::Numeric, &[], "0.8333"),
-                question("s", "", QuestionKind::Short, &[], "$-1$; the limit does not exist"),
-                question("p", "", QuestionKind::Problem, &[], "The limit is 1/4."),
-            ],
-            &["s"],
-            true,
-        )
-        .await;
-        let opened = ensure_mcq(&app, q.clone()).await.expect("open");
-        assert_eq!(opened.status, QuizStatus::Rewriting, "the page shows it's turning them into multiple choice");
-        let busy = answer(
-            &app,
-            q.id.clone(),
-            AnswerInput { question_id: "m".into(), response: "2".into(), elapsed_ms: 1, pass: None },
-        )
-        .await;
-        let done = settled(&app, &q.id).await;
-        if let Err(e) = busy {
-            assert!(e.message.contains("multiple choice"), "{}", e.message);
-        }
-        assert_eq!(done.status, QuizStatus::InProgress, "back where it was");
-        let ids: Vec<(&str, QuestionKind)> = done.questions.iter().map(|x| (x.id.as_str(), x.kind)).collect();
+        let q = legacy(&app, typed_quiz(), &["s"], true).await;
+        rewrite_with(&app, &q.course_id, writes_choices).await;
+        let done = stored(&app, &q.id).await;
+        assert_eq!(done.status, QuizStatus::InProgress, "never a status older builds can't read");
+        let kinds: Vec<(&str, QuestionKind)> = done.questions.iter().map(|x| (x.id.as_str(), x.kind)).collect();
         assert_eq!(
-            ids,
-            [("m", QuestionKind::Mcq), ("n", QuestionKind::Mcq), ("s", QuestionKind::Short)],
-            "numeric converted in place, the answered short one untouched, the problem skipped"
+            kinds,
+            [
+                ("m", QuestionKind::Mcq),
+                ("n", QuestionKind::Mcq),
+                ("s", QuestionKind::Short),
+                ("p", QuestionKind::Problem)
+            ],
+            "the number one rewritten in place, the answered one untouched, the undelivered one kept"
         );
-        let n = &done.questions[1];
-        let right: usize = n.answer.parse().expect("index");
-        assert_eq!((n.choices.len(), n.choices[right].as_str()), (4, "0.8333"));
-        assert_eq!(done.questions[2], q.questions[2]);
-        assert!(done.answers.iter().any(|a| a.question_id == "s"));
-
+        assert_eq!(done.questions[3], q.questions[3], "never deleted");
         let picked = answer(
             &app,
             q.id.clone(),
-            AnswerInput { question_id: "n".into(), response: n.answer.clone(), elapsed_ms: 1, pass: None },
+            AnswerInput { question_id: "n".into(), response: "0".into(), elapsed_ms: 1, sure: Some(6), pass: None },
         )
         .await
-        .expect("answer the converted one");
-        assert_eq!((picked.response.as_str(), picked.score), (n.answer.as_str(), Some(1.0)));
-        let again = ensure_mcq(&app, done.clone()).await.expect("reopen");
-        assert_eq!(again.status, QuizStatus::InProgress, "nothing left to rewrite");
+        .expect("answer the rewritten one");
+        assert_eq!(picked.score, Some(1.0));
     }
 
     #[tokio::test]
-    async fn a_legacy_quiz_with_nothing_convertible_fails_rather_than_asking_to_type() {
+    async fn a_failed_rewrite_leaves_every_question_as_it_was() {
         let app = app();
-        let q = legacy(
-            &app,
-            vec![
-                question("s", "", QuestionKind::Short, &[], "the chain rule"),
-                question("p", "", QuestionKind::Problem, &[], "42"),
-            ],
-            &[],
-            false,
-        )
-        .await;
-        ensure_mcq(&app, q.clone()).await.expect("open");
-        let done = settled(&app, &q.id).await;
-        assert_eq!(done.status, QuizStatus::Failed);
-        assert!(done.questions.is_empty());
+        let q = legacy(&app, typed_quiz(), &[], false).await;
+        rewrite_with(&app, &q.course_id, fails).await;
+        let done = stored(&app, &q.id).await;
+        assert_eq!((done.status, &done.questions), (QuizStatus::Ready, &q.questions));
     }
 
     #[tokio::test]
-    async fn an_unstarted_legacy_quiz_goes_back_to_ready() {
+    async fn how_sure_is_set_with_the_answer_and_an_immediate_answer_is_final() {
         let app = app();
-        let q = legacy(
-            &app,
-            vec![
-                question("m", "", QuestionKind::Mcq, &["a", "b", "c", "d"], "0"),
-                question("t", "", QuestionKind::TrueFalse, &["True", "False"], "1"),
-            ],
-            &[],
-            false,
-        )
-        .await;
-        ensure_mcq(&app, q.clone()).await.expect("open");
-        let done = settled(&app, &q.id).await;
-        assert_eq!(done.status, QuizStatus::Ready);
-        assert_eq!(done.questions[1].kind, QuestionKind::Mcq);
-        assert_eq!(done.questions[1].choices, ["True", "False"]);
+        let mcq = |id: &str| question(id, "", QuestionKind::Mcq, &["a", "b", "c", "d"], "2");
+        let q = legacy(&app, vec![mcq("a")], &[], true).await;
+        let input = |response: &str, sure| AnswerInput {
+            question_id: "a".into(),
+            response: response.into(),
+            elapsed_ms: 5,
+            sure,
+            pass: None,
+        };
+        let e = answer(&app, q.id.clone(), input("2", None)).await.unwrap_err();
+        assert!(e.message.contains("how sure"), "the checkpoint asks how sure: {}", e.message);
+        let first = answer(&app, q.id.clone(), input("1", Some(9))).await.expect("answer");
+        assert_eq!((first.sure, first.confidence, first.score), (Some(9), Some(Confidence::Sure), Some(0.0)));
+        let again = answer(&app, q.id.clone(), input("2", Some(3))).await.expect("sent twice");
+        assert_eq!((again.response.as_str(), again.sure), ("1", Some(9)), "revealed: the first answer stands");
     }
 
     #[tokio::test]
@@ -1149,35 +1117,40 @@ mod tests {
         let app = app();
         let mcq = |id: &str| question(id, "", QuestionKind::Mcq, &["a", "b", "c", "d"], "2");
         let q = legacy(&app, vec![mcq("a"), mcq("b"), mcq("c")], &[], true).await;
-        let pass = |id: &str, pass| AnswerInput { question_id: id.into(), response: "2".into(), elapsed_ms: 5, pass };
+        let pass = |id: &str, pass| AnswerInput {
+            question_id: id.into(),
+            response: "2".into(),
+            elapsed_ms: 5,
+            sure: Some(7),
+            pass,
+        };
         let not_sure = answer(&app, q.id.clone(), pass("a", Some(AnswerPass::NotSure))).await.expect("not sure");
         let dont_know = answer(&app, q.id.clone(), pass("b", Some(AnswerPass::DontKnow))).await.expect("don't know");
         let picked = answer(&app, q.id.clone(), pass("c", None)).await.expect("picked");
         for (a, marker) in [(&not_sure, AnswerPass::NotSure), (&dont_know, AnswerPass::DontKnow)] {
             assert_eq!(a.pass, Some(marker));
             assert_eq!(
-                (a.response.as_str(), a.score, a.graded_by),
-                ("", Some(0.0), GradedBy::Auto),
-                "wrong, nothing picked"
+                (a.response.as_str(), a.score, a.graded_by, a.sure),
+                ("", Some(0.0), GradedBy::Auto, None),
+                "wrong, nothing picked, no how-sure"
             );
         }
         assert_eq!((picked.pass, picked.score), (None, Some(1.0)), "a pick is graded as before");
-        let id = q.id.clone();
-        let stored = app.db.call(move |c| db::quiz(c, &id)).await.expect("quiz");
+        let stored = stored(&app, &q.id).await;
         assert_eq!(
             stored.answers.iter().map(|a| a.pass).collect::<Vec<_>>(),
             [Some(AnswerPass::NotSure), Some(AnswerPass::DontKnow), None]
         );
 
-        // Answers stored before the marker existed read as picks.
+        // Answers stored before the marker and card ids existed read as picks without a card.
         let old: Answer = serde_json::from_value(json!({
             "questionId": "x", "response": "1", "confidence": null, "score": 0.0, "feedback": "",
             "gradedBy": "auto", "elapsedMs": 1
         }))
         .expect("old answer");
-        assert_eq!(old.pass, None);
+        assert_eq!((old.pass, old.card_id), (None, None));
         let input: AnswerInput =
             serde_json::from_value(json!({ "questionId": "x", "response": "1", "elapsedMs": 1 })).expect("old input");
-        assert_eq!(input.pass, None);
+        assert_eq!((input.pass, input.sure), (None, None));
     }
 }

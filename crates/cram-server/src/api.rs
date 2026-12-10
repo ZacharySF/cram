@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
@@ -72,8 +73,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/priming/skip", post(skip_priming))
         .route("/priming/{id}", get(priming_session))
         .route("/priming/{id}/answer", post(priming_answer))
-        .route("/priming/{id}/confidence", post(priming_confidence))
-        .route("/priming/{id}/flag", post(priming_flag))
+        .route("/priming/{id}/next", post(priming_next))
+        .route("/priming/{id}/struggling", post(priming_struggling))
         .route("/priming/{id}/rate", post(priming_rate))
         .route("/priming/{id}/finish", post(finish_priming))
         .route("/priming/{id}/abandon", post(abandon_priming))
@@ -91,8 +92,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/chats/{id}/messages", get(messages).post(send))
         .route("/chats/{id}/stop", post(stop))
         .route("/chats/{id}/branch", post(branch))
+        .route("/chats/{id}/quiz/{quiz}", post(go_over_quiz))
         .route("/widgets/{id}/reply", post(widget_reply))
-        .route("/widgets/{id}/check", post(widget_check))
         .route("/lessons/{id}/reply", post(lesson_reply))
         .route("/courses/{id}/export", post(export))
         .route("/courses/{id}/publish", post(publish).delete(unpublish))
@@ -148,8 +149,21 @@ async fn create_quick(State(app): S, Json(b): Json<NewQuickCram>) -> J<QuickCram
     Ok(Json(quick::create(&app, b).await?))
 }
 
+/// Switching the course's question types to multiple choice rewrites its unfinished quizzes' typed questions in the
+/// background (`workers::rewrite_as_choices`); nothing else ever rewrites them.
 async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<CoursePatch>) -> J<Course> {
-    Ok(Json(app.patch_course(id, b).await?))
+    let cid = id.clone();
+    let before = app.db.call(move |c| Ok(db::course(c, &cid)?.settings.question_types)).await?;
+    let course = app.patch_course(id, b).await?;
+    if before != course.settings.question_types {
+        if course.settings.question_types == QuestionTypes::MultipleChoice {
+            let (app, id) = (Arc::clone(&app), course.id.clone());
+            tokio::spawn(async move { workers::rewrite_as_choices(&app, &id).await });
+        }
+        // Find what you know asks only the kinds the setting allows.
+        priming::content_changed(&app, &course.id);
+    }
+    Ok(Json(course))
 }
 
 async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
@@ -446,10 +460,8 @@ async fn create_quiz(State(app): S, Path(id): Path<String>, Json(cfg): Json<Quiz
     Ok(Json(workers::create_quiz(&app, id, cfg).await?))
 }
 
-/// Opening a quiz that still has typed questions turns them into multiple choice first.
 async fn quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
-    let q = app.db.call(move |c| db::quiz(c, &id)).await?;
-    Ok(Json(workers::ensure_mcq(&app, q).await?))
+    Ok(Json(app.db.call(move |c| db::quiz(c, &id)).await?))
 }
 
 async fn delete_quiz(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
@@ -509,16 +521,12 @@ async fn priming_answer(State(app): S, Path(id): Path<String>, Json(b): Json<Pri
     Ok(Json(priming::answer(&app, id, b).await?))
 }
 
-async fn priming_confidence(
-    State(app): S,
-    Path(id): Path<String>,
-    Json(b): Json<PrimingConfidence>,
-) -> J<PrimingSession> {
-    Ok(Json(priming::confidence(&app, id, b).await?))
+async fn priming_next(State(app): S, Path(id): Path<String>, Json(b): Json<PrimingNext>) -> J<PrimingSession> {
+    Ok(Json(priming::next(&app, id, b).await?))
 }
 
-async fn priming_flag(State(app): S, Path(id): Path<String>, Json(b): Json<FlagPrimingQuestion>) -> J<PrimingSession> {
-    Ok(Json(priming::flag(&app, id, b).await?))
+async fn priming_struggling(State(app): S, Path(id): Path<String>, Json(b): Json<StrugglingWith>) -> J<PrimingSession> {
+    Ok(Json(priming::struggling(&app, id, b).await?))
 }
 
 async fn priming_rate(State(app): S, Path(id): Path<String>, Json(b): Json<SelfRating>) -> J<PrimingSession> {
@@ -627,8 +635,10 @@ async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>
     Ok(Json(chat::branch(&app, id, b).await?))
 }
 
-async fn widget_check(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetCheck>) -> J<WidgetChecked> {
-    Ok(Json(chat::widget_check(&app, id, &r.answer).await?))
+/// "Learn with the tutor" after a newer quiz: CRAM tells the tutor to go over it (never in the learner's name).
+async fn go_over_quiz(State(app): S, Path((id, quiz)): Path<(String, String)>) -> ApiResult<StatusCode> {
+    chat::go_over_quiz(&app, id, quiz).await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn widget_reply(State(app): S, Path(id): Path<String>, Json(r): Json<WidgetReply>) -> ApiResult<StatusCode> {

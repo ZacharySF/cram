@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use contract::{AgentInfo, Course, Thinking};
+use contract::{AgentInfo, Course, Effort};
 use serde_json::{Value, json};
 
 use crate::app::AppRef;
@@ -153,7 +153,7 @@ impl Agents {
         prompt_file: &Path,
         resume: Option<&str>,
         no_session: bool,
-        thinking: Thinking,
+        effort: Effort,
     ) -> Result<Spawn, String> {
         let program = self.program.clone().ok_or("omp is not on PATH.")?;
         let dir = app.course_dir(&course.id);
@@ -170,10 +170,8 @@ impl Agents {
             args.push("--model".to_owned());
             args.push(course.settings.model.trim().to_owned());
         }
-        if let Some(level) = thinking.omp_level() {
-            args.push("--thinking".to_owned());
-            args.push(level.to_owned());
-        }
+        args.push("--thinking".to_owned());
+        args.push(effort.omp_level().to_owned());
         if let Some(file) = resume {
             args.push("--resume".to_owned());
             args.push(file.to_owned());
@@ -248,7 +246,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
-    use contract::{ChatRole, NewChat, NewCourse, Thinking};
+    use contract::{ChatRole, Effort, NewChat, NewCourse};
     use tokio::sync::broadcast;
     use tokio_util::sync::CancellationToken;
 
@@ -282,13 +280,13 @@ mod tests {
         (app, record)
     }
 
-    async fn course(app: &AppRef, thinking: Thinking) -> Course {
+    async fn course(app: &AppRef, effort: Effort) -> Course {
         app.create_course(NewCourse {
             title: "Calculus".into(),
             subject: String::new(),
             exam_at: None,
             exam_label: String::new(),
-            settings: Some(contract::CourseSettings { thinking, ..crate::ops::default_settings() }),
+            settings: Some(contract::CourseSettings { effort, ..crate::ops::default_settings() }),
             visibility: None,
         })
         .await
@@ -296,60 +294,63 @@ mod tests {
     }
 
     #[test]
-    fn thinking_levels_map_to_omp_levels() {
-        assert_eq!(Thinking::Normal.omp_level(), None, "Normal leaves omp's default");
-        assert_eq!(Thinking::More.omp_level(), Some("medium"));
-        assert_eq!(Thinking::High.omp_level(), Some("high"));
-        assert_eq!(Thinking::Max.omp_level(), Some("max"));
+    fn each_effort_step_asks_omp_for_more_than_its_default() {
+        // omp's own default level is `high`: Normal says so explicitly, and every step above it is higher.
+        assert_eq!(Effort::Normal.omp_level(), "high");
+        assert_eq!(Effort::More.omp_level(), "xhigh");
+        assert_eq!(Effort::Max.omp_level(), "max");
+        let order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        let rank = |e: Effort| order.iter().position(|l| *l == e.omp_level()).expect("a known level");
+        assert!(rank(Effort::Normal) < rank(Effort::More) && rank(Effort::More) < rank(Effort::Max));
     }
 
     #[tokio::test]
-    async fn the_thinking_level_reaches_the_omp_command_line_and_a_run_override_beats_the_course() {
-        let (app, record) = app();
-        let high = course(&app, Thinking::High).await;
-        let run = |thinking| {
+    async fn the_effort_level_reaches_the_omp_command_line_and_a_run_override_beats_the_course() {
+        let (app, _) = app();
+        let more = course(&app, Effort::More).await;
+        let run = |effort| {
             let app = Arc::clone(&app);
-            let id = high.id.clone();
+            let id = more.id.clone();
             async move {
                 let _ = std::fs::remove_file(app.data.join("args.txt"));
-                assert!(Worker::spawn(&app, &id, Prompt::QuizWriter, "submit_questions", thinking).await.is_err());
+                assert!(Worker::spawn(&app, &id, Prompt::QuizWriter, "submit_questions", effort).await.is_err());
                 std::fs::read_to_string(app.data.join("args.txt")).expect("omp ran")
             }
         };
-        assert!(run(None).await.contains("--thinking high"), "the course default");
-        let max = run(Some(Thinking::Max)).await;
-        assert!(max.contains("--thinking max") && !max.contains("--thinking high"), "the run's override: {max}");
-        assert!(!run(Some(Thinking::Normal)).await.contains("--thinking"), "Normal passes nothing");
-        let normal = course(&app, Thinking::Normal).await;
-        let _ = std::fs::remove_file(&record);
-        let _ = Worker::spawn(&app, &normal.id, Prompt::QuizWriter, "submit_questions", None).await;
-        assert!(!std::fs::read_to_string(&record).expect("omp ran").contains("--thinking"));
+        assert!(run(None).await.contains("--thinking xhigh"), "the course default");
+        let max = run(Some(Effort::Max)).await;
+        assert!(max.contains("--thinking max") && !max.contains("--thinking xhigh"), "the run's override: {max}");
+        assert!(run(Some(Effort::Normal)).await.contains("--thinking high"), "Normal is omp's default, said out loud");
     }
 
     #[tokio::test]
-    async fn a_chat_keeps_its_thinking_level_for_follow_ups() {
+    async fn a_chat_keeps_its_effort_level_for_follow_ups() {
         let (app, _) = app();
-        let course = course(&app, Thinking::More).await;
-        let new = |thinking| NewChat {
+        let course = course(&app, Effort::More).await;
+        let new = |effort| NewChat {
             course_id: course.id.clone(),
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: String::new(),
-            thinking,
+            effort,
         };
         let default = chat::create(&app, new(None)).await.expect("chat");
-        assert_eq!(default.thinking, Thinking::More, "the course default");
-        let max = chat::create(&app, new(Some(Thinking::Max))).await.expect("chat");
-        assert_eq!(max.thinking, Thinking::Max, "the override");
+        assert_eq!(default.effort, Effort::More, "the course default");
+        let max = chat::create(&app, new(Some(Effort::Max))).await.expect("chat");
+        assert_eq!(max.effort, Effort::Max, "the override");
         let id = max.id.clone();
         let stored = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("stored");
-        assert_eq!(stored.chat.thinking, Thinking::Max, "stored with the chat");
-        let patched = chat::patch(&app, max.id.clone(), contract::ChatPatch { thinking: Some(Thinking::High), ..Default::default() })
-            .await
-            .expect("patched");
-        assert_eq!(patched.thinking, Thinking::High, "the chip changes it for the next turns");
+        assert_eq!(stored.chat.effort, Effort::Max, "stored with the chat");
+        let patched = chat::patch(
+            &app,
+            max.id.clone(),
+            contract::ChatPatch { effort: Some(Effort::Normal), ..Default::default() },
+        )
+        .await
+        .expect("patched");
+        assert_eq!(patched.effort, Effort::Normal, "the control changes it for the next turns");
         let file = app.data.join("prompt.md");
-        let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.thinking).expect("spec");
+        let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.effort).expect("spec");
         assert!(spec.args.windows(2).any(|w| w == ["--thinking", "high"]));
     }
 }

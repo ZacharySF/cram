@@ -10,24 +10,14 @@ use crate::{
     QuestionKind, Quiz, QuizConfig, QuizKind, QuizStatus,
 };
 
-/// What the learner says on the feedback after an answer: how sure they were (1–10; `None` keeps what was said)
-/// and anything they want to add (trimmed, up to 2000 characters).
-pub fn reflect<'a>(
-    answers: &'a mut [Answer],
-    question_id: &str,
-    sure: Option<u8>,
-    note: &str,
-) -> Result<&'a Answer, &'static str> {
-    let level = crate::priming::sure_level(sure)?;
+/// What the learner adds on the feedback after an answer: anything they want to say (trimmed, up to 2000
+/// characters). How sure they were is set with the answer, before the reveal, and never changes after it.
+pub fn reflect<'a>(answers: &'a mut [Answer], question_id: &str, note: &str) -> Result<&'a Answer, &'static str> {
     let note = note.trim();
     if note.chars().count() > 2000 {
         return Err("Keep the comment to 2000 characters.");
     }
     let a = answers.iter_mut().find(|a| a.question_id == question_id).ok_or("Answer the question first.")?;
-    if level.is_some() {
-        a.confidence = level;
-        a.sure = sure;
-    }
     a.note = note.to_owned();
     Ok(a)
 }
@@ -108,8 +98,9 @@ pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult> {
             };
             let confidence = a.and_then(|a| a.confidence);
             let focus = match (outcome, confidence) {
-                (Outcome::Right, Some(Confidence::Guess | Confidence::Unsure)) => Focus::Reinforce,
-                (Outcome::Right, _) => Focus::Skip,
+                (Outcome::Right, Some(Confidence::Sure)) => Focus::Skip,
+                // Right on a guess, unsure, or without saying how sure: shaky until shown otherwise.
+                (Outcome::Right, _) => Focus::Reinforce,
                 (_, Some(Confidence::Sure)) => Focus::FixFirst,
                 _ => Focus::Teach,
             };
@@ -138,15 +129,10 @@ pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult> {
     out
 }
 
-/// Whether a comment asks something: a question mark, or a question word first ("why", "how do I", "is it").
+/// Whether a comment asks something: it has a question mark. Guessing from a first word reads "is fine" or "do not
+/// care" as questions, so only the mark counts.
 fn asks(note: &str) -> bool {
-    const OPENERS: [&str; 18] = [
-        "why", "how", "what", "when", "where", "which", "who", "is", "are", "does", "do", "did", "can", "could",
-        "should", "would", "isn't", "doesn't",
-    ];
-    let note = note.trim();
-    let first = note.split(|c: char| !c.is_alphanumeric() && c != '\'').next().unwrap_or("").to_lowercase();
-    note.contains('?') || OPENERS.contains(&first.as_str())
+    note.contains('?')
 }
 
 /// The newest finished quiz, of any kind, with a question on the unit.
@@ -170,8 +156,27 @@ pub fn sure_misses(quiz: &Quiz) -> Vec<&Question> {
         .collect()
 }
 
-/// A card from a quiz question: the prompt on the front, the answer (choices as text) on the back.
+/// A card from a quiz question, marked as made by the tutor (`Origin::Agent`): the prompt on the front, with the
+/// choices when it had them (a multiple choice prompt often reads oddly alone), and the right answer on the back.
 pub fn card_input(q: &Question) -> contract::CardInput {
+    let choices = matches!(q.kind, QuestionKind::Mcq | QuestionKind::MultiSelect) && !q.choices.is_empty();
+    let letter = |i: usize| char::from(b'A' + u8::try_from(i % 26).unwrap_or(0));
+    let front = if choices {
+        let list: Vec<String> = q.choices.iter().enumerate().map(|(i, c)| format!("- {}. {c}", letter(i))).collect();
+        format!("{}\n\n{}", q.prompt, list.join("\n"))
+    } else {
+        q.prompt.clone()
+    };
+    let back = if choices {
+        q.answer
+            .split(',')
+            .filter_map(|i| i.trim().parse::<usize>().ok())
+            .filter_map(|i| q.choices.get(i).map(|c| format!("{}. {c}", letter(i))))
+            .collect::<Vec<_>>()
+            .join("; ")
+    } else {
+        shown(q, &q.answer)
+    };
     contract::CardInput {
         unit_id: q.unit_id.clone(),
         kind: match q.kind {
@@ -179,8 +184,8 @@ pub fn card_input(q: &Question) -> contract::CardInput {
             QuestionKind::Problem => CardKind::Problem,
             _ => CardKind::Basic,
         },
-        front: q.prompt.clone(),
-        back: shown(q, &q.answer),
+        front,
+        back,
         explanation: q.explanation.clone(),
         hint: String::new(),
         source_locator: String::new(),
@@ -487,14 +492,17 @@ fn apportion(weights: &[f64], total: u32, min_one: bool) -> Vec<u32> {
 
 /// Sensible defaults per quiz kind.
 pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig {
+    use QuestionKind::*;
     let settings = &course.settings;
+    // Multiple choice by default; a course asking mixed types gets each kind's own mix.
+    let mixed = settings.question_types == contract::QuestionTypes::Mixed;
+    let kinds = |mix: &[QuestionKind]| if mixed { mix.to_vec() } else { vec![Mcq] };
     let base = QuizConfig {
         kind,
         unit_ids,
         include_prereqs: false,
         count: 8,
-        // Every question the learner answers is multiple choice.
-        kinds: vec![QuestionKind::Mcq],
+        kinds: kinds(&[Mcq, Short, Explain, Numeric]),
         difficulty: Difficulty::Mixed,
         time_limit_min: None,
         pass_mark: settings.mastery_threshold,
@@ -502,12 +510,13 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         ask_confidence: settings.ask_confidence,
         shuffle: true,
         instructions: String::new(),
-        thinking: None,
+        effort: None,
     };
     match kind {
         QuizKind::Checkpoint => QuizConfig { ask_confidence: true, ..base },
         QuizKind::Pretest => QuizConfig {
             count: 5,
+            kinds: kinds(&[Mcq, TrueFalse, Short]),
             pass_mark: 0.0,
             feedback: FeedbackTiming::End,
             ..base
@@ -518,11 +527,13 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         QuizKind::Practice => QuizConfig {
             count: 10,
             include_prereqs: true,
+            kinds: kinds(&[Mcq, MultiSelect, Short, Numeric, Explain]),
             difficulty: Difficulty::Adaptive,
             ..base
         },
         QuizKind::Mock => QuizConfig {
             count: 30,
+            kinds: kinds(&[Mcq, MultiSelect, TrueFalse, Short, Numeric, Cloze, Explain, Problem]),
             time_limit_min: Some(90),
             feedback: FeedbackTiming::End,
             ..base
@@ -530,13 +541,12 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
     }
 }
 
-// ───────────────────────── legacy questions → multiple choice ─────────────────────────
+// ───────────────────────── typed questions → multiple choice ─────────────────────────
 
-/// Unanswered questions of an unfinished quiz that aren't multiple choice. Quizzes written before every question
-/// was mcq asked for typed answers (numeric, short, problem…); the learner never types, so these are rewritten
-/// as mcq before they're shown. Answered questions stay as they were.
+/// Unanswered questions of an unfinished quiz that aren't multiple choice: what the quiz writer turns into mcq when
+/// the course's question types change to multiple choice. Answered questions stay as they were.
 pub fn to_mcq(quiz: &Quiz) -> Vec<&Question> {
-    if !matches!(quiz.status, QuizStatus::Ready | QuizStatus::InProgress | QuizStatus::Rewriting) {
+    if !matches!(quiz.status, QuizStatus::Ready | QuizStatus::InProgress) {
         return Vec::new();
     }
     let answered: HashSet<&str> = quiz.answers.iter().map(|a| a.question_id.as_str()).collect();
@@ -548,7 +558,7 @@ pub fn to_mcq(quiz: &Quiz) -> Vec<&Question> {
 pub fn rewrite_request(questions: &[&Question]) -> String {
     let n = questions.len();
     let mut m = format!(
-        "Rewrite these {n} quiz question(s) as multiple choice: the learner never types an answer.\n\
+        "Rewrite these {n} quiz question(s) as multiple choice: the learner now answers by picking.\n\
          For each, write one mcq question that:\n\
          - keeps its unitId and objective (verbatim), its idea and its difficulty;\n\
          - asks the prompt so it can be answered by picking (drop \"show your steps\" and the like);\n\
@@ -587,95 +597,37 @@ fn shown_answer(q: &Question) -> String {
 }
 
 /// The writer's mcq questions for `targets`, paired by order. Each keeps its original's id, unit, objective and
-/// difficulty (and explanation when the new one has none); a missing one is None (skipped).
-pub fn adopt_rewrite(targets: &[Question], written: Vec<Question>) -> Vec<(Id, Option<Question>)> {
-    let mut written = written.into_iter();
+/// difficulty (and explanation when the new one has none). One the writer didn't deliver as mcq is left out: its
+/// original stays as it was.
+pub fn adopt_rewrite(targets: &[Question], written: Vec<Question>) -> Vec<Question> {
     targets
         .iter()
-        .map(|t| {
-            let q = written.next().filter(|q| q.kind == QuestionKind::Mcq).map(|q| Question {
-                id: t.id.clone(),
-                unit_id: t.unit_id.clone(),
-                objective: t.objective.clone(),
-                difficulty: t.difficulty,
-                explanation: if q.explanation.trim().is_empty() { t.explanation.clone() } else { q.explanation },
-                tolerance: 0.0,
-                ..q
-            });
-            (t.id.clone(), q)
+        .zip(written)
+        .filter(|(_, q)| q.kind == QuestionKind::Mcq)
+        .map(|(t, q)| Question {
+            id: t.id.clone(),
+            unit_id: t.unit_id.clone(),
+            objective: t.objective.clone(),
+            difficulty: t.difficulty,
+            explanation: if q.explanation.trim().is_empty() { t.explanation.clone() } else { q.explanation },
+            tolerance: 0.0,
+            ..q
         })
         .collect()
 }
 
-/// The mcq a legacy question becomes without an agent, when its data alone makes one: a number answer with three
-/// results of typical slips (sign, inverted ratio, factor of 2, off by one, factor of 10); a true/false or a
-/// one-answer pick as its own choices. None: it can't be made fair, so the question is skipped.
-pub fn fallback_mcq(q: &Question) -> Option<Question> {
-    let mcq = |choices: Vec<String>, answer: usize| Question {
-        kind: QuestionKind::Mcq,
-        choices,
-        answer: answer.to_string(),
-        tolerance: 0.0,
-        ..q.clone()
-    };
-    match q.kind {
-        QuestionKind::Mcq => Some(q.clone()),
-        QuestionKind::TrueFalse => {
-            let choices = if q.choices.len() == 2 { q.choices.clone() } else { vec!["True".into(), "False".into()] };
-            let answer: usize = q.answer.trim().parse().ok().filter(|a| *a < 2)?;
-            Some(mcq(choices, answer))
-        }
-        QuestionKind::MultiSelect => {
-            let answer: usize = q.answer.trim().parse().ok().filter(|a| *a < q.choices.len())?;
-            (q.choices.len() >= 2).then(|| mcq(q.choices.clone(), answer))
-        }
-        QuestionKind::Numeric => {
-            let x = parse_number(&q.answer)?;
-            let right = q.answer.trim().to_owned();
-            let close = |v: f64| (v - x).abs() <= (q.tolerance.max(0.0) + 1e-9) * x.abs().max(1e-9);
-            let mut wrong: Vec<String> = Vec::new();
-            for v in [-x, 1.0 / x, 2.0 * x, x / 2.0, x + 1.0, x - 1.0, 10.0 * x, x + 2.0] {
-                let text = number_text(v);
-                if v.is_finite() && !close(v) && text != right && !wrong.contains(&text) {
-                    wrong.push(text);
-                }
-                if wrong.len() == 3 {
-                    break;
-                }
-            }
-            let at = (crate::fsrs::seed(&q.id) % 4) as usize;
-            wrong.insert(at, right);
-            Some(mcq(wrong, at))
-        }
-        QuestionKind::Short | QuestionKind::Cloze | QuestionKind::Explain | QuestionKind::Problem => None,
-    }
-}
-
-/// A distractor number as a learner would write it: whole numbers plain, others to 4 decimals, trailing zeros off.
-fn number_text(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 {
-        return format!("{}", v.round() as i64);
-    }
-    let s = format!("{v:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-/// Puts rewritten questions in place of the ones with their ids; None drops one (skipped: it doesn't count).
-/// Answered questions are never touched. Answers how many questions changed.
-pub fn swap_in(quiz: &mut Quiz, rewritten: Vec<(Id, Option<Question>)>) -> usize {
+/// Puts rewritten questions in place of the ones with their ids. Never removes a question, and never touches one
+/// answered meanwhile. Answers how many questions changed.
+pub fn swap_in(quiz: &mut Quiz, rewritten: Vec<Question>) -> usize {
     let answered: HashSet<String> = quiz.answers.iter().map(|a| a.question_id.clone()).collect();
     let mut changed = 0;
-    for (id, new) in rewritten {
-        if answered.contains(&id) {
+    for new in rewritten {
+        if answered.contains(&new.id) {
             continue;
         }
-        let Some(i) = quiz.questions.iter().position(|q| q.id == id) else { continue };
-        changed += 1;
-        match new {
-            Some(q) => quiz.questions[i] = Question { id, ..q },
-            None => {
-                quiz.questions.remove(i);
-            }
+        if let Some(slot) = quiz.questions.iter_mut().find(|q| q.id == new.id) {
+            *slot = new;
+            changed += 1;
         }
     }
     changed
@@ -777,6 +729,7 @@ mod tests {
                     elapsed_ms: 1000,
                     note: String::new(),
                     pass: None,
+                    card_id: None,
                 })
                 .collect(),
             score: None,
@@ -933,6 +886,7 @@ mod tests {
             elapsed_ms: 1000,
             note: String::new(),
             pass: None,
+            card_id: None,
         }];
         z
     }
@@ -942,9 +896,7 @@ mod tests {
         let z = legacy();
         let ids: Vec<&str> = to_mcq(&z).iter().map(|q| q.id.as_str()).collect();
         assert_eq!(ids, ["n", "p", "s2"], "the mcq and the answered short one stay");
-        for status in [QuizStatus::Ready, QuizStatus::Rewriting] {
-            assert_eq!(to_mcq(&Quiz { status, ..legacy() }).len(), 3, "{status:?}");
-        }
+        assert_eq!(to_mcq(&Quiz { status: QuizStatus::Ready, ..legacy() }).len(), 3, "not started yet");
         for status in [QuizStatus::Writing, QuizStatus::Grading, QuizStatus::Done, QuizStatus::Failed] {
             assert!(to_mcq(&Quiz { status, ..legacy() }).is_empty(), "{status:?}: finished or not written");
         }
@@ -986,79 +938,46 @@ mod tests {
             },
         ];
         let adopted = adopt_rewrite(&targets, written);
-        assert_eq!(adopted.len(), 3);
-        let (id, n) = &adopted[0];
-        let n = n.as_ref().expect("numeric rewritten");
-        assert_eq!(
-            (id.as_str(), n.id.as_str(), n.unit_id.as_str(), n.objective.as_str()),
-            ("n", "n", "unit-n", "Objective n")
-        );
+        assert_eq!(adopted.len(), 2, "the writer sent two of three: the third keeps its original");
+        let n = &adopted[0];
+        assert_eq!((n.id.as_str(), n.unit_id.as_str(), n.objective.as_str()), ("n", "unit-n", "Objective n"));
         assert_eq!((n.explanation.as_str(), n.tolerance), ("Why n", 0.0), "no new why: the old one stays");
-        let p = adopted[1].1.as_ref().expect("problem rewritten");
+        let p = &adopted[1];
         assert_eq!(
-            (p.unit_id.as_str(), p.objective.as_str(), p.explanation.as_str()),
-            ("unit-p", "Objective p", "New why")
+            (p.id.as_str(), p.unit_id.as_str(), p.objective.as_str(), p.explanation.as_str()),
+            ("p", "unit-p", "Objective p", "New why")
         );
-        assert_eq!(adopted[2], ("s2".into(), None), "the writer sent too few: skipped");
 
         let mut swapped = legacy();
         let mut extra = adopted.clone();
-        extra.push(("s".into(), None));
-        assert_eq!(swap_in(&mut swapped, extra), 3, "the answered one is never touched");
+        extra.push(Question { id: "s".into(), ..adopted[0].clone() });
+        assert_eq!(swap_in(&mut swapped, extra), 2, "the answered one is never touched");
         let kinds: Vec<(&str, QuestionKind)> = swapped.questions.iter().map(|q| (q.id.as_str(), q.kind)).collect();
         assert_eq!(
             kinds,
-            [("m", QuestionKind::Mcq), ("n", QuestionKind::Mcq), ("s", QuestionKind::Short), ("p", QuestionKind::Mcq)],
-            "in place; the skipped one is gone"
+            [
+                ("m", QuestionKind::Mcq),
+                ("n", QuestionKind::Mcq),
+                ("s", QuestionKind::Short),
+                ("p", QuestionKind::Mcq),
+                ("s2", QuestionKind::Short),
+            ],
+            "in place; the one not rewritten is still there as it was"
         );
         assert_eq!(swapped.questions[1].choices, ["5/6", "1", "6/5", "0"]);
         assert_eq!(swapped.questions[2], legacy().questions[2], "answered: untouched");
+        assert_eq!(swapped.questions[4], legacy().questions[4], "not delivered: kept, never deleted");
         assert_eq!(swapped.answers, legacy().answers);
-        assert!(to_mcq(&swapped).is_empty());
     }
 
     #[test]
-    fn numeric_falls_back_to_slips_and_typed_ones_are_skipped() {
-        let z = legacy();
-        let n = fallback_mcq(&z.questions[1]).expect("a number answer makes choices");
-        assert_eq!(n.kind, QuestionKind::Mcq);
-        assert_eq!(n.choices.len(), 4);
-        let at: usize = n.answer.parse().expect("index");
-        assert_eq!(n.choices[at], "0.8333", "the stored answer is the right choice");
-        assert_eq!(auto_grade(&n, &n.answer), Some(1.0));
-        let mut wrong: Vec<&str> = n.choices.iter().filter(|c| *c != "0.8333").map(String::as_str).collect();
-        wrong.sort_unstable();
-        assert_eq!(wrong, ["-0.8333", "1.2", "1.6666"], "sign slip, inverted ratio, factor of 2");
-        assert_eq!((n.prompt.as_str(), n.explanation.as_str(), n.id.as_str()), ("Prompt n", "Why n", "n"));
-        for i in 0..n.choices.len() {
-            let right = i == at;
-            assert_eq!(auto_grade(&n, &i.to_string()), Some(if right { 1.0 } else { 0.0 }));
-        }
-
-        let zero = fallback_mcq(&question(QuestionKind::Numeric, &[], "0", 0.0)).expect("zero");
-        let mut zs = zero.choices.clone();
-        zs.sort_unstable();
-        zs.dedup();
-        assert_eq!(zs.len(), 4, "four distinct choices even for 0: {:?}", zero.choices);
-        assert!(fallback_mcq(&question(QuestionKind::Numeric, &[], "pi", 0.0)).is_none(), "not a plain number");
-
-        let tf = fallback_mcq(&question(QuestionKind::TrueFalse, &[], "1", 0.0)).expect("true/false");
-        assert_eq!(
-            (tf.kind, tf.choices.clone(), tf.answer.as_str()),
-            (QuestionKind::Mcq, vec!["True".to_owned(), "False".to_owned()], "1")
-        );
-        for kind in [QuestionKind::Short, QuestionKind::Problem, QuestionKind::Explain, QuestionKind::Cloze] {
-            assert!(fallback_mcq(&question(kind, &[], "x", 0.0)).is_none(), "{kind:?}: skipped without an agent");
-        }
-
-        // Without an agent: the numeric one converts, the typed ones are skipped, nothing is left to type.
+    fn a_failed_rewrite_changes_nothing() {
         let mut z = legacy();
-        let fallback: Vec<(Id, Option<Question>)> =
-            to_mcq(&z).into_iter().map(|q| (q.id.clone(), fallback_mcq(q))).collect();
-        swap_in(&mut z, fallback);
-        let ids: Vec<&str> = z.questions.iter().map(|q| q.id.as_str()).collect();
-        assert_eq!(ids, ["m", "n", "s"]);
-        assert!(to_mcq(&z).is_empty());
+        let targets: Vec<Question> = to_mcq(&z).into_iter().cloned().collect();
+        assert_eq!(swap_in(&mut z, adopt_rewrite(&targets, Vec::new())), 0);
+        assert_eq!(z, legacy(), "every question is still there");
+        let typed = vec![question(QuestionKind::Short, &[], "x", 0.0); 3];
+        assert!(adopt_rewrite(&targets, typed).is_empty(), "a typed reply is not a rewrite");
     }
 }
 
@@ -1068,31 +987,25 @@ mod reflect_tests {
     use contract::*;
 
     #[test]
-    fn how_sure_and_a_comment_are_said_after_the_answer_and_only_for_answered_questions() {
+    fn a_comment_is_added_after_the_answer_and_how_sure_never_changes() {
         let mut answers = vec![Answer {
             question_id: "q0".into(),
             response: "r".into(),
-            confidence: None,
-            sure: None,
+            confidence: Some(Confidence::Sure),
+            sure: Some(8),
             score: Some(0.0),
             feedback: String::new(),
             graded_by: GradedBy::Auto,
             elapsed_ms: 1,
             note: String::new(),
             pass: None,
+            card_id: None,
         }];
-        let a = reflect(&mut answers, "q0", Some(8), "  mixed up the sign  ").unwrap();
+        let a = reflect(&mut answers, "q0", "  mixed up the sign  ").unwrap();
         assert_eq!((a.confidence, a.sure, a.note.as_str()), (Some(Confidence::Sure), Some(8), "mixed up the sign"));
         assert_eq!(answers[0].score, Some(0.0), "the grade stays");
-        let a = reflect(&mut answers, "q0", None, "only a comment").unwrap();
-        assert_eq!(
-            (a.confidence, a.sure, a.note.as_str()),
-            (Some(Confidence::Sure), Some(8), "only a comment"),
-            "no rating keeps the old one"
-        );
-        assert!(reflect(&mut answers, "q1", Some(5), "").is_err(), "not answered yet");
-        assert!(reflect(&mut answers, "q0", Some(11), "").is_err());
-        assert!(reflect(&mut answers, "q0", None, &"x".repeat(2001)).is_err(), "comments are up to 2000 characters");
+        assert!(reflect(&mut answers, "q1", "").is_err(), "not answered yet");
+        assert!(reflect(&mut answers, "q0", &"x".repeat(2001)).is_err(), "comments are up to 2000 characters");
     }
 }
 
@@ -1130,6 +1043,7 @@ mod results_tests {
             elapsed_ms: 1000,
             note: note.into(),
             pass: None,
+            card_id: None,
         }
     }
 
@@ -1193,10 +1107,11 @@ mod results_tests {
                 ("q4", Focus::Teach),
                 ("q7", Focus::Teach),
                 ("q2", Focus::Reinforce),
+                ("q5", Focus::Reinforce),
                 ("q3", Focus::Skip),
-                ("q5", Focus::Skip),
             ],
-            "sure and wrong first, then misses, then shaky rights, then what is known; unit b left out"
+            "sure and wrong first, then misses, then shaky rights (a right one without a rating too), then what is \
+             known; unit b left out"
         );
         let q1 = &r[0];
         assert_eq!((q1.n, q1.prompt.as_str(), q1.objective.as_str()), (1, "prompt q1", "objective q1"));
@@ -1213,13 +1128,13 @@ mod results_tests {
         assert_eq!((q7.outcome, q7.response.as_str(), q7.score, q7.confidence), (Outcome::Skipped, "", None, None));
         let q2 = &r[4];
         assert_eq!((q2.outcome, q2.confidence, q2.asks), (Outcome::Right, Some(Confidence::Guess), true));
-        assert_eq!(r[6].confidence, None, "right without being asked how sure: nothing to reinforce");
+        assert_eq!((r[5].question_id.as_str(), r[5].confidence), ("q5", None), "right without a rating: reinforced");
     }
 
     #[test]
     fn a_comment_that_asks_something_leads_its_group() {
         let mut quiz = checkpoint();
-        quiz.answers[3].note = "How do I tell them apart".into();
+        quiz.answers[3].note = "How do I tell them apart?".into();
         let r = results(&quiz, "a");
         let teach: Vec<&str> = r.iter().filter(|x| x.focus == Focus::Teach).map(|x| x.question_id.as_str()).collect();
         assert_eq!(teach, ["q4", "q7"]);
@@ -1230,8 +1145,9 @@ mod results_tests {
         assert_eq!(teach, ["q7", "q4"], "the question is answered first");
         for (note, asks) in [
             ("why is it not beta?", true),
-            ("How do I tell them apart", true),
-            ("does the sign flip", true),
+            ("How do I tell them apart?", true),
+            ("How do I tell them apart", false),
+            ("is fine", false),
             ("I mixed up the sign", false),
             ("", false),
             ("whatever, easy", false),
@@ -1266,7 +1182,7 @@ mod results_tests {
         let card = card_input(&quiz.questions[0]);
         assert_eq!(
             (card.unit_id.as_str(), card.kind, card.front.as_str(), card.back.as_str(), card.explanation.as_str()),
-            ("a", CardKind::Basic, "prompt q1", "gamma", "why q1")
+            ("a", CardKind::Basic, "prompt q1\n\n- A. alpha\n- B. beta\n- C. gamma", "C. gamma", "why q1"),
         );
         assert_eq!(card_input(&quiz.questions[5]).kind, CardKind::Explain);
         let mut grading = quiz.clone();

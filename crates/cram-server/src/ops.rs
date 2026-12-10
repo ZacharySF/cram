@@ -27,7 +27,8 @@ pub fn default_settings() -> CourseSettings {
         ask_confidence: true,
         typed_answers: false,
         model: String::new(),
-        thinking: contract::Thinking::Normal,
+        effort: contract::Effort::Normal,
+        question_types: contract::QuestionTypes::MultipleChoice,
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
     }
@@ -220,6 +221,7 @@ impl App {
             started_at: None,
             prior: None,
             flag: None,
+            struggling: false,
             created_at: now_ms(),
         };
         let u = unit.clone();
@@ -522,11 +524,6 @@ impl App {
                     }
                     QuizStatus::InProgress => {}
                     QuizStatus::Writing => return Err(ApiErr::conflict("The questions are still being written.")),
-                    QuizStatus::Rewriting => {
-                        return Err(ApiErr::conflict(
-                            "Some questions are being turned into multiple choice; one moment.",
-                        ));
-                    }
                     QuizStatus::Failed => return Err(ApiErr::conflict("This quiz could not be written.")),
                     QuizStatus::Grading | QuizStatus::Done => {
                         return Err(ApiErr::conflict("This quiz is already finished."));
@@ -675,22 +672,24 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
             db::update_unit(&tx, &u)?;
         }
     }
-    seed_sure_misses(&tx, &q, now)?;
+    seed_sure_misses(&tx, &mut q, now)?;
     db::update_quiz(&tx, &q)?;
     tx.commit()?;
     Ok(q)
 }
 
-/// "You were sure about this one; it comes back soon": each sure miss becomes a card of its unit, scheduled like a
-/// confident error in review (due within a day), so it comes back even in a mastered unit. Deleted units are skipped.
-fn seed_sure_misses(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<()> {
-    let misses = quiz::sure_misses(q);
+/// "You were sure about this one; it comes back soon": each sure miss becomes a card of its unit, made by the tutor
+/// (`Origin::Agent`) with the question's choices on it, scheduled like a confident error in review (due within a
+/// day), so it comes back even in a mastered unit. The card's id goes on the answer, which is how the results and the
+/// tutor know which misses already are cards. Deleted units are skipped.
+fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
+    let misses: Vec<Question> = quiz::sure_misses(q).into_iter().cloned().collect();
     if misses.is_empty() {
         return Ok(());
     }
     let course = db::course(c, &q.course_id)?;
     let params = fsrs::Params::with_weights(db::weights(c)?, course.settings.target_retention);
-    for question in misses {
+    for question in &misses {
         match db::unit(c, &question.unit_id) {
             Ok(_) => {}
             Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => continue,
@@ -710,10 +709,13 @@ fn seed_sure_misses(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<()> {
             source_locator: input.source_locator,
             suspended: false,
             leech: false,
-            origin: Origin::User,
+            origin: Origin::Agent,
             created_at: now,
         };
         db::insert_card(c, &q.course_id, &card)?;
+        if let Some(a) = q.answers.iter_mut().find(|a| a.question_id == question.id) {
+            a.card_id = Some(card.id);
+        }
     }
     Ok(())
 }

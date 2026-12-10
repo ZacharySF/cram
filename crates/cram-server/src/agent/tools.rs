@@ -122,11 +122,61 @@ fn card_schema() -> Value {
     })
 }
 
-/// Every question the learner answers is multiple choice.
-const QUESTION_KINDS: [&str; 1] = ["mcq"];
+/// Every kind a quiz writer may be allowed; the quiz's own `kinds` decide.
+const QUESTION_KINDS: [&str; 8] =
+    ["mcq", "multiSelect", "trueFalse", "numeric", "short", "cloze", "explain", "problem"];
+
+/// What `ask_learner` returns, in both of its descriptions.
+macro_rules! ask_returns {
+    () => {
+        "Returns {answer, confidence, sure, thinking, stuck?, correct?, next?}: they set how sure they are (1 to 10) \
+         before answering; `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` says whether \
+         they got your answer (CRAM has already shown them right or wrong, the answer and your `explanation`, so \
+         don't just repeat it); follow `next`."
+    };
+}
+
+/// `ask_learner`, by the course's question types: multiple choice only, or typed and explain-back too.
+fn ask_spec(types: QuestionTypes) -> (&'static str, Value) {
+    let mut p = json!({
+        "prompt": { "type": "string", "description": "Markdown + KaTeX." },
+        "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
+        "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
+        "explanation": { "type": "string", "description": "One or two sentences on why the right answer is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
+        "askConfidence": { "type": "boolean", "description": "Ask how sure they are (1 to 10) before they answer." },
+        "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
+    });
+    match types {
+        QuestionTypes::MultipleChoice => {
+            p["kind"] = json!({ "type": "string", "enum": ["choice", "predict"], "description": "predict: they guess the outcome before you explain. Default choice." });
+            (
+                concat!(
+                    "Show the learner an inline multiple-choice question and wait for their pick. The course asks ",
+                    "multiple choice only: never ask for a typed answer. Use it only after teaching. ",
+                    ask_returns!(),
+                    " Refused while you owe them teaching, or without choices."
+                ),
+                json!({ "type": "object", "properties": p, "required": ["prompt", "choices", "correct"] }),
+            )
+        }
+        QuestionTypes::Mixed => {
+            p["kind"] = json!({ "type": "string", "enum": ["choice", "predict", "text", "explainBack"], "description": "choice / predict: pick one of `choices` (give `correct`). text: they type the result (give `answer`). explainBack: they explain it in their own words (no key; you judge it). Default choice." });
+            p["answer"] = json!({ "type": "string", "description": "text: the expected answer (a number or exact expression), never shown before they answer." });
+            (
+                concat!(
+                    "Show the learner an inline question and wait for their answer: multiple choice, a typed answer, ",
+                    "or an explanation in their own words. Use it only after teaching. ",
+                    ask_returns!(),
+                    " Refused while you owe them teaching; a choice question needs choices and `correct`."
+                ),
+                json!({ "type": "object", "properties": p, "required": ["prompt"] }),
+            )
+        }
+    }
+}
 
 /// (description, parameters) for a tool.
-fn spec(name: &str) -> Option<(&'static str, Value)> {
+fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
     let empty = json!({ "type": "object", "properties": {} });
     let unit_id = json!({ "type": "object", "properties": { "unitId": { "type": "string", "description": "Unit id (or exact title)." } }, "required": ["unitId"] });
     Some(match name {
@@ -258,22 +308,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                 "required": ["title", "explanation", "objective"]
             }),
         ),
-        "ask_learner" => (
-            "Show the learner an inline multiple-choice question and wait for their pick. Always multiple choice: never ask for a typed answer. Use it only after teaching. Returns {answer, confidence, thinking, stuck?, correct?, next?}: `stuck` is the I'm stuck rung they pressed (hint, step, solution); `correct` says whether they picked your right choice (CRAM has already shown them right or wrong, the right choice and your `explanation`, so don't just repeat it); follow `next`. Refused while you owe them teaching, or without choices.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "kind": { "type": "string", "enum": ["choice", "predict"], "description": "predict: they guess the outcome before you explain. Default choice." },
-                    "prompt": { "type": "string", "description": "Markdown + KaTeX." },
-                    "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
-                    "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
-                    "explanation": { "type": "string", "description": "One or two sentences on why the right choice is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
-                    "askConfidence": { "type": "boolean", "description": "Ask how sure they are before answering." },
-                    "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
-                },
-                "required": ["prompt", "choices", "correct"]
-            }),
-        ),
+        "ask_learner" => ask_spec(types),
         "start_unit" => ("Mark a unit as started (learning has begun).", unit_id),
         "make_quiz" => (
             "Create a quiz the learner takes in the Quiz view. Questions are written in the background.",
@@ -284,6 +319,7 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
                     "unitIds": { "type": "array", "items": { "type": "string" }, "description": "Units in scope (ids or titles); empty for a whole-course mock." },
                     "count": { "type": "integer", "minimum": 1, "maximum": 60 },
                     "difficulty": { "type": "string", "enum": ["easier", "mixed", "harder", "adaptive"] },
+                    "kinds": { "type": "array", "items": { "type": "string", "enum": QUESTION_KINDS }, "description": "Question kinds; leave out for the course's question types (multiple choice, or a mix)." },
                     "instructions": { "type": "string" }
                 },
                 "required": ["kind", "unitIds"]
@@ -379,12 +415,12 @@ fn spec(name: &str) -> Option<(&'static str, Value)> {
     })
 }
 
-/// `set_host_tools` definitions (essential: never hidden behind discovery).
-pub fn definitions(names: &[&str]) -> Value {
+/// `set_host_tools` definitions (essential: never hidden behind discovery), for a course asking `types`.
+pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     let tools: Vec<Value> = names
         .iter()
         .filter_map(|name| {
-            let (description, parameters) = spec(name)?;
+            let (description, parameters) = spec(name, types)?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),
@@ -511,6 +547,7 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
                 "cards": st.map(|x| x.cards_total), "cardsDue": st.map(|x| x.cards_due),
                 "testedOut": u.tested_out, "mastered": u.mastered_at.is_some(), "started": u.started_at.is_some(),
                 "prior": u.prior.as_ref().map(|p| enc(&p.level)),
+                "struggling": u.struggling,
             })
         })
         .collect();
@@ -549,7 +586,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
-    let (logs, overrides, primed) = ctx
+    let (logs, overrides, primed, struggling) = ctx
         .app
         .db
         .call(move |c| {
@@ -561,10 +598,21 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     primed.push((a, q));
                 }
             }
-            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed))
+            let struggling: Vec<cram_core::priming::BankQuestion> = db::bank_rows(c, &id)?
+                .into_iter()
+                .filter(|r| r.struggling && r.question.unit_id == uid)
+                .map(|r| r.question)
+                .collect();
+            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed, struggling))
         })
         .await
         .map_err(api)?;
+    let struggling: Vec<Value> = struggling
+        .iter()
+        .map(|q| {
+            json!({ "prompt": q.prompt, "objective": q.objective, "answer": priming::shown(q, &q.answer), "explanation": q.explanation })
+        })
+        .collect();
     let clk = clock();
     let ins = insights::build(&s.view(), &logs, &s.quizzes, clk);
     let state = graph::unit_states(&s.view(), clk).into_iter().find(|x| x.unit_id == unit.id);
@@ -634,6 +682,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             "started": unit.started_at.is_some(), "mastered": unit.mastered_at.is_some(), "testedOut": unit.tested_out,
         },
         "state": state.map(|x| json!({ "status": enc(&x.status), "mastery": round2(x.mastery), "recall": x.recall.map(round2), "blockedBy": x.blocked_by })),
+        "struggling": struggling,
         "cards": cards,
         "checkpoints": checkpoints,
         "latestQuiz": latest,
@@ -653,7 +702,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
 /// the grader's feedback, the focus, and `comesBack` when a sure miss is already a card due within a day.
 fn latest_quiz(q: &Quiz, unit_id: &str) -> Value {
     let results = quiz::results(q, unit_id);
-    let carded: Vec<&str> = quiz::sure_misses(q).iter().map(|x| x.id.as_str()).collect();
+    let carded: Vec<&str> = q.answers.iter().filter(|a| a.card_id.is_some()).map(|a| a.question_id.as_str()).collect();
     let count = |f: quiz::Focus| results.iter().filter(|r| r.focus == f).count();
     let unit_score = (!results.is_empty())
         .then(|| results.iter().map(|r| r.score.unwrap_or(0.0)).sum::<f64>() / results.len() as f64);
@@ -786,6 +835,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     started_at: None,
                     prior: None,
                     flag: None,
+                    struggling: false,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };
                 db::insert_unit(&tx, &unit)?;
@@ -997,6 +1047,8 @@ struct MakeQuizArg {
     difficulty: Option<Difficulty>,
     #[serde(default)]
     instructions: String,
+    #[serde(default)]
+    kinds: Vec<QuestionKind>,
 }
 
 async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
@@ -1009,6 +1061,9 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     }
     if let Some(d) = a.difficulty {
         config.difficulty = d;
+    }
+    if !a.kinds.is_empty() {
+        config.kinds = a.kinds;
     }
     config.instructions = a.instructions;
     let q = workers::create_quiz(&ctx.app, ctx.course_id.clone(), config).await.map_err(api)?;

@@ -53,6 +53,7 @@ pub async fn create(app: &AppRef, input: NewQuickCram) -> ApiResult<QuickCram> {
         started_at: None,
         prior: None,
         flag: None,
+        struggling: false,
         created_at: now,
     };
     for dir in [app.sources_dir(&course.id), app.chats_dir(&course.id), app.prompts_dir(&course.id)] {

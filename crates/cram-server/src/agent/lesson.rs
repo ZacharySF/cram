@@ -84,24 +84,28 @@ fn number(s: &str) -> Option<f64> {
     plain(s).parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
-/// A validated `ask_learner` call: always multiple choice.
+/// A validated `ask_learner` call.
 #[derive(Debug, PartialEq)]
 pub struct Ask {
     pub kind: WidgetKind,
     pub prompt: String,
     pub choices: Vec<String>,
-    /// The right choice, verbatim (the grading key; never shown).
+    /// The right choice verbatim, or a typed question's expected answer (the grading key; never shown before the
+    /// answer). '' when there is none (explain-back, or a typed question without one).
     pub answer: String,
-    /// Why the right choice is right, shown once they answered.
+    /// Why the right answer is right, shown once they answered.
     pub explanation: String,
     pub ask_confidence: bool,
     pub ask_thinking: bool,
 }
 
-/// The tool error for a question without proper choices.
-pub const GIVE_CHOICES: &str = "Questions are always multiple choice: give `choices` (4 distinct options: the right \
-     one plus distractors from common mistakes) and `correct`, the 1-based number of the right one. Never ask for \
-     typed answers.";
+/// The tool error for a choice question without proper choices.
+pub const GIVE_CHOICES: &str = "A choice question needs `choices` (4 distinct options: the right one plus \
+     distractors from common mistakes) and `correct`, the 1-based number of the right one.";
+
+/// The tool error for a typed question in a course that asks multiple choice only.
+pub const ONLY_CHOICES: &str = "This course asks multiple choice questions only: use kind `choice` (or `predict`) \
+     with 4 `choices` and `correct`. Never ask for a typed answer.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +118,8 @@ struct AskArg {
     #[serde(default)]
     correct: Option<usize>,
     #[serde(default)]
+    answer: String,
+    #[serde(default)]
     explanation: String,
     #[serde(default)]
     ask_confidence: bool,
@@ -121,23 +127,38 @@ struct AskArg {
     ask_thinking: bool,
 }
 
-/// Parses `ask_learner` arguments; free-text asks are refused with a tool error asking for choices.
-pub fn ask(v: Value) -> Result<Ask, String> {
+/// Parses `ask_learner` arguments for a course asking `types`: choice questions need proper choices; typed and
+/// explain-back questions are refused unless the course asks mixed types.
+pub fn ask(v: Value, types: QuestionTypes) -> Result<Ask, String> {
     let a: AskArg = args("ask_learner", v)?;
     if a.prompt.trim().is_empty() {
         return Err("The question needs a prompt.".into());
     }
-    let kind = match a.kind.unwrap_or(WidgetKind::Choice) {
-        k @ (WidgetKind::Choice | WidgetKind::Predict) => k,
-        WidgetKind::Text | WidgetKind::ExplainBack => return Err(GIVE_CHOICES.into()),
-    };
-    let choices: Vec<String> = a.choices.iter().map(|c| c.trim().to_owned()).collect();
-    let distinct = choices.iter().enumerate().all(|(i, c)| !c.is_empty() && !choices[..i].iter().any(|d| plain(d) == plain(c)));
-    if !(3..=6).contains(&choices.len()) || !distinct {
-        return Err(GIVE_CHOICES.into());
-    }
-    let Some(answer) = a.correct.and_then(|n| n.checked_sub(1)).and_then(|i| choices.get(i)).cloned() else {
-        return Err(GIVE_CHOICES.into());
+    let kind = a.kind.unwrap_or(if a.choices.is_empty() && types == QuestionTypes::Mixed {
+        WidgetKind::Text
+    } else {
+        WidgetKind::Choice
+    });
+    let (choices, answer) = match kind {
+        WidgetKind::Choice | WidgetKind::Predict => {
+            let choices: Vec<String> = a.choices.iter().map(|c| c.trim().to_owned()).collect();
+            let distinct = choices
+                .iter()
+                .enumerate()
+                .all(|(i, c)| !c.is_empty() && !choices[..i].iter().any(|d| plain(d) == plain(c)));
+            if !(3..=6).contains(&choices.len()) || !distinct {
+                return Err(GIVE_CHOICES.into());
+            }
+            let Some(answer) = a.correct.and_then(|n| n.checked_sub(1)).and_then(|i| choices.get(i)).cloned() else {
+                return Err(GIVE_CHOICES.into());
+            };
+            (choices, answer)
+        }
+        WidgetKind::Text | WidgetKind::ExplainBack if types == QuestionTypes::MultipleChoice => {
+            return Err(ONLY_CHOICES.into());
+        }
+        WidgetKind::Text => (Vec::new(), a.answer.trim().to_owned()),
+        WidgetKind::ExplainBack => (Vec::new(), String::new()),
     };
     Ok(Ask {
         kind,
@@ -150,33 +171,19 @@ pub fn ask(v: Value) -> Result<Ask, String> {
     })
 }
 
-/// Grades a pick against the right choice without storing anything: right or wrong and, when it can be judged, the
-/// right choice's index and the why. The feedback step before "how sure were you" shows this.
-pub fn check(w: &Widget, pick: &str, key: &str, explanation: &str) -> WidgetChecked {
-    let correct = known_correct(w.kind, key, pick);
-    if correct.is_none() {
-        return WidgetChecked { correct, answer: None, explanation: None };
-    }
-    WidgetChecked {
-        correct,
-        answer: w.choices.iter().position(|c| plain(c) == plain(key)).and_then(|i| u16::try_from(i).ok()),
-        explanation: (!explanation.is_empty()).then(|| explanation.to_owned()),
-    }
-}
-
-/// Grades a pick the moment it arrives and, when it can be judged, reveals the right choice and the why on the
-/// widget so the learner sees right or wrong at once. A stuck press is not graded (the same problem comes back).
+/// Grades a reply against the key and, when it can be judged, reveals the right choice and the why on the widget, so
+/// the learner sees right or wrong on the card at once. A stuck press is not graded (the same problem comes back).
 pub fn grade(w: &mut Widget, reply: &mut WidgetReply, key: &str, explanation: &str) -> Option<bool> {
     if reply.stuck.is_some() {
         return None;
     }
-    let c = check(w, &reply.answer, key, explanation);
-    reply.correct = c.correct;
-    if c.correct.is_some() {
-        w.answer = c.answer;
-        w.explanation = c.explanation;
+    let correct = known_correct(w.kind, key, &reply.answer);
+    reply.correct = correct;
+    if correct.is_some() {
+        w.answer = w.choices.iter().position(|c| plain(c) == plain(key)).and_then(|i| u16::try_from(i).ok());
+        w.explanation = (!explanation.is_empty()).then(|| explanation.to_owned());
     }
-    c.correct
+    correct
 }
 
 /// Grades a reply against the answer the tutor gave `ask_learner` (never shown to the learner). `None`: no key, or
@@ -398,17 +405,22 @@ mod tests {
 
     #[test]
     fn a_1_to_10_rating_reads_as_its_level_and_reaches_the_tutor() {
-        let r = rated(WidgetReply { sure: Some(7), confidence: Some(Confidence::Guess), ..reply("3", None) }).unwrap();
-        assert_eq!(r.confidence, Some(Confidence::Sure), "7 / 10 is sure, whatever the client sent");
+        let r = rated(WidgetReply { sure: Some(8), confidence: Some(Confidence::Guess), ..reply("3", None) }).unwrap();
+        assert_eq!(r.confidence, Some(Confidence::Sure), "8 / 10 is sure, whatever the client sent");
         let v = widget_result(&r, None);
-        assert_eq!((v["sure"].as_u64(), v["confidence"].as_str()), (Some(7), Some("sure")));
+        assert_eq!((v["sure"].as_u64(), v["confidence"].as_str()), (Some(8), Some("sure")));
+        let unsure = rated(WidgetReply { sure: Some(7), ..reply("3", None) }).unwrap();
+        assert_eq!(unsure.confidence, Some(Confidence::Unsure), "7 / 10 is unsure");
         assert_eq!(rated(reply("3", None)).unwrap().confidence, None, "not rated: no level");
         assert!(rated(WidgetReply { sure: Some(11), ..reply("3", None) }).is_err());
         assert!(rated(WidgetReply { sure: Some(0), ..reply("3", None) }).is_err());
     }
 
     fn widget() -> Widget {
-        let a = ask(json!({ "prompt": "lim?", "choices": ["0", "1/6", "1/3", "DNE"], "correct": 2, "explanation": "Rationalize." }))
+        let a = ask(
+            json!({ "prompt": "lim?", "choices": ["0", "1/6", "1/3", "DNE"], "correct": 2, "explanation": "Rationalize." }),
+            QuestionTypes::MultipleChoice,
+        )
             .unwrap();
         Widget {
             id: "w".into(),
@@ -449,18 +461,26 @@ mod tests {
     }
 
     #[test]
-    fn questions_are_always_multiple_choice() {
-        let ok = ask(json!({ "prompt": "lim?", "choices": ["1/6", "0", "1/3", "DNE"], "correct": 1, "askConfidence": true }))
-            .unwrap();
+    fn a_multiple_choice_course_asks_only_choice_questions() {
+        let mc = QuestionTypes::MultipleChoice;
+        let ok = ask(
+            json!({ "prompt": "lim?", "choices": ["1/6", "0", "1/3", "DNE"], "correct": 1, "askConfidence": true }),
+            mc,
+        )
+        .unwrap();
         assert_eq!(ok.kind, WidgetKind::Choice);
         assert_eq!(ok.answer, "1/6");
         assert_eq!(ok.explanation, "");
         assert!(ok.ask_confidence);
-        let p = ask(json!({ "kind": "predict", "prompt": "p", "choices": ["a", "b", "c"], "correct": 3 })).unwrap();
+        let p = ask(json!({ "kind": "predict", "prompt": "p", "choices": ["a", "b", "c"], "correct": 3 }), mc).unwrap();
         assert_eq!((p.kind, p.answer.as_str()), (WidgetKind::Predict, "c"));
-        for bad in [
+        for typed in [
             json!({ "kind": "text", "prompt": "Evaluate it. Give the exact value.", "answer": "1/6" }),
             json!({ "kind": "explainBack", "prompt": "Explain", "choices": ["a", "b", "c"], "correct": 1 }),
+        ] {
+            assert_eq!(ask(typed.clone(), mc), Err(ONLY_CHOICES.into()), "{typed}");
+        }
+        for bad in [
             json!({ "prompt": "q" }),
             json!({ "prompt": "q", "choices": ["a", "b"], "correct": 1 }),
             json!({ "prompt": "q", "choices": ["a", "b", "c", "d"] }),
@@ -469,9 +489,22 @@ mod tests {
             json!({ "prompt": "q", "choices": ["a", "b", "A", "d"], "correct": 1 }),
             json!({ "prompt": "q", "choices": ["a", "", "c", "d"], "correct": 1 }),
         ] {
-            assert_eq!(ask(bad.clone()), Err(GIVE_CHOICES.into()), "{bad}");
+            assert_eq!(ask(bad.clone(), mc), Err(GIVE_CHOICES.into()), "{bad}");
         }
-        assert!(ask(json!({ "prompt": " ", "choices": ["a", "b", "c"], "correct": 1 })).is_err());
+        assert!(ask(json!({ "prompt": " ", "choices": ["a", "b", "c"], "correct": 1 }), mc).is_err());
+    }
+
+    #[test]
+    fn a_mixed_course_also_asks_typed_and_explain_back_questions() {
+        let mixed = QuestionTypes::Mixed;
+        let typed = ask(json!({ "kind": "text", "prompt": "Evaluate it.", "answer": " 1/6 " }), mixed).unwrap();
+        assert_eq!((typed.kind, typed.answer.as_str(), typed.choices.len()), (WidgetKind::Text, "1/6", 0));
+        let bare = ask(json!({ "prompt": "Evaluate it." }), mixed).unwrap();
+        assert_eq!(bare.kind, WidgetKind::Text, "no choices: a typed question");
+        let explain = ask(json!({ "kind": "explainBack", "prompt": "Why?" }), mixed).unwrap();
+        assert_eq!((explain.kind, explain.answer.as_str()), (WidgetKind::ExplainBack, ""));
+        let choice = ask(json!({ "prompt": "q", "choices": ["a", "b", "c", "d"] }), mixed);
+        assert_eq!(choice, Err(GIVE_CHOICES.into()), "choices still need `correct`");
     }
 
     #[test]
@@ -655,7 +688,7 @@ mod tests {
             })
             .await
             .expect("read");
-        assert_eq!(version, 14);
+        assert_eq!(version, crate::db::MIGRATIONS.len() as i64);
         assert_eq!(
             (old.len(), old[0].text.as_str(), &old[0].lesson, &old[0].outline),
             (1, "Before lessons.", &None, &None)
@@ -703,7 +736,7 @@ mod tests {
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
-            thinking: contract::Thinking::Normal,
+            effort: contract::Effort::Normal,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: 1,
@@ -736,6 +769,86 @@ mod tests {
             .await
             .is_err()
         );
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[tokio::test]
+    async fn a_chat_question_is_graded_from_its_kept_key_after_a_restart() {
+        let data = std::env::temp_dir().join(format!("cram-widget-key-{}", new_id()));
+        std::fs::create_dir_all(data.join("courses")).expect("data dir");
+        let (events, _) = broadcast::channel(64);
+        let app = Arc::new(App {
+            db: Db::open(&data.join("cram.db")).expect("db"),
+            events,
+            data: data.clone(),
+            agents: Agents::new(None),
+            shutdown: CancellationToken::new(),
+            share: ShareClient::new("http://127.0.0.1:9"),
+            imports: Imports::default(),
+            fitting: Default::default(),
+            auth: Default::default(),
+        });
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: "MATH 251".into(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let chat = Chat {
+            id: new_id(),
+            course_id: course.id.clone(),
+            title: "Learning".into(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![],
+            parent_id: None,
+            excerpt: String::new(),
+            branch_message_id: None,
+            effort: contract::Effort::Normal,
+            status: ChatStatus::Idle,
+            error: String::new(),
+            created_at: 1,
+            updated_at: 1,
+        };
+        let a = ask(
+            json!({ "prompt": "d/dy of e^{xy}?", "choices": ["$ye^{xy}$", "$xe^{xy}$", "$e^{xy}$"], "correct": 2, "explanation": "Hold x fixed." }),
+            QuestionTypes::MultipleChoice,
+        )
+        .unwrap();
+        let mut m = chat_message(&chat.id, 2);
+        m.widget = Some(Widget {
+            id: "w1".into(),
+            kind: a.kind,
+            prompt: a.prompt,
+            choices: a.choices,
+            ask_confidence: true,
+            ask_thinking: false,
+            reply: None,
+            answer: None,
+            explanation: None,
+        });
+        let (key, why) = (a.answer, a.explanation);
+        app.db
+            .call(move |c| {
+                db::insert_chat(c, &ChatRow { chat, session_file: String::new(), origin_key: None })?;
+                db::insert_message(c, &m)?;
+                db::set_widget_key(c, "w1", &key, &why)
+            })
+            .await
+            .expect("seed");
+        // No live process holds the question (CRAM restarted): the kept key still grades it on the card.
+        let pick = WidgetReply { sure: Some(9), ..reply("$ye^{xy}$", None) };
+        crate::agent::chat::widget_reply(&app, "w1".into(), pick.clone()).await.expect("reply");
+        let stored = app.db.call(|c| db::message_by_widget(c, "w1")).await.expect("stored").widget.expect("widget");
+        let r = stored.reply.expect("reply");
+        assert_eq!((r.correct, r.confidence, r.sure), (Some(false), Some(Confidence::Sure), Some(9)));
+        assert_eq!((stored.answer, stored.explanation.as_deref()), (Some(1), Some("Hold x fixed.")));
+        let again = crate::agent::chat::widget_reply(&app, "w1".into(), pick).await.unwrap_err();
+        assert_eq!(again.message, "That question was already answered.");
         std::fs::remove_dir_all(&data).ok();
     }
 }

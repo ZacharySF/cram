@@ -75,9 +75,13 @@ pub struct CourseSettings {
     pub typed_answers: bool,
     /// Model pattern passed to omp (`--model`); empty = omp's default.
     pub model: String,
-    /// How hard agents think by default; a run can override it.
+    /// How much effort agents put in by default (omp's `--thinking` level); a run can override it.
     #[serde(default)]
-    pub thinking: Thinking,
+    pub effort: Effort,
+    /// The kinds of question tutors, quizzes and Find what you know ask: multiple choice (fast to answer) or a
+    /// mix that includes typed, number, fill-in, explain and worked-problem questions.
+    #[serde(default)]
+    pub question_types: QuestionTypes,
     /// When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep.
     #[serde(default = "default_bedtime")]
     pub bedtime: String,
@@ -91,6 +95,17 @@ fn default_bedtime() -> String {
 }
 fn default_wake() -> String {
     "07:30".into()
+}
+
+/// What kinds of question a course asks while learning.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionTypes {
+    /// Pick one of four: quick to answer, like most college exams.
+    #[default]
+    MultipleChoice,
+    /// Multiple choice plus typed answers, numbers, fill-in-the-blank, explain-it and worked problems.
+    Mixed,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -167,6 +182,10 @@ pub struct Unit {
     /// Must cover / Not on my exam (local, never shared).
     #[serde(default)]
     pub flag: Option<UnitFlag>,
+    /// The learner said "I'm struggling with this" on one of its Find what you know questions: the plan teaches it
+    /// earlier and the tutor starts there (local, never shared; read from the priming bank).
+    #[serde(default)]
+    pub struggling: bool,
     #[specta(type = Num)]
     pub created_at: Ms,
 }
@@ -550,10 +569,10 @@ pub struct QuizConfig {
     pub shuffle: bool,
     /// Free-text steer for the question writer ("focus on proofs", "like the past exam").
     pub instructions: String,
-    /// How hard the question writer thinks; `None` = the course's setting.
+    /// How much effort the question writer puts in; `None` = the course's setting.
     #[serde(default)]
     #[specta(optional)]
-    pub thinking: Option<Thinking>,
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -585,9 +604,6 @@ pub enum QuizStatus {
     /// An agent is writing the questions.
     Writing,
     Ready,
-    /// Unanswered questions an older quiz asked to be typed are being rewritten as multiple choice; it goes back
-    /// to Ready (not started) or InProgress after.
-    Rewriting,
     InProgress,
     /// Submitted; agent-graded answers may still be pending.
     Grading,
@@ -623,9 +639,10 @@ pub struct Quiz {
 pub struct Answer {
     pub question_id: Id,
     pub response: String,
-    /// How sure they were, as said on the feedback: the level the rules use.
+    /// How sure they were before the answer was revealed: the level the rules use (`None` when not asked, and for
+    /// "Not sure" / "I don't know").
     pub confidence: Option<Confidence>,
-    /// The same as the 1–10 they picked; `None` when not asked (and on answers given before it was kept).
+    /// The 1–10 they set; `None` when not asked (and on answers given before it was kept).
     #[serde(default)]
     pub sure: Option<u8>,
     /// 0–1; `None` while an agent is grading it.
@@ -640,6 +657,10 @@ pub struct Answer {
     /// Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong.
     #[serde(default)]
     pub pass: Option<AnswerPass>,
+    /// The review card this answer became (a sure miss is carded when the quiz is settled); `None` when it has none,
+    /// as for every answer of a quiz finished before such cards were made.
+    #[serde(default)]
+    pub card_id: Option<Id>,
 }
 
 /// Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know".
@@ -664,19 +685,22 @@ pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
     pub elapsed_ms: u32,
+    /// How sure, 1–10, set before the answer is revealed (1–4 counts as a guess, 5–7 unsure, 8–10 sure); `None`
+    /// when the quiz doesn't ask, and ignored with `pass`.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
     /// "Not sure" / "I don't know" instead of a choice (`response` is then ignored).
     #[serde(default)]
     #[specta(optional)]
     pub pass: Option<AnswerPass>,
 }
 
-/// What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`).
+/// What the learner adds on the feedback after an answer (`POST /quizzes/{id}/reflect`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerReflection {
     pub question_id: Id,
-    /// How sure they were, 1–10 (1–3 counts as a guess, 4–6 unsure, 7–10 sure); `None` when not asked.
-    pub sure: Option<u8>,
     /// Anything they want to add (up to 2000 characters).
     #[serde(default)]
     pub note: String,
@@ -902,8 +926,8 @@ pub struct Chat {
     pub excerpt: String,
     /// Message in the parent the branch starts after.
     pub branch_message_id: Option<Id>,
-    /// How hard this chat's agent thinks; follow-ups keep it.
-    pub thinking: Thinking,
+    /// How much effort this chat's agent puts in; follow-ups keep it.
+    pub effort: Effort,
     pub status: ChatStatus,
     pub error: String,
     #[specta(type = Num)]
@@ -980,29 +1004,6 @@ pub struct Widget {
     pub explanation: Option<String>,
 }
 
-/// An answer to check before it's sent (`POST /widgets/{id}/check`).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetCheck {
-    pub answer: String,
-}
-
-/// The feedback before "how sure were you": right or wrong when the server holds the right choice, else `None`
-/// (no tutor waiting). Checking fixes the pick: the reply must send the same one.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetChecked {
-    pub correct: Option<bool>,
-    /// The right choice's index, when graded.
-    #[serde(default)]
-    #[specta(optional)]
-    pub answer: Option<u16>,
-    /// Why the right choice is right, when graded and the tutor gave one.
-    #[serde(default)]
-    #[specta(optional)]
-    pub explanation: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetKind {
@@ -1022,7 +1023,7 @@ pub struct WidgetReply {
     pub answer: String,
     /// The level `sure` reads as (set by the server from `sure`).
     pub confidence: Option<Confidence>,
-    /// How confident, 1–10 (the chat's slider); 1–3 counts as a guess, 4–6 unsure, 7–10 sure.
+    /// How sure, 1–10, set before the pick is revealed; 1–4 counts as a guess, 5–7 unsure, 8–10 sure.
     #[serde(default)]
     #[specta(optional)]
     pub sure: Option<u8>,
@@ -1125,10 +1126,10 @@ pub struct NewChat {
     pub unit_ids: Vec<Id>,
     /// Optional first message from the learner.
     pub message: String,
-    /// How hard the agent thinks; `None` = the course's setting.
+    /// How much effort the agent puts in; `None` = the course's setting.
     #[serde(default)]
     #[specta(optional)]
-    pub thinking: Option<Thinking>,
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1303,7 +1304,7 @@ pub struct ChatPatch {
     pub unit_ids: Option<Vec<Id>>,
     /// Applies from the next omp start (the live one is restarted).
     #[specta(optional)]
-    pub thinking: Option<Thinking>,
+    pub effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1315,31 +1316,33 @@ pub struct BuildRequest {
     pub videos: Videos,
     /// The card kinds the builder seeds; empty = its own mix of all four.
     pub card_kinds: Vec<CardKind>,
-    /// How hard the builder thinks; `None` = the course's setting.
+    /// How much effort the builder puts in; `None` = the course's setting.
     #[specta(optional)]
-    pub thinking: Option<Thinking>,
+    pub effort: Option<Effort>,
 }
 
-/// How hard an agent thinks (omp's `--thinking`). More thinking is slower and uses more of the learner's plan.
+/// How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
+/// is slower and uses more of the learner's plan.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum Thinking {
-    /// omp's default for the model.
+pub enum Effort {
+    /// omp's own default level, `high`.
     #[default]
     Normal,
+    /// `xhigh`.
     More,
-    High,
+    /// `max` (models without it use their highest level).
     Max,
 }
 
-impl Thinking {
-    /// The `--thinking` level omp gets; `None` leaves omp's default.
-    pub fn omp_level(self) -> Option<&'static str> {
+impl Effort {
+    /// The `--thinking` level omp gets. Always explicit, so each step is more than the last whatever omp's
+    /// configured default is.
+    pub fn omp_level(self) -> &'static str {
         match self {
-            Thinking::Normal => None,
-            Thinking::More => Some("medium"),
-            Thinking::High => Some("high"),
-            Thinking::Max => Some("max"),
+            Effort::Normal => "high",
+            Effort::More => "xhigh",
+            Effort::Max => "max",
         }
     }
 }
@@ -1754,24 +1757,164 @@ macro_rules! register {
 /// Writes `bindings.ts` for the web UI. Called by `cargo run -p xtask -- bindings`.
 pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_typescript::Error> {
     let types = register!(
-        Course, CourseSettings, Gating, Source, SourceKind, Unit, SourceRef, Pos, Prereq, UnitStatus, UnitState,
-        CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
-        NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
-        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, AnswerPass, GradedBy,
-        AnswerInput, AnswerReflection, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
-        CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
-        ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
-        LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,
+        Course,
+        CourseSettings,
+        Gating,
+        Source,
+        SourceKind,
+        Unit,
+        SourceRef,
+        Pos,
+        Prereq,
+        UnitStatus,
+        UnitState,
+        CourseGraph,
+        Card,
+        CardKind,
+        Origin,
+        Memory,
+        Phase,
+        Rating,
+        Confidence,
+        ReviewLog,
+        ReviewItem,
+        ReviewReason,
+        NextDue,
+        ReviewQueue,
+        ReviewQuery,
+        GradeInput,
+        GradeResult,
+        CheckRequest,
+        CheckResult,
+        Verdict,
+        QuizKind,
+        QuestionKind,
+        Difficulty,
+        FeedbackTiming,
+        QuizConfig,
+        Question,
+        QuizStatus,
+        Quiz,
+        Answer,
+        AnswerPass,
+        GradedBy,
+        AnswerInput,
+        AnswerReflection,
+        Plan,
+        PlanDay,
+        PlanItem,
+        PlanItemKind,
+        PlanFit,
+        DayOverride,
+        Insights,
+        ForecastPoint,
+        CalibrationBin,
+        Mistake,
+        WeakObjective,
+        ActivityPoint,
+        ChatRole,
+        ChatStatus,
+        Chat,
+        ChatMessage,
+        Author,
+        ToolNote,
+        Widget,
+        WidgetKind,
+        WidgetReply,
+        StuckRung,
+        LessonStep,
+        WorkedStep,
+        LessonChoice,
+        LessonResponse,
+        LessonOutline,
+        OutlineStep,
+        NewChat,
+        BranchChat,
+        SendMessage,
+        Event,
+        NewCourse,
+        NewQuickCram,
+        QuickCram,
         CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, Thinking, NewLink, HearRequest, Heard,
-        ApiError, AgentInfo, ShareOptions,
-        CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
-        PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,
-        UnitBelief, PrimingSession, StartPriming, PrimingAnswer, PrimingFeedback, PrimingConfidence,
-        FlagPrimingQuestion, SelfRating, ConfidentMiss, PrimingResult, PriorPatch,
-        PlanMode, Depth, UnitCoverage, CramSession, CramBlock, CramBlockStatus, StartCram, CramSheet, SheetSection,
         UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, LocalProfile, AuthStart, MePatch, Person,
         ProfileCourse, Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
+        UnitInput,
+        UnitPatch,
+        CardInput,
+        CardPatch,
+        ChatPatch,
+        BuildRequest,
+        Videos,
+        Effort,
+        QuestionTypes,
+        NewLink,
+        HearRequest,
+        Heard,
+        ApiError,
+        AgentInfo,
+        ShareOptions,
+        CourseOrigin,
+        ShareInfo,
+        ImportPreview,
+        ImportFromUrl,
+        UpdateCheck,
+        MergeReport,
+        PublishResult,
+        Familiarity,
+        PriorSource,
+        Prior,
+        PrimingStatus,
+        PrimingMode,
+        PrimingSessionStatus,
+        PrimingTier,
+        PrimingQuestion,
+        UnitBelief,
+        PrimingSession,
+        StartPriming,
+        PrimingAnswer,
+        PrimingFeedback,
+        PrimingNext,
+        StrugglingWith,
+        SelfRating,
+        ConfidentMiss,
+        PrimingResult,
+        PriorPatch,
+        PlanMode,
+        Depth,
+        UnitCoverage,
+        CramSession,
+        CramBlock,
+        CramBlockStatus,
+        StartCram,
+        CramSheet,
+        SheetSection,
+        UnitFlag,
+        UnitFlagPatch,
+        SchedulerInfo,
+        Visibility,
+        Me,
+        Account,
+        LocalProfile,
+        ProfileOffer,
+        AuthStart,
+        SignInState,
+        SignInStatus,
+        MePatch,
+        Person,
+        ProfileCourse,
+        Profile,
+        FriendRequest,
+        OutgoingRequest,
+        OpenInvite,
+        Friends,
+        AddFriend,
+        Invite,
+        RedeemInvite,
+        BlockPerson,
+        InboxItem,
+        SendCourse,
+        SentCourse,
+        PreviewLink,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }
@@ -2023,10 +2166,14 @@ pub struct PrimingQuestion {
     pub unit_id: Id,
     pub unit_title: String,
     pub tier: PrimingTier,
-    /// Mcq, TrueFalse or Numeric only: graded instantly, no agent mid-session.
+    /// Mcq or TrueFalse, plus Numeric when the course asks mixed question types: graded instantly, no agent
+    /// mid-session.
     pub kind: QuestionKind,
     pub prompt: String,
     pub choices: Vec<String>,
+    /// The learner said "I'm struggling with this" on it.
+    #[serde(default)]
+    pub struggling: bool,
 }
 
 /// The session's current picture of one unit.
@@ -2055,8 +2202,8 @@ pub struct PrimingSession {
     pub beliefs: Vec<UnitBelief>,
     /// The question to answer now; `None` when Preparing, Done, or every unit is settled.
     pub current: Option<PrimingQuestion>,
-    /// The answer just given, waiting for "How confident were you?" before it counts (`PrimingConfidence`). While
-    /// it is here no other question can be answered.
+    /// The answer just given, shown graded until the learner goes on (`PrimingNext`), which makes it count. While it
+    /// is here no other question can be answered.
     pub feedback: Option<PrimingFeedback>,
     pub answered: u32,
     /// Rough number of questions left, for "about 6 more".
@@ -2079,12 +2226,17 @@ pub struct StartPriming {
     pub mode: Option<PrimingMode>,
 }
 
-/// An answer to the current question. How confident the learner was comes after the feedback (`PrimingConfidence`).
+/// An answer to the current question, with how sure the learner was before seeing whether it was right.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrimingAnswer {
     pub question_id: Id,
     pub response: String,
+    /// How sure, 1–10, set before the reveal: 1–4 counts as a guess, 5–7 unsure, 8–10 sure
+    /// (`cram_core::priming::confidence`). Ignored with `dont_know` or `not_sure`, which have none.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sure: Option<u8>,
     /// "I haven't learned this yet".
     pub dont_know: bool,
     /// "Not sure": seen it but can't answer it (the unit leans Partial). Never with `dont_know`.
@@ -2093,8 +2245,7 @@ pub struct PrimingAnswer {
     pub elapsed_ms: u32,
 }
 
-/// An answer graded and shown back: right or wrong, the answer and why. It counts once the learner says how confident
-/// they were.
+/// An answer graded and shown back: right or wrong, the answer and why. It counts once the learner goes on.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrimingFeedback {
@@ -2103,6 +2254,9 @@ pub struct PrimingFeedback {
     /// As sent: the choice index for mcq/true-false, else the number typed; '' for "I haven't learned this yet" and
     /// "Not sure".
     pub response: String,
+    /// The 1–10 they set before the reveal; `None` after "I haven't learned this yet" or "Not sure".
+    #[serde(default)]
+    pub sure: Option<u8>,
     pub correct: bool,
     pub dont_know: bool,
     #[serde(default)]
@@ -2113,26 +2267,24 @@ pub struct PrimingFeedback {
     pub explanation: String,
 }
 
-/// "How confident were you?", after the feedback: makes the answer count and moves on.
+/// Going on from the feedback: the answer counts, with what they knew and didn't in their words, and the next
+/// question comes.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct PrimingConfidence {
+pub struct PrimingNext {
     pub question_id: Id,
-    /// 1–10; `None` when not given (and after "I haven't learned this yet" or "Not sure"). 1–3 counts as a guess,
-    /// 4–6 unsure, 7–10 sure (`cram_core::priming::confidence`).
-    pub sure: Option<u8>,
-    /// What they knew and what they didn't, in their words (optional, up to 2000 characters; trimmed). The tutor
-    /// reads it.
+    /// Optional, up to 2000 characters; trimmed. The tutor reads it.
     #[serde(default)]
     pub note: String,
 }
 
-/// Flags a question as wrong or unclear: it never counts or gets asked again, and its unit's questions are rewritten
-/// when the session still needs them.
+/// "I'm struggling with this" on a question, or taking it back. Nothing is wrong with the question: its unit moves
+/// up the plan and the tutor starts there.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct FlagPrimingQuestion {
+pub struct StrugglingWith {
     pub question_id: Id,
+    pub struggling: bool,
 }
 
 /// Sort or correct one unit by hand (self-sort mode, or "actually, I've forgotten this" on the result).
@@ -2143,7 +2295,7 @@ pub struct SelfRating {
     pub level: Familiarity,
 }
 
-/// Answered "Sure" and got it wrong: shown at the end and where the tutor starts.
+/// Answered sure (8–10, before the reveal) and got it wrong: shown at the end and where the tutor starts.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfidentMiss {
@@ -2152,7 +2304,7 @@ pub struct ConfidentMiss {
     pub response: String,
     pub answer: String,
     pub explanation: String,
-    /// What they said they knew and didn't (`PrimingConfidence::note`); '' when they wrote nothing.
+    /// What they said they knew and didn't (`PrimingNext::note`); '' when they wrote nothing.
     #[serde(default)]
     pub note: String,
 }

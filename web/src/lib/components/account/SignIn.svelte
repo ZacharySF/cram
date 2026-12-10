@@ -8,23 +8,19 @@
 	import DeviceCode from './DeviceCode.svelte';
 	import GoogleButton from './GoogleButton.svelte';
 	import ProfileStep from './ProfileStep.svelte';
+	import WhatLeaves from './WhatLeaves.svelte';
 
 	/**
-	 * The first page: the wordmark, one line, Continue with Google, making a profile on this computer (no online
-	 * account needed) and a quiet way to go on without either. Right after the first sign-in it holds the one "Nice to
-	 * meet you" step instead. Continue with Google shows a short code to type on the sign-in page, on this or any
-	 * device; why it couldn't start (sign-in not set up yet, no connection) shows here in plain words. `/?signin=1`
-	 * opens it for someone who went on without an account.
+	 * The welcome, offered once on a first launch (and at `/?signin=1` when asked for): two equal ways in, "Use without
+	 * an account" and Continue with Google, a quiet way to make a profile on this computer only, and what leaves this
+	 * computer. Whichever is chosen, it never shows again by itself. Continue with Google shows a short code to type on
+	 * the sign-in page, on this or any device, in place of the two ways; why it couldn't start (sign-in not set up yet,
+	 * no connection) shows here in plain words. Right after the first sign-in it holds the "Nice to meet you" step.
 	 */
 	let error = $state('');
 	let going = $state(false);
 	let skipping = $state(false);
 	let making = $state(false);
-
-	// a saved profile on this computer opens home (the gate follows); `/?signin=1` is left behind
-	$effect(() => {
-		if (making && account.local && page.url.searchParams.has('signin')) void goto('/', { replaceState: true });
-	});
 
 	async function google() {
 		going = true;
@@ -41,6 +37,7 @@
 		skipping = true;
 		error = '';
 		try {
+			await account.cancelSignIn();
 			await account.skip();
 			if (page.url.searchParams.has('signin')) await goto('/', { replaceState: true });
 		} catch (e) {
@@ -48,27 +45,47 @@
 			skipping = false;
 		}
 	}
+
+	async function made() {
+		making = false;
+		if (account.local && page.url.searchParams.has('signin')) await goto('/', { replaceState: true });
+	}
 </script>
 
 <main class="signin">
 	<div class="band" aria-hidden="true"><DotField energy={0.15} /></div>
 	{#if account.needsSchool || making}
 		<section class="panel dx-pane step">
-			<ProfileStep local={making} onback={() => (making = false)} />
+			<ProfileStep local={making} onback={made} />
 		</section>
 	{:else}
 		<section class="panel dx-pane" aria-labelledby="signin-title">
-			<h1 class="word" id="signin-title"><Logo size={44} /></h1>
+			<h1 class="word" id="signin-title"><Logo size={40} /><span class="sr-only">Welcome to CRAM</span></h1>
 			<p class="what dx-soft">Your classes, turned into courses that teach you a little every day.</p>
 			{#if error}<p class="oops" role="alert">{error}</p>{/if}
 			{#if account.signin}
-				<DeviceCode />
+				<div class="code"><DeviceCode /></div>
+				{#if account.signin.state !== 'done'}
+					<button type="button" class="skip" disabled={skipping} onclick={skip}>Use without an account instead</button>
+				{/if}
 			{:else}
-				<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
+				<div class="ways">
+					<div class="way">
+						<h2 class="dx-label">On this computer</h2>
+						<p>Everything stays here. Nothing to sign up for.</p>
+						<Button size="lg" wide busy={skipping} disabled={going || skipping} onclick={skip}>Use without an account</Button>
+					</div>
+					<div class="way">
+						<h2 class="dx-label">With friends</h2>
+						<p>Add friends and send them courses. Optional, any time.</p>
+						<GoogleButton wide busy={going} disabled={going || skipping} onclick={google} />
+					</div>
+				</div>
+				<p class="local dx-faint">
+					Just want your name and photo here? <button type="button" class="dx-link" disabled={going || skipping} onclick={() => ((making = true), (error = ''))}>Make a profile on this computer</button>
+				</p>
 			{/if}
-			<Button variant="secondary" size="lg" wide disabled={going || skipping} onclick={() => ((making = true), (error = ''))}>Make a profile on this computer</Button>
-			<button type="button" class="skip" disabled={going || skipping} onclick={skip}>Use without an account</button>
-			<p class="privacy dx-faint">Signing in sends your Google name, email and photo to CRAM's share service. Courses go online only when you share them. A profile on this computer stays on it.</p>
+			<div class="fold"><WhatLeaves /></div>
 		</section>
 	{/if}
 </main>
@@ -85,7 +102,7 @@
 	.band {
 		position: absolute;
 		inset: 50% 0 auto;
-		block-size: 260px;
+		block-size: 300px;
 		translate: 0 -50%;
 		opacity: 0.85;
 		pointer-events: none;
@@ -94,73 +111,124 @@
 		position: relative;
 		display: grid;
 		justify-items: center;
-		gap: 16px;
-		inline-size: min(440px, 100%);
-		padding: 48px 44px 36px;
-		border-radius: 0;
+		gap: 18px;
+		inline-size: min(640px, 100%);
+		padding: 44px 40px 28px;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 88%, transparent);
 		text-align: center;
 	}
 	.panel.step {
-		justify-items: stretch;
-		padding: 40px 30px 32px;
+		justify-items: center;
+		inline-size: min(540px, 100%);
+		padding: 36px 40px 32px;
 		text-align: start;
 	}
 	.word {
-		margin: 0 0 4px;
+		margin: 0;
 		display: flex;
 		justify-content: center;
 	}
 	.what {
-		margin: 0 0 14px;
+		margin: 0 0 8px;
 		font-size: 16px;
 		line-height: 1.45;
-		max-inline-size: 30ch;
+		max-inline-size: 34ch;
 		text-wrap: balance;
+	}
+	.ways {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		inline-size: 100%;
+		border: 1px solid var(--dx-line);
+		border-radius: var(--dx-r);
+	}
+	.way {
+		display: grid;
+		grid-template-rows: auto 1fr auto;
+		justify-items: start;
+		gap: 8px;
+		padding: 18px 18px 18px;
+		text-align: start;
+	}
+	.way + .way {
+		border-inline-start: 1px solid var(--dx-line);
+	}
+	.way h2,
+	.way p {
+		margin: 0;
+	}
+	.way p {
+		margin-block-end: 8px;
+		font-size: 14px;
+		line-height: 1.45;
+		color: var(--dx-ink-2);
+	}
+	.way :global(.google) {
+		block-size: 44px;
+		font-size: 14.5px;
+	}
+	.way :global(.btn.lg) {
+		block-size: 44px;
+	}
+	.code {
+		inline-size: 100%;
+		padding: 22px 16px;
+		border: 1px solid var(--dx-line);
+		border-radius: var(--dx-r);
+	}
+	.local {
+		margin: 0;
+		font-size: 13.5px;
+	}
+	.local .dx-link {
+		font-size: 12.5px;
 	}
 	.oops {
 		margin: 0;
 		inline-size: 100%;
 		padding: 10px 12px;
 		border-radius: var(--dx-r);
-		background: color-mix(in oklch, var(--dx-a2) 10%, var(--dx-sunk));
-		border: 1px solid color-mix(in oklch, var(--dx-a2) 30%, transparent);
+		background: var(--dx-sunk);
+		border: 1px solid var(--dx-line-2);
 		color: var(--dx-ink-2);
 		font-size: 13.5px;
 		line-height: 1.45;
+		text-align: start;
 	}
 	.skip {
 		padding: 6px 4px;
 		border: 0;
 		background: none;
-		color: var(--dx-ink-2);
-		font: 500 14px / 1 var(--dx-sans);
-		text-decoration: underline;
-		text-decoration-color: var(--dx-line-3);
-		text-underline-offset: 4px;
+		color: var(--dx-ink-3);
+		font: 400 12px / 1 var(--dx-mono);
+		text-decoration: underline dotted;
+		text-underline-offset: 0.3em;
 		cursor: pointer;
 	}
 	.skip:hover:not(:disabled) {
 		color: var(--dx-ink);
 	}
-	.skip:disabled {
-		cursor: default;
-		opacity: 0.6;
-	}
-	.skip:focus-visible {
-		outline: 2px solid var(--dx-accent);
-		outline-offset: 2px;
-		border-radius: 4px;
-	}
-	.privacy {
-		margin: 14px 0 0;
-		padding-block-start: 16px;
-		border-block-start: 1px solid var(--dx-line);
+	.fold {
 		inline-size: 100%;
-		font-size: 12.5px;
+		margin-block-start: 6px;
+		padding-block-start: 14px;
+		border-block-start: 1px solid var(--dx-line);
 	}
-	@media (max-width: 520px) {
-		.panel {
-			padding: 36px 22px 28px;
+	@media (max-width: 560px) {
+		.signin {
+			padding: 14px;
+			place-items: start center;
+		}
+		.panel,
+		.panel.step {
+			padding: 30px 18px 20px;
+		}
+		.ways {
+			grid-template-columns: 1fr;
+		}
+		.way + .way {
+			border-inline-start: 0;
+			border-block-start: 1px solid var(--dx-line);
 		}
 	}
 </style>

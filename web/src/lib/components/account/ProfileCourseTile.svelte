@@ -2,13 +2,15 @@
 	import type { Snippet } from 'svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Button from '#lib/dx/Button.svelte';
+	import Meter from '#lib/dx/Meter.svelte';
 	import type { ProfileCourse } from '#lib/api/bindings.ts';
 	import VisibilityMark from './VisibilityMark.svelte';
 
 	/**
-	 * A course as a profile lists it: code, title, units and who sees it. On someone else's profile (`onadd`) it ends
-	 * in "Add to my courses", and a course like one of yours leads with its badge. Private courses read as yours alone.
-	 * A course of yours on this computer (`href`, no unit count) opens it, and `children` (who can see it) ends it.
+	 * A course as a profile lists it, in the same pane as Home's courses: the code in pixel type, the title, the units
+	 * and who sees it. On someone else's profile (`onadd`) it ends in "Add to my courses", and a course like one of
+	 * yours leads with how much of it is the same, as a dithered bar. A course of yours on this computer (`href`, no unit
+	 * count) opens it, and `children` (who can see it, Remove from profile) ends it.
 	 */
 	let {
 		course,
@@ -22,28 +24,32 @@
 		children?: Snippet;
 	} = $props();
 
-	const similar = $derived(course.similarTo && course.overlap != null ? `Similar to your ${course.similarTo} · ${Math.round(course.overlap * 100)}% the same units` : '');
+	const overlap = $derived(course.similarTo && course.overlap != null ? course.overlap : null);
+	const pct = $derived(overlap == null ? 0 : Math.round(overlap * 100));
 </script>
 
-<article class="tile dx-pane" class:private={course.visibility === 'private'}>
-	{#if similar}<span class="badge">{similar}</span>{/if}
+<article class="tile dx-pane" class:like={overlap != null}>
+	{#if overlap != null}
+		<div class="same">
+			<span class="dx-label">Like your {course.similarTo} · <span class="num">{pct}%</span> the same units</span>
+			<Meter value={overlap} height={6} label={`${pct}% the same units as your ${course.similarTo}`} />
+		</div>
+	{/if}
 	<header>
-		<h3 class="code">{#if href}<a {href}>{course.code || course.title}</a>{:else}{course.code || course.title}{/if}</h3>
+		<h3 class="code dx-pixel">{#if href}<a {href}>{course.code || course.title}</a>{:else}{course.code || course.title}{/if}</h3>
 		<VisibilityMark visibility={course.visibility} />
 	</header>
 	{#if course.code}<p class="title dx-soft">{course.title}</p>{/if}
-	{#if course.units != null}<p class="units dx-faint">{course.units} {course.units === 1 ? 'unit' : 'units'}</p>{/if}
+	{#if course.units != null}<p class="units dx-label num">{course.units} {course.units === 1 ? 'unit' : 'units'}</p>{/if}
 	{#if onadd}
 		<div class="act">
-			<Button variant={similar ? 'primary' : 'secondary'} onclick={onadd}>
+			<Button variant={overlap != null ? 'primary' : 'secondary'} onclick={onadd}>
 				{#snippet icon()}<Plus aria-hidden="true" />{/snippet}
 				Add to my courses
 			</Button>
 		</div>
 	{:else if children}
 		<div class="act">{@render children()}</div>
-	{:else if course.visibility === 'private'}
-		<p class="note dx-faint">Only you see this one</p>
 	{/if}
 </article>
 
@@ -52,13 +58,19 @@
 		display: grid;
 		align-content: start;
 		gap: 6px;
-		padding: 20px;
-		min-block-size: 150px;
+		padding: 18px 20px 20px;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
 	}
-	.private {
-		background: var(--dx-sunk);
-		border-style: dashed;
-		border-color: var(--dx-line-2);
+	.like {
+		border-color: color-mix(in oklch, var(--dx-accent) 40%, var(--dx-line));
+	}
+	.same {
+		display: grid;
+		gap: 6px;
+		margin-block-end: 10px;
+	}
+	.same .dx-label {
+		color: var(--dx-accent-ink);
 	}
 	header {
 		display: flex;
@@ -68,8 +80,8 @@
 	}
 	.code {
 		margin: 0;
-		font: 600 22px / 1.1 var(--dx-sans);
-		letter-spacing: -0.01em;
+		font-size: 24px;
+		line-height: 1.1;
 		overflow-wrap: anywhere;
 	}
 	.code a {
@@ -77,8 +89,8 @@
 		text-decoration: none;
 	}
 	.code a:hover {
-		text-decoration: underline;
-		text-underline-offset: 0.15em;
+		text-decoration: underline dotted;
+		text-underline-offset: 0.2em;
 	}
 	p {
 		margin: 0;
@@ -86,24 +98,10 @@
 	.title {
 		font-size: 14.5px;
 	}
-	.units,
-	.note {
-		font-size: 13px;
-	}
-	.note {
-		margin-block-start: 8px;
-	}
-	.badge {
-		justify-self: start;
-		margin-block-end: 6px;
-		padding: 4px 10px;
-		border: 1px dotted var(--dx-accent);
-		border-radius: var(--dx-r-sm);
-		background: color-mix(in oklch, var(--dx-accent) 14%, transparent);
-		color: var(--dx-ink);
-		font: 500 12.5px / 1.3 var(--dx-sans);
-	}
 	.act {
+		display: grid;
+		justify-items: start;
+		gap: 10px;
 		margin-block-start: 12px;
 	}
 </style>

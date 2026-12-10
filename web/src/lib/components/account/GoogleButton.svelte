@@ -3,8 +3,8 @@
 	import Loader from '#lib/dx/Loader.svelte';
 
 	/**
-	 * Google's own sign-in button in its light style: a white pill, the four-colour G, a dark Medium label. It keeps
-	 * Google's look rather than CRAM's dithered primary, as Google's branding rules ask. Busy swaps the G for a loader.
+	 * Google's own sign-in button in its light style: white, the four-colour G, a dark Medium label, CRAM's softened
+	 * square corners. It keeps Google's colours rather than CRAM's dither, as Google's branding rules ask. Busy swaps the G for a loader.
 	 */
 	let { busy = false, wide = false, ...rest }: HTMLButtonAttributes & { busy?: boolean; wide?: boolean } = $props();
 </script>

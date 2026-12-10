@@ -1,15 +1,14 @@
 <script lang="ts">
 	import Button from '#lib/dx/Button.svelte';
-	import Logo from '#lib/dx/Logo.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import PhotoSlot from './PhotoSlot.svelte';
 
 	/**
 	 * Who you are: a photo, name, school and major. Right after the first Google sign-in it fills the online profile
-	 * (the name comes from Google, to fix if it's off; saving or "Not now" both close it for good; a photo chosen here
-	 * uploads at once and shows in place of Google's on this computer). With `local` it makes the profile kept on this
-	 * computer instead, for learners without an online account, and the photo uploads with it; `onback` returns to
-	 * sign-in. Home follows either way.
+	 * ("Nice to meet you": the name comes from Google, to fix if it's off; saving or "Not now" both close it for good; a
+	 * photo chosen here uploads at once and shows in place of Google's on this computer). With `local` it makes the
+	 * profile kept on this computer instead, for learners without an online account, and the photo uploads with it;
+	 * `onback` closes it. Home follows either way.
 	 */
 	let { local = false, onback }: { local?: boolean; onback?: () => void } = $props();
 
@@ -31,6 +30,7 @@
 		try {
 			if (local) {
 				await account.saveLocal(body, photo, (s) => (sent = s));
+				onback?.();
 			} else {
 				await account.patchMe(body);
 				account.schoolAsked();
@@ -46,35 +46,41 @@
 </script>
 
 <form class="step" onsubmit={save}>
-	<span class="word"><Logo size={26} /></span>
-	<h1 class="dx-title">{local ? 'Make your profile' : 'Nice to meet you'}</h1>
-	<div class="photo">
-		<PhotoSlot {name} picture={local ? account.local?.picture : account.who?.picture} size={88} hold={local && !account.local} bind:pending={photo} bind:error={photoError} />
+	<div class="top">
+		<PhotoSlot {name} picture={local ? account.local?.picture : account.who?.picture} size={84} hold={local && !account.local} bind:pending={photo} bind:error={photoError} />
+		<div class="hello">
+			<h1 class="dx-title">{local ? 'Your profile' : 'Nice to meet you'}</h1>
+			<p class="dx-soft">
+				{local ? 'Your name and face on this computer. Nothing here leaves it.' : 'Add your school so classmates know it’s you. Fix your name if Google has it wrong.'}
+			</p>
+		</div>
 	</div>
 	{#if photoError}<p class="dx-error" role="alert">{photoError}</p>{/if}
 	<label class="dx-field">
-		<span class="dx-label">Your name</span>
+		<span class="dx-label">Name</span>
 		<!-- svelte-ignore a11y_autofocus -->
 		<input class="dx-input" autocomplete="name" bind:value={name} aria-invalid={!name.trim() || undefined} autofocus={local} />
 	</label>
-	<label class="dx-field">
-		<span class="dx-label">Your school</span>
-		<!-- svelte-ignore a11y_autofocus -->
-		<input class="dx-input" autocomplete="organization" placeholder="Texas A&M University Galveston" bind:value={school} autofocus={!local} />
-	</label>
-	<label class="dx-field">
-		<span class="dx-label">Your major</span>
-		<input class="dx-input" placeholder="Marine Biology" bind:value={major} />
-		<span class="dx-hint">{local ? 'Kept on this computer. Sign in with Google later to add friends.' : 'Shown on your profile, so classmates can find you.'}</span>
-	</label>
+	<div class="pair">
+		<label class="dx-field">
+			<span class="dx-label">School</span>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input class="dx-input" autocomplete="organization" placeholder="Texas A&M University" bind:value={school} autofocus={!local} />
+		</label>
+		<label class="dx-field">
+			<span class="dx-label">Major</span>
+			<input class="dx-input" placeholder="Electrical Engineering" bind:value={major} />
+		</label>
+	</div>
+	<p class="dx-hint">{local ? 'Sign in later to show it to friends; CRAM asks before anything goes online.' : 'Shown on your CRAM profile. Change it any time from You.'}</p>
 	{#if sent !== null}<p class="dx-faint sending" role="status">Uploading your photo… {Math.round(sent * 100)}%</p>{/if}
 	{#if error}<p class="dx-error" role="alert">{error}</p>{/if}
 	<div class="actions">
-		<Button type="submit" variant="primary" size="lg" wide {busy} disabled={!name.trim()}>Continue</Button>
+		<Button type="submit" variant="primary" size="lg" {busy} disabled={!name.trim()}>{local ? 'Save' : 'Continue'}</Button>
 		{#if local}
-			<Button variant="quiet" disabled={busy} onclick={onback}>Back</Button>
+			<Button variant="quiet" size="lg" disabled={busy} onclick={onback}>Cancel</Button>
 		{:else}
-			<Button variant="quiet" disabled={busy} onclick={() => account.schoolAsked()}>Not now</Button>
+			<Button variant="quiet" size="lg" disabled={busy} onclick={() => account.schoolAsked()}>Not now</Button>
 		{/if}
 	</div>
 </form>
@@ -82,30 +88,48 @@
 <style>
 	.step {
 		display: grid;
-		gap: 18px;
-		inline-size: min(380px, 100%);
+		gap: 16px;
+		inline-size: min(460px, 100%);
 	}
-	.word {
+	.top {
 		display: flex;
+		align-items: center;
+		gap: 20px;
+		margin-block-end: 6px;
 	}
-	.dx-title {
-		margin: 0 0 4px;
+	.hello {
+		display: grid;
+		gap: 8px;
+		min-inline-size: 0;
 	}
-	.dx-input {
-		min-block-size: 44px;
-		font-size: 15px;
+	.hello p {
+		font-size: 14.5px;
+		line-height: 1.5;
 	}
-	.dx-error,
-	.sending {
+	p {
 		margin: 0;
 	}
-	.photo {
-		justify-self: start;
+	.pair {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 12px;
+	}
+	.dx-input {
+		min-block-size: 42px;
+		font-size: 15px;
 	}
 	.actions {
-		display: grid;
-		justify-items: center;
+		display: flex;
 		gap: 8px;
-		margin-block-start: 10px;
+		margin-block-start: 6px;
+	}
+	@media (max-width: 480px) {
+		.top {
+			flex-direction: column;
+			align-items: start;
+		}
+		.pair {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>

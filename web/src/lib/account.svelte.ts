@@ -9,6 +9,8 @@ import type { Account, LocalProfile, Me, MePatch, SignInStatus } from './api/bin
 
 /** How often a waiting sign-in asks whether it finished (the `accountChanged` event usually says so first). */
 const POLL_MS = 2500;
+/** How long "Signed in as …" stays in place of the code before the account view takes over. */
+const DONE_MS = 2800;
 
 /** Remembers, per account, that the learner closed the first-sign-in "Your school" step. */
 const SCHOOL_KEY = 'cram.schoolAsked';
@@ -123,8 +125,11 @@ class AccountStore {
 			this.signin = s;
 			this.#later();
 		} else if (s.state === 'done') {
-			if (this.signin) void this.refresh();
-			this.signin = null;
+			// only a sign-in showing here says so; one finished before a reload just reads the account again
+			const shown = this.signin?.state === 'waiting';
+			void this.refresh();
+			this.signin = shown ? s : null;
+			if (shown) this.#poll = window.setTimeout(() => this.#clearDone(), DONE_MS);
 		} else if (s.state === 'idle') {
 			this.signin = null;
 		} else if (this.signin) {
@@ -133,15 +138,25 @@ class AccountStore {
 		}
 	}
 
-	async signOut(): Promise<void> {
-		await api.signOut();
-		this.current = { signedIn: false, me: null, skipped: false, local: this.local };
+	#clearDone() {
+		if (this.signin?.state === 'done') this.signin = null;
 	}
 
-	/** Deletes the online account; courses, progress and the profile on this computer stay. */
+	/**
+	 * "Go offline": signs this computer out and remembers the choice, so nothing offers signing in again until the
+	 * learner asks (Settings › Account). Courses, progress and the profile on this computer stay.
+	 */
+	async signOut(): Promise<void> {
+		await api.signOut();
+		await api.skipAccount().catch(() => {});
+		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
+	}
+
+	/** Deletes the online account and stays offline; courses, progress and the profile on this computer stay. */
 	async deleteAccount(): Promise<void> {
 		await api.deleteAccount();
-		this.current = { signedIn: false, me: null, skipped: false, local: this.local };
+		await api.skipAccount().catch(() => {});
+		this.current = { signedIn: false, me: null, skipped: true, local: this.local };
 	}
 
 	/** The first sign-in's question: put the profile made here (name, school, major, photo) online, or not. */

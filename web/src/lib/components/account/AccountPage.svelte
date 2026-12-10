@@ -8,9 +8,10 @@
 	/**
 	 * The frame of the account pages (profile, someone's profile, friends): the cram! wordmark home, Profile and
 	 * Friends, then the page once the account is known. A page that works with the profile made on this computer says
-	 * `local`; without an online account any other shows a calm line saying it needs one, with Google's button.
+	 * `local`; without an online account any other shows a calm line saying it needs one, with Google's button. `foot`
+	 * shows under whichever of those, account or not (the profile's Look, which needs none).
 	 */
-	let { local = false, children }: { local?: boolean; children: Snippet } = $props();
+	let { local = false, children, foot }: { local?: boolean; children: Snippet; foot?: Snippet } = $props();
 
 	$effect(() => {
 		if (!account.current) void account.load();
@@ -57,6 +58,7 @@
 	{:else}
 		{@render children()}
 	{/if}
+	{@render foot?.()}
 </main>
 
 <style>

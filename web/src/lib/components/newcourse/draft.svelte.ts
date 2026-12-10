@@ -1,4 +1,4 @@
-import type { CardKind, Heard, SourceKind, Videos, Visibility } from '#lib/api/bindings.ts';
+import type { CardKind, Heard, SourceKind, Thinking, Videos, Visibility } from '#lib/api/bindings.ts';
 import { api } from '#lib/api/client.ts';
 import { message } from '#lib/api/events.svelte.ts';
 import { DAY, toDateInput } from '#lib/format.ts';
@@ -117,6 +117,8 @@ export class Draft extends Material {
 	videos = $state<Videos>('short');
 	minutes = $state(60);
 	kinds = $state<CardKind[]>(['basic', 'problem', 'explain']);
+	/** How hard the builder thinks. */
+	thinking = $state<Thinking>('normal');
 	/** Anything else for the builder, typed on the last step. */
 	extra = $state('');
 	/** Who can see it on the learner's profile once it's shared; picked on the last step. */

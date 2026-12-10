@@ -719,13 +719,21 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
                 if unit.mastered_at.is_some() || unit.tested_out {
                     continue;
                 }
-                match prior.level {
+                // Not reached this time (stopped early, or a session opened again by mistake): what an earlier
+                // session or the learner found stays.
+                let kept = unit
+                    .prior
+                    .as_ref()
+                    .filter(|p| prior.source == PriorSource::Unreached && p.source != PriorSource::Unreached);
+                match kept.map_or(prior.level, |p| p.level) {
                     Familiarity::Known => known += 1,
                     Familiarity::Partial => partial += 1,
                     Familiarity::New => new += 1,
                 }
-                let mut unit = unit.clone();
-                set_prior(&tx, &s.course, &mut unit, Some(prior), now)?;
+                if kept.is_none() {
+                    let mut unit = unit.clone();
+                    set_prior(&tx, &s.course, &mut unit, Some(prior), now)?;
+                }
             }
             row.status = PrimingSessionStatus::Done;
             row.current_id = None;
@@ -888,7 +896,12 @@ enum ProveItPlan {
 }
 
 fn prove_it_plan(unproven: Vec<Id>, unfinished: &[Quiz]) -> ProveItPlan {
-    if let Some(q) = unfinished.iter().find(|q| matches!(q.status, QuizStatus::InProgress | QuizStatus::Grading)) {
+    let taken = |q: &Quiz| match q.status {
+        QuizStatus::InProgress | QuizStatus::Grading => true,
+        QuizStatus::Rewriting => q.started_at.is_some(),
+        _ => false,
+    };
+    if let Some(q) = unfinished.iter().find(|q| taken(q)) {
         return ProveItPlan::Keep(q.id.clone());
     }
     let wanted: HashSet<&Id> = unproven.iter().collect();
@@ -1302,7 +1315,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     }
     let flagged: Vec<BankQuestion> = bank.into_iter().filter(|r| r.flagged).map(|r| r.question).collect();
     let message = writer_message(&units, &sources, &flagged);
-    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL, None).await?;
     let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units)).await;
     worker.close();
     result

@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/011_local_profile.sql"),
     include_str!("../migrations/012_profile_photo.sql"),
     include_str!("../migrations/013_quick_cram.sql"),
+    include_str!("../migrations/014_chat_thinking.sql"),
 ];
 
 #[derive(Clone)]
@@ -230,6 +231,7 @@ fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
             parent_id: r.get("parent_id")?,
             excerpt: r.get("excerpt")?,
             branch_message_id: r.get("branch_message_id")?,
+            thinking: dec(r.get("thinking")?)?,
             status: dec(r.get("status")?)?,
             error: r.get("error")?,
             created_at: r.get("created_at")?,
@@ -802,6 +804,11 @@ pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
     one(c, "SELECT * FROM quizzes WHERE id = ?1", [id], quiz_row, "Quiz")
 }
 
+/// Every quiz not yet finished (Ready, InProgress, or left Rewriting), across courses.
+pub fn open_quizzes(c: &Connection) -> ApiResult<Vec<Quiz>> {
+    all(c, "SELECT * FROM quizzes WHERE status IN ('ready', 'inProgress', 'rewriting')", [], quiz_row)
+}
+
 pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \
@@ -877,7 +884,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
     let x = &row.chat;
     c.execute(
         "INSERT INTO chats (id, course_id, title, role, unit_ids, parent_id, excerpt, branch_message_id, status, error, \
-         session_file, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+         session_file, created_at, updated_at, thinking) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             x.id,
             x.course_id,
@@ -891,7 +898,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
             x.error,
             row.session_file,
             x.created_at,
-            x.updated_at
+            x.updated_at,
+            enc(&x.thinking)
         ],
     )?;
     Ok(())
@@ -899,8 +907,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6 WHERE id=?1",
-        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at],
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, thinking=?7 WHERE id=?1",
+        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at, enc(&x.thinking)],
     )?;
     Ok(())
 }

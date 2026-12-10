@@ -27,6 +27,7 @@ pub fn default_settings() -> CourseSettings {
         ask_confidence: true,
         typed_answers: false,
         model: String::new(),
+        thinking: contract::Thinking::Normal,
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
     }
@@ -521,6 +522,11 @@ impl App {
                     }
                     QuizStatus::InProgress => {}
                     QuizStatus::Writing => return Err(ApiErr::conflict("The questions are still being written.")),
+                    QuizStatus::Rewriting => {
+                        return Err(ApiErr::conflict(
+                            "Some questions are being turned into multiple choice; one moment.",
+                        ));
+                    }
                     QuizStatus::Failed => return Err(ApiErr::conflict("This quiz could not be written.")),
                     QuizStatus::Grading | QuizStatus::Done => {
                         return Err(ApiErr::conflict("This quiz is already finished."));
@@ -541,8 +547,8 @@ impl App {
         if quiz.status == QuizStatus::Done {
             // Checkpoint scores feed mastery, passed or not.
             self.graph_changed(&quiz.course_id);
-            if quiz.config.kind == QuizKind::Placement {
-                // A Prove it quiz can put seeded cards back to New.
+            // A Prove it quiz can put seeded cards back to New; sure misses became cards.
+            if quiz.config.kind == QuizKind::Placement || !quiz::sure_misses(&quiz).is_empty() {
                 self.cards_changed(&quiz.course_id, None);
             }
         }
@@ -633,7 +639,8 @@ pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     Ok(p)
 }
 
-/// Grading → Done when every answer is graded; applies the pass effects (a deleted scope unit is skipped).
+/// Grading → Done when every answer is graded; applies the pass effects (a deleted scope unit is skipped), and makes
+/// a card, due within a day, for every answer the learner was sure about and didn't get fully right.
 pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
     let mut q = db::quiz(c, id)?;
     if q.status != QuizStatus::Grading || q.answers.iter().any(|a| a.graded_by == GradedBy::Pending) {
@@ -668,9 +675,47 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
             db::update_unit(&tx, &u)?;
         }
     }
+    seed_sure_misses(&tx, &q, now)?;
     db::update_quiz(&tx, &q)?;
     tx.commit()?;
     Ok(q)
+}
+
+/// "You were sure about this one; it comes back soon": each sure miss becomes a card of its unit, scheduled like a
+/// confident error in review (due within a day), so it comes back even in a mastered unit. Deleted units are skipped.
+fn seed_sure_misses(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<()> {
+    let misses = quiz::sure_misses(q);
+    if misses.is_empty() {
+        return Ok(());
+    }
+    let course = db::course(c, &q.course_id)?;
+    let params = fsrs::Params::with_weights(db::weights(c)?, course.settings.target_retention);
+    for question in misses {
+        match db::unit(c, &question.unit_id) {
+            Ok(_) => {}
+            Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => continue,
+            Err(e) => return Err(e),
+        }
+        let input = quiz::card_input(question);
+        let id = new_id();
+        let card = Card {
+            memory: session::seed_missed(now, &params, course.exam_at, &id),
+            id,
+            unit_id: input.unit_id,
+            kind: input.kind,
+            front: input.front,
+            back: input.back,
+            explanation: input.explanation,
+            hint: input.hint,
+            source_locator: input.source_locator,
+            suspended: false,
+            leech: false,
+            origin: Origin::User,
+            created_at: now,
+        };
+        db::insert_card(c, &q.course_id, &card)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

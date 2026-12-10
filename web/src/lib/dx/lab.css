@@ -1,14 +1,19 @@
 /*
  * CRAM's world, ported from Puppy's dither lab and scoped to `.dx`: dark square panes over a dithered field, hairlines
- * instead of shadows, colour only where something means something. The palette (`--dx-h`, `--dx-c`, the accents)
- * comes from theme.svelte.ts, set on the root; everything here is derived from it. Kitty's restraint: the one primary
- * action is inverted ink, chrome stays quiet. Type is Inter throughout (sentence-case labels, light figures) with a
- * Fredoka wordmark; mono is for code and keys only. Controls are rounded (pill buttons and chips, 8px fields); the
- * panes they sit in stay square.
+ * instead of shadows, colour only where something means something. The palette (`--dx-h`, `--dx-c`, the accents, the
+ * chat colour, the quiz feedback hues) comes from theme.svelte.ts, set on the root; everything here is derived from it.
+ * Kitty's restraint: the one primary action is inverted ink, chrome stays quiet. Type is Inter throughout
+ * (sentence-case labels, light figures) with a Fredoka wordmark; mono is for code and keys only. Controls are rounded
+ * (pill buttons and chips, 8px fields); the panes they sit in stay square.
  */
 .dx {
 	--dx-h: 255;
 	--dx-c: 0.014;
+	--dx-chat: var(--dx-accent);
+	--dx-chat-ink: var(--dx-accent-ink);
+	/* quiz feedback: right and wrong, by hue */
+	--dx-right-h: 300;
+	--dx-wrong-h: 55;
 	--dx-ground: oklch(0.07 calc(var(--dx-c) * 0.9) var(--dx-h));
 	--dx-pane: oklch(0.12 var(--dx-c) var(--dx-h) / 0.92);
 	--dx-pane-solid: oklch(0.135 calc(var(--dx-c) * 1.1) var(--dx-h));

@@ -114,6 +114,7 @@ impl SharedSettings {
             ask_confidence: self.ask_confidence,
             typed_answers: self.typed_answers,
             model,
+            thinking: contract::Thinking::Normal,
             bedtime: "23:30".into(),
             wake: "07:30".into(),
         }

@@ -111,7 +111,7 @@
 				return;
 			}
 			busy = 'build';
-			const chat = await api.build(course.id, draft.instructions, { videos: draft.videos, cardKinds: draft.kinds });
+			const chat = await api.build(course.id, draft.instructions, { videos: draft.videos, cardKinds: draft.kinds, thinking: draft.thinking });
 			watchBuild(course.id, chat.id, course.title);
 			ui.showChat(course.id, chat.id);
 			live.course(course.id).upsertChat(chat);

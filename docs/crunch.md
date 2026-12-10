@@ -24,8 +24,10 @@ size each lesson to the time, and only run rituals (mock, consolidation, gating)
 - Per day: `dailyMinutes[weekday]` stays the cap (existing setting), clipped to the hours actually left in that day.
 - New settings (defaults): `bedtime` 23:30, `wake` 07:30. Sleep is never planned over. The night before the exam is
   protected (≥ 7 h unless the learner explicitly picks "all night", which warns once and is respected).
-- Begin asks **"How long do you have right now?"** (15 min · 30 min · 1 h · 2 h · until bed), defaulting to the plan's
-  number for today. The answer sizes the session; it never changes settings.
+- A cram session (Begin a session on the Cram screen and the plan, "Study now" in the palette) asks **"How long do
+  you have right now?"** (15 min · 30 min · 1 h · 2 h · until bed), defaulting to the plan's number for today. The
+  answer sizes the session; it never changes settings. The sidebar's play button doesn't ask: it Begins today's first
+  open plan item (Learn: the first unit, with the tutor) and only goes Back to the session while one is open.
 
 ## 2. Score units by points per minute
 
@@ -106,10 +108,10 @@ sheet is assembled from the units' card backs. Readable on the phone, printable.
 - Cards made during tonight's lessons enter learning steps immediately and come back inside the same session.
 - FSRS's exam cap stays: every covered card gets one review in the last 36 h.
 
-## 8. The cram session (what Begin starts)
+## 8. The cram session (what Begin a session starts)
 
 ```
-Begin → "How long do you have right now?" → session timeline
+Begin a session → "How long do you have right now?" → session timeline
   ├─ Learn: Chain rule (condensed, 25 min)       ← tutor chat, budgeted
   ├─ Recall: 5 min (cards from what you just did + due)
   ├─ Learn: Implicit differentiation (condensed, 20 min)

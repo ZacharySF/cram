@@ -67,7 +67,7 @@
 					<legend class="dx-label">This device</legend>
 					<div class="dx-field">
 						<span class="dx-label">Palette</span>
-						<Segmented options={palettes} value={theme.id} label="Palette" />
+						<Segmented options={palettes} value={theme.main} label="Palette" />
 						<span class="dx-hint">{theme.p.about}</span>
 					</div>
 					<div class="dx-field">

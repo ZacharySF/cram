@@ -9,13 +9,14 @@
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
-	import { DOT_STYLES, PALETTES, theme, type DotStyle, type PaletteId } from '#lib/dx/theme.svelte.ts';
+	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating, Visibility } from '#lib/api/bindings.ts';
 	import { WEEKDAYS, countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import ThinkingSlider from '#lib/components/ThinkingSlider.svelte';
 
 	/** The few things people change up top; every other setting under one "More settings"; deleting the course last. */
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -29,7 +30,7 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, thinking: 'normal', ...structuredClone($state.snapshot(init.settings)) });
 	const GATING_HINT: Record<Gating, string> = {
 		auto: 'Locked until mastered; when time is short a planned unit opens with a refresher.',
 		strict: 'Locked until everything it needs is mastered.',
@@ -118,7 +119,6 @@
 		}
 	}
 
-	const palettes = Object.entries(PALETTES).map(([value, p]) => ({ value: value as PaletteId, label: p.name }));
 	const dots = DOT_STYLES.map((d) => ({ value: d as DotStyle, label: d === 'fine' ? 'Fine' : 'Mesh' }));
 </script>
 
@@ -165,11 +165,7 @@
 			<p class="dx-hint">Minutes; 0 is a rest day.</p>
 		</fieldset>
 
-		<fieldset>
-			<legend class="dx-label">Look</legend>
-			<Segmented options={palettes} bind:value={theme.id} onchange={() => theme.save()} label="Palette" />
-			<p class="dx-hint">{theme.p.about.charAt(0).toUpperCase() + theme.p.about.slice(1)}. This device only; applies right away.</p>
-		</fieldset>
+		<p class="look"><a href="/profile#look">Colours are in your profile →</a></p>
 
 		<details class="more" bind:this={more}>
 			<summary>
@@ -252,6 +248,12 @@
 						</select>
 						<span class="dx-hint">Used by every agent in this course.</span>
 					</label>
+					<ThinkingSlider
+						bind:value={s.thinking}
+						model={s.model}
+						agent={live.agent.value}
+						hint="How hard agents think unless you pick otherwise for a run. Max is slower and uses more of your plan."
+					/>
 				</fieldset>
 
 				<fieldset>
@@ -367,6 +369,10 @@
 	.day input {
 		text-align: center;
 		padding: 0 4px;
+	}
+	.look {
+		margin: 0;
+		font-size: 14px;
 	}
 	.more {
 		border-block: 1px solid var(--dx-line);

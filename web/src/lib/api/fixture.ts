@@ -156,7 +156,8 @@ const SETTINGS: CourseSettings = {
 	mockExamDaysBefore: 3,
 	askConfidence: true,
 	typedAnswers: false,
-	model: ''
+	model: '',
+	thinking: 'normal'
 };
 
 type UnitSeed = {
@@ -973,6 +974,8 @@ type Db = {
 	chats: Chat[];
 	messages: ChatMessage[];
 	quizzes: Quiz[];
+	/** The mcq the quiz writer makes of an older quiz's typed question, by question id (missing: skipped). */
+	legacyRewrites: Record<string, Question>;
 	logs: ReviewLog[];
 	overrides: Map<string, Map<string, number>>;
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
@@ -1188,6 +1191,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 22 * DAY,
@@ -1202,6 +1206,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 2 * DAY,
@@ -1216,6 +1221,7 @@ function seed(): Db {
 		parentId: 'chat_tutor',
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
+		thinking: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,
@@ -1230,6 +1236,7 @@ function seed(): Db {
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'asking',
 		error: '',
 		createdAt: t - 12 * MIN,
@@ -1480,6 +1487,63 @@ function seed(): Db {
 		startedAt: t - 6 * DAY + MIN,
 		finishedAt: t - 6 * DAY + 5 * MIN
 	};
+	/** Just failed, on a unit nobody has tutored yet: its results lead into a Tutor lesson on the misses, then What's next. */
+	const missed: Quiz = {
+		id: 'quiz_missed',
+		courseId: course.id,
+		title: 'Checkpoint: Double integrals',
+		config: { ...qCfg, unitIds: ['u_double'], count: 3 },
+		status: 'done',
+		questions: [
+			{
+				id: 'd1',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: '$\\displaystyle\\int_0^1\\!\\int_0^2 xy\\,dx\\,dy$ is',
+				choices: ['$1$', '$2$', '$\\tfrac12$', '$4$'],
+				answer: '0',
+				tolerance: 0,
+				explanation: 'Inside first: $\\int_0^2 xy\\,dx = 2y$. Then $\\int_0^1 2y\\,dy = 1$.',
+				objective: 'Evaluate an iterated integral',
+				difficulty: 1
+			},
+			{
+				id: 'd2',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: 'Swap the order of $\\displaystyle\\int_0^1\\!\\int_x^1 f\\,dy\\,dx$.',
+				choices: ['$\\int_0^1\\!\\int_0^y f\\,dx\\,dy$', '$\\int_0^1\\!\\int_y^1 f\\,dx\\,dy$', '$\\int_x^1\\!\\int_0^1 f\\,dx\\,dy$', '$\\int_0^1\\!\\int_0^1 f\\,dx\\,dy$'],
+				answer: '0',
+				tolerance: 0,
+				explanation: 'The region is $0\\le x\\le y\\le 1$: for each $y$, $x$ runs from $0$ to $y$.',
+				objective: 'Reverse the order of integration',
+				difficulty: 2
+			},
+			{
+				id: 'd3',
+				unitId: 'u_double',
+				kind: 'mcq',
+				prompt: 'In polar coordinates, $dA$ is',
+				choices: ['$dr\\,d\\theta$', '$r\\,dr\\,d\\theta$', '$r^2\\,dr\\,d\\theta$', '$\\sin\\theta\\,dr\\,d\\theta$'],
+				answer: '1',
+				tolerance: 0,
+				explanation: 'A polar box is about $r\\,\\Delta\\theta$ wide and $\\Delta r$ deep, so $dA = r\\,dr\\,d\\theta$.',
+				objective: 'Change to polar coordinates',
+				difficulty: 2
+			}
+		],
+		answers: [
+			{ questionId: 'd1', response: '0', confidence: 'sure', sure: 8, score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 35_000 },
+			{ questionId: 'd2', response: '1', confidence: 'sure', sure: 9, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 52_000, note: 'I always mix up which bound depends on which.' },
+			{ questionId: 'd3', response: '0', confidence: 'guess', sure: 2, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 20_000 }
+		],
+		score: 1 / 3,
+		passed: false,
+		createdAt: t - 15 * MIN,
+		startedAt: t - 14 * MIN,
+		finishedAt: t - 10 * MIN,
+		error: ''
+	};
 	const ready: Quiz = {
 		id: 'quiz_ready',
 		courseId: course.id,
@@ -1556,6 +1620,48 @@ function seed(): Db {
 		finishedAt: null,
 		error: ''
 	};
+	/** Written before every question was multiple choice: typed questions, two answered. Opening it rewrites the rest. */
+	const legacyQ = (id: string, kind: Question['kind'], prompt: string, answer: string, explanation: string, choices: string[] = []): Question => ({
+		id,
+		unitId: 'u_partials',
+		kind,
+		prompt,
+		choices,
+		answer,
+		tolerance: kind === 'numeric' ? 0.01 : 0,
+		explanation,
+		objective: 'Compute $f_x$, $f_y$ and second partials',
+		difficulty: 2
+	});
+	const legacy: Quiz = {
+		id: 'quiz_legacy',
+		courseId: course.id,
+		title: 'Checkpoint: Partial derivatives (older)',
+		config: { ...qCfg, unitIds: ['u_partials'], count: 5, kinds: ['mcq', 'numeric', 'short', 'problem'], feedback: 'immediate' },
+		status: 'inProgress',
+		questions: [
+			legacyQ('l1', 'numeric', 'For $f(x,y) = x^2y$, compute $f_x(1,2)$.', '4', '$f_x = 2xy$, so $f_x(1,2) = 4$.'),
+			legacyQ('l2', 'mcq', 'For $f(x,y) = x^2 + 3xy$, what is $f_y$?', '2', 'Treat $x$ as a constant: $f_y = 3x$.', ['$2x + 3y$', '$3y$', '$3x$', '$2x$']),
+			legacyQ('l3', 'short', 'Name the theorem that says $f_{xy} = f_{yx}$ when both are continuous.', 'Clairaut’s theorem', 'Clairaut’s theorem.'),
+			legacyQ('l4', 'problem', 'Find the tangent plane to $z = x^2 + y^2$ at $(1,2,5)$, showing the partials.', '$f_x = 2$, $f_y = 4$ there, so $z = 5 + 2(x-1) + 4(y-2)$, i.e. $z = 2x + 4y - 5$.', 'The plane is $z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)$.'),
+			legacyQ('l5', 'numeric', 'For $f(x,y) = x^2 + 3xy$, compute $f_x(1,1)$.', '5', '$f_x = 2x + 3y = 5$ at $(1,1)$.')
+		],
+		answers: [
+			{ questionId: 'l1', response: '4', confidence: 'sure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 40_000 },
+			{ questionId: 'l3', response: 'Clairaut', confidence: 'sure', score: 1, feedback: 'Right: Clairaut’s (or Schwarz’s) theorem.', gradedBy: 'agent', elapsedMs: 20_000 }
+		],
+		score: null,
+		passed: null,
+		createdAt: t - 2 * HOUR,
+		startedAt: t - 2 * HOUR + MIN,
+		finishedAt: null,
+		error: ''
+	};
+	/** What the quiz writer makes of the legacy quiz's typed questions. */
+	const legacyRewrites: Record<string, Question> = {
+		l4: legacyQ('l4', 'mcq', 'The tangent plane to $z = x^2 + y^2$ at $(1,2,5)$ is', '1', 'The plane is $z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)$ with $f_x = 2$, $f_y = 4$; $z = 2x + 4y$ forgets the constant.', ['$z = 2x + 4y$', '$z = 2x + 4y - 5$', '$z = x + 2y + 5$', '$z = 4x + 2y - 3$']),
+		l5: legacyQ('l5', 'mcq', 'For $f(x,y) = x^2 + 3xy$, compute $f_x(1,1)$.', '3', '$f_x = 2x + 3y = 5$ at $(1,1)$; 2 forgets the $3xy$ term, 3 differentiates in $y$.', ['$2$', '$3$', '$8$', '$5$'])
+	};
 
 	const logs: ReviewLog[] = [];
 	for (let d = 29; d >= 0; d--) {
@@ -1602,7 +1708,7 @@ function seed(): Db {
 	};
 
 	return {
-		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6'], running: 1, error: '' },
+		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
 		courses: [course, other, ecen, fresh, calc],
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
@@ -1610,7 +1716,8 @@ function seed(): Db {
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
 		chats: [builder, tutor, branch, lessonChat],
 		messages,
-		quizzes: [proveIt, ready, passed, done],
+		quizzes: [proveIt, ready, legacy, passed, done, missed],
+		legacyRewrites,
 		logs,
 		overrides: new Map(),
 		checkpoints: [
@@ -2675,6 +2782,61 @@ export function createFixture(): Api {
 		});
 	}
 
+	/** Lessons planned from a quiz: per chat, its outline message and the missed question each step teaches. */
+	const quizLessons = new Map<string, { outline: ChatMessage; steps: Question[] }>();
+
+	/** The newest finished quiz with a miss on one of the chat's units: what a Tutor chat plans from (`latestQuiz`). */
+	function missedQuiz(chat: Chat): Quiz | undefined {
+		return db.quizzes
+			.filter((q) => q.status === 'done' && q.questions.some((x) => chat.unitIds.includes(x.unitId) && !(q.answers.find((a) => a.questionId === x.id)?.score === 1)))
+			.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
+	}
+
+	function quizStep(q: Question, i: number): LessonStep {
+		return {
+			id: id('l'),
+			title: q.objective,
+			explanation: `Demo data: the tutor teaches this from scratch, then the question you missed. ${q.explanation}`,
+			picture: '',
+			workedExample: [
+				{ step: q.prompt, why: 'The question from your quiz.' },
+				{ step: `Answer: ${q.choices[Number(q.answer)] ?? q.answer}`, why: q.explanation }
+			],
+			objective: q.objective,
+			outlineStep: i,
+			awaits: true,
+			response: null
+		};
+	}
+
+	/** A Tutor lesson planned from the quiz: one step per missed objective, sure misses and their comments first. */
+	async function quizTutor(chat: Chat, quiz: Quiz) {
+		const answer = (x: Question) => quiz.answers.find((a) => a.questionId === x.id);
+		const misses = quiz.questions
+			.filter((x) => chat.unitIds.includes(x.unitId) && answer(x)?.score !== 1)
+			.sort((a, b) => Number(answer(b)?.confidence === 'sure') - Number(answer(a)?.confidence === 'sure'));
+		const steps = misses.filter((x, i) => misses.findIndex((y) => y.objective === x.objective) === i).slice(0, 3);
+		await reply(chat, '', { outline: { current: 0, steps: steps.map((x) => ({ title: x.objective, objective: x.objective, minutes: 6 })) } });
+		const outline = db.messages.findLast((m) => m.chatId === chat.id && m.outline)!;
+		quizLessons.set(chat.id, { outline, steps });
+		const sure = steps.filter((x) => answer(x)?.confidence === 'sure');
+		const said = steps.map((x) => answer(x)?.note).filter(Boolean);
+		await reply(
+			chat,
+			`From **${quiz.title}**: you missed ${steps.length === 1 ? 'one objective' : `${steps.length} objectives`}.${sure.length ? ` You were sure about *${sure[0].objective}*, so we start there.` : ''}${said.length ? ` You said: “${said[0]}”. Let’s fix exactly that.` : ''}`
+		);
+		await reply(chat, '', { lesson: quizStep(steps[0], 0) });
+	}
+
+	/** The next step of a quiz lesson, or its end: every step done, and the Tutor offers What's next. */
+	async function quizLessonNext(chat: Chat, done: number) {
+		const l = quizLessons.get(chat.id)!;
+		l.outline.outline = { ...l.outline.outline!, current: done + 1 };
+		emit({ type: 'chatMessage', message: clone(l.outline) });
+		if (done + 1 < l.steps.length) await reply(chat, 'Good. Next one.', { lesson: quizStep(l.steps[done + 1], done + 1) });
+		else await reply(chat, 'That’s everything you missed on the quiz. Retake the checkpoint when you like; for now, pick what to learn next below.');
+	}
+
 	/** A new course's map grows unit by unit while the builder "reads"; with videos it then finds a few per unit. */
 	async function buildMap(cid: string, chat: Chat, videos: Videos = 'off') {
 		await wait(500);
@@ -2794,12 +2956,48 @@ export function createFixture(): Api {
 		}
 	}
 
+	/** Like the server: every answer they were sure about and didn't get fully right becomes a card due in a minute. */
+	function seedSureMisses(q: Quiz) {
+		const t = now();
+		for (const question of q.questions) {
+			const a = q.answers.find((x) => x.questionId === question.id);
+			if (a?.confidence !== 'sure' || a.score === null || a.score >= 1) continue;
+			const u = db.units.find((x) => x.id === question.unitId);
+			if (!u) continue;
+			const choice = question.kind === 'mcq' || question.kind === 'multiSelect' || question.kind === 'trueFalse';
+			db.cards.push({
+				id: id('card'),
+				unitId: u.id,
+				kind: question.kind === 'explain' ? 'explain' : question.kind === 'problem' ? 'problem' : 'basic',
+				front: question.prompt,
+				back: choice
+					? question.answer
+							.split(',')
+							.filter(Boolean)
+							.map((i) => question.choices[Number(i)] ?? i)
+							.join('; ')
+					: question.answer,
+				explanation: question.explanation,
+				hint: '',
+				sourceLocator: '',
+				memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t + 60_000, lastReview: t, reps: 1, lapses: 0 },
+				suspended: false,
+				leech: false,
+				origin: 'user',
+				createdAt: t
+			});
+			touched(u.courseId);
+			emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
+		}
+	}
+
 	function finalize(q: Quiz) {
 		const graded = q.answers.filter((a) => a.score !== null);
 		const pending = q.answers.some((a) => a.gradedBy === 'pending');
 		const total = q.questions.length;
 		q.score = graded.length ? graded.reduce((s, a) => s + (a.score ?? 0), 0) / total : 0;
 		if (!pending && (q.status === 'grading' || q.status === 'done')) {
+			if (q.status === 'grading') seedSureMisses(q);
 			q.status = 'done';
 			q.passed = q.score >= q.config.passMark;
 			if (db.proveIts.has(q.id)) gradeProveIt(q);
@@ -3230,6 +3428,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
+				thinking: choices?.thinking ?? course(cid).settings.thinking ?? 'normal',
 				status: 'working',
 				error: '',
 				createdAt: now(),
@@ -3449,7 +3648,26 @@ export function createFixture(): Api {
 		},
 		async quiz(qid) {
 			await tick();
-			return clone(quiz(qid));
+			const q = quiz(qid);
+			// like the server: opening an unfinished quiz with unanswered typed questions turns them into mcq
+			const answered = new Set(q.answers.map((a) => a.questionId));
+			const typed = q.questions.filter((x) => x.kind !== 'mcq' && !answered.has(x.id));
+			if (typed.length && (q.status === 'ready' || q.status === 'inProgress')) {
+				const back = q.startedAt === null ? 'ready' : 'inProgress';
+				q.status = 'rewriting';
+				void wait(1600).then(() => {
+					for (const x of typed) {
+						const i = q.questions.findIndex((y) => y.id === x.id);
+						const mcq = db.legacyRewrites[x.id];
+						if (i < 0) continue;
+						if (mcq) q.questions[i] = clone(mcq);
+						else q.questions.splice(i, 1);
+					}
+					q.status = back;
+					emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+				});
+			}
+			return clone(q);
 		},
 		async startQuiz(qid) {
 			await tick();
@@ -3463,15 +3681,19 @@ export function createFixture(): Api {
 			const q = quiz(qid);
 			const question = q.questions.find((x) => x.id === b.questionId);
 			if (!question) throw new Error('That question is not in this quiz.');
-			const score = autoGrade(question, b.response);
+			// like the server: "Not sure" / "I don't know" are wrong answers with nothing picked
+			const pass = b.pass ?? null;
+			const response = pass ? '' : b.response;
+			const score = pass ? 0 : autoGrade(question, response);
 			const a: Answer = {
 				questionId: b.questionId,
-				response: b.response,
+				response,
 				confidence: null,
 				score,
 				feedback: '',
 				gradedBy: score === null ? 'pending' : 'auto',
-				elapsedMs: b.elapsedMs
+				elapsedMs: b.elapsedMs,
+				pass
 			};
 			q.answers = [...q.answers.filter((x) => x.questionId !== b.questionId), a];
 			if (score === null)
@@ -3492,7 +3714,10 @@ export function createFixture(): Api {
 			await wait(80);
 			const a = quiz(qid).answers.find((x) => x.questionId === b.questionId);
 			if (!a) throw new Error('Answer the question first.');
-			if (b.sure != null) a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+			if (b.sure != null) {
+				a.confidence = b.sure <= 3 ? 'guess' : b.sure <= 6 ? 'unsure' : 'sure';
+				a.sure = b.sure;
+			}
 			a.note = (b.note ?? '').trim();
 			return clone(a);
 		},
@@ -3537,6 +3762,7 @@ export function createFixture(): Api {
 				parentId: null,
 				excerpt: '',
 				branchMessageId: null,
+				thinking: b.thinking ?? db.courses.find((x) => x.id === b.courseId)?.settings.thinking ?? 'normal',
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -3547,6 +3773,7 @@ export function createFixture(): Api {
 			if (b.message) learner(c, b.message);
 			if (b.role === 'tutor' && course(b.courseId).quick) void quickTutor(c);
 			else if (b.message) void reply(c, cannedReply(c, b.message));
+			else if (b.role === 'tutor' && missedQuiz(c)) void quizTutor(c, missedQuiz(c)!);
 			else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
 			return clone(c);
 		},
@@ -3555,6 +3782,7 @@ export function createFixture(): Api {
 			const c = chat(cid);
 			if (b.title != null) c.title = b.title;
 			if (b.unitIds != null) c.unitIds = b.unitIds;
+			if (b.thinking != null) c.thinking = b.thinking;
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
 		},
@@ -3572,7 +3800,8 @@ export function createFixture(): Api {
 			await tick();
 			const c = chat(cid);
 			learner(c, b.text);
-			void reply(c, cannedReply(c, b.text));
+			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
+			void (quiz ? quizTutor(c, quiz) : reply(c, cannedReply(c, b.text)));
 		},
 		async stop(cid) {
 			await tick();
@@ -3592,6 +3821,7 @@ export function createFixture(): Api {
 				parentId: parent.id,
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
+				thinking: parent.thinking,
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -3654,7 +3884,9 @@ export function createFixture(): Api {
 			m.lesson.response = clone(b);
 			emit({ type: 'chatMessage', message: clone(m) });
 			const c = chat(m.chatId);
-			if (b.choice === 'anotherExample' || b.choice === 'differently') {
+			if (quizLessons.has(c.id) && m.lesson.outlineStep !== null && b.choice !== 'anotherExample' && b.choice !== 'differently') {
+				void quizLessonNext(c, m.lesson.outlineStep);
+			} else if (b.choice === 'anotherExample' || b.choice === 'differently') {
 				void reply(c, '', { lesson: b.choice === 'differently' ? differently(m.lesson) : anotherExample(m.lesson) });
 			} else {
 				void reply(c, b.choice === 'gotIt' ? 'Good. Now one with the first step done for you.' : 'Your turn.', { widget: projectionProblem() });

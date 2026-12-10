@@ -241,8 +241,8 @@
 		border-color: var(--dx-line-3);
 	}
 	.choices .picked {
-		border-color: var(--dx-accent);
-		background: color-mix(in oklch, var(--dx-accent) 12%, var(--dx-sunk));
+		border-color: var(--dx-chat);
+		background: color-mix(in oklab, var(--dx-chat) 12%, var(--dx-sunk));
 	}
 	.choices li {
 		color: var(--dx-ink-3);
@@ -278,12 +278,12 @@
 		font-weight: 600;
 	}
 	.verdict.right {
-		border-color: oklch(0.78 0.15 300);
-		color: oklch(0.78 0.15 300);
+		border-color: oklch(0.78 0.15 var(--dx-right-h));
+		color: oklch(0.78 0.15 var(--dx-right-h));
 	}
 	.verdict.wrong {
-		border-color: oklch(0.78 0.15 55);
-		color: oklch(0.78 0.15 55);
+		border-color: oklch(0.78 0.15 var(--dx-wrong-h));
+		color: oklch(0.78 0.15 var(--dx-wrong-h));
 	}
 	.why {
 		padding: 8px 10px;

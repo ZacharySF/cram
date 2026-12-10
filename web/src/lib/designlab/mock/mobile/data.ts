@@ -36,6 +36,7 @@ export const DOCK_CHATS: Chat[] = CHATS.map((c, i) => ({
 	parentId: null,
 	excerpt: '',
 	branchMessageId: null,
+	thinking: 'normal',
 	status: 'idle',
 	error: '',
 	createdAt: CHATS.length - i,

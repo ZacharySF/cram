@@ -180,7 +180,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");
@@ -234,6 +234,33 @@ async fn self_sort_sets_priors_seeds_known_cards_and_plans_prove_it() {
 
     // A finished session can't be finished again.
     assert!(finish(&app, s.id).await.is_err());
+}
+
+#[tokio::test]
+async fn a_second_session_stopped_early_keeps_what_the_first_found() {
+    let app = app("again");
+    let (course, units) = course(&app).await;
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    for (u, level) in [(&units[0], Familiarity::Known), (&units[1], Familiarity::Partial)] {
+        rate(&app, s.id.clone(), SelfRating { unit_id: u.id.clone(), level }).await.expect("rate");
+    }
+    finish(&app, s.id).await.expect("finish");
+
+    // Opened again over the whole course, one unit answered, then Good enough: the units it never reached keep
+    // their levels (and Known's seeded cards stay seeded).
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start again");
+    rate(&app, s.id.clone(), SelfRating { unit_id: units[1].id.clone(), level: Familiarity::Known })
+        .await
+        .expect("rate");
+    let r = finish(&app, s.id).await.expect("finish again");
+    assert_eq!((r.known, r.partial, r.new), (2, 0, 1));
+    let after = units_of(&app, &course.id).await;
+    assert_eq!(level(&after, &units[0].id), Some(Familiarity::Known));
+    let first = after.iter().find(|u| u.id == units[0].id).and_then(|u| u.prior.as_ref());
+    assert_eq!(first.map(|p| p.source), Some(PriorSource::SelfRated), "the earlier level itself, not a copy");
+    assert_eq!(level(&after, &units[1].id), Some(Familiarity::Known));
+    assert_eq!(level(&after, &units[2].id), Some(Familiarity::New));
+    assert!(unit_cards(&app, &units[0].id).await.iter().all(|c| c.memory.reps == 1));
 }
 
 #[tokio::test]
@@ -384,11 +411,13 @@ async fn prove_it_grades_each_unit_on_its_own() {
             question_id: q.id.clone(),
             response: if s > 0.5 { "0" } else { "1" }.into(),
             confidence: None,
+            sure: None,
             score: Some(s),
             feedback: String::new(),
             graded_by: GradedBy::Auto,
             elapsed_ms: 0,
             note: String::new(),
+            pass: None,
         })
         .collect();
     let mut config =
@@ -832,6 +861,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     parent_id: None,
                     excerpt: String::new(),
                     branch_message_id: None,
+                    thinking: contract::Thinking::Normal,
                     status: ChatStatus::Idle,
                     error: String::new(),
                     created_at: before,

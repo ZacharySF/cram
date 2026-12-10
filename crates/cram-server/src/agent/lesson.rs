@@ -655,7 +655,7 @@ mod tests {
             })
             .await
             .expect("read");
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
         assert_eq!(
             (old.len(), old[0].text.as_str(), &old[0].lesson, &old[0].outline),
             (1, "Before lessons.", &None, &None)
@@ -703,6 +703,7 @@ mod tests {
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
+            thinking: contract::Thinking::Normal,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: 1,

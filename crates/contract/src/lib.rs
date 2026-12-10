@@ -75,6 +75,9 @@ pub struct CourseSettings {
     pub typed_answers: bool,
     /// Model pattern passed to omp (`--model`); empty = omp's default.
     pub model: String,
+    /// How hard agents think by default; a run can override it.
+    #[serde(default)]
+    pub thinking: Thinking,
     /// When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep.
     #[serde(default = "default_bedtime")]
     pub bedtime: String,
@@ -547,6 +550,10 @@ pub struct QuizConfig {
     pub shuffle: bool,
     /// Free-text steer for the question writer ("focus on proofs", "like the past exam").
     pub instructions: String,
+    /// How hard the question writer thinks; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -578,6 +585,9 @@ pub enum QuizStatus {
     /// An agent is writing the questions.
     Writing,
     Ready,
+    /// Unanswered questions an older quiz asked to be typed are being rewritten as multiple choice; it goes back
+    /// to Ready (not started) or InProgress after.
+    Rewriting,
     InProgress,
     /// Submitted; agent-graded answers may still be pending.
     Grading,
@@ -613,7 +623,11 @@ pub struct Quiz {
 pub struct Answer {
     pub question_id: Id,
     pub response: String,
+    /// How sure they were, as said on the feedback: the level the rules use.
     pub confidence: Option<Confidence>,
+    /// The same as the 1–10 they picked; `None` when not asked (and on answers given before it was kept).
+    #[serde(default)]
+    pub sure: Option<u8>,
     /// 0–1; `None` while an agent is grading it.
     #[specta(type = Option<Num>)]
     pub score: Option<f64>,
@@ -623,6 +637,17 @@ pub struct Answer {
     /// What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes.
     #[serde(default)]
     pub note: String,
+    /// Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong.
+    #[serde(default)]
+    pub pass: Option<AnswerPass>,
+}
+
+/// Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerPass {
+    NotSure,
+    DontKnow,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -639,6 +664,10 @@ pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
     pub elapsed_ms: u32,
+    /// "Not sure" / "I don't know" instead of a choice (`response` is then ignored).
+    #[serde(default)]
+    #[specta(optional)]
+    pub pass: Option<AnswerPass>,
 }
 
 /// What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`).
@@ -873,6 +902,8 @@ pub struct Chat {
     pub excerpt: String,
     /// Message in the parent the branch starts after.
     pub branch_message_id: Option<Id>,
+    /// How hard this chat's agent thinks; follow-ups keep it.
+    pub thinking: Thinking,
     pub status: ChatStatus,
     pub error: String,
     #[specta(type = Num)]
@@ -1094,6 +1125,10 @@ pub struct NewChat {
     pub unit_ids: Vec<Id>,
     /// Optional first message from the learner.
     pub message: String,
+    /// How hard the agent thinks; `None` = the course's setting.
+    #[serde(default)]
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1266,6 +1301,9 @@ pub struct ChatPatch {
     pub title: Option<String>,
     #[specta(optional)]
     pub unit_ids: Option<Vec<Id>>,
+    /// Applies from the next omp start (the live one is restarted).
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1277,6 +1315,33 @@ pub struct BuildRequest {
     pub videos: Videos,
     /// The card kinds the builder seeds; empty = its own mix of all four.
     pub card_kinds: Vec<CardKind>,
+    /// How hard the builder thinks; `None` = the course's setting.
+    #[specta(optional)]
+    pub thinking: Option<Thinking>,
+}
+
+/// How hard an agent thinks (omp's `--thinking`). More thinking is slower and uses more of the learner's plan.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Thinking {
+    /// omp's default for the model.
+    #[default]
+    Normal,
+    More,
+    High,
+    Max,
+}
+
+impl Thinking {
+    /// The `--thinking` level omp gets; `None` leaves omp's default.
+    pub fn omp_level(self) -> Option<&'static str> {
+        match self {
+            Thinking::Normal => None,
+            Thinking::More => Some("medium"),
+            Thinking::High => Some("high"),
+            Thinking::Max => Some("max"),
+        }
+    }
 }
 
 /// Videos the map builder adds to each unit.
@@ -1346,6 +1411,8 @@ pub struct AgentInfo {
     pub version: String,
     /// Models omp can use (`provider/id`).
     pub models: Vec<String>,
+    /// Listed models that cannot think harder (omp ignores `--thinking` for them).
+    pub no_thinking: Vec<String>,
     pub running: u32,
     pub error: String,
 }
@@ -1690,13 +1757,13 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Course, CourseSettings, Gating, Source, SourceKind, Unit, SourceRef, Pos, Prereq, UnitStatus, UnitState,
         CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
         NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
-        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
+        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, AnswerPass, GradedBy,
         AnswerInput, AnswerReflection, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,
         LessonOutline, OutlineStep, NewChat, BranchChat, SendMessage, Event, NewCourse, NewQuickCram, QuickCram,
         CoursePatch,
-        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, NewLink, HearRequest, Heard,
+        UnitInput, UnitPatch, CardInput, CardPatch, ChatPatch, BuildRequest, Videos, Thinking, NewLink, HearRequest, Heard,
         ApiError, AgentInfo, ShareOptions,
         CourseOrigin, ShareInfo, ImportPreview, ImportFromUrl, UpdateCheck, MergeReport, PublishResult, Familiarity,
         PriorSource, Prior, PrimingStatus, PrimingMode, PrimingSessionStatus, PrimingTier, PrimingQuestion,

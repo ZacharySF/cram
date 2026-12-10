@@ -116,9 +116,11 @@ Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not g
   When it was its unit's last fresh question and the session still needs the unit, the unit is rewritten at once,
   and every writer sees the unit's flagged prompts as "don't repeat these".
 - **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
-- **Finish**: write priors for units in scope (skipping mastered/tested-out ones), seed Known units' never-reviewed
-  cards, create a `Placement`-kind quiz titled "Prove it" over the Known units (2 questions per unit, Mcq/Numeric/Short,
-  Immediate feedback off, pass mark = course mastery threshold) via the existing quiz writer, and return the result.
+- **Finish**: write priors for units in scope (skipping mastered/tested-out ones; a unit this session never reached
+  keeps the level an earlier session or the learner gave it, so stopping a second session early never wipes the
+  first), seed Known units' never-reviewed cards, create a `Placement`-kind quiz titled "Prove it" over the Known
+  units (2 questions per unit, Mcq/Numeric/Short, Immediate feedback off, pass mark = course mastery threshold) via
+  the existing quiz writer, and return the result.
 - **Prove it grading is per unit**: on finish of a quiz titled/flagged Prove it, each unit with score ≥ threshold →
   `tested_out = true`, prior source Proven; below → prior Partial with the missed objectives, its seeded cards that
   are still unreviewed since seeding reset to New. (Add a `prove_it` boolean column on quizzes rather than matching the title.)

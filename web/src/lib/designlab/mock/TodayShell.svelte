@@ -66,6 +66,7 @@
 		parentId: null,
 		excerpt: '',
 		branchMessageId: null,
+		thinking: 'normal',
 		status: 'idle',
 		error: '',
 		createdAt: CHATS.length - i,

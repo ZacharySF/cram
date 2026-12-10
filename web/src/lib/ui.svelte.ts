@@ -43,6 +43,8 @@ class Ui {
 	newChat = $state<{ courseId: string; unitIds: string[]; role: ChatRole } | null>(null);
 	/** Begin's "How long do you have right now?", for this course. */
 	howLong = $state<string | null>(null);
+	/** The What's next chooser, for this course. */
+	whatsNext = $state<string | null>(null);
 	/** The Share sheet, for this course. */
 	share = $state<string | null>(null);
 	/** The Import sheet; `file` when a `.cram` was dropped or picked before it opened. */

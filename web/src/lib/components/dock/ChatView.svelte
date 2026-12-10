@@ -15,8 +15,11 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
+	import ThinkingChip from './ThinkingChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
+	import WhatsNext from '#lib/components/WhatsNext.svelte';
+	import { lessonDone } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
@@ -26,8 +29,8 @@
 
 	/**
 	 * One chat in a Tutor pane, as a centred reading column with the input pinned at the foot: agent text unboxed,
-	 * the learner's in a quiet bubble, tool activity as single muted lines, inline questions as cards, lesson steps as
-	 * cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
+	 * the learner's in a bubble of the chat colour, tool activity as single muted lines, inline questions as cards,
+	 * lesson steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a message
 	 * offers "New chat from this" (a branch forked at that message, seeded with the selection, opened beside this one),
 	 * "Quote" (into this chat's input) and "Make a card". `pane` is the Tutor half this chat shows in; `focused`, the
 	 * half that takes `/`.
@@ -59,6 +62,8 @@
 		const last = messages.findLast((m) => m.lesson)?.lesson;
 		return last && !last.response ? last.id : null;
 	});
+	// the lesson is over (plan done, or the unit mastered): the Tutor offers what to learn next
+	const finished = $derived(chat.role === 'tutor' && !working && chat.status !== 'asking' && lessonDone(store, chat));
 	// the stuck ladder climbs across the tutor's retries of a problem: hint, next step, solution, then afresh
 	const rungs = $derived.by(() => {
 		const out = new Map<string, StuckRung>();
@@ -250,6 +255,12 @@
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
 		{/if}
+		{#if finished}
+			<section class="whats-next dx-pane" aria-label="What’s next" in:dissolve={{ duration: 200 }}>
+				<p class="dx-label">Lesson finished · What’s next</p>
+				<WhatsNext {store} />
+			</section>
+		{/if}
 	</div>
 
 	<form class="compose" onsubmit={send}>
@@ -285,6 +296,7 @@
 			{/if}
 			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
 		</div>
+		{#if !agentOff}<ThinkingChip {chat} {store} />{/if}
 		<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text for a new chat from it</p>
 	</form>
 </section>
@@ -358,7 +370,7 @@
 	blockquote {
 		margin: 0;
 		padding: 10px 16px;
-		border-inline-start: 3px solid var(--dx-accent);
+		border-inline-start: 3px solid var(--dx-chat);
 		background: var(--dx-sunk);
 		font-style: italic;
 		color: var(--dx-ink-2);
@@ -393,13 +405,15 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 	}
+	/* your side of the chat wears the chat colour (Profile → Look; the main colour unless chosen); mixed in oklab so
+	   the panes' own hue never bends it */
 	.you {
 		justify-self: end;
 		max-inline-size: 78%;
 		padding: 10px 16px;
 		border-radius: 18px;
-		background: var(--dx-pane-2);
-		border: 1px solid var(--dx-line-2);
+		background: color-mix(in oklab, var(--dx-chat) 20%, var(--dx-pane-2));
+		border: 1px solid color-mix(in oklab, var(--dx-chat) 50%, transparent);
 		color: var(--dx-ink);
 	}
 	.you :global(p:first-child) {
@@ -429,7 +443,15 @@
 	}
 	.branch-chip {
 		justify-self: start;
-		color: var(--dx-accent-ink);
+		color: var(--dx-chat-ink);
+	}
+	.whats-next {
+		display: grid;
+		gap: 10px;
+		padding: 14px;
+	}
+	.whats-next > .dx-label {
+		margin: 0;
 	}
 	.working {
 		display: flex;
@@ -452,7 +474,7 @@
 		background: var(--dx-sunk);
 	}
 	.field:focus-within {
-		border-color: var(--dx-accent);
+		border-color: var(--dx-chat);
 	}
 	.field:has(textarea:disabled) {
 		opacity: 0.45;
@@ -533,7 +555,7 @@
 		font-weight: 600;
 	}
 	.selbar button.new:hover:not(:disabled) {
-		background: var(--dx-accent);
+		background: var(--dx-chat);
 	}
 	.selbar button:disabled {
 		opacity: 0.5;

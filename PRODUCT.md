@@ -37,7 +37,7 @@ Late-night and pre-exam sessions, often tired and anxious; long sessions on a la
 
 ## Brand Commitments
 
-Name: **CRAM** (all caps). Visual world: Puppy's dithered lab (dark square panes, hairlines, ordered Bayer/blue-noise dither as the only gradient, Geist Mono + Geist Pixel + Hanken Grotesk, oklch palettes Dusk/Ember/Tide), kitty's restraint (black, inverted primary, quiet chrome), learnharness's study surfaces (confidence rail, thinking fields, plan DAG, side threads from selections). Not the stack field-terminal style, not frosted glass.
+Name: **CRAM** (all caps). Visual world: Puppy's dithered lab (dark square panes, hairlines, ordered Bayer/blue-noise dither as the only gradient, Geist Mono + Geist Pixel + Hanken Grotesk, oklch palettes Dusk/Ember/Tide, or one grown from a main colour the learner picks in Profile → Look, with a separate chat colour), kitty's restraint (black, inverted primary, quiet chrome), learnharness's study surfaces (confidence rail, thinking fields, plan DAG, side threads from selections). Not the stack field-terminal style, not frosted glass.
 
 ## Evidence on Hand
 

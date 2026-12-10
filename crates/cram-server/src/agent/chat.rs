@@ -190,7 +190,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     let resume = (!row.session_file.is_empty() && std::path::Path::new(&row.session_file).exists())
         .then_some(row.session_file.as_str());
     let started = async {
-        let spec = app.agents.spawn_spec(app, &course, &file, resume, false)?;
+        let spec = app.agents.spawn_spec(app, &course, &file, resume, false, row.chat.thinking)?;
         let (omp, rx) = Omp::spawn(spec, app.agents.running()).await?;
         app.agents.track(&omp);
         omp.request("set_host_tools", definitions(role_tools(row.chat.role)), COMMAND_TIMEOUT).await?;
@@ -740,7 +740,7 @@ async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
     Ok(row.chat)
 }
 
-fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) -> ChatRow {
+fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, thinking: Thinking) -> ChatRow {
     let now = now_ms();
     ChatRow {
         chat: Chat {
@@ -752,6 +752,7 @@ fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>) ->
             parent_id: None,
             excerpt: String::new(),
             branch_message_id: None,
+            thinking,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now,
@@ -769,12 +770,9 @@ async fn require_agent(app: &AppRef) -> ApiResult<()> {
 
 pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
     let cid = input.course_id.clone();
-    let units = app
+    let (course, units, quizzes) = app
         .db
-        .call(move |c| {
-            db::course(c, &cid)?;
-            db::units(c, &cid)
-        })
+        .call(move |c| Ok((db::course(c, &cid)?, db::units(c, &cid)?, db::quizzes(c, &cid)?)))
         .await?;
     for u in &input.unit_ids {
         if !units.iter().any(|x| &x.id == u) {
@@ -792,7 +790,8 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         ChatRole::Guide if !titles.is_empty() => format!("About {}", titles.join(", ")),
         ChatRole::Guide => "Questions".to_owned(),
     };
-    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone())).await?;
+    let thinking = input.thinking.unwrap_or(course.settings.thinking);
+    let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), thinking)).await?;
     if input.role == ChatRole::Tutor {
         for u in &input.unit_ids {
             app.start_unit(u.clone()).await?;
@@ -802,9 +801,28 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         send(app, &chat.id, input.message).await?;
     } else if input.role == ChatRole::Tutor && app.agents.info(app).await.available {
         set_status(app, &chat.id, ChatStatus::Working, "").await;
-        deliver_later(app, &chat.id, "Let's begin this unit.".to_owned(), None, false);
+        deliver_later(app, &chat.id, tutor_opener(&quizzes, &input.unit_ids), None, false);
     }
     Ok(chat)
+}
+
+/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one.
+fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
+    let begin = "Let's begin this unit.";
+    let Some(q) = unit_ids.iter().find_map(|u| cram_core::quiz::latest(quizzes, u)) else {
+        return begin.to_owned();
+    };
+    let score = q.score.map(|s| format!("{}%", (s * 100.0).round())).unwrap_or_else(|| "not scored".to_owned());
+    let passed = match q.passed {
+        Some(true) => ", passed",
+        Some(false) => ", not passed",
+        None => "",
+    };
+    format!(
+        "{begin} I took “{}” ({score}{passed}). Plan from it first: `latestQuiz` in `unit_detail` has every \
+         question with my answer, how sure I was and my comments.",
+        q.title
+    )
 }
 
 /// The Tutor chat for a cram block: the unit's latest Tutor chat, or a new one. `brief` (depth, minute budget and
@@ -821,9 +839,10 @@ pub async fn for_block(app: &AppRef, course_id: &str, unit_id: &str, brief: Stri
         }
         return Ok(chat);
     }
-    let uid = unit_id.to_owned();
-    let unit = app.db.call(move |c| db::unit(c, &uid)).await?;
-    let row = new_row(course_id, format!("Learning {}", unit.title), ChatRole::Tutor, vec![unit.id.clone()]);
+    let (uid, cid) = (unit_id.to_owned(), course_id.to_owned());
+    let (unit, course) = app.db.call(move |c| Ok((db::unit(c, &uid)?, db::course(c, &cid)?))).await?;
+    let title = format!("Learning {}", unit.title);
+    let row = new_row(course_id, title, ChatRole::Tutor, vec![unit.id.clone()], course.settings.thinking);
     let chat = insert_chat(app, row).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
     deliver_later(app, &chat.id, brief, None, false);
@@ -843,8 +862,9 @@ pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiRes
     require_agent(app).await?;
     let cid = course_id.clone();
     let (course, sources) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::sources(c, &cid)?))).await?;
-    let chat =
-        insert_chat(app, new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new())).await?;
+    let thinking = req.thinking.unwrap_or(course.settings.thinking);
+    let row = new_row(&course_id, "Building the map".to_owned(), ChatRole::Builder, Vec::new(), thinking);
+    let chat = insert_chat(app, row).await?;
     let (shown, prompt) = build_prompt(&course.title, &sources, &req);
     let m = store(app, message(&chat.id, Author::Learner, shown)).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
@@ -960,11 +980,24 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 }
                 row.chat.unit_ids = ids;
             }
+            let rethink = p.thinking.is_some_and(|t| t != row.chat.thinking);
+            if let Some(t) = p.thinking {
+                row.chat.thinking = t;
+            }
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
-            Ok(row.chat)
+            Ok((row.chat, rethink))
         })
         .await?;
+    let (chat, rethink) = chat;
+    // omp takes its thinking level at start: an idle live process is closed so the next turn resumes with the new one.
+    if rethink {
+        let mut pool = lock(&app.agents.pool);
+        let idle = pool.get(&chat.id).is_some_and(|l| !matches!(l.status(), ChatStatus::Working | ChatStatus::Asking));
+        if idle && let Some(live) = pool.remove(&chat.id) {
+            live.close();
+        }
+    }
     app.emit(Event::GraphChanged { course_id: chat.course_id.clone() });
     Ok(chat)
 }
@@ -1244,6 +1277,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
         format!("“{}”", clip(&req.excerpt, 40)),
         ChatRole::Guide,
         parent.chat.unit_ids.clone(),
+        parent.chat.thinking,
     );
     if req.excerpt.trim().is_empty() {
         row.chat.title = format!("Branch of {}", parent.chat.title);
@@ -1310,5 +1344,58 @@ mod tests {
         assert_eq!((none.correct, none.answer), (None, None), "no waiting agent: nothing to grade by");
         asks.insert("l".to_owned(), Pending::Lesson { call: "c".into() });
         assert_eq!(check_pending(&mut asks, &widget("l"), "x").unwrap().correct, None);
+    }
+
+    #[test]
+    fn a_new_tutor_chat_after_a_quiz_starts_from_its_results() {
+        assert_eq!(tutor_opener(&[], &["u".into()]), "Let's begin this unit.");
+        let course = Course {
+            id: "c".into(),
+            title: "Calculus".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: crate::ops::default_settings(),
+            created_at: 0,
+            origin: None,
+            share: None,
+            priming: PrimingStatus::NotStarted,
+            visibility: Visibility::Private,
+            quick: false,
+        };
+        let mut q = Quiz {
+            id: "z".into(),
+            course_id: "c".into(),
+            title: "Checkpoint: The chain rule".into(),
+            config: cram_core::quiz::default_config(QuizKind::Checkpoint, vec!["u".into()], &course),
+            status: QuizStatus::Done,
+            questions: vec![Question {
+                id: "q1".into(),
+                unit_id: "u".into(),
+                kind: QuestionKind::Short,
+                prompt: "p".into(),
+                choices: vec![],
+                answer: "a".into(),
+                tolerance: 0.0,
+                explanation: String::new(),
+                objective: "o".into(),
+                difficulty: 1,
+            }],
+            answers: vec![],
+            score: Some(0.625),
+            passed: Some(false),
+            created_at: 1,
+            started_at: Some(1),
+            finished_at: Some(2),
+            error: String::new(),
+        };
+        let opener = tutor_opener(std::slice::from_ref(&q), &["u".into()]);
+        assert!(
+            opener.starts_with("Let's begin this unit. I took “Checkpoint: The chain rule” (63%, not passed)"),
+            "{opener}"
+        );
+        assert!(opener.contains("`latestQuiz`"), "{opener}");
+        q.status = QuizStatus::Writing;
+        assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
     }
 }

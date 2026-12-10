@@ -191,6 +191,7 @@
 		max-inline-size: 48ch;
 	}
 	.state {
+		position: relative;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -198,9 +199,18 @@
 		padding: 0 12px;
 		border: 1px solid var(--dx-accent);
 		border-radius: var(--dx-r);
-		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
 		color: var(--dx-ink);
 		font: 400 12px / 1 var(--dx-mono);
+	}
+	/* the accent dither in a strip at the foot, clear of the words */
+	.state::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 7px;
+		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
+		image-rendering: pixelated;
+		pointer-events: none;
 	}
 	.state :global(svg) {
 		inline-size: 14px;

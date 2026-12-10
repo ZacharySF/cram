@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A row of square choices; the chosen one holds the accent dither rising from its foot, the others a faint one on hover. Arrow keys move the choice (a radio group). */
+	/** A row of square choices; the chosen one holds the accent dither rising in a strip at its foot, under the words, the others a faint one on hover. Arrow keys move the choice (a radio group). */
 	let {
 		options,
 		value = $bindable(),
@@ -36,7 +36,7 @@
 			onclick={() => pick(o.value)}
 			onkeydown={(e) => key(e, i)}
 		>
-			{#if value === o.value}<DitherFill ramp="up" from={-0.2} to={0.6} cell={2} colors={[ink.accent]} />{/if}
+			{#if value === o.value}<span class="foot" aria-hidden="true"><DitherFill ramp="up" from={0.1} to={0.75} cell={2} colors={[ink.accent]} /></span>{/if}
 			<span>{o.label}</span>
 		</button>
 	{/each}
@@ -67,15 +67,34 @@
 	button:first-child {
 		border-inline-start: 0;
 	}
+	/* hover: a faint dither strip at the foot, under the words */
+	button::after {
+		content: '';
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 30%;
+		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
+		image-rendering: pixelated;
+		pointer-events: none;
+		opacity: 0;
+		transition: opacity 140ms var(--dx-ease);
+	}
 	button:hover {
 		color: var(--dx-ink);
-		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
+	}
+	button:hover:not(.on)::after {
+		opacity: 1;
 	}
 	button.on {
 		color: var(--dx-ink);
-		background: none;
 	}
-	span {
+	.foot {
+		position: absolute;
+		inset: auto 0 0;
+		block-size: 30%;
+		z-index: -1;
+	}
+	span:not(.foot) {
 		position: relative;
 	}
 </style>

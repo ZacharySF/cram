@@ -41,7 +41,7 @@
 		block-size: 36px;
 		padding: 0 6px 0 6px;
 		border: 1px dotted var(--dx-line-3);
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		color: var(--dx-ink-3);
 		font: 400 14px / 1 var(--dx-sans);
 		white-space: nowrap;
@@ -81,7 +81,7 @@
 		inline-size: 24px;
 		block-size: 24px;
 		border: 1.5px solid var(--dx-line-3);
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 	}
 	.sm .tick {
 		inline-size: 20px;
@@ -119,7 +119,7 @@
 	.pen {
 		inline-size: 26px;
 		block-size: 26px;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		color: var(--dx-ink-3);
 	}
 	.pen:hover {

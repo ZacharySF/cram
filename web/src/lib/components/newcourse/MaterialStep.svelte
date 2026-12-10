@@ -178,7 +178,7 @@
 		min-block-size: 150px;
 		padding: 18px;
 		border: 1.5px dashed var(--dx-line-3);
-		border-radius: 14px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		text-align: center;
 		transition: border-color 140ms var(--dx-ease);
@@ -232,7 +232,7 @@
 		min-inline-size: 0;
 		padding: 10px 14px 10px 10px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-pane);
 		color: var(--dx-ink);
 		font: inherit;
@@ -253,7 +253,7 @@
 		inline-size: 34px;
 		block-size: 34px;
 		flex: none;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		background: var(--dx-line);
 	}
 	.ic :global(svg) {
@@ -359,7 +359,7 @@
 		align-items: center;
 		gap: 6px;
 		padding: 3px 10px;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		font: 500 12.5px / 1.4 var(--dx-sans);
 		white-space: nowrap;
 	}

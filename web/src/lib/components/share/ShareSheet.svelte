@@ -428,7 +428,7 @@
 		gap: 8px;
 		padding: 4px 8px 4px 4px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		background: var(--dx-sunk);
 		color: var(--dx-ink);
 		font: 500 13.5px / 1.2 var(--dx-sans);
@@ -447,7 +447,7 @@
 		inline-size: 18px;
 		block-size: 18px;
 		border: 1.5px solid var(--dx-line-3);
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 	}
 	.on .tick {
 		border-color: var(--dx-accent);

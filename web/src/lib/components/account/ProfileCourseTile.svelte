@@ -98,7 +98,7 @@
 		margin-block-end: 6px;
 		padding: 4px 10px;
 		border: 1px dotted var(--dx-accent);
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		background: color-mix(in oklch, var(--dx-accent) 14%, transparent);
 		color: var(--dx-ink);
 		font: 500 12.5px / 1.3 var(--dx-sans);

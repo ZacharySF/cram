@@ -308,7 +308,7 @@
 		gap: 8px;
 		padding: 4px 6px 4px 4px;
 		border: 1px solid var(--dx-accent);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		box-shadow: 0 0 0 3px color-mix(in oklch, var(--dx-accent) 22%, transparent);
 	}
@@ -316,7 +316,7 @@
 		inline-size: auto;
 		min-inline-size: 0;
 		max-inline-size: 260px;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		min-block-size: 30px;
 	}
 	.fix .num {

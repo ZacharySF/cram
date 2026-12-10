@@ -78,7 +78,7 @@
 		gap: 2px;
 		padding: 2px;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 	}
 	button {
@@ -89,7 +89,7 @@
 		padding: 0 14px;
 		background: none;
 		border: 1px solid transparent;
-		border-radius: 999px;
+		border-radius: var(--dx-r-sm);
 		font-family: var(--dx-sans);
 		font-size: 13px;
 		font-weight: 500;

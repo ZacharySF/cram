@@ -96,7 +96,7 @@
 		align-items: center;
 		block-size: 32px;
 		padding: 0 14px;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		color: var(--dx-ink-2);
 		font: 500 14px / 1 var(--dx-sans);
 		text-decoration: none;

@@ -180,7 +180,7 @@
 		inline-size: min(320px, 100%);
 		aspect-ratio: 1;
 		overflow: hidden;
-		border-radius: 14px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		cursor: grab;
 		touch-action: none;

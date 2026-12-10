@@ -33,7 +33,7 @@
 		block-size: 48px;
 		padding: 0 26px 0 20px;
 		border: 1px solid #dadce0;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: #fff;
 		color: #1f1f1f;
 		font: 500 15.5px / 1 var(--dx-sans);

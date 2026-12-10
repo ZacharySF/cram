@@ -100,7 +100,7 @@
 		gap: 16px;
 		inline-size: min(440px, 100%);
 		padding: 48px 44px 36px;
-		border-radius: 14px;
+		border-radius: 0;
 		text-align: center;
 	}
 	.panel.step {
@@ -124,7 +124,7 @@
 		margin: 0;
 		inline-size: 100%;
 		padding: 10px 12px;
-		border-radius: 8px;
+		border-radius: var(--dx-r);
 		background: color-mix(in oklch, var(--dx-a2) 10%, var(--dx-sunk));
 		border: 1px solid color-mix(in oklch, var(--dx-a2) 30%, transparent);
 		color: var(--dx-ink-2);

@@ -279,7 +279,7 @@
 		block-size: 20px;
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: none;
 		color: var(--dx-ink-3);
 		cursor: pointer;

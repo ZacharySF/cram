@@ -4,7 +4,7 @@
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
 	import UsersRound from '@lucide/svelte/icons/users-round';
-	import UserRound from '@lucide/svelte/icons/user-round';
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import { page } from '$app/state';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { dragsFiles, isCram } from '#lib/share.ts';
@@ -114,13 +114,14 @@
 				New course
 			</Button>
 		{/if}
-		{#if account.me}
+		<!-- your face once there is a profile; otherwise a neutral Settings (look and account), never a sign-in prompt -->
+		{#if account.current?.signedIn}
 			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>
 		{/if}
 		{#if account.who}
-			<a href="/profile" class="me" title={account.who.name} aria-label={`Your profile, ${account.who.name}`}><Face person={account.who} size={32} /></a>
+			<a href="/profile" class="me" title={account.who.name} aria-label={`You: ${account.who.name}`}><Face person={account.who} size={32} /></a>
 		{:else}
-			<a href="/?signin=1" class="dx-icon" title="Sign in" aria-label="Sign in"><UserRound /></a>
+			<a href="/profile" class="dx-icon" title="Settings: look and account" aria-label="Settings: look and account"><Settings2 /></a>
 		{/if}
 	</header>
 
@@ -226,8 +227,15 @@
 	.me {
 		display: inline-grid;
 		place-items: center;
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		text-decoration: none;
+	}
+	/* links that look like the icon buttons beside them, not like accent links */
+	.top a.dx-icon {
+		color: var(--dx-ink-3);
+	}
+	.top a.dx-icon:hover {
+		color: var(--dx-ink);
 	}
 	.grow {
 		flex: 1;

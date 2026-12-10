@@ -23,6 +23,7 @@
 	import { PRIME_KEY, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { account } from '#lib/account.svelte.ts';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -102,8 +103,17 @@
 				keywords: 'theme look color colour accent palette purple appearance chat bubble',
 				run: () => void goto('/profile#look')
 			},
+			{
+				id: 'cmd-account',
+				kind: 'command',
+				label: account.current?.signedIn ? 'Account: go offline' : 'Account: sign in',
+				hint: account.current?.signedIn ? 'sign this computer out, keep everything here' : 'optional: friends and sending courses',
+				keywords: 'account sign in log in login google offline sign out logout profile',
+				run: () => void goto('/profile#account')
+			},
 			{ id: 'cmd-home', kind: 'command', label: 'All courses', run: () => void goto('/') }
 		);
+		if (account.current?.signedIn) out.push({ id: 'cmd-friends', kind: 'command', label: 'Friends', hint: 'invites, requests, profiles', keywords: 'friends invite people', run: () => void goto('/friends') });
 		return out;
 	});
 

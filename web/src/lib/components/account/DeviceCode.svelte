@@ -5,6 +5,7 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { account } from '#lib/account.svelte.ts';
+	import CodeCells from './CodeCells.svelte';
 
 	/**
 	 * The device sign-in under way, in place of the sign-in button: the page to open and the code to type there, on this
@@ -24,8 +25,6 @@
 	const until = $derived(
 		s?.start ? new Date(s.start.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''
 	);
-	const chars = $derived([...(s?.start?.code ?? '')]);
-	const spoken = $derived(chars.filter((c) => c !== '-').join(' '));
 
 	let codeEl = $state<HTMLElement>();
 	let copied = $state<'' | 'copied' | 'selected'>('');
@@ -65,11 +64,7 @@
 			<a class="go" href={s.start.url} target="_blank" rel="noopener noreferrer">{host}<ExternalLink aria-hidden="true" /></a>
 			and type this code:
 		</p>
-		<div class="code" bind:this={codeEl} aria-label={`Code: ${spoken}`} role="img">
-			{#each chars as c, i (i)}
-				{#if c === '-'}<span class="gap" aria-hidden="true"></span>{:else}<span class="cell" aria-hidden="true">{c}</span>{/if}
-			{/each}
-		</div>
+		<CodeCells code={s.start.code} bind:el={codeEl} />
 		<div class="acts">
 			<Button onclick={copy}>
 				{#snippet icon()}{#if copied === 'copied'}<Check />{:else}<Copy />{/if}{/snippet}
@@ -131,32 +126,6 @@
 		inline-size: 12px;
 		block-size: 12px;
 	}
-	.code {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-		user-select: all;
-	}
-	.cell {
-		position: relative;
-		display: grid;
-		place-items: center;
-		inline-size: 34px;
-		block-size: 46px;
-		border: 1px solid var(--dx-line-2);
-		border-radius: var(--dx-r);
-		background:
-			var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x,
-			var(--dx-sunk);
-		font: 400 26px / 1 var(--dx-pixel);
-		color: var(--dx-ink);
-	}
-	.gap {
-		inline-size: 10px;
-		block-size: 1px;
-		margin-inline: 2px;
-		background: var(--dx-ink-3);
-	}
 	.acts {
 		display: flex;
 		flex-wrap: wrap;
@@ -164,12 +133,17 @@
 		gap: 8px;
 	}
 	.wait {
-		display: inline-flex;
-		align-items: center;
+		display: flex;
+		align-items: baseline;
 		gap: 8px;
+		max-inline-size: 46ch;
 		font: 400 11.5px / 1.45 var(--dx-mono);
 		color: var(--dx-ink-3);
-		text-wrap: balance;
+		text-wrap: pretty;
+	}
+	.wait :global(:first-child) {
+		flex: none;
+		translate: 0 1px;
 	}
 	.done {
 		display: inline-flex;
@@ -202,12 +176,5 @@
 		font-size: 13.5px;
 		line-height: 1.45;
 		text-align: start;
-	}
-	@media (max-width: 380px) {
-		.cell {
-			inline-size: 28px;
-			block-size: 40px;
-			font-size: 22px;
-		}
 	}
 </style>

@@ -205,7 +205,7 @@
 		<section class="block" aria-labelledby="courses-title">
 			<div class="bar">
 				<h2 class="h2" id="courses-title">{me ? 'On your profile' : 'Your courses'}</h2>
-				<span class="dx-hint">{me ? 'Shared courses set to Friends or Everyone. Change who sees one in its settings.' : 'Who can see each one, once you share it and sign in.'}</span>
+				<span class="dx-hint">{me ? 'Shared courses set to Friends or Everyone. Change who sees one in its settings.' : 'Friends and Everyone show a course on your profile once you share it and sign in. Until then only you see it.'}</span>
 			</div>
 			{#if me}
 				{#if account.current?.pendingListings}
@@ -243,16 +243,20 @@
 			{:else if !here.length}
 				<p class="dx-soft empty">No courses yet. <a href="/">Make your first one</a>.</p>
 			{:else}
-				<div class="grid">
+				<ul class="rows dx-pane">
 					{#each here as c (c.id)}
 						{@const p = privacy[c.id]}
 						{@const subject = c.subject.trim()}
-						<ProfileCourseTile course={{ code: subject ? c.title : '', title: subject || c.title, visibility: c.visibility ?? 'private' }} href={`/c/${c.id}`}>
-							<PrivacyChoice value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
+						<li>
+							<a class="what" href={`/c/${c.id}`}>
+								<span class="code dx-pixel">{c.title}</span>
+								{#if subject}<span class="dx-soft sub">{subject}</span>{/if}
+							</a>
+							<PrivacyChoice bare label={`Who can see ${c.title}`} value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
 							{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it, so it stays as it was. {p.error}</p>{/if}
-						</ProfileCourseTile>
+						</li>
 					{/each}
-				</div>
+				</ul>
 			{/if}
 		</section>
 
@@ -346,6 +350,45 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 		gap: var(--dx-gap);
+	}
+	.rows {
+		display: grid;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.rows li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px 18px;
+		padding: 14px 16px;
+	}
+	.rows li + li {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.rows li > .dx-error {
+		flex-basis: 100%;
+	}
+	.what {
+		display: grid;
+		gap: 3px;
+		min-inline-size: 0;
+		color: inherit;
+		text-decoration: none;
+	}
+	.what:hover .code {
+		text-decoration: underline dotted;
+		text-underline-offset: 0.2em;
+	}
+	.code {
+		font-size: 20px;
+		line-height: 1.1;
+	}
+	.sub {
+		font-size: 13.5px;
 	}
 	.wait {
 		padding-block: 24px;

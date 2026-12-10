@@ -11,7 +11,9 @@
  * `?fixture=1` or `VITE_FIXTURE=1` is set in a dev build; the UI labels it "Demo data".
  * Accounts: signed in as Zachary Stubbs with three friends, a friend request, a course Priya sent and profiles with
  * listed courses; `?account=out` starts signed out (the sign-in page), `?account=new` as a first sign-in (no school),
- * `?account=local` with only a profile on this computer and Google sign-in not set up (`&google=off` alone: the latter).
+ * `?account=local` with only a profile on this computer and Google sign-in not set up (`&google=off` alone: the latter),
+ * `?account=skipped` signed out after "Use without an account". `&device=wait|expired|failed` holds a device sign-in
+ * in that state (it otherwise finishes on its own after six seconds).
  */
 import type { Api, StreamState } from './client.ts';
 import type {
@@ -3060,8 +3062,9 @@ export function createFixture(): Api {
 		major: accountParam === 'new' ? '' : 'Marine Biology',
 		friends: 0
 	};
-	let signedIn = accountParam !== 'out' && accountParam !== 'local';
-	let skipped = false;
+	let signedIn = accountParam !== 'out' && accountParam !== 'local' && accountParam !== 'skipped';
+	let skipped = accountParam === 'skipped';
+	const deviceParam = new URLSearchParams(location.search).get('device');
 	/** `?account=local`: a profile made on this computer, no online account, and Google sign-in not set up yet. */
 	let local: LocalProfile | null = accountParam === 'local' ? { name: 'Zachary Stubbs', school: TAMUG, major: 'Marine Biology' } : null;
 	const googleOff = accountParam === 'local' || new URLSearchParams(location.search).get('google') === 'off';
@@ -4289,6 +4292,16 @@ export function createFixture(): Api {
 		},
 		async signInStatus(): Promise<SignInStatus> {
 			await tick();
+			if (pendingSignIn) {
+				if (deviceParam === 'wait') return { state: 'waiting', start: clone(pendingSignIn), message: '' };
+				if (deviceParam === 'expired' || deviceParam === 'failed') {
+					if (now() - signInStartedAt < 3000) return { state: 'waiting', start: clone(pendingSignIn), message: '' };
+					pendingSignIn = null;
+					return deviceParam === 'expired'
+						? { state: 'expired', start: null, message: 'The code ran out. Start again for a new one.' }
+						: { state: 'failed', start: null, message: 'Google said no to the sign-in there. Try again, or go on without an account.' };
+				}
+			}
 			if (!pendingSignIn) return { state: signedIn ? 'done' : 'idle', start: null, message: '' };
 			if (now() - signInStartedAt < 6000) return { state: 'waiting', start: clone(pendingSignIn), message: '' };
 			// Google comes back with only a name, email and photo: the first sign-in asks for the school

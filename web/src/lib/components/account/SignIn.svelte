@@ -221,7 +221,11 @@
 		}
 		.panel,
 		.panel.step {
-			padding: 30px 18px 20px;
+			min-inline-size: 0;
+			padding: 30px 16px 20px;
+		}
+		.code {
+			padding: 18px 6px;
 		}
 		.ways {
 			grid-template-columns: 1fr;

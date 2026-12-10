@@ -9,14 +9,17 @@
 	 * Who can see a course on your profile: Only me · Friends · Everyone, a square segmented radio group (arrow keys
 	 * move the choice; the pick wears the accent dither), with a line saying exactly what the choice means. `shared`
 	 * says the course already has a share link (else Friends and Everyone apply once it's shared); signed out, the line
-	 * says it waits for a sign-in. `onchange` fires on a pick, after `value` is set.
+	 * says it waits for a sign-in. `bare` drops the label and the line, for a row that says them once above a list
+	 * (`label` then names the group for assistive tech). `onchange` fires on a pick, after `value` is set.
 	 */
 	let {
 		value = $bindable('private'),
 		disabled = false,
 		shared = false,
+		bare = false,
+		label = 'Who can see it',
 		onchange
-	}: { value?: Visibility; disabled?: boolean; shared?: boolean; onchange?: (v: Visibility) => void } = $props();
+	}: { value?: Visibility; disabled?: boolean; shared?: boolean; bare?: boolean; label?: string; onchange?: (v: Visibility) => void } = $props();
 	const uid = $props.id();
 
 	const WHO: { value: Visibility; label: string; icon: typeof Lock }[] = [
@@ -49,8 +52,14 @@
 </script>
 
 <div class="who">
-	<span class="dx-label" id={`${uid}-who`}>Who can see it</span>
-	<div class="seg" role="radiogroup" aria-labelledby={`${uid}-who`} aria-describedby={`${uid}-says`}>
+	{#if !bare}<span class="dx-label" id={`${uid}-who`}>{label}</span>{/if}
+	<div
+		class="seg"
+		role="radiogroup"
+		aria-label={bare ? label : undefined}
+		aria-labelledby={bare ? undefined : `${uid}-who`}
+		aria-describedby={bare ? undefined : `${uid}-says`}
+	>
 		{#each WHO as o, i (o.value)}
 			{@const Icon = o.icon}
 			<button
@@ -67,7 +76,7 @@
 			</button>
 		{/each}
 	</div>
-	<p class="dx-hint" id={`${uid}-says`} aria-live="polite">{says}</p>
+	{#if !bare}<p class="dx-hint" id={`${uid}-says`} aria-live="polite">{says}</p>{/if}
 </div>
 
 <style>

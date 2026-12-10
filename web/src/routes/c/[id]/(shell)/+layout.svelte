@@ -17,6 +17,7 @@
 	import Play from '@lucide/svelte/icons/play';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import UserRound from '@lucide/svelte/icons/user-round';
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import { onMount, untrack } from 'svelte';
@@ -127,12 +128,13 @@
 
 	/**
 	 * The profile behind the square button at the top of the sidebar: your face (`account.who`: the photo uploaded
-	 * here, else Google's, else initials), opening your profile; with no profile, a person that leads to sign-in.
+	 * here, else Google's, else initials), opening You; with no profile, a neutral Settings (look and account) that
+	 * leads to the same page. Never a sign-in prompt: signing in lives in Settings › Account.
 	 */
 	void account.load();
 	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {
 		const who = account.who;
-		if (!who) return { href: '/?signin=1', name: 'Sign in', initials: '', picture: '' };
+		if (!who) return { href: '/profile', name: 'Settings', initials: '', picture: '' };
 		return { href: '/profile', name: who.name, initials: initials(who.name), picture: who.picture };
 	});
 
@@ -253,7 +255,7 @@
 					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
 				>
 				<a href={profile.href} class="tool me dx-dith" title={profile.name} aria-label={profile.name} data-tip={profile.name}
-					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<UserRound aria-hidden="true" />{/if}</a
+					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<Settings2 aria-hidden="true" />{/if}</a
 				>
 			</div>
 		</div>
@@ -339,7 +341,7 @@
 						ui.palette = true;
 					}}><Search aria-hidden="true" />Go to or do</button
 				>
-				<a role="menuitem" class="dx-dith" href={profile.href}><UserRound aria-hidden="true" />{profile.name === 'Sign in' ? 'Sign in' : 'Your profile'}</a>
+				<a role="menuitem" class="dx-dith" href={profile.href}>{#if profile.initials}<UserRound aria-hidden="true" />You{:else}<Settings2 aria-hidden="true" />Settings{/if}</a>
 			</div>
 		{/if}
 	</nav>

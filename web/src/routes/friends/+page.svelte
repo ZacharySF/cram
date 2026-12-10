@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import Mail from '@lucide/svelte/icons/mail';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Check from '@lucide/svelte/icons/check';
+	import Ticket from '@lucide/svelte/icons/ticket';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
+	import CodeCells from '#lib/components/account/CodeCells.svelte';
 	import Face from '#lib/components/account/Face.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
@@ -12,10 +16,12 @@
 	import type { Friends, Invite } from '#lib/api/bindings.ts';
 
 	/**
-	 * Friends: add one by email or with an invite code on top, the requests waiting for you (Accept / Ignore / Block)
-	 * and the ones you sent (only the address you typed, until they accept), then each friend with their school and
-	 * how many courses they share with you, and the people you blocked. A request by email reads the same whether or
-	 * not anyone has that address; "Let people find me by email" is off until turned on here.
+	 * Friends. On the left: requests waiting for you (Accept, Ignore, Block), your friends (each opens their profile,
+	 * with how many courses they share), the requests you sent (only the address you typed, until they accept) and,
+	 * folded, the people you blocked. On the right, the ways to add someone: an invite link (works once, for a week,
+	 * no email needed; the main way, since nobody can be found by email unless they allow it), a code a friend sent,
+	 * and by email, with "Let people find me by email" (off until turned on here). A request by email reads the same
+	 * whether or not anyone has that address.
 	 */
 	const signedIn = $derived(account.current?.signedIn ?? false);
 
@@ -41,7 +47,7 @@
 		};
 	});
 
-	// how many courses each friend shares: one profile read per friend, once
+	// how many courses each friend shares with you: one profile read per friend, once
 	let shared = $state<Record<string, number>>({});
 	$effect(() => {
 		const people = friends?.friends ?? [];
@@ -57,27 +63,27 @@
 		});
 	});
 
+	/** Who appeared in `after` that wasn't in `before`: a request that turned straight into a friendship. */
+	const newFriend = (before: Friends | null, after: Friends) => after.friends.find((p) => !before?.friends.some((o) => o.id === p.id));
+	let said = $state<string | null>(null);
+
 	let email = $state('');
 	let adding = $state(false);
 	let addError = $state<string | null>(null);
-	let addDone = $state<string | null>(null);
-
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		const to = email.trim();
 		if (!to) return;
 		adding = true;
 		addError = null;
-		addDone = null;
+		said = null;
 		try {
 			const before = friends;
-			const after = await api.addFriend({ email: to });
-			const met = after.friends.find((p) => !before?.friends.some((o) => o.id === p.id));
-			friends = after;
-			addDone = met
-				? `You and ${met.name} are friends now.`
-				: `Sent to ${to}. If they use CRAM and let people find them by email, they’ll see it. An invite code always works.`;
+			friends = await api.addFriend({ email: to });
+			const met = newFriend(before, friends);
+			said = met ? `You and ${met.name} are friends now.` : `Asked ${to}. If they’re on CRAM and can be found by email, they’ll see it. An invite always works.`;
 			email = '';
+			if (met) void account.refresh();
 		} catch (err) {
 			addError = message(err);
 		} finally {
@@ -85,11 +91,12 @@
 		}
 	}
 
-	// invite codes: make one to send, or use one a friend sent
+	// invites: make one to send, or use one a friend sent
 	let invite = $state<Invite | null>(null);
 	let inviting = $state(false);
 	let inviteError = $state<string | null>(null);
-	let copied = $state(false);
+	let copied = $state<'' | 'copied' | 'selected'>('');
+	let urlEl = $state<HTMLInputElement>();
 	async function makeInvite() {
 		inviting = true;
 		inviteError = null;
@@ -105,29 +112,35 @@
 	async function copyInvite() {
 		if (!invite) return;
 		try {
+			if (!navigator.clipboard) throw new Error('no clipboard');
 			await navigator.clipboard.writeText(invite.url);
-			copied = true;
-			setTimeout(() => (copied = false), 1600);
+			copied = 'copied';
 		} catch {
-			// no clipboard here: the link is on screen to copy by hand
+			// plain http over the tailnet has no clipboard: hand over the selected link instead
+			urlEl?.focus();
+			urlEl?.select();
+			copied = 'selected';
 		}
+		setTimeout(() => (copied = ''), 2400);
 	}
 	let code = $state('');
 	let redeeming = $state(false);
+	let codeError = $state<string | null>(null);
 	async function redeem(e: SubmitEvent) {
 		e.preventDefault();
 		if (!code.trim()) return;
 		redeeming = true;
-		inviteError = null;
+		codeError = null;
+		said = null;
 		try {
 			const before = friends;
 			friends = await api.redeemInvite(code.trim());
-			const met = friends.friends.find((p) => !before?.friends.some((o) => o.id === p.id));
-			addDone = met ? `You and ${met.name} are friends now.` : 'Code used.';
+			const met = newFriend(before, friends);
+			said = met ? `You and ${met.name} are friends now.` : 'Code used.';
 			code = '';
 			void account.refresh();
 		} catch (err) {
-			inviteError = message(err);
+			codeError = message(err);
 		} finally {
 			redeeming = false;
 		}
@@ -151,7 +164,11 @@
 		busy = key;
 		rowError = null;
 		try {
+			const before = friends;
 			friends = await run();
+			if (invite && !friends.invites.some((i) => i.id === invite?.id)) invite = null;
+			const met = newFriend(before, friends);
+			if (met) said = `You and ${met.name} are friends now.`;
 			// the friends count on the profile
 			if (refresh) void account.refresh();
 		} catch (err) {
@@ -160,294 +177,387 @@
 			busy = null;
 		}
 	}
-	const answer = (requestId: string, yes: boolean) =>
-		act(requestId, () => (yes ? api.acceptFriend(requestId) : api.declineFriend(requestId)), yes);
 	const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-
-	const sharesWords = (n: number | undefined) => (n == null || n < 0 ? '' : n === 0 ? 'No courses shared' : `Shares ${n} ${n === 1 ? 'course' : 'courses'}`);
+	const sharesWords = (n: number | undefined) => (n == null || n < 0 ? '' : n === 0 ? 'No courses shared yet' : `${n} ${n === 1 ? 'course' : 'courses'} shared`);
 </script>
 
 <svelte:head><title>Friends · CRAM</title></svelte:head>
 
-<AccountPage>
-	<h1 class="dx-title title">Friends</h1>
+<AccountPage online>
+	<header class="head">
+		<h1 class="dx-title">Friends</h1>
+		{#if said}<p class="said dx-soft" role="status">{said}</p>{/if}
+	</header>
 
-	<section class="add dx-pane">
-		<h2 class="h3">Add a friend</h2>
-		<form class="add-row" onsubmit={add}>
-			<label class="email">
-				<Mail aria-hidden="true" />
-				<input
-					class="dx-input"
-					type="email"
-					bind:value={email}
-					placeholder="Their email"
-					aria-label="Their email"
-					aria-invalid={addError ? 'true' : undefined}
-					oninput={() => (addError = null)}
-					autocomplete="off"
-				/>
-			</label>
-			<Button variant="primary" type="submit" busy={adding} disabled={!email.trim()}>Send request</Button>
-		</form>
-		{#if addError}
-			<p class="dx-soft said" role="alert">{addError}</p>
-		{:else if addDone}
-			<p class="dx-soft said" aria-live="polite">{addDone}</p>
-		{/if}
-	</section>
+	<div class="split">
+		<div class="lists">
+			{#if error}
+				<p class="dx-error" role="alert">
+					{error}
+					<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+				</p>
+			{:else if !friends}
+				<div class="wait"><Loader kind="breathe" size={16} label="Loading friends" /></div>
+			{:else}
+				{#if rowError}<p class="dx-error" role="alert">{rowError}</p>{/if}
 
-	<section class="add dx-pane">
-		<h2 class="h3">Or with an invite code</h2>
-		<p class="dx-soft said">A code works once, for a week, and doesn’t need their email.</p>
-		<div class="add-row">
-			<Button busy={inviting} disabled={inviting || !signedIn} onclick={makeInvite}>Make an invite</Button>
-			{#if invite}
-				<output class="code">{invite.code}</output>
-				<Button variant="quiet" onclick={copyInvite}>{copied ? 'Copied' : 'Copy link'}</Button>
+				{#if friends.incoming.length}
+					<section class="block" aria-labelledby="incoming-title">
+						<h2 class="dx-label" id="incoming-title">Waiting for you</h2>
+						<ul class="list dx-pane asks">
+							{#each friends.incoming as r (r.id)}
+								<li class="row">
+									<a class="who" href={`/u/${r.person.id}`}>
+										<Face person={r.person} size={40} />
+										<span class="words">
+											<span class="name">{r.person.name}</span>
+											<span class="sub">{r.person.school ? `${r.person.school} · ` : ''}asked {date(r.at)}</span>
+										</span>
+									</a>
+									<span class="acts">
+										<Button variant="primary" busy={busy === r.id} disabled={busy !== null} onclick={() => act(r.id, () => api.acceptFriend(r.id), true)}>Accept</Button>
+										<Button variant="quiet" disabled={busy !== null} onclick={() => act(r.id, () => api.declineFriend(r.id))}>Ignore</Button>
+										<Button variant="quiet" disabled={busy !== null} onclick={() => act(r.id, () => api.block(r.person.id))}>Block</Button>
+									</span>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+
+				<section class="block" aria-labelledby="friends-title">
+					<h2 class="dx-label" id="friends-title">Your friends</h2>
+					{#if friends.friends.length}
+						<ul class="list dx-pane">
+							{#each friends.friends as p (p.id)}
+								<li>
+									<a class="row link dx-dith" href={`/u/${p.id}`}>
+										<span class="who">
+											<Face person={p} size={40} />
+											<span class="words">
+												<span class="name">{p.name}</span>
+												{#if p.school}<span class="sub">{p.school}</span>{/if}
+											</span>
+										</span>
+										<span class="note">{sharesWords(shared[p.id])}</span>
+										<ChevronRight class="chev" aria-hidden="true" />
+									</a>
+								</li>
+							{/each}
+						</ul>
+					{:else}
+						<div class="empty dx-pane">
+							<p class="dx-soft">No friends yet. Make an invite and send it to someone: it works once and needs no email.</p>
+						</div>
+					{/if}
+				</section>
+
+				{#if friends.outgoing.length}
+					<section class="block" aria-labelledby="out-title">
+						<h2 class="dx-label" id="out-title">You asked</h2>
+						<ul class="list dx-pane">
+							{#each friends.outgoing as r (r.id)}
+								<li class="row">
+									<span class="words">
+										<span class="name mono">{r.label}</span>
+										<span class="sub">Asked {date(r.at)}. Shows here until they accept.</span>
+									</span>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+
+				{#if friends.blocked.length}
+					<details class="block blocked">
+						<summary class="dx-label dx-dith">Blocked ({friends.blocked.length})</summary>
+						<ul class="list dx-pane">
+							{#each friends.blocked as p (p.id)}
+								<li class="row">
+									<span class="who">
+										<Face person={p} size={32} />
+										<span class="words">
+											<span class="name">{p.name}</span>
+											<span class="sub">Can’t ask you or see your courses</span>
+										</span>
+									</span>
+									<span class="acts"><Button variant="quiet" busy={busy === p.id} disabled={busy !== null} onclick={() => act(p.id, () => api.unblock(p.id))}>Unblock</Button></span>
+								</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
 			{/if}
 		</div>
-		<form class="add-row" onsubmit={redeem}>
-			<input class="dx-input" bind:value={code} placeholder="Have a code? KQTM-BXPD" aria-label="Invite code" autocomplete="off" />
-			<Button type="submit" busy={redeeming} disabled={!code.trim()}>Use code</Button>
-		</form>
-		{#if inviteError}<p class="dx-soft said" role="alert">{inviteError}</p>{/if}
-		<Toggle checked={findable} label="Let people find me by email" hint="Off: only people with an invite code can add you." onchange={setFindable} />
-		{#if findError}<p class="dx-soft said" role="alert">{findError}</p>{/if}
-	</section>
 
-	{#if error}
-		<p class="dx-error" role="alert">
-			{error}
-			<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
-		</p>
-	{:else if !friends}
-		<div class="wait"><Loader kind="breathe" size={16} label="Loading friends" /></div>
-	{:else}
-		{#if rowError}<p class="dx-error" role="alert">{rowError}</p>{/if}
-
-		{#if friends.incoming.length}
-			<section class="block">
-				<h2 class="dx-label head">Waiting for you · {friends.incoming.length}</h2>
-				<div class="list dx-pane">
-					{#each friends.incoming as r (r.id)}
-						<div class="row">
-							<a class="who-link" href={`/u/${r.person.id}`}>
-								<Face person={r.person} size={44} />
-								<span class="who">
-									<span class="name">{r.person.name}</span>
-									{#if r.person.school}<span class="dx-faint">{r.person.school}</span>{/if}
-								</span>
-							</a>
-							<span class="dx-soft note">wants to be friends</span>
-							<span class="acts">
-								<Button variant="primary" busy={busy === r.id} disabled={busy !== null} onclick={() => answer(r.id, true)}>Accept</Button>
-								<Button variant="quiet" disabled={busy !== null} onclick={() => answer(r.id, false)}>Ignore</Button>
-								<Button variant="quiet" disabled={busy !== null} onclick={() => act(r.id, () => api.block(r.person.id))}>Block</Button>
-							</span>
+		<aside class="side">
+			<section class="pane dx-pane" aria-labelledby="invite-title">
+				<h2 class="h3" id="invite-title">Invite someone</h2>
+				<p class="dx-soft small">A link that makes whoever opens it your friend. It works once, for a week, and needs no email.</p>
+				{#if invite}
+					<div class="made">
+						<CodeCells code={invite.code} small />
+						<input bind:this={urlEl} class="dx-input url" readonly value={invite.url} aria-label="Invite link" onfocus={(e) => e.currentTarget.select()} />
+						<div class="row-acts">
+							<Button variant="primary" onclick={copyInvite}>
+								{#snippet icon()}{#if copied === 'copied'}<Check />{:else}<Copy />{/if}{/snippet}
+								{copied === 'copied' ? 'Copied' : 'Copy link'}
+							</Button>
+							<Button variant="quiet" busy={inviting} disabled={inviting} onclick={makeInvite}>Another</Button>
 						</div>
-					{/each}
+						{#if copied === 'selected'}<p class="dx-hint">The link is selected. Copy it from the field.</p>{/if}
+					</div>
+				{:else}
+					<Button variant="primary" busy={inviting} disabled={inviting || !signedIn} onclick={makeInvite}>
+						{#snippet icon()}<Ticket aria-hidden="true" />{/snippet}
+						Make an invite
+					</Button>
+				{/if}
+				{#if inviteError}<p class="dx-error" role="alert">{inviteError}</p>{/if}
+				{#if friends?.invites.length}
+					<ul class="open">
+						{#each friends.invites as i (i.id)}
+							<li>
+								<span class="dx-label num">Made {date(i.at)} · works until {date(i.expiresAt)}</span>
+								<button type="button" class="dx-link" disabled={busy !== null} onclick={() => act(i.id, () => api.cancelInvite(i.id))}>{busy === i.id ? 'Cancelling…' : 'Cancel'}</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</section>
+
+			<section class="pane dx-pane" aria-labelledby="code-title">
+				<h2 class="h3" id="code-title">Got a code?</h2>
+				<form class="inline" onsubmit={redeem}>
+					<input class="dx-input mono" bind:value={code} placeholder="KQTM-BXPD" aria-label="Invite code" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput={() => (codeError = null)} />
+					<Button type="submit" busy={redeeming} disabled={!code.trim()}>Use it</Button>
+				</form>
+				{#if codeError}<p class="dx-error" role="alert">{codeError}</p>{/if}
+			</section>
+
+			<section class="pane dx-pane" aria-labelledby="email-title">
+				<h2 class="h3" id="email-title">By email</h2>
+				<p class="dx-soft small">Reaches only people who let others find them by email. Nothing about them shows until they accept.</p>
+				<form class="inline" onsubmit={add}>
+					<input
+						class="dx-input"
+						type="email"
+						bind:value={email}
+						placeholder="their@email.edu"
+						aria-label="Their email"
+						aria-invalid={addError ? 'true' : undefined}
+						oninput={() => (addError = null)}
+						autocomplete="off"
+					/>
+					<Button type="submit" busy={adding} disabled={!email.trim()}>Ask</Button>
+				</form>
+				{#if addError}<p class="dx-error" role="alert">{addError}</p>{/if}
+				<div class="find">
+					<Toggle checked={findable} label="Let people find me by email" hint={findable ? 'On: anyone with your address can ask.' : 'Off: only people with an invite can add you.'} onchange={setFindable} />
+					{#if findError}<p class="dx-error" role="alert">{findError}</p>{/if}
 				</div>
 			</section>
-		{/if}
-
-		{#if friends.outgoing.length}
-			<section class="block">
-				<h2 class="dx-label head">You asked · {friends.outgoing.length}</h2>
-				<div class="list dx-pane">
-					{#each friends.outgoing as r (r.id)}
-						<div class="row">
-							<span class="who-link">
-								<span class="who">
-									<span class="name">{r.label}</span>
-									<span class="dx-faint">Asked {date(r.at)}</span>
-								</span>
-							</span>
-							<span class="dx-faint note">Shows here until they accept</span>
-							<span></span>
-						</div>
-					{/each}
-				</div>
-			</section>
-		{/if}
-
-		<section class="block">
-			<h2 class="dx-label head">Your friends · {friends.friends.length}</h2>
-			{#if friends.friends.length}
-				<div class="list dx-pane">
-					{#each friends.friends as p (p.id)}
-						<a class="row link" href={`/u/${p.id}`}>
-							<span class="who-link">
-								<Face person={p} size={44} />
-								<span class="who">
-									<span class="name">{p.name}</span>
-									{#if p.school}<span class="dx-faint">{p.school}</span>{/if}
-								</span>
-							</span>
-							<span class="dx-soft note">{sharesWords(shared[p.id])}</span>
-							<span class="dx-faint open">Open profile</span>
-						</a>
-					{/each}
-				</div>
-			{:else}
-				<p class="dx-soft empty">No friends yet. Add one by their email above.</p>
-			{/if}
-		</section>
-
-		{#if friends.invites.length}
-			<section class="block">
-				<h2 class="dx-label head">Open invites · {friends.invites.length}</h2>
-				<div class="list dx-pane">
-					{#each friends.invites as i (i.id)}
-						<div class="row">
-							<span class="who"><span class="name">Made {date(i.at)}</span></span>
-							<span class="dx-faint note">Works until {date(i.expiresAt)}</span>
-							<span class="acts"><Button variant="quiet" busy={busy === i.id} disabled={busy !== null} onclick={() => act(i.id, () => api.cancelInvite(i.id))}>Cancel</Button></span>
-						</div>
-					{/each}
-				</div>
-			</section>
-		{/if}
-
-		{#if friends.blocked.length}
-			<section class="block">
-				<h2 class="dx-label head">Blocked · {friends.blocked.length}</h2>
-				<div class="list dx-pane">
-					{#each friends.blocked as p (p.id)}
-						<div class="row">
-							<span class="who-link">
-								<Face person={p} size={44} />
-								<span class="who"><span class="name">{p.name}</span></span>
-							</span>
-							<span class="dx-faint note">Can’t ask you or see your courses</span>
-							<span class="acts"><Button variant="quiet" busy={busy === p.id} disabled={busy !== null} onclick={() => act(p.id, () => api.unblock(p.id))}>Unblock</Button></span>
-						</div>
-					{/each}
-				</div>
-			</section>
-		{/if}
-	{/if}
+		</aside>
+	</div>
 </AccountPage>
 
 <style>
-	.title {
-		margin: 0;
-	}
-	.code {
-		font: 400 22px / 1 var(--dx-pixel);
-		letter-spacing: 0.08em;
-		user-select: all;
-	}
-	.add {
+	.head {
 		display: grid;
-		gap: 14px;
-		padding: 22px 24px;
-	}
-	.h3 {
-		margin: 0;
-		font: 600 16px / 1.2 var(--dx-sans);
-	}
-	.add-row {
-		display: flex;
-		align-items: center;
 		gap: 10px;
 	}
-	.email {
-		position: relative;
-		flex: 1;
-		display: flex;
-		align-items: center;
-	}
-	.email :global(svg) {
-		position: absolute;
-		inset-inline-start: 12px;
-		inline-size: 16px;
-		block-size: 16px;
-		color: var(--dx-ink-3);
-		pointer-events: none;
-	}
-	.email input {
-		min-block-size: 40px;
-		padding-inline-start: 36px;
+	.head h1 {
+		margin: 0;
+		font-size: 34px;
 	}
 	.said {
 		margin: 0;
-		font-size: 14px;
+		font-size: 14.5px;
 	}
-	.dx-error,
-	.empty {
-		margin: 0;
+	.split {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+		gap: 28px;
+		align-items: start;
 	}
-	.wait {
-		padding-block: 24px;
+	.lists {
+		display: grid;
+		gap: 26px;
+		min-inline-size: 0;
 	}
 	.block {
 		display: grid;
 		gap: 10px;
 	}
-	.head {
+	.block h2 {
 		margin: 0;
-		font-size: 13.5px;
 	}
 	.list {
 		display: grid;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.list > li + li {
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.asks {
+		border-color: color-mix(in oklch, var(--dx-accent) 40%, var(--dx-line));
 	}
 	.row {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 260px) 170px;
+		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 18px;
-		padding: 14px 22px;
+		gap: 10px 16px;
+		padding: 12px 16px;
 		color: inherit;
 		text-decoration: none;
 	}
-	.row + .row {
-		border-block-start: 1px solid var(--dx-line);
-	}
 	.row.link:hover {
-		background: var(--dx-line);
+		text-decoration: none;
 	}
-	.row.link:hover .open {
+	.row.link :global(.chev) {
+		inline-size: 16px;
+		block-size: 16px;
+		color: var(--dx-ink-3);
+		transition: translate 140ms var(--dx-ease);
+	}
+	.row.link:hover :global(.chev) {
 		color: var(--dx-ink);
+		translate: 2px 0;
 	}
-	.who-link {
+	.who {
+		flex: 1 1 220px;
 		display: flex;
 		align-items: center;
-		gap: 16px;
+		gap: 14px;
 		min-inline-size: 0;
 		color: inherit;
 		text-decoration: none;
 	}
-	.who {
+	.words {
 		display: grid;
-		gap: 2px;
-		font-size: 13.5px;
+		gap: 3px;
 		min-inline-size: 0;
 	}
 	.name {
-		font: 600 15.5px / 1.3 var(--dx-sans);
+		font-size: 15px;
+		font-weight: 600;
+		overflow-wrap: anywhere;
 	}
+	.mono {
+		font-family: var(--dx-mono);
+		font-weight: 400;
+		font-size: 13px;
+	}
+	.sub,
 	.note {
-		font-size: 14px;
+		font: 400 11.5px / 1.4 var(--dx-mono);
+		color: var(--dx-ink-3);
 	}
 	.acts {
 		display: flex;
 		gap: 6px;
-		justify-content: end;
+		margin-inline-start: auto;
+	}
+	.empty {
+		padding: 18px;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.empty p {
+		margin: 0;
+		font-size: 14.5px;
+		line-height: 1.5;
+	}
+	.blocked summary {
+		justify-self: start;
+		padding: 4px 6px;
+		margin-inline: -6px;
+		border-radius: var(--dx-r);
+		cursor: pointer;
+	}
+	.wait {
+		padding-block: 24px;
+	}
+	.dx-error {
+		margin: 0;
+	}
+	.side {
+		display: grid;
+		gap: var(--dx-gap);
+	}
+	.pane {
+		display: grid;
+		justify-items: start;
+		gap: 12px;
+		padding: 18px;
+		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+	}
+	.h3 {
+		margin: 0;
+		font: 400 17px / 1.2 var(--dx-pixel);
+	}
+	.small {
+		margin: 0;
+		font-size: 13.5px;
+		line-height: 1.5;
+	}
+	.made {
+		display: grid;
+		justify-items: start;
+		gap: 10px;
+		inline-size: 100%;
+	}
+	.url {
+		font: 400 12px / 1 var(--dx-mono);
+	}
+	.row-acts {
+		display: flex;
+		gap: 6px;
 	}
 	.open {
-		justify-self: end;
-		font-size: 13.5px;
+		display: grid;
+		gap: 6px;
+		inline-size: 100%;
+		margin: 0;
+		padding: 10px 0 0;
+		border-block-start: 1px solid var(--dx-line);
+		list-style: none;
 	}
-	@media (max-width: 720px) {
-		.row {
-			grid-template-columns: minmax(0, 1fr) auto;
+	.open li {
+		display: flex;
+		justify-content: space-between;
+		gap: 10px;
+	}
+	.inline {
+		display: flex;
+		gap: 8px;
+		inline-size: 100%;
+	}
+	.inline input {
+		flex: 1;
+		min-inline-size: 0;
+	}
+	.find {
+		display: grid;
+		gap: 8px;
+		inline-size: 100%;
+		padding-block-start: 12px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	@media (max-width: 900px) {
+		.split {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 520px) {
+		.acts {
+			inline-size: 100%;
+			margin-inline-start: 0;
 		}
 		.note {
 			display: none;
-		}
-		.add-row {
-			flex-wrap: wrap;
 		}
 	}
 </style>

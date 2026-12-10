@@ -96,6 +96,9 @@ fn default_bedtime() -> String {
 fn default_wake() -> String {
     "07:30".into()
 }
+fn allowed() -> bool {
+    true
+}
 
 /// What kinds of question a course asks while learning.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -131,6 +134,10 @@ pub struct Source {
     pub bytes: u64,
     #[specta(type = Num)]
     pub added_at: Ms,
+    /// Agents may open it. Links that arrive in an imported course or an update wait for the learner to allow them
+    /// (the import preview lists them; `POST /sources/:id/accept`); everything added on this computer is allowed.
+    #[serde(default = "allowed")]
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -1155,23 +1162,58 @@ pub struct SendMessage {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum Event {
     /// Streamed assistant words for a message being written.
-    ChatDelta { chat_id: Id, message_id: Id, delta: String },
+    ChatDelta {
+        chat_id: Id,
+        message_id: Id,
+        delta: String,
+    },
     /// A message was added or finished (replaces any streamed text for that id).
-    ChatMessage { message: ChatMessage },
-    ChatStatus { chat_id: Id, status: ChatStatus, error: String },
-    ChatCreated { chat: Chat },
+    ChatMessage {
+        message: ChatMessage,
+    },
+    ChatStatus {
+        chat_id: Id,
+        status: ChatStatus,
+        error: String,
+    },
+    ChatCreated {
+        chat: Chat,
+    },
     /// Units, prereqs, sources or chat attachments changed: refetch the graph.
-    GraphChanged { course_id: Id },
-    CardsChanged { course_id: Id, unit_id: Option<Id> },
-    QuizChanged { course_id: Id, quiz_id: Id },
-    PlanChanged { course_id: Id },
-    CourseChanged { course_id: Id },
+    GraphChanged {
+        course_id: Id,
+    },
+    CardsChanged {
+        course_id: Id,
+        unit_id: Option<Id>,
+    },
+    QuizChanged {
+        course_id: Id,
+        quiz_id: Id,
+    },
+    PlanChanged {
+        course_id: Id,
+    },
+    CourseChanged {
+        course_id: Id,
+    },
     /// A priming session changed (questions ready, answer recorded, finished).
-    PrimingChanged { course_id: Id, session_id: Id },
+    PrimingChanged {
+        course_id: Id,
+        session_id: Id,
+    },
     /// A cram session changed (started, block done, re-planned, stopped).
-    CramChanged { course_id: Id, session_id: Id },
+    CramChanged {
+        course_id: Id,
+        session_id: Id,
+    },
     /// The cram sheet was (re)written.
-    SheetChanged { course_id: Id },
+    SheetChanged {
+        course_id: Id,
+    },
+    /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
+    /// `/api/auth/status` while one waits).
+    AccountChanged,
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -1190,20 +1232,23 @@ pub struct NewCourse {
     pub visibility: Option<Visibility>,
 }
 
-/// "Quick cram" (`POST /quick`): what the learner wants to go over, in their words. Sources are added to the course
-/// it returns the usual way, then a Tutor chat starts on its unit.
+/// "Quick cram" (`POST /quick`, multipart: this as the `quick` field, plus any `file` fields): what the learner wants to
+/// go over, in their words, and any links to go from. Everything is checked before anything is made, and the course,
+/// its material and the Tutor chat are made together or not at all.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewQuickCram {
     pub topic: String,
+    pub links: Vec<NewLink>,
 }
 
-/// A new quick cram: the light course and its one unit, the topic.
+/// A new quick cram: the light course, its one unit (the topic), and the Tutor chat already teaching it.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCram {
     pub course: Course,
     pub unit: Unit,
+    pub chat: Chat,
 }
 
 /// Absent fields stay unchanged.
@@ -1498,6 +1543,31 @@ pub struct ImportPreview {
     pub bytes: u64,
     /// A course on this machine already imported from the same share: importing updates it instead.
     pub existing_course_id: Option<Id>,
+    /// The web links in it (public `http(s)` addresses only). Agents open them only if the learner allows it when
+    /// importing (`ImportChoice.accept_links`) or later on the Sources page.
+    #[serde(default)]
+    pub links: Vec<PreviewLink>,
+    /// Links left out because they aren't public web addresses (a file path, this computer, a private network).
+    #[serde(default)]
+    pub links_left_out: u32,
+}
+
+/// A web link in a course being imported.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewLink {
+    pub name: String,
+    pub url: String,
+    /// "youtube.com".
+    pub host: String,
+}
+
+/// `POST /import/:token` (optional body).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImportChoice {
+    /// Let agents open the course's web links.
+    pub accept_links: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -1569,7 +1639,7 @@ pub struct Me {
     pub id: Id,
     pub name: String,
     pub email: String,
-    /// Photo URL from Google; empty when none.
+    /// Photo URL (uploaded, else Google's); empty when none.
     #[serde(default)]
     pub picture: String,
     #[serde(default)]
@@ -1579,6 +1649,9 @@ pub struct Me {
     /// How many friends.
     #[serde(default)]
     pub friends: u32,
+    /// "Let people find me by email": off unless turned on; friends otherwise add each other with invite codes.
+    #[serde(default)]
+    pub findable: bool,
 }
 
 /// `GET /api/account`.
@@ -1597,10 +1670,25 @@ pub struct Account {
     #[serde(default)]
     #[specta(optional)]
     pub local: Option<LocalProfile>,
+    /// Signed in for the first time on this computer with a profile made here: ask whether to put its name, school,
+    /// major and photo on the online profile (`POST /api/account/profile-offer`). Nothing is uploaded until then.
+    #[serde(default)]
+    pub profile_offer: bool,
+    /// Profile listing changes waiting to reach the account service (retried in the background).
+    #[serde(default)]
+    pub pending_listings: u32,
 }
 
-/// `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. Signing in
-/// with Google later fills the online profile's empty fields from it.
+/// `POST /api/account/profile-offer`: the answer to "Use your profile from this computer online?".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProfileOffer {
+    /// Put the name, school, major and photo made on this computer on the online profile.
+    pub upload: bool,
+}
+
+/// `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
+/// sign-in CRAM asks before putting any of it on the online profile (`Account.profile_offer`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProfile {
@@ -1613,11 +1701,44 @@ pub struct LocalProfile {
     pub picture: String,
 }
 
-/// `POST /api/auth/start`: where to send the browser to sign in with Google.
+/// `POST /api/auth/start`: a sign-in waiting for the learner. They open `url` on any device (this computer, or their
+/// phone), type `code` and sign in with Google there; CRAM finishes on its own (`GET /api/auth/status`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthStart {
+    /// "KQTM-BXPD": eight letters to type on the sign-in page.
+    pub code: String,
+    /// The sign-in page, e.g. `https://cram.songseeker.cc/link`.
     pub url: String,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInState {
+    /// No sign-in started (or the last one was cancelled).
+    #[default]
+    Idle,
+    /// The code is showing; waiting for the learner to sign in on the page.
+    Waiting,
+    /// Signed in.
+    Done,
+    /// Ten minutes passed without a sign-in.
+    Expired,
+    /// Cancelled at Google, or the service refused; `message` says why.
+    Failed,
+}
+
+/// `GET /api/auth/status`: where the sign-in started here stands.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInStatus {
+    pub state: SignInState,
+    /// While waiting: the code and page to show.
+    #[specta(optional)]
+    pub start: Option<AuthStart>,
+    pub message: String,
 }
 
 /// Absent fields stay unchanged.
@@ -1630,6 +1751,9 @@ pub struct MePatch {
     pub school: Option<String>,
     #[specta(optional)]
     pub major: Option<String>,
+    /// "Let people find me by email".
+    #[specta(optional)]
+    pub findable: Option<bool>,
 }
 
 /// Someone else, as friends lists and the inbox show them.
@@ -1685,6 +1809,7 @@ pub struct Profile {
     pub courses: Vec<ProfileCourse>,
 }
 
+/// Someone who asked to be your friend: they chose to show who they are.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendRequest {
@@ -1694,22 +1819,73 @@ pub struct FriendRequest {
     pub at: Ms,
 }
 
+/// A request you sent by email: only what you typed shows, whoever has that address, until they accept.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingRequest {
+    pub id: Id,
+    pub label: String,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+/// An invite code you made that nobody used yet (the code itself is shown once, when made).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInvite {
+    pub id: Id,
+    #[specta(type = Num)]
+    pub at: Ms,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
 /// `GET /api/friends`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Friends {
     pub friends: Vec<Person>,
     /// Asked you.
     pub incoming: Vec<FriendRequest>,
-    /// You asked.
-    pub outgoing: Vec<FriendRequest>,
+    /// You asked, by email.
+    pub outgoing: Vec<OutgoingRequest>,
+    /// People you blocked.
+    pub blocked: Vec<Person>,
+    pub invites: Vec<OpenInvite>,
 }
 
-/// `POST /api/friends/requests`.
+/// `POST /api/friends/requests`: answered the same whether or not anyone has that address.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AddFriend {
     pub email: String,
+}
+
+/// `POST /api/friends/invites`: a code that makes whoever uses it your friend, once, within a week.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    pub id: Id,
+    /// "KQTM-BXPD".
+    pub code: String,
+    /// A page to send instead of the code (`<service>/f/<code>`).
+    pub url: String,
+    #[specta(type = Num)]
+    pub expires_at: Ms,
+}
+
+/// `POST /api/friends/invites/redeem`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RedeemInvite {
+    pub code: String,
+}
+
+/// `POST /api/friends/blocks`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BlockPerson {
+    pub user_id: Id,
 }
 
 /// A course a friend sent you (`GET /api/inbox`).
@@ -1725,18 +1901,23 @@ pub struct InboxItem {
     pub note: String,
     #[specta(type = Num)]
     pub at: Ms,
-    /// Made by CRAM rather than a friend.
+    /// The course brings ready-made placement questions (read by the share service from the course itself).
     #[serde(default)]
     pub prebaked: bool,
 }
 
-/// `POST /api/courses/:id/send`: publishes the course when needed, then sends it to each friend.
+/// `POST /api/courses/:id/send`: sends the course's share link to each friend, with a note only they see.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SendCourse {
     /// Friends' user ids.
     pub to: Vec<Id>,
+    /// For these friends only; never the share's public note.
     pub note: String,
+    /// Publish (or bring the link up to date) with these choices first, as shown to the learner. Without it, a course
+    /// that isn't published is refused, and a published one is sent as last published.
+    #[specta(optional)]
+    pub publish: Option<ShareOptions>,
 }
 
 /// What `POST /api/courses/:id/send` did.
@@ -1744,7 +1925,7 @@ pub struct SendCourse {
 #[serde(rename_all = "camelCase")]
 pub struct SentCourse {
     pub sent: u32,
-    /// The course with its (possibly new) share.
+    /// The course with its share.
     pub course: Course,
 }
 
@@ -1836,8 +2017,6 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewQuickCram,
         QuickCram,
         CoursePatch,
-        UnitFlag, UnitFlagPatch, SchedulerInfo, Visibility, Me, Account, LocalProfile, AuthStart, MePatch, Person,
-        ProfileCourse, Profile, FriendRequest, Friends, AddFriend, InboxItem, SendCourse, SentCourse,
         UnitInput,
         UnitPatch,
         CardInput,
@@ -1915,6 +2094,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         SendCourse,
         SentCourse,
         PreviewLink,
+        ImportChoice,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

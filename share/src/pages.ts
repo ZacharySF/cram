@@ -76,8 +76,9 @@ canvas.field { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh
 .wrap { inline-size: min(1120px, 100% - 40px); margin-inline: auto; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
-.mark { font-family: var(--pixel); font-size: 22px; line-height: 1; color: var(--ink); letter-spacing: 1px; }
-.mark:hover { text-decoration: none; color: var(--accent-ink); }
+.mark { display: inline-flex; line-height: 0; }
+.mark img { display: block; block-size: 30px; inline-size: auto; }
+.mark:hover { text-decoration: none; opacity: 0.85; }
 .quiet { font-family: var(--mono); font-size: 12.5px; color: var(--ink-3); }
 .quiet a { color: var(--ink-2); }
 .quiet a:hover { color: var(--accent-ink); }
@@ -150,7 +151,8 @@ canvas.field { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh
 
 /* about */
 .hero { padding-block: clamp(40px, 9vw, 110px) 34px; display: grid; gap: 18px; }
-.word { font-family: var(--pixel); font-size: clamp(84px, 17vw, 200px); line-height: 0.9; letter-spacing: 2px; color: var(--ink); }
+.word { margin: 0; line-height: 0; }
+.word img { display: block; block-size: clamp(64px, 13vw, 150px); inline-size: auto; max-inline-size: 100%; }
 .tag { font-size: clamp(22px, 3vw, 34px); font-weight: 500; color: var(--ink); text-wrap: balance; }
 .prose { display: grid; gap: 14px; padding: clamp(20px, 3vw, 32px); }
 .prose h2 { font-size: 19px; font-weight: 600; }
@@ -310,6 +312,8 @@ function page(head: Head, body: string, nonce: string): string {
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="${esc(url)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist-pixel-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/hanken-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style nonce="${nonce}">${CSS}</style>
@@ -337,7 +341,7 @@ function html(head: Head, body: string, status = 200, cache = 'no-cache', formAc
 	});
 }
 
-const TOP = `<header class="wrap top"><a class="mark" href="/" aria-label="CRAM home">CRAM</a><span class="quiet"><a href="${GITHUB}">Get CRAM</a></span></header>`;
+const TOP = `<header class="wrap top"><a class="mark" href="/" aria-label="CRAM home"><img src="/cram-lockup.svg" width="156" height="46" alt="CRAM"></a><span class="quiet"><a href="${GITHUB}">Get CRAM</a></span></header>`;
 
 export function sharePage(origin: string, id: string, meta: LiveMeta): Response {
 	const m = meta.manifest;
@@ -407,7 +411,7 @@ export function aboutPage(origin: string): Response {
 	const body = `${TOP}
 <main class="wrap">
 	<section class="hero">
-		<h1 class="word">CRAM</h1>
+		<h1 class="word"><img src="/cram-lockup-large.svg" width="312" height="92" alt="CRAM"></h1>
 		<p class="tag">Learn it once. Keep it until the exam.</p>
 		<p class="mono faint">study maps · spaced repetition · agent tutors · checkpoint quizzes</p>
 	</section>
@@ -520,7 +524,7 @@ export function invitePage(origin: string, code: string): Response {
 		origin,
 		`/f/${code}`,
 		'A friend invite',
-		`<p>Someone invited you to be friends on CRAM. In CRAM, open <b>Friends</b>, choose <b>Use an invite code</b> and type:</p>
+		`<p>Someone invited you to be friends on CRAM. In CRAM, open <b>Friends</b>, choose <b>Got a code?</b> and type:</p>
 		<p class="bigcode">${esc(code)}</p>
 		<p class="hint">Codes work once and last a week. Friends can send each other courses and see the ones shared with friends.</p>
 		<p><a class="btn" href="${esc(`${LOCAL_FRIENDS}?invite=${encodeURIComponent(code)}`)}">Open in CRAM in this browser</a></p>`,

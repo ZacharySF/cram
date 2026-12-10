@@ -27,7 +27,7 @@ to deploy until it is done.
 | `src/friends.ts` | Friend requests, invites, blocks and the inbox |
 | `src/docs.ts` | JSON documents in R2 with conditional read-modify-write |
 | `src/ids.ts` | Ids, tokens, codes, hashing |
-| `public/` | Static assets served before the Worker: self-hosted fonts (OFL licences alongside), `og.png` (the README hero), `favicon.svg` |
+| `public/` | Static assets served before the Worker: self-hosted fonts (OFL licences alongside), `og.png` (the README hero), and the CRAM mark copied from `brand/`: the header lockups (`cram-lockup.svg`, `cram-lockup-large.svg`), `favicon.svg`, `favicon.ico`, `apple-touch-icon.png` |
 | `test/api.test.ts` | Share API and page tests in the Workers runtime (`@cloudflare/vitest-plugin`) |
 | `test/accounts.test.ts` | Account API tests (device sign-in, sessions, photos, listings, requests, invites, blocks, inbox, deletion, rate limits), with Google stubbed |
 | `scripts/deploy-check.mjs` | `pnpm run deploy:check`: secrets, lifecycle rules, type check, tests |

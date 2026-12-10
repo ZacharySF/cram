@@ -189,8 +189,8 @@ pub struct Unit {
     /// Must cover / Not on my exam (local, never shared).
     #[serde(default)]
     pub flag: Option<UnitFlag>,
-    /// The learner said "I'm struggling with this" on one of its Find what you know questions: the plan teaches it
-    /// earlier and the tutor starts there (local, never shared; read from the priming bank).
+    /// The learner said "I'm struggling with this", on the unit's panel or on one of its Find what you know
+    /// questions: the plan teaches it earlier and the tutor starts there (local, never shared).
     #[serde(default)]
     pub struggling: bool,
     #[specta(type = Num)]
@@ -2084,6 +2084,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         SheetSection,
         UnitFlag,
         UnitFlagPatch,
+        UnitStruggling,
         SchedulerInfo,
         Visibility,
         Me,
@@ -2269,6 +2270,14 @@ pub enum UnitFlag {
 pub struct UnitFlagPatch {
     /// `None` clears it.
     pub flag: Option<UnitFlag>,
+}
+
+/// "I'm struggling with this" on a whole unit (its panel), or taking it back. Marked, the plan teaches it earlier and
+/// the tutor starts there; taken back, the mark also comes off every Find what you know question of the unit.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitStruggling {
+    pub struggling: bool,
 }
 
 // ───────────────────────────── priming ("Find what you know") ─────────────────────────────

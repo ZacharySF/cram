@@ -18,6 +18,7 @@
 	import Lightbulb from '@lucide/svelte/icons/lightbulb';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Button from '#lib/dx/Button.svelte';
+	import Toggle from '#lib/dx/Toggle.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
@@ -69,6 +70,7 @@
 	const exam = $derived(g.course.examAt !== null);
 	const prior = $derived(unit ? priorWords(unit) : null);
 	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
+	const quick = $derived(g.course.quick);
 	const knewIt = $derived(!proven && unit?.prior?.level === 'known');
 	const branch = $derived(ancestors(g.prereqs, unitId));
 	const status = $derived<UnitStatus>(st?.status ?? 'ready');
@@ -233,6 +235,23 @@
 		}
 	}
 
+	// "I'm struggling with this" on the whole unit: the plan teaches it earlier and the tutor starts here; off clears it
+	let struggleBusy = $state(false);
+	async function setStruggling(on: boolean) {
+		if (!unit) return;
+		struggleBusy = true;
+		try {
+			const u = await api.setStruggling(unit.id, { struggling: on });
+			const i = g.units.findIndex((x) => x.id === u.id);
+			if (i >= 0) g.units[i] = u;
+			void store.plan.load();
+		} catch (err) {
+			ui.say(`Couldn’t change it: ${message(err)}`);
+		} finally {
+			struggleBusy = false;
+		}
+	}
+
 	// "Check what I still know": this unit alone, or with everything it builds on
 	let checking = $state(false);
 	async function check(ids: string[]) {
@@ -269,8 +288,8 @@
 			prove: { key: 'prove', label: 'Prove it', about: 'Already know it? Pass a short quiz and it counts as mastered.', icon: BadgeCheck, run: () => newQuiz(store, 'placement', [unitId]), off: agents },
 			checkpoint: {
 				key: 'checkpoint',
-				label: 'Checkpoint quiz',
-				about: 'Passing masters it and opens what it unlocks.',
+				label: quick ? 'Check yourself' : 'Checkpoint quiz',
+				about: quick ? 'A short quiz on it; passing marks it learned.' : 'Passing masters it and opens what it unlocks.',
 				icon: Flag,
 				run: () => newQuiz(store, 'checkpoint', [unitId]),
 				off: agents
@@ -287,6 +306,11 @@
 			}
 		} satisfies Record<string, Way | null>;
 		const started = status === 'learning' || tutorChat;
+		// a quick cram is one thing gone over with the tutor: nothing to place or prove, nothing it opens
+		if (quick) {
+			const [main, also]: [Way, Way | null] = proven ? [w.practice, w.review] : [w.learn, w.checkpoint];
+			return { main, also, all: [w.learn, ...(proven ? [] : [w.checkpoint]), w.practice, w.review] };
+		}
 		// the foot: one step that makes sense now, and the one beside it
 		const [main, also]: [Way, Way | null] = proven
 			? status === 'fading' && st?.cardsTotal
@@ -646,12 +670,17 @@
 							</section>
 						{/if}
 
-						<section class="map-links" aria-label="Where it sits in the map">
-							{@render side('Needs first', needs, addable.needs, 'needs')}
-							{@render side('Unlocks', unlocks, addable.unlocks, 'unlocks')}
-						</section>
+						<!-- a course of one unit has nothing to link it to -->
+						{#if g.units.length > 1}
+							<section class="map-links" aria-label="Where it sits in the map">
+								{@render side('Needs first', needs, addable.needs, 'needs')}
+								{@render side('Unlocks', unlocks, addable.unlocks, 'unlocks')}
+							</section>
+						{/if}
 
-						<p class="meta dx-label">{unit.module || 'No module'} · {minutes(unit.estMinutes)} to learn · {['', 'minor', 'important', 'central'][unit.weight] ?? ''} on the exam</p>
+						<p class="meta dx-label">
+							{[unit.module || (quick ? '' : 'No module'), `${minutes(unit.estMinutes)} to learn`, quick ? '' : `${['', 'minor', 'important', 'central'][unit.weight] ?? ''} on the exam`].filter(Boolean).join(' · ')}
+						</p>
 
 						<section class="tidy">
 							{#if deletingUnit}
@@ -690,9 +719,17 @@
 						</div>
 					</section>
 
-					{#if unit.struggling}
-						<p class="struggle">You said this one is hard for you, so the plan teaches it earlier and the tutor starts here.</p>
-					{/if}
+					<div class="struggle" class:on={unit.struggling}>
+						<Toggle
+							checked={unit.struggling}
+							disabled={struggleBusy}
+							label="I’m struggling with this"
+							hint={unit.struggling
+								? 'The plan teaches it earlier and the tutor starts here. Turn it off once it clicks.'
+								: 'Say so and the plan teaches it earlier, and the tutor starts here.'}
+							onchange={setStruggling}
+						/>
+					</div>
 
 					<section class="prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${uid}-prior`}>
 						<h3 id={`${uid}-prior`} class="dx-label">What you knew before</h3>
@@ -1146,9 +1183,12 @@
 	}
 	.struggle {
 		padding: 10px 12px;
-		border: 1px solid color-mix(in oklch, var(--dx-a2) 45%, transparent);
+		border: 1px solid var(--dx-line-2);
 		font-size: 14px;
 		color: var(--dx-ink-2);
+	}
+	.struggle.on {
+		border-color: color-mix(in oklch, var(--dx-a2) 45%, transparent);
 	}
 	.planned,
 	.prior {

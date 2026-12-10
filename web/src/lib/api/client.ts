@@ -81,6 +81,7 @@ import type {
 	UnitInput,
 	UnitPatch,
 	UnitFlagPatch,
+	UnitStruggling,
 	UpdateCheck,
 	WidgetReply
 } from './bindings.ts';
@@ -202,6 +203,8 @@ export interface Api {
 	regenerateSheet(courseId: string): Promise<CramSheet>;
 	/** Must cover / Not on my exam (or neither, with `flag: null`). */
 	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
+	/** "I'm struggling with this" on a whole unit, or taking it back (which also clears its questions' marks). */
+	setStruggling(unitId: string, body: UnitStruggling): Promise<Unit>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -476,6 +479,7 @@ export const http: Api = {
 	sheet: (courseId) => call('GET', `/courses/${enc(courseId)}/sheet`),
 	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
+	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

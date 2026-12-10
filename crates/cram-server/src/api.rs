@@ -82,6 +82,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/priming/{id}/abandon", post(abandon_priming))
         .route("/units/{id}/prior", patch(patch_prior))
         .route("/units/{id}/flag", axum::routing::put(set_flag))
+        .route("/units/{id}/struggling", axum::routing::put(set_unit_struggling))
         .route("/courses/{id}/cram", get(current_cram).post(start_cram))
         .route("/cram/{id}/block/{i}/start", post(start_block))
         .route("/cram/{id}/block/{i}/done", post(block_done))
@@ -612,6 +613,10 @@ async fn patch_prior(State(app): S, Path(id): Path<String>, Json(b): Json<PriorP
 
 async fn set_flag(State(app): S, Path(id): Path<String>, Json(b): Json<UnitFlagPatch>) -> J<Unit> {
     Ok(Json(app.set_unit_flag(id, b).await?))
+}
+
+async fn set_unit_struggling(State(app): S, Path(id): Path<String>, Json(b): Json<UnitStruggling>) -> J<Unit> {
+    Ok(Json(app.set_unit_struggling(id, b).await?))
 }
 
 async fn start_cram(State(app): S, Path(id): Path<String>, Json(b): Json<StartCram>) -> J<CramSession> {

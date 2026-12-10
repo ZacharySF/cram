@@ -1810,7 +1810,7 @@ export function createFixture(): Api {
 		return clone({
 			course: course(cid),
 			sources: db.sources.filter((s) => s.courseId === cid),
-			units: unitsOf(cid).map((u) => ({ ...u, struggling: bankFor(u).some((q) => strugglingQuestions.has(q.id)) })),
+			units: unitsOf(cid).map((u) => ({ ...u, struggling: unitStruggling(u.id) })),
 			prereqs: prereqsOf(cid),
 			states: states(cid),
 			chats: db.chats.filter((x) => x.courseId === cid)
@@ -2160,11 +2160,19 @@ export function createFixture(): Api {
 	const runs = new Map<string, Run>();
 	/** Questions the learner said they're struggling with: the question stays; its unit moves up the plan. */
 	const strugglingQuestions = new Set<string>();
-	/** A unit is marked when any of its questions is. */
+	/** Units marked on their panel (never asked about, or marked there). */
+	const strugglingUnits = new Set<string>();
+	/** A unit is marked when it is, or any of its questions is. */
 	const unitStruggling = (unitId: string) => {
 		const u = db.units.find((x) => x.id === unitId);
-		return !!u && bankFor(u).some((x) => strugglingQuestions.has(x.id));
+		return strugglingUnits.has(unitId) || (!!u && bankFor(u).some((x) => strugglingQuestions.has(x.id)));
 	};
+	/** Taking the mark back clears it from the unit and every question of it. */
+	function clearStruggling(unitId: string) {
+		strugglingUnits.delete(unitId);
+		const u = db.units.find((x) => x.id === unitId);
+		for (const x of u ? bankFor(u) : []) strugglingQuestions.delete(x.id);
+	}
 	const run = (sid: string) => {
 		const r = runs.get(sid);
 		if (!r) throw new Error('That session no longer exists.');
@@ -2445,12 +2453,8 @@ export function createFixture(): Api {
 		const ours = r.s.current?.id === f.questionId || r.asked.has(f.questionId) || r.waiting?.q.id === f.questionId;
 		if (!ours) throw new Error('That question isn’t part of this session.');
 		const unitId = r.bank.find((x) => x.id === f.questionId)?.unitId ?? r.waiting?.q.unitId ?? r.s.current?.unitId ?? '';
-		const unit = db.units.find((u) => u.id === unitId);
 		if (f.struggling) strugglingQuestions.add(f.questionId);
-		else {
-			strugglingQuestions.delete(f.questionId);
-			for (const x of unit ? bankFor(unit) : []) strugglingQuestions.delete(x.id);
-		}
+		else clearStruggling(unitId);
 		if (r.s.current?.unitId === unitId) r.s.current.struggling = f.struggling;
 		if (r.s.feedback?.question.unitId === unitId) r.s.feedback.question.struggling = f.struggling;
 		changed(r);
@@ -3865,6 +3869,8 @@ export function createFixture(): Api {
 		async stop(cid) {
 			await tick();
 			const c = chat(cid);
+			// like the server: a stop of something running stays in the chat, so a reload still shows it stopped
+			if (c.status === 'working' || c.status === 'asking') note(c, 'You stopped it here', 'stop');
 			c.status = 'ready';
 			emit({ type: 'chatStatus', chatId: cid, status: 'ready', error: '' });
 		},
@@ -4279,6 +4285,16 @@ export function createFixture(): Api {
 			emit({ type: 'planChanged', courseId: u.courseId });
 			emit({ type: 'sheetChanged', courseId: u.courseId });
 			return clone(u);
+		},
+		async setStruggling(uid, b) {
+			await tick();
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) throw new Error('That unit no longer exists.');
+			if (b.struggling) strugglingUnits.add(uid);
+			else clearStruggling(uid);
+			emit({ type: 'graphChanged', courseId: u.courseId });
+			emit({ type: 'planChanged', courseId: u.courseId });
+			return { ...clone(u), struggling: b.struggling };
 		},
 		async scheduler() {
 			await tick();

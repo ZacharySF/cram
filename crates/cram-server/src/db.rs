@@ -34,6 +34,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/014_chat_thinking.sql"),
     include_str!("../migrations/015_answering.sql"),
     include_str!("../migrations/016_accounts_safety.sql"),
+    include_str!("../migrations/017_unit_struggling.sql"),
 ];
 
 #[derive(Clone)]
@@ -685,10 +686,11 @@ pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {
 
 // ───────────────────────────── units and prereqs ─────────────────────────────
 
-/// Units with their local flag (Must cover / Not on my exam) and whether the learner is struggling with one of its
-/// Find what you know questions.
-const UNITS: &str = "SELECT u.*, f.flag AS flag, EXISTS (SELECT 1 FROM priming_questions p WHERE p.unit_id = u.id \
-     AND p.struggling = 1) AS struggling FROM units u LEFT JOIN course_unit_flags f ON f.unit_id = u.id";
+/// Units with their local flag (Must cover / Not on my exam) and whether the learner is struggling with it: marked on
+/// its panel, or on one of its Find what you know questions.
+const UNITS: &str = "SELECT u.*, f.flag AS flag, (u.marked_struggling = 1 OR EXISTS (SELECT 1 FROM priming_questions p \
+     WHERE p.unit_id = u.id AND p.struggling = 1)) AS struggling FROM units u \
+     LEFT JOIN course_unit_flags f ON f.unit_id = u.id";
 
 pub fn units(c: &Connection, course_id: &str) -> ApiResult<Vec<Unit>> {
     all(c, &format!("{UNITS} WHERE u.course_id = ?1 ORDER BY u.created_at, u.rowid"), [course_id], unit_row)
@@ -1378,20 +1380,32 @@ pub fn set_struggling(c: &Connection, id: &str, struggling: bool) -> ApiResult<(
 }
 
 /// Taking "I'm struggling with this" back: the mark comes off the question's whole unit, so no other question of it
-/// keeps the unit marked.
+/// (and not the unit's own mark) keeps the unit marked.
 pub fn clear_unit_struggling(c: &Connection, question_id: &str) -> ApiResult<()> {
-    c.execute(
-        "UPDATE priming_questions SET struggling = 0 WHERE struggling = 1 AND (course_id, unit_id) = \
-         (SELECT course_id, unit_id FROM priming_questions WHERE id = ?1)",
-        [question_id],
-    )?;
+    let unit: Option<String> =
+        c.query_row("SELECT unit_id FROM priming_questions WHERE id = ?1", [question_id], |r| r.get(0)).optional()?;
+    if let Some(unit) = unit {
+        set_unit_struggling(c, &unit, false)?;
+    }
     Ok(())
 }
 
-/// The course's units the learner said they're struggling with (on any of their questions).
+/// "I'm struggling with this" on a whole unit (its panel). Taking it back clears every mark the unit has, on the unit
+/// and on its questions.
+pub fn set_unit_struggling(c: &Connection, unit_id: &str, struggling: bool) -> ApiResult<()> {
+    c.execute("UPDATE units SET marked_struggling = ?2 WHERE id = ?1", params![unit_id, struggling])?;
+    if !struggling {
+        c.execute("UPDATE priming_questions SET struggling = 0 WHERE struggling = 1 AND unit_id = ?1", [unit_id])?;
+    }
+    Ok(())
+}
+
+/// The course's units the learner said they're struggling with (on the unit, or on any of its questions).
 pub fn struggling_units(c: &Connection, course_id: &str) -> ApiResult<HashSet<Id>> {
-    let mut stmt =
-        c.prepare_cached("SELECT DISTINCT unit_id FROM priming_questions WHERE course_id = ?1 AND struggling = 1")?;
+    let mut stmt = c.prepare_cached(
+        "SELECT unit_id FROM priming_questions WHERE course_id = ?1 AND struggling = 1 \
+         UNION SELECT id FROM units WHERE course_id = ?1 AND marked_struggling = 1",
+    )?;
     let ids = stmt.query_map([course_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
     Ok(ids)
 }

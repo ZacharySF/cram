@@ -297,6 +297,20 @@ impl App {
         Ok(unit)
     }
 
+    /// "I'm struggling with this" on a whole unit, or taking it back (`db::set_unit_struggling`).
+    pub async fn set_unit_struggling(&self, id: String, p: UnitStruggling) -> ApiResult<Unit> {
+        let unit = self
+            .db
+            .call(move |c| {
+                db::unit(c, &id)?;
+                db::set_unit_struggling(c, &id, p.struggling)?;
+                db::unit(c, &id)
+            })
+            .await?;
+        self.graph_changed(&unit.course_id);
+        Ok(unit)
+    }
+
     // ───────────────────────────── prereqs ─────────────────────────────
 
     pub async fn link(&self, p: Prereq) -> ApiResult<()> {

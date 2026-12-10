@@ -1517,8 +1517,8 @@ export type Unit = {
 	/**  Must cover / Not on my exam (local, never shared). */
 	flag?: UnitFlag | null,
 	/**
-	 *  The learner said "I'm struggling with this" on one of its Find what you know questions: the plan teaches it
-	 *  earlier and the tutor starts there (local, never shared; read from the priming bank).
+	 *  The learner said "I'm struggling with this", on the unit's panel or on one of its Find what you know
+	 *  questions: the plan teaches it earlier and the tutor starts there (local, never shared).
 	 */
 	struggling?: boolean,
 	createdAt: number,
@@ -1611,6 +1611,14 @@ export type UnitStatus =
 "mastered" | 
 /**  Was mastered, but its cards' predicted recall fell below the target: needs review. */
 "fading";
+
+/**
+ *  "I'm struggling with this" on a whole unit (its panel), or taking it back. Marked, the plan teaches it earlier and
+ *  the tutor starts there; taken back, the mark also comes off every Find what you know question of the unit.
+ */
+export type UnitStruggling = {
+	struggling: boolean,
+};
 
 /**  Result of checking the origin share for a newer revision. */
 export type UpdateCheck = {

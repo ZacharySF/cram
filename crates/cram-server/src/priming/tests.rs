@@ -186,7 +186,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");
@@ -1063,6 +1063,29 @@ async fn struggling_is_the_units_mark_on_every_question_of_it_and_comes_off_whol
     let s = struggling(&app, s.id.clone(), mark(&stretch.id, false)).await.expect("back");
     assert!(!s.current.expect("still asking").struggling);
     assert!(bank_rows_of(&app, &course_id).await.iter().all(|r| !r.struggling));
+    assert!(!units_of(&app, &course_id).await.iter().any(|u| u.struggling));
+}
+
+#[tokio::test]
+async fn struggling_on_the_units_panel_marks_a_unit_never_asked_and_taking_it_back_clears_its_questions() {
+    let (app, units, s) = limits_session("strugglingpanel").await;
+    let course_id = units[0].course_id.clone();
+    let other = units.last().expect("units").clone();
+    // A unit never asked about, marked from its panel: the unit (and with it the plan and the tutor) sees it.
+    let u = app.set_unit_struggling(other.id.clone(), UnitStruggling { struggling: true }).await.expect("mark");
+    assert!(u.struggling);
+    let cid = course_id.clone();
+    let marked = app.db.call(move |c| db::struggling_units(c, &cid)).await.expect("marked");
+    assert!(marked.contains(&other.id));
+    // Marked on a question, taken back from the panel: the question's mark comes off too.
+    let core = s.current.clone().expect("core");
+    struggling(&app, s.id.clone(), StrugglingWith { question_id: core.id.clone(), struggling: true }).await.expect("q");
+    let u = app.set_unit_struggling(core.unit_id.clone(), UnitStruggling { struggling: false }).await.expect("back");
+    assert!(!u.struggling);
+    assert!(bank_rows_of(&app, &course_id).await.iter().all(|r| r.question.unit_id != core.unit_id || !r.struggling));
+    // Taken back from the panel, the unit's own mark comes off.
+    let u = app.set_unit_struggling(other.id.clone(), UnitStruggling { struggling: false }).await.expect("off");
+    assert!(!u.struggling);
     assert!(!units_of(&app, &course_id).await.iter().any(|u| u.struggling));
 }
 

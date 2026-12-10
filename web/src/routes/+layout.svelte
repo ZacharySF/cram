@@ -1,6 +1,5 @@
 <script lang="ts">
-	import '@fontsource-variable/inter';
-	import '@fontsource-variable/fredoka';
+	import '@fontsource-variable/hanken-grotesk';
 	import '@fontsource-variable/geist-mono';
 	import '@fontsource/geist-pixel';
 	import 'katex/dist/katex.min.css';

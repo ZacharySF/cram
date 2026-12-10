@@ -114,16 +114,15 @@
 			{@const top = i === 0}
 			<li id={`pal-${item.id}`} role="option" aria-selected={i === at} data-row={i}>
 				<button type="button" tabindex="-1" class:top class:on={i === at} onpointermove={() => (at = i)} onclick={() => run(item)}>
-					{#if i === at}<DitherFill ramp="left" from={-0.3} to={0.5} cell={2} colors={[ink.accent]} />{/if}
+					{#if i === at}<DitherFill ramp="up" from={-0.25} to={top ? 0.42 : 0.5} cell={2} colors={[ink.accent]} />{/if}
 					<span class="ic" aria-hidden="true"><Icon /></span>
-					<span class="label">{#each marks(item.label) as part, p (p)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
-					<span class="tag">{KIND[item.kind]}</span>
+					<span class="text">
+						<span class="label">{#each marks(item.label) as part, p (p)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
+						{#if top && item.hint}<span class="sub">{item.hint}</span>{/if}
+					</span>
+					<span class="tag">{top ? `top hit · ${KIND[item.kind]}` : KIND[item.kind]}</span>
 					<span class="end">
-						{#if top}
-							<span class="hint dx-label">{item.hint ? `Top hit · ${item.hint}` : 'Top hit'}</span>
-						{:else if item.hint}
-							<span class="hint dx-label">{item.hint}</span>
-						{/if}
+						{#if !top && item.hint}<span class="hint dx-label">{item.hint}</span>{/if}
 						{#if item.keys}<kbd class="own" aria-label={`Shortcut ${item.keys}`}>{item.keys}</kbd>{/if}
 						{#if i === at}<kbd aria-label="Enter"><CornerDownLeft size={10} /></kbd>{/if}
 						{#if !top}<kbd aria-label={`Control ${i}`}>ctrl {i}</kbd>{/if}
@@ -217,6 +216,8 @@
 		padding: 0 10px;
 		background: none;
 		border: 0;
+		border-radius: var(--dx-r);
+		overflow: hidden;
 		color: var(--dx-ink-2);
 		font: inherit;
 		font-size: 14px;
@@ -226,11 +227,29 @@
 	button > :not(:global(canvas)) {
 		position: relative;
 	}
+	/* the top hit: its own block, bigger, with its hint under it */
+	li:first-child {
+		padding-block-end: 6px;
+		margin-block-end: 6px;
+		border-block-end: 1px solid var(--dx-line);
+	}
 	button.top {
-		min-block-size: max(50px, var(--dx-tap));
-		padding: 0 12px;
-		font-size: 16px;
+		min-block-size: max(58px, var(--dx-tap));
+		padding: 6px 12px;
+		font-size: 17px;
 		font-weight: 500;
+	}
+	.text {
+		display: grid;
+		min-inline-size: 0;
+	}
+	.sub {
+		font-size: 12.5px;
+		font-weight: 400;
+		color: var(--dx-ink-3);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	button.on {
 		color: var(--dx-ink);
@@ -271,11 +290,16 @@
 		flex: none;
 		padding: 0 5px;
 		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r-sm);
 		background: var(--dx-sunk);
 		color: var(--dx-ink-3);
-		font-size: 11px;
-		font-weight: 500;
+		font-family: var(--dx-mono);
+		font-size: 10.5px;
 		line-height: 16px;
+	}
+	.top .tag {
+		color: var(--dx-accent-ink);
+		border-color: color-mix(in oklch, var(--dx-accent) 45%, transparent);
 	}
 	.end {
 		display: flex;

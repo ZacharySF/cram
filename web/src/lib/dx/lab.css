@@ -1,10 +1,13 @@
 /*
  * CRAM's world, ported from Puppy's dither lab and scoped to `.dx`: dark square panes over a dithered field, hairlines
  * instead of shadows, colour only where something means something. The palette (`--dx-h`, `--dx-c`, the accents, the
- * chat colour, the quiz feedback hues) comes from theme.svelte.ts, set on the root; everything here is derived from it.
- * Kitty's restraint: the one primary action is inverted ink, chrome stays quiet. Type is Inter throughout
- * (sentence-case labels, light figures) with a Fredoka wordmark; mono is for code and keys only. Controls are rounded
- * (pill buttons and chips, 8px fields); the panes they sit in stay square.
+ * chat colour, the quiz feedback hues, the dither tiles) comes from theme.svelte.ts, set on the root; everything here
+ * is derived from it. Kitty's restraint: the one primary action is inverted ink, chrome stays quiet.
+ *
+ * Type: Hanken Grotesk for reading, Geist Mono for labels and controls, Geist Pixel for big numbers and titles. The
+ * name is the mark plus CRAM in Geist Bold (Logo.svelte). Controls are square with slightly rounded corners
+ * (`--dx-r`); panes stay square. Hover and selected are dither, never a flat tint: `.dx-dith` gives any row or tab a
+ * faint dither on hover and the accent rising from its foot when it is the current one.
  */
 .dx {
 	--dx-h: 255;
@@ -26,19 +29,23 @@
 	--dx-ink: oklch(0.95 calc(var(--dx-c) * 0.6) var(--dx-h));
 	--dx-ink-2: oklch(0.82 var(--dx-c) var(--dx-h));
 	--dx-ink-3: oklch(0.68 calc(var(--dx-c) * 1.2) var(--dx-h));
-	--dx-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
-	--dx-word: 'Fredoka Variable', 'Fredoka', var(--dx-sans);
+	--dx-sans: 'Hanken Grotesk Variable', 'Hanken Grotesk', system-ui, sans-serif;
 	--dx-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
 	--dx-pixel: 'Geist Pixel', 'Geist Mono Variable', monospace;
+	/* the name beside the mark, and nothing else */
+	--dx-word: 'Geist Variable', 'Geist', var(--dx-sans);
 	--dx-ease: cubic-bezier(0.16, 1, 0.3, 1);
 	--dx-gap: 6px;
 	--dx-tap: 32px;
+	/* controls: square, the corners just softened; small boxes (checks, keys) a touch less */
+	--dx-r: 4px;
+	--dx-r-sm: 3px;
 
 	color: var(--dx-ink);
 	font-family: var(--dx-sans);
 	font-size: 14px;
 	line-height: 1.5;
-	font-feature-settings: normal;
+	font-feature-settings: 'ss01', 'cv11';
 	-webkit-font-smoothing: antialiased;
 }
 @media (pointer: coarse) {
@@ -78,7 +85,7 @@ body {
 }
 .dx ::-webkit-scrollbar-thumb {
 	background: var(--dx-line-2);
-	border-radius: 999px;
+	border-radius: var(--dx-r-sm);
 }
 .dx :focus-visible {
 	outline: 1px solid var(--dx-accent-ink);
@@ -124,58 +131,41 @@ body {
 	background-size: var(--scrim-size);
 }
 
-/* code only: never UI chrome */
 .dx-mono {
 	font-family: var(--dx-mono);
 	font-size: 12px;
 	letter-spacing: 0;
 }
-/* a small sentence-case label: no caps, no tracking */
+/* a small label: mono, sentence case */
 .dx-label {
-	font-family: var(--dx-sans);
-	font-size: 12.5px;
-	font-weight: 600;
-	line-height: 1.3;
+	font-family: var(--dx-mono);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 1.4;
 	letter-spacing: 0;
 	color: var(--dx-ink-3);
 }
-/* headings that used the pixel face: now Inter semibold, sized where used */
 .dx-pixel {
-	font-family: var(--dx-sans);
-	font-weight: 600;
-	letter-spacing: -0.015em;
+	font-family: var(--dx-pixel);
+	font-weight: 400;
+	letter-spacing: 0;
 }
 .dx-title {
-	font-family: var(--dx-sans);
-	font-weight: 600;
+	font-family: var(--dx-pixel);
+	font-weight: 400;
 	font-size: 26px;
-	line-height: 1.15;
-	letter-spacing: -0.02em;
+	line-height: 1.1;
+	letter-spacing: 0;
 	color: var(--dx-ink);
 	text-wrap: balance;
 }
-/* the wordmark: Fredoka, its bang in the accent */
-.dx-word {
-	font-family: var(--dx-word);
-	font-weight: 600;
-	font-size: 24px;
-	line-height: 1;
-	letter-spacing: 0.005em;
-	white-space: nowrap;
-	color: var(--dx-ink);
-}
-.dx-word .bang,
-.dx-word b {
-	font-weight: inherit;
-	color: var(--dx-accent);
-}
-/* a big figure: light, tabular, tight */
+/* a big number: pixel digits */
 .dx-figure {
-	font-family: var(--dx-sans);
-	font-weight: 300;
-	font-size: 56px;
+	font-family: var(--dx-pixel);
+	font-weight: 400;
+	font-size: 44px;
 	line-height: 1;
-	letter-spacing: -0.03em;
+	letter-spacing: 0;
 	font-variant-numeric: tabular-nums;
 }
 .dx-soft {
@@ -191,22 +181,63 @@ body {
 	color: var(--dx-ink-2);
 	padding: 0 4px;
 	border: 1px solid var(--dx-line-2);
-	border-radius: 5px;
+	border-radius: var(--dx-r-sm);
 	line-height: 16px;
 	display: inline-block;
 	min-inline-size: 18px;
 	text-align: center;
 }
 
-/* icon buttons: round, quiet until pointed at */
+/*
+ * Dither states for any row, tab or small control: a faint ink dither rising from the foot on hover, the accent's
+ * rising from the foot when it is the current one (`.on`, or the ARIA state that says so). The element needs no
+ * position of its own; the dots sit under its content.
+ */
+.dx-dith {
+	position: relative;
+	isolation: isolate;
+}
+.dx-dith::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	pointer-events: none;
+	background-image: var(--dx-dot-hover);
+	background-size: var(--dx-dot-hover-size);
+	background-position: left bottom;
+	background-repeat: repeat-x;
+	image-rendering: pixelated;
+	opacity: 0;
+	transition: opacity 140ms var(--dx-ease);
+}
+.dx-dith:hover::before,
+.dx-dith:focus-visible::before {
+	opacity: 1;
+}
+.dx-dith.on::before,
+.dx-dith[aria-current='page']::before,
+.dx-dith[aria-current='true']::before,
+.dx-dith[aria-selected='true']::before,
+.dx-dith[aria-pressed='true']::before,
+.dx-dith[aria-checked='true']::before {
+	background-image: var(--dx-dot-on);
+	background-size: var(--dx-dot-on-size);
+	opacity: 1;
+}
+
+/* icon buttons: square, quiet until pointed at */
 .dx-icon {
+	position: relative;
+	isolation: isolate;
 	inline-size: var(--dx-tap);
 	block-size: var(--dx-tap);
 	display: inline-grid;
 	place-items: center;
 	flex: none;
 	border: 1px solid transparent;
-	border-radius: 999px;
+	border-radius: var(--dx-r);
 	background: none;
 	color: var(--dx-ink-3);
 	cursor: pointer;
@@ -214,7 +245,8 @@ body {
 }
 .dx-icon:hover {
 	color: var(--dx-ink);
-	background: var(--dx-line);
+	border-color: var(--dx-line-2);
+	background: var(--dx-dot-hover-flat) left top / var(--dx-dot-flat-size);
 }
 .dx-icon[aria-pressed='true'] {
 	color: var(--dx-ink);
@@ -236,21 +268,23 @@ body {
 	color: var(--dx-ink);
 	background: var(--dx-sunk);
 	border: 1px solid var(--dx-line-2);
-	border-radius: 8px;
-	padding: 0 12px;
+	border-radius: var(--dx-r);
+	padding: 0 10px;
 	min-block-size: var(--dx-tap);
 	outline: none;
 	inline-size: 100%;
 	transition: border-color 140ms var(--dx-ease);
 }
 .dx-textarea {
-	padding: 8px 12px;
+	padding: 8px 10px;
 	resize: vertical;
 	line-height: 1.5;
 	min-block-size: 72px;
 }
 .dx-select {
 	appearance: none;
+	font-family: var(--dx-mono);
+	font-size: 12px;
 	background-image: linear-gradient(45deg, transparent 50%, var(--dx-ink-3) 50%), linear-gradient(135deg, var(--dx-ink-3) 50%, transparent 50%);
 	background-position:
 		calc(100% - 14px) 50%,
@@ -287,29 +321,32 @@ body {
 	line-height: 1.45;
 }
 
-/* chips: pills; `--tone` tints the edge, the ink and the optional `.dx-dot` (a status) */
+/* chips: small square tags; `--tone` tints the edge, the ink and the optional `.dx-dot` (a status) */
 .dx-chip {
+	position: relative;
+	isolation: isolate;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	min-block-size: 24px;
-	padding: 0 10px;
-	font-family: var(--dx-sans);
-	font-size: 12px;
-	font-weight: 500;
-	line-height: 1.5;
+	min-block-size: 22px;
+	padding: 0 7px;
+	font-family: var(--dx-mono);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 1.4;
 	color: var(--tone, var(--dx-ink-2));
-	border: 1px solid color-mix(in oklch, var(--tone, var(--dx-ink-3)) 45%, transparent);
-	border-radius: 999px;
+	border: 1px solid color-mix(in oklch, var(--tone, var(--dx-ink-3)) 40%, transparent);
+	border-radius: var(--dx-r-sm);
 	background: var(--dx-sunk);
 	white-space: nowrap;
 }
+/* a status square in front of a chip's words */
 .dx-dot {
 	display: inline-block;
-	inline-size: 7px;
-	block-size: 7px;
+	inline-size: 6px;
+	block-size: 6px;
 	flex: none;
-	border-radius: 999px;
+	border-radius: 1px;
 	background: var(--tone, var(--dx-ink-3));
 }
 button.dx-chip {
@@ -318,11 +355,12 @@ button.dx-chip {
 button.dx-chip:hover {
 	color: var(--dx-ink);
 	border-color: var(--dx-line-3);
+	background: var(--dx-dot-hover-flat) left top / var(--dx-dot-flat-size), var(--dx-sunk);
 }
 .dx-chip[aria-pressed='true'] {
 	color: var(--dx-ink);
 	border-color: var(--dx-accent);
-	background: color-mix(in oklch, var(--dx-accent) 14%, var(--dx-sunk));
+	background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x, var(--dx-sunk);
 }
 @media (pointer: coarse) {
 	button.dx-chip {
@@ -335,9 +373,8 @@ button.dx-chip:hover {
 	background: none;
 	border: 0;
 	padding: 0;
-	font-family: var(--dx-sans);
-	font-size: 13px;
-	font-weight: 500;
+	font-family: var(--dx-mono);
+	font-size: 12px;
 	color: var(--dx-accent-ink);
 	cursor: pointer;
 	text-align: start;

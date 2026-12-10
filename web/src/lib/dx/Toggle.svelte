@@ -2,7 +2,7 @@
 	import DitherFill from './DitherFill.svelte';
 	import { ink } from './theme.svelte.ts';
 
-	/** A pill switch: on, the track fills with the dither sweep and the round knob moves right. */
+	/** A square switch, corners just softened: on, the track fills with the dither sweep and the block moves right. */
 	let {
 		checked = $bindable(false),
 		label,
@@ -56,11 +56,11 @@
 		flex: none;
 		overflow: hidden;
 		inline-size: 36px;
-		block-size: 20px;
-		margin-block-start: 1px;
+		block-size: 18px;
+		margin-block-start: 2px;
 		padding: 0;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		cursor: pointer;
 	}
@@ -74,13 +74,13 @@
 		position: absolute;
 		inset-block: 2px;
 		inset-inline-start: 2px;
-		inline-size: 14px;
-		border-radius: 999px;
+		inline-size: 12px;
+		border-radius: 2px;
 		background: var(--dx-ink-3);
 		transition: translate 180ms var(--dx-ease);
 	}
 	.knob.on {
-		translate: 16px 0;
+		translate: 18px 0;
 		background: var(--dx-ink);
 	}
 </style>

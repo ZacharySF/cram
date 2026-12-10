@@ -6,9 +6,10 @@
 	import { ink } from './theme.svelte.ts';
 
 	/**
-	 * A pill. Primary (kitty's inverted ink): near-white on the dark ground; the accent dither inside it climbs from
-	 * the bottom edge on hover and press, clipped to the pill. Secondary: a hairline pill that gathers a faint dither
-	 * on hover. Quiet: text only. Busy shows the dot-matrix loader in place of the icon. One primary per screen.
+	 * A square button, its corners just softened. Primary (kitty's inverted ink): near-white on the dark ground; the
+	 * accent dither climbs from the bottom edge on hover and press. Secondary: a hairline that gathers a faint dither
+	 * on hover. Quiet: text only, the same faint dither on hover. Busy shows the dot-matrix loader in place of the icon.
+	 * One primary per screen.
 	 */
 	let {
 		variant = 'secondary',
@@ -65,14 +66,14 @@
 		flex: none;
 		min-block-size: var(--dx-tap);
 		padding: 0 14px;
-		font-family: var(--dx-sans);
-		font-size: 13.5px;
+		font-family: var(--dx-mono);
+		font-size: 12px;
 		font-weight: 500;
 		line-height: 1;
 		color: var(--dx-ink);
 		background: transparent;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		cursor: pointer;
 		overflow: hidden;
 		isolation: isolate;
@@ -80,9 +81,9 @@
 		transition: border-color 160ms var(--dx-ease);
 	}
 	.btn.lg {
-		min-block-size: 44px;
-		padding: 0 22px;
-		font-size: 15px;
+		min-block-size: 40px;
+		padding: 0 18px;
+		font-size: 13px;
 	}
 	.btn.wide {
 		inline-size: 100%;
@@ -91,11 +92,11 @@
 		position: relative;
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
+		gap: 8px;
 	}
 	.in :global(svg) {
-		inline-size: 16px;
-		block-size: 16px;
+		inline-size: 14px;
+		block-size: 14px;
 	}
 	.primary {
 		color: var(--dx-ground);
@@ -121,7 +122,7 @@
 	}
 	.quiet:hover {
 		color: var(--dx-ink);
-		background: var(--dx-line);
+		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
 	}
 	.btn:disabled {
 		cursor: not-allowed;

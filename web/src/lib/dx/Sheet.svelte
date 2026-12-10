@@ -72,7 +72,8 @@
 		<button type="button" class="dx-icon close" aria-label="Close" title="Close (Esc)" onclick={onclose}><X /></button>
 	</header>
 	<div class="body">{@render children()}</div>
-	{#if footer}<footer>{@render footer()}</footer>{/if}
+	<!-- a plain div, not <footer>: content blockers' cosmetic filters can hide footers, and these are the sheet's actions -->
+	{#if footer}<div class="actions" role="group" aria-label="Actions">{@render footer()}</div>{/if}
 </div>
 
 <style>
@@ -97,7 +98,7 @@
 		outline: none;
 	}
 	header,
-	footer {
+	.actions {
 		flex: none;
 	}
 	header {
@@ -118,7 +119,7 @@
 		padding: 18px 22px 22px;
 		min-block-size: 0;
 	}
-	footer {
+	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-end;

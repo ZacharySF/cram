@@ -145,6 +145,14 @@ Dead CSS/fonts, the `components/dock/` naming made true again, duplicate "Sharin
 data without real names or emails, docs/architecture.md and README updated (accounts are optional, links,
 dock, priming), PRODUCT.md updated with the decisions (optional accounts, the new logo, rounded-square controls).
 
+### I. Graphs and diagrams in chat (queued: after the #6-onward dedupe review is decided)
+Agents currently fall back to ASCII drawings (seen in a real tutor chat). Build a real drawing engine for every
+chat (tutor, guide, branches, builder) and anywhere else agents write: function plots (with KaTeX labels), vectors
+and geometry, number lines, tangent lines, areas under curves, diagrams and flows, rendered in CRAM's look,
+interactive where it helps (sliders, hover values), sharp at any size and readable on the phone. Agents call it
+through a typed host tool/markdown block instead of free-form ASCII; the prompt forbids ASCII art. Planned in
+detail once the review is decided.
+
 ### H. Process (do first)
 1. Protect `main`: pull request + Michael's approving review required, no self-merge, no force pushes.
 2. All of this lands as reviewable PRs from a `rework/*` branch, each with before/after screenshots.

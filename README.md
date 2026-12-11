@@ -253,6 +253,14 @@ cargo build --release -p cram-server
 
 `OMP_BIN` points at a different omp executable.
 
+### Cat tutor voices
+
+The Cat tutor (the easter egg: type `meow`) talks in one of three ways, switched in its stage's bar: **Voice** (the default), **Meows** (cat chatter made in the browser, no files needed) or **Off**. Voice is [Piper](https://github.com/rhasspy/piper), run by the CRAM server so it sounds the same in the browser, the desktop app and on your phone. Without Piper the cat uses the browser's own voice, and where there is none it writes in silence.
+
+1. Install Piper: on NixOS `nixpkgs#piper-tts` (`environment.systemPackages = [ pkgs.piper-tts ];`), elsewhere `pipx install piper-tts` or a [release build](https://github.com/rhasspy/piper/releases). CRAM runs `piper` from your `PATH`, or `PIPER_BIN`.
+2. Download a voice, both its `.onnx` and its `.onnx.json`, from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US) (`en_US-amy-medium` or `en_US-lessac-medium` are good) into `voices/` in the data folder, `~/.local/share/cram/voices/`. CRAM uses the first one there by name, or the `.onnx` that `CRAM_VOICE` names.
+3. No restart needed: each message asks for Piper anew, and the bar shows `Voice: Piper` once it speaks.
+
 <br>
 
 ## Reference

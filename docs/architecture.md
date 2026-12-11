@@ -202,6 +202,7 @@ modified.
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
 | POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
+| POST `/tts` | `TtsRequest` → `audio/wav`: the Cat tutor's words in Piper's voice (`tts.rs`: `PIPER_BIN` or `piper` on PATH, voice `CRAM_VOICE` or the first `.onnx` in `<data>/voices/`; at most 2000 characters; recent clips cached in memory); 503 without Piper or a voice, and the stage falls back to the browser's voice |
 | POST `/courses/:id/build` | `BuildRequest` (instructions, videos, card kinds, effort) → `Chat` (a Builder chat that reads all sources and builds the map) |
 | POST `/courses/:id/units` | `UnitInput` → `Unit` |
 | PATCH `/units/:id` | `UnitPatch` → `Unit` |

@@ -15,7 +15,7 @@
  * `?account=skipped` signed out after "Use without an account". `&device=wait|expired|failed` holds a device sign-in
  * in that state (it otherwise finishes on its own after six seconds).
  */
-import type { Api, StreamState } from './client.ts';
+import { http, type Api, type StreamState } from './client.ts';
 import type {
 	Account,
 	AgentInfo,
@@ -1734,6 +1734,12 @@ function seed(): Db {
 
 export function createFixture(): Api {
 	const db = seed();
+	// the demo has no Piper, so the cat falls back to the browser's voice; `?tts=live` (kept for the tab, `?tts=0`
+	// forgets it) asks the real server behind the dev proxy instead, to hear Piper with the demo's chats
+	const ttsParam = new URLSearchParams(location.search).get('tts');
+	if (ttsParam === 'live') sessionStorage.setItem('cram.fixture.tts', 'live');
+	if (ttsParam === '0') sessionStorage.removeItem('cram.fixture.tts');
+	const liveTts = sessionStorage.getItem('cram.fixture.tts') === 'live';
 	const listeners = new Set<(e: Event) => void>();
 	const emit = (e: Event) => {
 		for (const l of listeners) l(clone(e));
@@ -3465,6 +3471,11 @@ export function createFixture(): Api {
 			// omp takes a moment to read it
 			await wait(1200);
 			return demoHear(b.text ?? '');
+		},
+		async tts(b) {
+			if (liveTts) return http.tts(b);
+			await tick();
+			throw new Error('The demo has no Piper voice.');
 		},
 		sourceUrl: (sid) => {
 			const s = db.sources.find((x) => x.id === sid);

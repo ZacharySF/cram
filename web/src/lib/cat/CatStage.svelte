@@ -2,11 +2,10 @@
 	import { untrack } from 'svelte';
 	import { asset } from '$app/paths';
 	import X from '@lucide/svelte/icons/x';
-	import Volume2 from '@lucide/svelte/icons/volume-2';
-	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import History from '@lucide/svelte/icons/history';
 	import FastForward from '@lucide/svelte/icons/fast-forward';
 	import Button from '#lib/dx/Button.svelte';
+	import Segmented from '#lib/dx/Segmented.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { dissolve, reducedMotion } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
@@ -19,14 +18,15 @@
 	import type { Chat, ChatMessage } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import CatBoard from './CatBoard.svelte';
-	import { Teacher } from './teacher.svelte.ts';
+	import { MODES, Teacher } from './teacher.svelte.ts';
 
 	/**
 	 * The Cat tutor's stage: a tutor chat shown over the whole course as a cat in glasses at a whiteboard. The board
-	 * holds the tutor's latest words, written as the cat says them aloud (it hops on every word); the lesson step or
-	 * question it asks, what's next and the message box sit on the desk beside it. It is the same chat as in the dock,
-	 * so answering here is answering there. Esc or the close button goes back to the dock on this chat; Earlier shows
-	 * the whole conversation.
+	 * holds the tutor's latest words, written as the cat says them (it hops as it talks): in meows, in a real voice
+	 * (Piper on the server, else the browser's) or silently, as the switch in the bar says. The lesson step or question
+	 * it asks, what's next and the message box sit on the desk beside it. It is the same chat as in the dock, so
+	 * answering here is answering there. Esc or the close button goes back to the dock on this chat; Earlier shows the
+	 * whole conversation.
 	 */
 	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
 
@@ -100,18 +100,9 @@
 		<span class="dx-label who">Cat tutor</span>
 		<span class="title">{chat.title}</span>
 		<span class="grow"></span>
+		{#if teacher.mode === 'voice' && teacher.voice}<span class="voice" title="Whose voice the cat speaks with">Voice: {teacher.voice}</span>{/if}
+		<span class="switch"><Segmented options={MODES} value={teacher.mode} label="How the cat talks" onchange={(m) => teacher.setMode(m)} /></span>
 		<button type="button" class="dx-icon" aria-pressed={earlier} aria-label="Earlier: the whole conversation" title="Earlier" onclick={() => (earlier = !earlier)}><History /></button>
-		<button
-			type="button"
-			class="dx-icon"
-			aria-pressed={!teacher.muted && teacher.canSpeak}
-			aria-label={teacher.canSpeak ? (teacher.muted ? 'Let the cat speak' : 'Mute the cat') : 'This browser can’t speak; the cat writes instead'}
-			title={teacher.canSpeak ? (teacher.muted ? 'Unmute' : 'Mute') : 'No voice in this browser'}
-			disabled={!teacher.canSpeak}
-			onclick={() => teacher.setMuted(!teacher.muted)}
-		>
-			{#if teacher.muted || !teacher.canSpeak}<VolumeX />{:else}<Volume2 />{/if}
-		</button>
 		<button type="button" class="dx-icon" aria-label="Back to the dock" title="Back to the dock (Esc)" onclick={close}><X /></button>
 	</header>
 
@@ -200,6 +191,7 @@
 		z-index: 80;
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: minmax(0, 1fr);
 		background: var(--dx-ground);
 		outline: none;
 	}
@@ -222,6 +214,17 @@
 		white-space: nowrap;
 		font-size: 13.5px;
 		color: var(--dx-ink-2);
+	}
+	.voice {
+		flex: none;
+		font-family: var(--dx-mono);
+		font-size: 11px;
+		color: var(--dx-ink-3);
+		white-space: nowrap;
+	}
+	.switch {
+		display: flex;
+		flex: none;
 	}
 	.grow {
 		flex: 1;
@@ -421,6 +424,10 @@
 	@media (max-width: 760px) {
 		.bar {
 			padding-inline-start: 12px;
+		}
+		/* the switch needs the room; the dialog's name still says Cat tutor */
+		.who {
+			display: none;
 		}
 		.room-col {
 			padding: 0;

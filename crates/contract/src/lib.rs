@@ -1433,6 +1433,13 @@ pub struct HearRequest {
     pub text: String,
 }
 
+/// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TtsRequest {
+    pub text: String,
+}
+
 /// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
 /// about it. Each field is one of New course's chips.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -2044,6 +2051,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CheckedLink,
         HearRequest,
         Heard,
+        TtsRequest,
         ApiError,
         AgentInfo,
         ShareOptions,

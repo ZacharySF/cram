@@ -1485,6 +1485,11 @@ export type ToolNote = {
 	ok: boolean,
 };
 
+/**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */
+export type TtsRequest = {
+	text?: string,
+};
+
 export type Unit = {
 	id: string,
 	courseId: string,

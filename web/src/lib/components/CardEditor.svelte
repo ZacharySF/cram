@@ -121,10 +121,10 @@
 		</label>
 	</div>
 	{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-	<footer>
+	<div data-footer>
 		{#if oncancel}<Button variant="quiet" onclick={oncancel}>Cancel</Button>{/if}
 		<Button variant="secondary" type="submit" disabled={!valid} {busy}>{card ? 'Save card' : 'Add card'}</Button>
-	</footer>
+	</div>
 </form>
 
 <style>
@@ -161,7 +161,7 @@
 		font-family: var(--dx-mono);
 		font-size: 11.5px;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;

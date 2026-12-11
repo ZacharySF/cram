@@ -1,12 +1,14 @@
 <script lang="ts" module>
 	import type { AgentInfo, Effort } from '#lib/api/bindings.ts';
 
-	export const EFFORTS: Effort[] = ['normal', 'more', 'max'];
-	export const EFFORT_LABEL: Record<Effort, string> = { normal: 'Normal', more: 'More', max: 'Max' };
+	export const EFFORTS: Effort[] = ['low', 'medium', 'normal', 'extraHigh', 'max'];
+	export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', normal: 'Normal', extraHigh: 'Extra high', max: 'Max' };
 	/** What each step means, said once under the rail. */
 	const EFFORT_ABOUT: Record<Effort, string> = {
-		normal: 'omp’s usual depth. Quick, and right for most things.',
-		more: 'Thinks longer before it answers or writes.',
+		low: 'Quickest answers, light thinking.',
+		medium: 'Thinks a little before it answers.',
+		normal: 'omp’s usual depth. Right for most things.',
+		extraHigh: 'Thinks longer before it answers or writes.',
 		max: 'The longest thinking omp allows. Slowest.'
 	};
 
@@ -21,9 +23,9 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 
 	/**
-	 * How much effort the agent puts in, as a stepped dithered rail: Normal (omp's own level), More, Max. The steps up
-	 * to the pick fill with the accent dither, denser the higher they are, so each step reads as more. A radio group:
-	 * arrow keys move it, a click picks. Disabled, with why, when the model can't think longer.
+	 * How much effort the agent puts in, as a stepped dithered rail: Low, Medium, Normal (omp's own level), Extra high,
+	 * Max. The steps up to the pick fill with the accent dither, denser the higher they are, so each step reads as
+	 * more. A radio group: arrow keys move it, a click picks. Disabled, with why, when the model can't think longer.
 	 */
 	let {
 		value = $bindable(),
@@ -65,7 +67,7 @@
 					onkeydown={key}
 				>
 					<span class="bar" aria-hidden="true">
-						{#if lit}<DitherFill ramp="up" from={0.15 + n * 0.25} to={0.7 + n * 0.2} cell={2} colors={[ink.accent]} />{/if}
+						{#if lit}{@const t = n / (EFFORTS.length - 1)}<DitherFill ramp="up" from={0.15 + t * 0.5} to={0.7 + t * 0.4} cell={2} colors={[ink.accent]} />{/if}
 					</span>
 					<span class="name">{EFFORT_LABEL[e]}</span>
 				</button>
@@ -86,7 +88,7 @@
 	}
 	.rail {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(5, minmax(0, 1fr));
 		gap: 4px;
 	}
 	.step {
@@ -127,6 +129,8 @@
 		outline-offset: 2px;
 	}
 	.name {
+		/* a tight rail wraps "Extra high" rather than running it into "Max" */
+		padding-inline-end: 4px;
 		font-family: var(--dx-mono);
 		font-size: 11px;
 	}
@@ -136,8 +140,9 @@
 	}
 	@media (pointer: coarse) {
 		.step {
+			/* top-aligned so the bars stay in one line when a label wraps */
 			min-block-size: 44px;
-			align-content: center;
+			align-content: start;
 		}
 	}
 </style>

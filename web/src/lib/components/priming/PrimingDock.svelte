@@ -240,7 +240,7 @@
 	</div>
 
 	{#if open}
-		<footer class="foot">
+		<div data-footer class="foot">
 			<div class="col bar-row">
 				<p class="line num" aria-live="off">
 					{#if more}<span class="more">{more}</span><span class="sep" aria-hidden="true">·</span>{/if}
@@ -266,7 +266,7 @@
 					</div>
 				{/if}
 			</div>
-		</footer>
+		</div>
 	{/if}
 </section>
 

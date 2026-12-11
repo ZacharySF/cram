@@ -1062,23 +1062,23 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
     Ok(chat)
 }
 
+/// Deletes the chat with every branch under it, stopping their agents.
 pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
-    if let Some(live) = lock(&app.agents.pool).remove(&chat_id) {
+    let rows = app.db.call(move |c| db::delete_chat(c, &chat_id)).await?;
+    let lives: Vec<Arc<Live>> = {
+        let mut pool = lock(&app.agents.pool);
+        rows.iter().filter_map(|r| pool.remove(&r.chat.id)).collect()
+    };
+    for live in lives {
         live.close();
     }
-    let row = app
-        .db
-        .call(move |c| {
-            let row = db::chat(c, &chat_id)?;
-            db::delete_chat(c, &row.chat.id)?;
-            Ok(row)
-        })
-        .await?;
-    if !row.session_file.is_empty() {
-        let _ = tokio::fs::remove_file(&row.session_file).await;
+    for row in &rows {
+        if !row.session_file.is_empty() {
+            let _ = tokio::fs::remove_file(&row.session_file).await;
+        }
+        let _ = tokio::fs::remove_file(app.prompts_dir(&row.chat.course_id).join(format!("{}.md", row.chat.id))).await;
     }
-    let _ = tokio::fs::remove_file(app.prompts_dir(&row.chat.course_id).join(format!("{}.md", row.chat.id))).await;
-    app.emit(Event::GraphChanged { course_id: row.chat.course_id });
+    app.emit(Event::GraphChanged { course_id: rows[0].chat.course_id.clone() });
     Ok(())
 }
 
@@ -1390,5 +1390,74 @@ mod tests {
         assert!(opener.contains("`latestQuiz`"), "{opener}");
         q.status = QuizStatus::Writing;
         assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
+    }
+
+    fn app() -> AppRef {
+        let data = std::env::temp_dir().join(format!("cram-chat-{}", new_id()));
+        std::fs::create_dir_all(data.join("courses")).expect("data dir");
+        let (events, _) = tokio::sync::broadcast::channel(64);
+        Arc::new(crate::app::App {
+            db: db::Db::open(&data.join("cram.db")).expect("db"),
+            events,
+            data,
+            agents: crate::agent::Agents::new(None),
+            shutdown: tokio_util::sync::CancellationToken::new(),
+            share: crate::share_client::ShareClient::new("http://127.0.0.1:9"),
+            imports: crate::share::Imports::default(),
+            fitting: Default::default(),
+            auth: Default::default(),
+        })
+    }
+
+    #[tokio::test]
+    async fn deleting_a_chat_deletes_its_branches_and_their_sessions() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let sessions = app.data.join("sessions");
+        std::fs::create_dir_all(&sessions).expect("sessions dir");
+        let row = |title: &str, parent: Option<&ChatRow>| {
+            let mut r = new_row(&course.id, title.into(), ChatRole::Tutor, vec![], Effort::Normal);
+            r.chat.parent_id = parent.map(|p| p.chat.id.clone());
+            r.session_file = sessions.join(format!("{title}.jsonl")).to_string_lossy().into_owned();
+            std::fs::write(&r.session_file, "{}").expect("session");
+            r
+        };
+        let root = row("root", None);
+        let branch = row("branch", Some(&root));
+        let deeper = row("deeper", Some(&branch));
+        let other = row("other", None);
+        let other_branch = row("other-branch", Some(&other));
+        let all = [&root, &branch, &deeper, &other, &other_branch];
+        let rows: Vec<ChatRow> = all.iter().map(|r| (*r).clone()).collect();
+        let said = message(&deeper.chat.id, Author::Learner, "hi".into());
+        app.db
+            .call(move |c| {
+                rows.iter().try_for_each(|r| db::insert_chat(c, r))?;
+                db::insert_message(c, &said)
+            })
+            .await
+            .expect("insert");
+
+        delete(&app, root.chat.id.clone()).await.expect("delete");
+
+        let (cid, did) = (course.id.clone(), deeper.chat.id.clone());
+        let (left, said) = app.db.call(move |c| Ok((db::chats(c, &cid)?, db::messages(c, &did)?))).await.expect("read");
+        let left: Vec<&str> = left.iter().map(|r| r.chat.title.as_str()).collect();
+        assert_eq!(left, ["other", "other-branch"], "the chat and every branch under it are gone");
+        assert!(said.is_empty(), "their messages too");
+        for r in all {
+            let kept = r.chat.title.starts_with("other");
+            assert_eq!(std::path::Path::new(&r.session_file).exists(), kept, "{} session", r.chat.title);
+        }
     }
 }

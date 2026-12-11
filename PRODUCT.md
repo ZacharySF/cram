@@ -62,7 +62,7 @@ docs/research/kitty-frontend.md, docs/research/learnharness.md; Puppy lab source
 - **Multiple choice by default, Mixed by choice.** Learning questions are multiple choice (fast, college-like); the course's Question types setting switches to Mixed for typed, numeric, cloze, explain and problem questions. How sure you are is asked before the reveal, on the dithered 1–10 rail.
 - **The agent dock** stays on the right with tabs for open chats; sizes beside the screen, half and half, and full screen; `/` opens it. Find what you know runs in it while the map colours itself.
 - **Struggling, not flagging.** "I'm struggling with this" raises the unit's priority in the plan and tells the tutor where to start; it never marks the question as bad.
-- **Effort** names how hard the agents think (Normal / More / Max), so it doesn't clash with "Your thinking".
+- **Effort** names how hard the agents think (Low / Medium / Normal / Extra high / Max, Normal being omp's usual level), so it doesn't clash with "Your thinking".
 
 ## Accessibility & Inclusion
 

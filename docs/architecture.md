@@ -350,10 +350,12 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
   checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
 - Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
-- **Effort** (`Effort`: Normal / More / Max; the course default in `CourseSettings.effort`, per chat in `Chat.effort`,
-  per run on builds and quizzes): always passed as `--thinking`, mapped against omp's own default `high` so each step
-  really does more: Normal → `high`, More → `xhigh`, Max → `max`. `AgentInfo.noThinking` lists models that ignore it,
-  so the UI can say so. Migration 015 renamed the old Thinking setting (its "high" read as Normal).
+- **Effort** (`Effort`: Low / Medium / Normal / Extra high / Max; the course default in `CourseSettings.effort`, per
+  chat in `Chat.effort`, per run on builds and quizzes): always passed as `--thinking`, with Normal at omp's own
+  default `high` so the steps really are ordered: Low → `low`, Medium → `medium`, Normal → `high`, Extra high →
+  `xhigh`, Max → `max`. The old stored "more" (already `xhigh`) reads as Extra high. `AgentInfo.noThinking` lists
+  models that ignore it, so the UI can say so. Migration 015 renamed the old Thinking setting (its "high" read as
+  Normal).
 
 ### Host tools (JSON Schema params; results are JSON text)
 

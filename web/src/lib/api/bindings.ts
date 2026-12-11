@@ -451,10 +451,14 @@ export type Difficulty = "easier" | "mixed" | "harder" |
  *  is slower and uses more of the learner's plan.
  */
 export type Effort = 
+/**  `low`. */
+"low" | 
+/**  `medium`. */
+"medium" | 
 /**  omp's own default level, `high`. */
 "normal" | 
 /**  `xhigh`. */
-"more" | 
+"extraHigh" | 
 /**  `max` (models without it use their highest level). */
 "max";
 

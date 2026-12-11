@@ -420,8 +420,8 @@
 		{:else if quiz.status === 'writing'}
 			<section class="intro">
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
-				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>Writing {cfg.count} questions{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
-				<p class="dx-hint">This usually takes under a minute. It opens here by itself.</p>
+				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>{quiz.questions.length ? `Writing ${quiz.questions.length} of ${cfg.count} questions` : `Writing ${cfg.count} questions`}{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
+				<p class="dx-hint">{cfg.count > 20 ? `A quiz this long is written about 15 questions at a time, roughly two minutes each, so about ${Math.ceil(cfg.count / 15) * 2} minutes.` : 'This usually takes under a minute.'} It opens here by itself.</p>
 			</section>
 		{:else if quiz.status === 'failed'}
 			<section class="intro">

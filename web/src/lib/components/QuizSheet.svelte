@@ -9,7 +9,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig } from '#lib/model.ts';
+	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -106,7 +106,7 @@
 		<div class="grid">
 			<div class="dx-field">
 				<span class="dx-label">Questions</span>
-				<Slider bind:value={cfg.count} min={3} max={30} label="Number of questions" format={(v) => `${v}`} />
+				<Slider bind:value={cfg.count} min={3} max={maxQuizCount(cfg.kind)} label="Number of questions" format={(v) => `${v}`} />
 			</div>
 			<div class="dx-field">
 				<span class="dx-label">Pass mark</span>

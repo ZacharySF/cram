@@ -22,7 +22,7 @@
 	};
 	const state = (q: Quiz) =>
 		q.status === 'writing'
-			? 'Being written'
+			? q.questions.length ? `Being written, ${q.questions.length} of ${q.config.count}` : 'Being written'
 			: q.status === 'ready'
 				? 'Ready to take'
 				: q.status === 'inProgress'

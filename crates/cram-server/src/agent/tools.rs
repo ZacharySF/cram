@@ -323,7 +323,15 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "properties": {
                     "kind": { "type": "string", "enum": ["checkpoint", "pretest", "placement", "practice", "mock"] },
                     "unitIds": { "type": "array", "items": { "type": "string" }, "description": "Units in scope (ids or titles); empty for a whole-course mock." },
-                    "count": { "type": "integer", "minimum": 1, "maximum": 60 },
+                    "count": {
+                        "type": "integer", "minimum": 1, "maximum": quiz::max_count(QuizKind::Mock),
+                        "description": format!(
+                            "At most {} for a checkpoint or pretest, {} for placement, {} for practice or a mock exam.",
+                            quiz::max_count(QuizKind::Checkpoint),
+                            quiz::max_count(QuizKind::Placement),
+                            quiz::max_count(QuizKind::Mock)
+                        )
+                    },
                     "difficulty": { "type": "string", "enum": ["easier", "mixed", "harder", "adaptive"] },
                     "kinds": { "type": "array", "items": { "type": "string", "enum": QUESTION_KINDS }, "description": "Question kinds; leave out for the course's question types (multiple choice, or a mix)." },
                     "instructions": { "type": "string" }
@@ -332,7 +340,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
             }),
         ),
         "submit_questions" => (
-            "Deliver the quiz questions, all in one call.",
+            "Deliver the quiz questions you were asked for, all in one call.",
             json!({
                 "type": "object",
                 "properties": {

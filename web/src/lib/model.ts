@@ -82,6 +82,8 @@ export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: strin
 	{ value: 'mock', label: 'Mock exam', about: 'Cumulative and exam-like, weighted by what matters most.' }
 ];
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
+/** The most questions a quiz of each kind may have; mirrors `quiz::max_count` on the server. */
+export const maxQuizCount = (k: QuizKind) => (k === 'practice' || k === 'mock' ? 100 : k === 'placement' ? 60 : 40);
 
 export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
 	{ value: 'mcq', label: 'Multiple choice' },

@@ -4111,11 +4111,37 @@ export function createFixture(): Api {
 				error: ''
 			};
 			db.quizzes.push(q);
-			void wait(1800).then(() => {
-				q.questions = questionsFor(cid, cfg);
-				q.status = 'ready';
+			if (!cfg.autoCount) {
+				void wait(1800).then(() => {
+					q.questions = questionsFor(cid, cfg);
+					q.status = 'ready';
+					emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
+				});
+				return clone(q);
+			}
+			// Auto, like the server: planning first (one point per objective in scope), then the plan written in
+			// batches of up to 15, each shown as it lands.
+			void (async () => {
+				await wait(6000);
+				const scope = cfg.unitIds.length ? cfg.unitIds : unitsOf(cid).map((u) => u.id);
+				const points = scope
+					.flatMap((u) => db.units.find((x) => x.id === u)?.objectives.map((o) => ({ unitId: u, objective: o })) ?? [])
+					.slice(0, cfg.count);
+				q.plan = points.map((p) => ({ ...p, tests: p.objective, kind: cfg.kinds[0] ?? 'mcq', difficulty: 2 }));
+				q.config.count = Math.max(1, q.plan.length);
 				emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
-			});
+				const all = questionsFor(cid, q.config);
+				const parts = q.config.count > 20 ? Math.ceil(q.config.count / 15) : 1;
+				for (let i = 1; i <= parts; i++) {
+					await wait(4000);
+					if (i < parts) q.questions = all.slice(0, Math.round((all.length * i) / parts));
+					else {
+						q.questions = all;
+						q.status = 'ready';
+					}
+					emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
+				}
+			})();
 			return clone(q);
 		},
 		async quiz(qid) {

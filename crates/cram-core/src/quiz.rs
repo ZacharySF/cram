@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use contract::PlannedQuestion;
 use serde::Serialize;
 
 use crate::graph::{ancestors, topo_order, unit_states};
@@ -386,30 +387,9 @@ pub fn finalize(quiz: &Quiz) -> (Option<f64>, Option<bool>) {
 /// the course has no units in scope.
 pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)> {
     let known: HashMap<&str, u8> = view.units.iter().map(|u| (u.id.as_str(), u.weight.max(1))).collect();
-    let mut seen = HashSet::new();
-    let scope: Vec<Id> = if config.unit_ids.is_empty() {
-        topo_order(view.units, view.prereqs)
-    } else {
-        config
-            .unit_ids
-            .iter()
-            .filter(|id| known.contains_key(id.as_str()) && seen.insert(id.as_str()))
-            .cloned()
-            .collect()
-    };
+    let (scope, prereqs) = scope(view, config);
     if scope.is_empty() {
         return Vec::new();
-    }
-    let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
-    let mut prereqs: Vec<Id> = Vec::new();
-    if config.include_prereqs {
-        for id in &scope {
-            for a in ancestors(view.prereqs, id) {
-                if known.contains_key(a.as_str()) && !in_scope.contains(a.as_str()) && !prereqs.contains(&a) {
-                    prereqs.push(a);
-                }
-            }
-        }
     }
 
     let mastery: HashMap<String, f64> = if config.difficulty == Difficulty::Adaptive {
@@ -437,6 +417,89 @@ pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id
         .filter(|&(_, n)| n > 0)
         .map(|(id, n)| (id, u8::try_from(n).unwrap_or(u8::MAX)))
         .collect()
+}
+
+/// The units a quiz asks about, in order: the scope (the whole course, in teaching order, when none is picked),
+/// and apart from it the scope's prerequisites when `include_prereqs`. Unknown and repeated ids are dropped.
+pub fn scope(view: &CourseView, config: &QuizConfig) -> (Vec<Id>, Vec<Id>) {
+    let known: HashSet<&str> = view.units.iter().map(|u| u.id.as_str()).collect();
+    let mut seen = HashSet::new();
+    let scope: Vec<Id> = if config.unit_ids.is_empty() {
+        topo_order(view.units, view.prereqs)
+    } else {
+        config.unit_ids.iter().filter(|id| known.contains(id.as_str()) && seen.insert(id.as_str())).cloned().collect()
+    };
+    let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
+    let mut prereqs: Vec<Id> = Vec::new();
+    if config.include_prereqs {
+        for id in &scope {
+            for a in ancestors(view.prereqs, id) {
+                if known.contains(a.as_str()) && !in_scope.contains(a.as_str()) && !prereqs.contains(&a) {
+                    prereqs.push(a);
+                }
+            }
+        }
+    }
+    (scope, prereqs)
+}
+
+/// Checks an Auto quiz's plan as the quiz writer sent it: 1 to `ceiling` points, each on a unit in `units`, of a
+/// kind in `kinds`, saying what it tests, and no two testing the same thing (compared without case, spacing or
+/// punctuation). Difficulty is kept to 1–3. The error tells the writer what to fix.
+pub fn validate_plan(
+    points: Vec<PlannedQuestion>,
+    units: &HashSet<&str>,
+    kinds: &[QuestionKind],
+    ceiling: u8,
+) -> Result<Vec<PlannedQuestion>, String> {
+    if points.is_empty() {
+        return Err("The plan is empty; plan at least one question.".to_owned());
+    }
+    if points.len() > usize::from(ceiling) {
+        return Err(format!(
+            "The plan has {} questions; this quiz has at most {ceiling}. Merge points that test the same thing and \
+             keep the ones that matter most.",
+            points.len()
+        ));
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    points
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let n = i + 1;
+            if !units.contains(p.unit_id.as_str()) {
+                return Err(format!("Point {n} has unitId “{}”, which is not one of this quiz's units.", p.unit_id));
+            }
+            if !kinds.contains(&p.kind) {
+                return Err(format!(
+                    "Point {n} is a {} question; allowed kinds: {}.",
+                    kind_name(p.kind),
+                    kinds.iter().map(|k| kind_name(*k)).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            let tests = p.tests.trim().to_owned();
+            if tests.is_empty() {
+                return Err(format!("Point {n} doesn't say what it tests."));
+            }
+            if let Some(first) = seen.insert(normalize(&tests), n) {
+                return Err(format!(
+                    "Points {first} and {n} both test “{tests}”. Merge them, or make each test a different thing."
+                ));
+            }
+            Ok(PlannedQuestion {
+                tests,
+                objective: p.objective.trim().to_owned(),
+                difficulty: p.difficulty.clamp(1, 3),
+                ..p
+            })
+        })
+        .collect()
+}
+
+/// A question kind's wire name ("multiSelect").
+fn kind_name(k: QuestionKind) -> String {
+    serde_json::to_value(k).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// Largest-remainder apportionment of `total` by `weights`. With `min_one`, every entry gets at least one when
@@ -501,7 +564,8 @@ pub fn max_count(kind: QuizKind) -> u8 {
     }
 }
 
-/// Sensible defaults per quiz kind.
+/// Sensible defaults per quiz kind. Practice and mock exams are Auto: as many questions as the scope needs, up to
+/// the kind's most; unit quizzes have a set count.
 pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig {
     use QuestionKind::*;
     let settings = &course.settings;
@@ -513,6 +577,7 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         unit_ids,
         include_prereqs: false,
         count: 8,
+        auto_count: false,
         kinds: kinds(&[Mcq, Short, Explain, Numeric]),
         difficulty: Difficulty::Mixed,
         time_limit_min: None,
@@ -536,14 +601,16 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
             QuizConfig { count: 10, difficulty: Difficulty::Harder, feedback: FeedbackTiming::End, ..base }
         }
         QuizKind::Practice => QuizConfig {
-            count: 10,
+            count: max_count(kind),
+            auto_count: true,
             include_prereqs: true,
             kinds: kinds(&[Mcq, MultiSelect, Short, Numeric, Explain]),
             difficulty: Difficulty::Adaptive,
             ..base
         },
         QuizKind::Mock => QuizConfig {
-            count: 30,
+            count: max_count(kind),
+            auto_count: true,
             kinds: kinds(&[Mcq, MultiSelect, TrueFalse, Short, Numeric, Cloze, Explain, Problem]),
             time_limit_min: Some(90),
             feedback: FeedbackTiming::End,
@@ -724,6 +791,7 @@ mod tests {
             title: "Checkpoint".into(),
             config: default_config(QuizKind::Checkpoint, vec!["a".into()], &course),
             status: QuizStatus::Grading,
+            plan: Vec::new(),
             questions: (0..questions)
                 .map(|i| Question { id: format!("q{i}"), ..question(QuestionKind::Short, &[], "x", 0.0) })
                 .collect(),
@@ -862,12 +930,78 @@ mod tests {
         let pl = default_config(QuizKind::Placement, vec![], &course);
         assert_eq!((pl.count, pl.difficulty, pl.pass_mark), (10, Difficulty::Harder, 0.75));
         let pr = default_config(QuizKind::Practice, vec![], &course);
-        assert_eq!((pr.count, pr.difficulty), (10, Difficulty::Adaptive));
+        assert_eq!((pr.auto_count, pr.count, pr.difficulty), (true, 100, Difficulty::Adaptive), "Auto, up to 100");
         let m = default_config(QuizKind::Mock, vec![], &course);
-        assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 1));
+        assert_eq!(
+            (m.auto_count, m.count, m.time_limit_min, m.feedback, m.kinds.len()),
+            (true, 100, Some(90), FeedbackTiming::End, 1)
+        );
+        for k in [QuizKind::Checkpoint, QuizKind::Pretest, QuizKind::Placement] {
+            assert!(!default_config(k, vec![], &course).auto_count, "{k:?}: a set count");
+        }
         for k in [QuizKind::Checkpoint, QuizKind::Pretest, QuizKind::Placement, QuizKind::Practice, QuizKind::Mock] {
             assert!(default_config(k, vec![], &course).count <= max_count(k), "{k:?}: the default fits");
         }
+    }
+
+    fn point(unit: &str, kind: QuestionKind, tests: &str) -> PlannedQuestion {
+        PlannedQuestion {
+            unit_id: unit.into(),
+            objective: " Differentiate products and quotients ".into(),
+            tests: tests.into(),
+            kind,
+            difficulty: 7,
+        }
+    }
+
+    #[test]
+    fn a_plan_is_checked_before_anything_is_written() {
+        use QuestionKind::*;
+        let units = HashSet::from(["a", "b"]);
+        let kinds = [Mcq, Numeric];
+        let good = vec![point("a", Mcq, "Product rule on x·sin x"), point("b", Numeric, "Quotient rule: value at a point")];
+        let plan = validate_plan(good.clone(), &units, &kinds, 2).expect("a good plan");
+        assert_eq!(plan.len(), 2);
+        assert_eq!((plan[0].difficulty, plan[0].objective.as_str()), (3, "Differentiate products and quotients"));
+
+        let outside = vec![point("a", Mcq, "Product rule"), point("z", Mcq, "Chain rule")];
+        let e = validate_plan(outside, &units, &kinds, 10).unwrap_err();
+        assert!(e.contains("Point 2") && e.contains("“z”"), "a unit out of scope: {e}");
+
+        let e = validate_plan(good, &units, &kinds, 1).unwrap_err();
+        assert!(e.contains("at most 1"), "over the ceiling: {e}");
+        assert!(validate_plan(vec![], &units, &kinds, 10).is_err(), "nothing planned");
+
+        let twice = vec![point("a", Mcq, "Product rule on x·sin x"), point("b", Mcq, "  product RULE on x·sin x. ")];
+        let e = validate_plan(twice, &units, &kinds, 10).unwrap_err();
+        assert!(e.contains("Points 1 and 2"), "the same thing twice: {e}");
+
+        let typed = vec![point("a", Mcq, "Product rule"), point("b", Explain, "Why the quotient rule has a minus")];
+        let e = validate_plan(typed, &units, &[Mcq], 10).unwrap_err();
+        assert!(e.contains("explain") && e.contains("allowed kinds: mcq"), "a kind the course doesn't ask: {e}");
+
+        assert!(validate_plan(vec![point("a", Mcq, "  ")], &units, &kinds, 10).is_err(), "says what it tests");
+    }
+
+    #[test]
+    fn the_scope_is_the_picked_units_and_apart_from_them_their_prerequisites() {
+        let course = course(None);
+        let units: Vec<Unit> =
+            ["a", "b", "c"].iter().enumerate().map(|(i, id)| unit(id, "M", 1, NOW + i as i64)).collect();
+        let prereqs = [edge("a", "b"), edge("b", "c")];
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &prereqs,
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
+        let (s, mut p) = scope(&view, &config(&["c", "c", "nope"], 10, true, Difficulty::Mixed));
+        p.sort();
+        assert_eq!((s, p), (vec!["c".to_owned()], vec!["a".to_owned(), "b".to_owned()]));
+        let (s, p) = scope(&view, &config(&[], 10, false, Difficulty::Mixed));
+        assert_eq!((s, p), (vec!["a".to_owned(), "b".to_owned(), "c".to_owned()], vec![]));
     }
 
     /// The real legacy quiz's shape: mcq, numeric, short and problem questions; the short one already answered.
@@ -1069,6 +1203,7 @@ mod results_tests {
             title: format!("Checkpoint {id}"),
             config: default_config(QuizKind::Checkpoint, units.iter().map(|u| (*u).to_owned()).collect(), &course),
             status,
+            plan: Vec::new(),
             questions: Vec::new(),
             answers: Vec::new(),
             score: Some(0.5),

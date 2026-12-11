@@ -7,7 +7,7 @@
 	import type { Quiz } from '#lib/api/bindings.ts';
 	import { newQuiz } from '#lib/actions.ts';
 	import { date, pct } from '#lib/format.ts';
-	import { quizKindLabel } from '#lib/model.ts';
+	import { planning, quizKindLabel } from '#lib/model.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -22,7 +22,11 @@
 	};
 	const state = (q: Quiz) =>
 		q.status === 'writing'
-			? q.questions.length ? `Being written, ${q.questions.length} of ${q.config.count}` : 'Being written'
+			? planning(q)
+				? 'Planning the questions'
+				: q.questions.length
+					? `Being written, ${q.questions.length} of ${q.config.count}`
+					: 'Being written'
 			: q.status === 'ready'
 				? 'Ready to take'
 				: q.status === 'inProgress'
@@ -63,7 +67,7 @@
 						<span class="kind dx-chip">{quizKindLabel(q.config.kind)}</span>
 						<span class="main">
 							<span class="title">{q.title}</span>
-							<span class="dx-label">{scope(q)} · {q.config.count} questions · {date(q.createdAt)}</span>
+							<span class="dx-label">{scope(q)} · {planning(q) ? 'Auto' : `${q.config.count} questions`} · {date(q.createdAt)}</span>
 						</span>
 						<span class="state" class:pass={q.passed === true}>
 							{#if q.status === 'writing' || q.status === 'grading'}<Loader kind="spiral" size={12} label={state(q)} />{/if}

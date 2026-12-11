@@ -10,7 +10,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount, unitChoices } from '#lib/model.ts';
+	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount, setQuizCount, unitChoices } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -24,10 +24,16 @@
 	let limited = $state(start.timeLimitMin !== null);
 	let limit = $state(start.timeLimitMin ?? 20);
 	let effort = $state(start.effort ?? 'normal');
+	/** The number when it isn't Auto; kept while Auto is on, so switching back finds it. */
+	let fixed = $state(start.autoCount ? setQuizCount(start.kind) : start.count);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
 	const kinds = QUIZ_KINDS.map((k) => ({ value: k.value, label: k.label }));
+	const countModes = [
+		{ value: 'auto', label: 'Auto' },
+		{ value: 'set', label: 'A number' }
+	] as const;
 	const about = $derived(QUIZ_KINDS.find((k) => k.value === cfg.kind)?.about ?? '');
 	const prereqCount = $derived(cfg.includePrereqs ? new Set(cfg.unitIds.flatMap((u) => ancestors(g.prereqs, u))).size : 0);
 	const agentOff = $derived(live.agent.value?.available === false);
@@ -42,6 +48,7 @@
 		const keep = cfg.unitIds;
 		const d = defaultQuizConfig(k, keep, g.course);
 		cfg = { ...d, instructions: cfg.instructions };
+		fixed = setQuizCount(k);
 		limited = d.timeLimitMin !== null;
 		limit = d.timeLimitMin ?? limit;
 	}
@@ -52,7 +59,9 @@
 		busy = true;
 		error = null;
 		try {
-			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), effort, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
+			// Auto: the writer plans as many as the units need, at most the kind's most.
+			const count = cfg.autoCount ? maxQuizCount(cfg.kind) : fixed;
+			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), count, effort, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
 			store.upsertQuiz(q);
 			ui.quizSheet = null;
 			await goto(`/c/${store.id}/quiz/${q.id}`);
@@ -104,7 +113,12 @@
 		<div class="grid">
 			<div class="dx-field">
 				<span class="dx-label">Questions</span>
-				<Slider bind:value={cfg.count} min={3} max={maxQuizCount(cfg.kind)} label="Number of questions" format={(v) => `${v}`} />
+				<div class="wrap"><Segmented options={countModes} value={cfg.autoCount ? 'auto' : 'set'} onchange={(v) => (cfg.autoCount = v === 'auto')} label="How many questions" /></div>
+				{#if cfg.autoCount}
+					<p class="dx-hint">As many as the units need, no repeats (at most {maxQuizCount(cfg.kind)}).</p>
+				{:else}
+					<Slider bind:value={fixed} min={3} max={maxQuizCount(cfg.kind)} label="Number of questions" format={(v) => `${v}`} />
+				{/if}
 			</div>
 			<div class="dx-field">
 				<span class="dx-label">Pass mark</span>

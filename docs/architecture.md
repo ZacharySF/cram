@@ -109,6 +109,13 @@ pub mod quiz {
     /// How many questions per unit: proportional to unit weight, boosted for low mastery/weak objectives under
     /// Adaptive, plus prerequisites when `include_prereqs` (≈25% of the count). Sums to `config.count`.
     pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)>;
+    /// The units a quiz asks about: the scope (whole course when empty) and, apart, its prerequisites.
+    pub fn scope(view: &CourseView, config: &QuizConfig) -> (Vec<Id>, Vec<Id>);
+    /// An Auto quiz's plan as the writer sent it: 1..=ceiling points, units in scope, allowed kinds, no two
+    /// testing the same thing.
+    pub fn validate_plan(points: Vec<PlannedQuestion>, units: &HashSet<&str>, kinds: &[QuestionKind], ceiling: u8)
+        -> Result<Vec<PlannedQuestion>, String>;
+    /// Practice and mock exams default to Auto (`auto_count`, `count` = the kind's most as the ceiling).
     pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig;
     /// The comment the learner adds on an answer's feedback (trimmed, up to 2000 characters). How sure they were
     /// is set with the answer, before the reveal, and never changes after it.
@@ -220,7 +227,7 @@ modified.
 | POST `/scheduler/fit` | → `SchedulerInfo` once the fit (and any rebuild) is done; 409 below 1000 reviews or while a fit runs |
 | POST `/review/check` | `CheckRequest` → `CheckResult` (agent judges a typed answer; ≤ ~10 s) |
 | GET `/courses/:id/quizzes` | → `Quiz[]` (newest first) |
-| POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions of the kinds the course's Question types allow; `QuizChanged` when Ready/Failed) |
+| POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions of the kinds the course's Question types allow; with `autoCount` it first plans them with `plan_questions`: the accepted plan is stored in `Quiz.plan` and `config.count` becomes its length, `QuizChanged` then; `QuizChanged` when Ready/Failed) |
 | GET `/quizzes/:id` | → `Quiz` |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
 | POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
@@ -345,7 +352,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   the forked file and is resumed with `--resume`. Its first prompt: the excerpt quoted as the focus plus the learner's
   question. A branch is a map node linked to its parent chat and to the parent's units.
 - **Workers** (no chat, no session): quiz writing and answer grading run in short-lived `--no-session` processes with
-  the `quiz_writer` / `grader` prompts and one host tool each (`submit_questions`, `submit_grade`). A warm grader process
+  the `quiz_writer` / `grader` prompts and one host tool each (`submit_questions`, `submit_grade`); an Auto quiz's
+  writer also has `plan_questions`, called once before any question is written. A warm grader process
   is kept for `/review/check` latency (new_session between checks). The **hearer** (`hear.rs`, prompt `hearer.md`) reads
   what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
   so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are

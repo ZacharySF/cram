@@ -36,6 +36,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/016_accounts_safety.sql"),
     include_str!("../migrations/017_unit_struggling.sql"),
     include_str!("../migrations/018_chat_images.sql"),
+    include_str!("../migrations/019_quiz_plan.sql"),
 ];
 
 #[derive(Clone)]
@@ -239,6 +240,7 @@ fn quiz_row(r: &Row) -> rusqlite::Result<Quiz> {
         config: from_json(r.get("config")?)?,
         status: dec(r.get("status")?)?,
         questions: from_json(r.get("questions")?)?,
+        plan: from_json(r.get("plan")?)?,
         answers: from_json(r.get("answers")?)?,
         score: r.get("score")?,
         passed: r.get("passed")?,
@@ -964,7 +966,7 @@ pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
 pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \
-         started_at, finished_at, error) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+         started_at, finished_at, error, plan) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         params![
             q.id,
             q.course_id,
@@ -978,7 +980,8 @@ pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
             q.created_at,
             q.started_at,
             q.finished_at,
-            q.error
+            q.error,
+            to_json(&q.plan)
         ],
     )?;
     Ok(())
@@ -987,7 +990,7 @@ pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
 pub fn update_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "UPDATE quizzes SET title=?2, config=?3, status=?4, questions=?5, answers=?6, score=?7, passed=?8, \
-         started_at=?9, finished_at=?10, error=?11 WHERE id=?1",
+         started_at=?9, finished_at=?10, error=?11, plan=?12 WHERE id=?1",
         params![
             q.id,
             q.title,
@@ -999,7 +1002,8 @@ pub fn update_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
             q.passed,
             q.started_at,
             q.finished_at,
-            q.error
+            q.error,
+            to_json(&q.plan)
         ],
     )?;
     Ok(())

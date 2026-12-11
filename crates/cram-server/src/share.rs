@@ -743,6 +743,7 @@ fn apply(
                 unit_ids: c.unit_keys.iter().filter_map(|k| unit_ids.get(k).cloned()).collect(),
                 include_prereqs: c.include_prereqs,
                 count: c.count,
+                auto_count: false,
                 kinds: c.kinds.clone(),
                 difficulty: c.difficulty,
                 time_limit_min: c.time_limit_min,
@@ -754,6 +755,7 @@ fn apply(
                 effort: None,
             },
             status: QuizStatus::Ready,
+            plan: Vec::new(),
             questions: q
                 .questions
                 .iter()

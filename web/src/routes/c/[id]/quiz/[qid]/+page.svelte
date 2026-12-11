@@ -742,12 +742,6 @@
 	.acts {
 		inline-size: 100%;
 	}
-	.dx-link.quiet {
-		color: var(--dx-ink-3);
-	}
-	.dx-link.quiet:hover {
-		color: var(--dx-ink-2);
-	}
 	/* Stop writing is destructive: red, and it asks first */
 	.dx-link.stop {
 		color: oklch(0.68 0.19 25);

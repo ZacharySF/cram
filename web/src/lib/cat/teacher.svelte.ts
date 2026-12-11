@@ -11,7 +11,7 @@
  */
 import { api } from '#lib/api/client.ts';
 import { mew, syllables, timeline } from './meow.ts';
-import { speakable } from './speakable.ts';
+import { sentences, speakable } from './speakable.ts';
 
 export type Mode = 'meows' | 'voice' | 'off';
 /** which voice Voice mode is using: Piper on the server, the browser's, or none (writing in silence) */
@@ -42,6 +42,10 @@ const AHEAD = 0.25;
 const PACE_MS = 30;
 /** Piper's loudness: a hop when it climbs over the line after falling below half of it, at most this often */
 const HOP_GAP = 0.2;
+/** the audio clock standing still this long means the browser suspended the sound: the silent clock takes over */
+const STALL_MS = 1500;
+/** how long the cat waits for Piper's next sentence before writing the rest in silence */
+const CLIP_WAIT_MS = 8000;
 
 /** Messages already said in this page load. */
 const said = new Set<string>();
@@ -186,8 +190,14 @@ export class Teacher {
 		const count = syls[syls.length - 1].word + 1;
 		let queued = 0;
 		let heard = 0;
+		let lastNow = -1;
+		let frozen = 0;
 		const pace = () => {
 			const now = ctx.currentTime;
+			// the audio clock stopped (the browser suspended the sound): the board goes on by the silent clock
+			if (now === lastNow && ++frozen * PACE_MS > STALL_MS) return this.#fallBack(run);
+			if (now !== lastNow) frozen = 0;
+			lastNow = now;
 			for (; queued < syls.length && t0 + at[queued] < now + AHEAD; queued++) mew(ctx, out, t0 + at[queued], syls[queued]);
 			for (; heard < syls.length && t0 + at[heard] <= now; heard++) {
 				if (!syls[heard].first) continue;
@@ -200,50 +210,102 @@ export class Teacher {
 		this.#clock = window.setInterval(pace, PACE_MS);
 	}
 
-	/** Piper's voice from the server; the browser's voice when the server can't. */
+	/**
+	 * Piper's voice from the server, a sentence at a time: the first sentence plays as soon as it is ready while the
+	 * next ones are made, so a long message never leaves the board blank. A sentence that fails or keeps the cat
+	 * waiting hands the rest to the silent clock; a server without Piper, to the browser's voice.
+	 */
 	async #piper(run: number, words: string) {
 		const ctx = audio();
-		let clip: AudioBuffer | null = null;
-		if (ctx) {
-			try {
-				const wav = await api.tts({ text: words });
-				if (run !== this.#run) return;
-				clip = await ctx.decodeAudioData(await wav.arrayBuffer());
-			} catch {
-				clip = null;
-			}
+		const parts = sentences(words);
+		if (!ctx || !parts.length) return this.#speech(words);
+		const counts = parts.map((p) => p.split(/\s+/).filter(Boolean).length);
+		const all = counts.reduce((a, b) => a + b, 0) || 1;
+		const clips: Promise<AudioBuffer>[] = [];
+		const want = (i: number) =>
+			(clips[i] ??= api
+				.tts({ text: parts[i] })
+				.then((r) => r.arrayBuffer())
+				.then((b) => ctx.decodeAudioData(b)));
+		const within = <T>(p: Promise<T>) => {
+			const late = Promise.withResolvers<never>();
+			this.#timers.push(window.setTimeout(() => late.reject(new Error('slow')), CLIP_WAIT_MS));
+			return Promise.race([p, late.promise]);
+		};
+		want(0);
+		if (parts.length > 1) want(1);
+		let first: AudioBuffer;
+		try {
+			first = await within(want(0));
+		} catch {
+			if (run === this.#run) this.#speech(words);
+			return;
 		}
 		if (run !== this.#run) return;
-		if (!ctx || !clip) return this.#speech(words);
 		if (!(await running(ctx))) {
 			if (run === this.#run) this.#tick();
 			return;
 		}
 		if (run !== this.#run) return;
 		this.voice = 'Piper';
-		const src = ctx.createBufferSource();
-		src.buffer = clip;
-		src.playbackRate.value = RATE;
 		const ear = ctx.createAnalyser();
 		ear.fftSize = 1024;
 		const out = ctx.createGain();
 		out.gain.value = VOLUME;
-		src.connect(ear).connect(out).connect(ctx.destination);
-		this.#source = src;
+		ear.connect(out).connect(ctx.destination);
 		this.#out = out;
+		let before = 0;
+		for (let i = 0; i < parts.length; i++) {
+			let clip: AudioBuffer;
+			try {
+				clip = i === 0 ? first : await within(want(i));
+			} catch {
+				if (run === this.#run) this.#fallBack(run);
+				return;
+			}
+			if (run !== this.#run) return;
+			if (i + 2 < parts.length) want(i + 2);
+			await this.#play(run, ctx, ear, clip, before / all, counts[i] / all);
+			if (run !== this.#run) return;
+			before += counts[i];
+		}
+		this.#finish();
+	}
+
+	/** Plays one of Piper's clips: the board writes across its share of the message, the cat hops on each rise. */
+	#play(run: number, ctx: AudioContext, ear: AnalyserNode, clip: AudioBuffer, from: number, share: number): Promise<void> {
+		const { promise, resolve: done } = Promise.withResolvers<void>();
+		const src = ctx.createBufferSource();
+		src.buffer = clip;
+		src.playbackRate.value = RATE;
+		src.connect(ear);
+		this.#source = src;
 		const length = clip.duration / RATE;
 		const t0 = ctx.currentTime + 0.03;
 		const samples = new Float32Array(ear.fftSize);
 		let loudest = 0;
 		let armed = true;
 		let last = -1;
-		src.onended = () => run === this.#run && this.#finish();
+		let lastNow = -1;
+		let frozen = 0;
+		src.onended = () => {
+			this.#stopClock();
+			done();
+		};
 		src.start(t0);
+		this.#stopClock();
 		this.#clock = window.setInterval(() => {
+			if (run !== this.#run) return;
 			const now = ctx.currentTime;
+			if (now === lastNow && ++frozen * PACE_MS > STALL_MS) {
+				this.#fallBack(run);
+				return done();
+			}
+			if (now !== lastNow) frozen = 0;
+			lastNow = now;
 			if (now < t0) return;
-			// the board writes across the clip; the cat hops on each rise of the voice's loudness
-			this.shown = Math.max(this.shown, Math.min(this.total, Math.ceil(((now - t0) / length) * this.total)));
+			const f = Math.min(1, (now - t0) / length);
+			this.shown = Math.max(this.shown, Math.min(this.total, Math.ceil((from + f * share) * this.total)));
 			ear.getFloatTimeDomainData(samples);
 			let sum = 0;
 			for (const v of samples) sum += v * v;
@@ -256,6 +318,17 @@ export class Teacher {
 				last = now;
 			} else if (level < line * 0.5) armed = true;
 		}, PACE_MS);
+		return promise;
+	}
+
+	/** Sound gave out mid-message: it stops, and the board goes on by the silent clock from where it is. */
+	#fallBack(run: number) {
+		if (run !== this.#run) return;
+		const shown = this.shown;
+		this.stop();
+		this.talking = true;
+		this.shown = shown;
+		this.#tick();
 	}
 
 	/**

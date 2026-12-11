@@ -1,7 +1,7 @@
 // node --test: what the Cat tutor says aloud (speakable.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mathWords, speakable } from './speakable.ts';
+import { mathWords, sentences, speakable } from './speakable.ts';
 
 test('powers, fractions and roots read as words', () => {
 	assert.equal(mathWords('x^2'), 'x squared');
@@ -33,4 +33,14 @@ test('inline and display maths inside a message', () => {
 	assert.equal(speakable('So $x^2$ grows fast.'), 'So x squared grows fast.');
 	assert.equal(speakable('The rule:\n$$\\frac{a}{b} = c$$'), 'The rule: a over b equals c.');
 	assert.equal(speakable('It costs $5 and $6 dollars'), 'It costs $5 and $6 dollars.');
+});
+
+test('sentences: short ones ride together, long ones split at commas, nothing lost', () => {
+	const long = `${'one, two, three, four, five, six, seven, eight, nine, ten, '.repeat(8)}done.`;
+	const text = `Hi. Now the product rule: the first term is u prime v. ${long} What is y prime?`;
+	const parts = sentences(text);
+	assert.ok(parts.length > 2, `${parts.length} parts`);
+	assert.ok(parts.every((p) => p.length <= 300 && p.length > 0));
+	assert.equal(parts.join(' ').split(/\s+/).join(' '), text.split(/\s+/).join(' '));
+	assert.ok(parts[0].startsWith('Hi. Now the product rule'), 'a tiny first sentence rides with the next');
 });

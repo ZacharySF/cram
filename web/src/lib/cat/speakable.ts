@@ -132,3 +132,41 @@ export function speakable(md: string): string {
 		.replace(/\s+/g, ' ')
 		.trim();
 }
+
+/**
+ * The words as sentences for Piper, so speech starts after the first one is made rather than the whole message.
+ * Short ones ride with the next (each is a Piper run), long ones are cut at commas, and the first is kept short
+ * (cut at a comma or space by 120 characters) so the cat starts talking quickly.
+ */
+export function sentences(words: string): string[] {
+	const out: string[] = [];
+	let carry = '';
+	for (const s of words.split(/(?<=[.!?:;])\s+/)) {
+		const t = (carry ? `${carry} ${s}` : s).trim();
+		if (!t) continue;
+		if (t.length < 40) {
+			carry = t;
+			continue;
+		}
+		carry = '';
+		if (t.length <= 300) out.push(t);
+		else {
+			let cut = '';
+			for (const piece of t.split(/(?<=,)\s+/)) {
+				if (cut && cut.length + piece.length > 300) {
+					out.push(cut);
+					cut = piece;
+				} else cut = cut ? `${cut} ${piece}` : piece;
+			}
+			if (cut) out.push(cut);
+		}
+	}
+	if (carry) out.push(carry);
+	const first = out[0];
+	if (first && first.length > 120) {
+		const at = Math.max(first.lastIndexOf(', ', 120), first.lastIndexOf(' ', 100));
+		if (at > 20) out.splice(0, 1, first.slice(0, at + 1).trim(), first.slice(at + 1).trim());
+	}
+	return out;
+}
+

@@ -20,7 +20,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Answer, AnswerPass, Question } from '#lib/api/bindings.ts';
-	import { clozeHide, quizKindLabel } from '#lib/model.ts';
+	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { chooseNext, learnWithTutor } from '#lib/actions.ts';
@@ -384,7 +384,9 @@
 		if (!quiz) return;
 		retaking = true;
 		try {
-			const n = await api.createQuiz(courseId, $state.snapshot(quiz.config));
+			// Auto plans afresh, up to the kind's most again.
+			const c = $state.snapshot(quiz.config);
+			const n = await api.createQuiz(courseId, c.autoCount ? { ...c, count: maxQuizCount(c.kind) } : c);
 			store.upsertQuiz(n);
 			await goto(`/c/${courseId}/quiz/${n.id}`);
 		} catch (e) {
@@ -443,6 +445,12 @@
 			<div class="dx-error" role="alert"><span>Couldn’t open the quiz: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
 		{:else if !quiz || !cfg}
 			<Loader kind="breathe" size={22} label="Opening the quiz" />
+		{:else if quiz.status === 'writing' && planning(quiz)}
+			<section class="intro">
+				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
+				<p class="writing"><Loader kind="spiral" size={18} label="Planning" /> <span>Planning the questions{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
+				<p class="dx-hint">The writer is working out how many questions these units need, each point once (at most {cfg.count}). Then it writes them; the quiz opens here by itself.</p>
+			</section>
 		{:else if quiz.status === 'writing'}
 			<section class="intro">
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>

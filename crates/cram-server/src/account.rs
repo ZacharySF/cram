@@ -303,7 +303,11 @@ impl App {
                 () = tokio::time::sleep(wait) => {}
             }
             if now_ms() > expires_at {
-                return self.settle(&start, SignInState::Expired, "The code ran out. Start again for a new one.".into());
+                return self.settle(
+                    &start,
+                    SignInState::Expired,
+                    "The code ran out. Start again for a new one.".into(),
+                );
             }
             match self.share.poll_device(&device, &verifier).await {
                 Ok(None) => wait = interval,
@@ -578,7 +582,9 @@ impl App {
         let sid = share_id.clone();
         let here = self
             .db
-            .call(move |c| Ok(db::courses(c)?.into_iter().find(|x| x.share.as_ref().is_some_and(|s| s.share_id == sid))))
+            .call(move |c| {
+                Ok(db::courses(c)?.into_iter().find(|x| x.share.as_ref().is_some_and(|s| s.share_id == sid)))
+            })
             .await?;
         if let Some(course) = here {
             let patch = CoursePatch { visibility: Some(Visibility::Private), ..CoursePatch::default() };
@@ -596,8 +602,11 @@ impl App {
             .call(|c| {
                 for course in db::courses(c)? {
                     let Some(share) = &course.share else { continue };
-                    let action =
-                        if course.visibility == Visibility::Private { ListingAction::Delete } else { ListingAction::Put };
+                    let action = if course.visibility == Visibility::Private {
+                        ListingAction::Delete
+                    } else {
+                        ListingAction::Put
+                    };
                     db::queue_listing(c, &share.share_id, &course.id, action)?;
                 }
                 db::retry_listings_now(c)

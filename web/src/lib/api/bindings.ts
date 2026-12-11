@@ -1089,6 +1089,18 @@ export type PlanMode =
 /**  The exam is over. */
 "after";
 
+/**  One point an Auto quiz tests, as the quiz writer planned it before writing: one question each. */
+export type PlannedQuestion = {
+	unitId: string,
+	/**  The unit objective it tests (verbatim). */
+	objective: string,
+	/**  What exactly the question tests: the one skill, fact or facet no other point covers. */
+	tests: string,
+	kind: QuestionKind,
+	/**  1–3. */
+	difficulty: number,
+};
+
 export type Pos = {
 	x: number,
 	y: number,
@@ -1363,6 +1375,8 @@ export type Quiz = {
 	config: QuizConfig,
 	status: QuizStatus,
 	questions: Question[],
+	/**  An Auto quiz's plan, one point per question; empty while it is being planned, and for a quiz of a set count. */
+	plan?: PlannedQuestion[],
 	answers: Answer[],
 	score: number | null,
 	passed: boolean | null,
@@ -1379,7 +1393,16 @@ export type QuizConfig = {
 	unitIds: string[],
 	/**  Also sample from prerequisites of the scope (interleaving, cumulative review). */
 	includePrereqs: boolean,
+	/**
+	 *  The most questions with `auto_count`, else exactly how many. Once an Auto quiz's plan is accepted it is the
+	 *  plan's length.
+	 */
 	count: number,
+	/**
+	 *  Auto: the quiz writer first plans one question per distinct testable point in scope (no repeats, no
+	 *  padding, at most `count`), then writes exactly those.
+	 */
+	autoCount?: boolean,
 	kinds: QuestionKind[],
 	difficulty: Difficulty,
 	timeLimitMin: number | null,

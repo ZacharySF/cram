@@ -564,7 +564,13 @@ pub struct QuizConfig {
     pub unit_ids: Vec<Id>,
     /// Also sample from prerequisites of the scope (interleaving, cumulative review).
     pub include_prereqs: bool,
+    /// The most questions with `auto_count`, else exactly how many. Once an Auto quiz's plan is accepted it is the
+    /// plan's length.
     pub count: u8,
+    /// Auto: the quiz writer first plans one question per distinct testable point in scope (no repeats, no
+    /// padding, at most `count`), then writes exactly those.
+    #[serde(default)]
+    pub auto_count: bool,
     pub kinds: Vec<QuestionKind>,
     pub difficulty: Difficulty,
     pub time_limit_min: Option<u16>,
@@ -605,6 +611,20 @@ pub struct Question {
     pub difficulty: u8,
 }
 
+/// One point an Auto quiz tests, as the quiz writer planned it before writing: one question each.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedQuestion {
+    pub unit_id: Id,
+    /// The unit objective it tests (verbatim).
+    pub objective: String,
+    /// What exactly the question tests: the one skill, fact or facet no other point covers.
+    pub tests: String,
+    pub kind: QuestionKind,
+    /// 1–3.
+    pub difficulty: u8,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum QuizStatus {
@@ -627,6 +647,9 @@ pub struct Quiz {
     pub config: QuizConfig,
     pub status: QuizStatus,
     pub questions: Vec<Question>,
+    /// An Auto quiz's plan, one point per question; empty while it is being planned, and for a quiz of a set count.
+    #[serde(default)]
+    pub plan: Vec<PlannedQuestion>,
     pub answers: Vec<Answer>,
     #[specta(type = Option<Num>)]
     pub score: Option<f64>,
@@ -2333,6 +2356,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         FeedbackTiming,
         QuizConfig,
         Question,
+        PlannedQuestion,
         QuizStatus,
         Quiz,
         ProgressLine,

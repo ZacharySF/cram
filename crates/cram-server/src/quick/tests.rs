@@ -114,8 +114,10 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
     let staged = app.data.join("staged-notes.md");
     std::fs::write(&staged, "eigen notes").expect("staged");
     let file = Staged { name: "notes.md".into(), path: staged, bytes: 11 };
-    let input =
-        NewQuickCram { links: vec![link("https://example.edu/eigen.pdf", "Lecture 12")], ..quick("Eigenvalues for tomorrow's quiz") };
+    let input = NewQuickCram {
+        links: vec![link("https://example.edu/eigen.pdf", "Lecture 12")],
+        ..quick("Eigenvalues for tomorrow's quiz")
+    };
     let q = create(&app, input, vec![file]).await.expect("quick cram");
 
     // made with its Tutor chat, the same any unit gets (no agent here, so it waits for one)
@@ -176,7 +178,11 @@ async fn a_bad_link_makes_nothing_and_names_the_link() {
         let file = Staged { name: "notes.pdf".into(), path: staged.clone(), bytes: 3 };
         let e = create(&app, input, vec![file]).await.unwrap_err();
         assert_eq!(e.status, axum::http::StatusCode::BAD_REQUEST);
-        assert!(e.message.contains(bad.split_once("://").map_or(bad, |(_, r)| r).split('/').next().unwrap_or(bad)), "{}", e.message);
+        assert!(
+            e.message.contains(bad.split_once("://").map_or(bad, |(_, r)| r).split('/').next().unwrap_or(bad)),
+            "{}",
+            e.message
+        );
     }
     assert!(app.db.call(|c| db::courses(c)).await.expect("courses").is_empty(), "no half-made quick cram");
     let courses: Vec<_> = std::fs::read_dir(app.data.join("courses")).expect("dir").collect();

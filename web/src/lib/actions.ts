@@ -262,7 +262,7 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 		case 'miniMock':
 			if (course) {
 				const covered = (store.plan.value?.units ?? []).filter((u) => u.depth !== null).map((u) => u.unitId);
-				ui.quizSheet = { courseId: store.id, config: { ...defaultQuizConfig('mock', [], course), unitIds: covered, count: 12, timeLimitMin: Math.max(10, b.minutes) } };
+				ui.quizSheet = { courseId: store.id, config: { ...defaultQuizConfig('mock', [], course), unitIds: covered, count: 12, autoCount: false, timeLimitMin: Math.max(10, b.minutes) } };
 			}
 			break;
 		case 'mock':

@@ -127,6 +127,13 @@ impl Narrator {
         self.say(ProgressKind::Note, text);
     }
 
+    /// The count is out of `total` from now on (an Auto quiz's plan sets it), the whole of it one batch.
+    pub fn set_total(&mut self, total: usize) {
+        self.total = total;
+        self.from = 0;
+        self.size = total;
+    }
+
     /// The writer now writes items `from + 1` to `from + size`; the count goes on from there, and a line says so.
     pub fn batch(&mut self, from: usize, size: usize) {
         self.from = from;

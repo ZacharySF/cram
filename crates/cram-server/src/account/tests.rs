@@ -200,7 +200,9 @@ async fn worker(State(w): State<Worker>, method: Method, uri: Uri, headers: Head
         ("POST", ["friends", "requests"]) => axum::Json(friends_body(true)).into_response(),
         ("POST", ["friends", "invites"]) => (
             StatusCode::CREATED,
-            axum::Json(json!({ "id": "inv1", "code": "KQTM-BXPD", "url": "https://cram.test/f/KQTM-BXPD", "expiresAt": 9 })),
+            axum::Json(
+                json!({ "id": "inv1", "code": "KQTM-BXPD", "url": "https://cram.test/f/KQTM-BXPD", "expiresAt": 9 }),
+            ),
         )
             .into_response(),
         ("POST", ["friends", "requests", _, "accept" | "decline"])
@@ -546,7 +548,10 @@ async fn listings_follow_visibility_in_the_background_and_unlisting_fails_closed
     let puts = w.calls(Method::PUT, &format!("/v1/me/courses/{sid}"));
     let edit_token = mock.shares.lock().expect("mock")[&sid].token.clone();
     assert_eq!((puts[0].bearer.as_str(), puts[0].share_token.as_str()), ("sess-1", edit_token.as_str()));
-    assert_eq!(puts[0].body, json!({ "code": "MATH 251", "title": "Calculus III", "units": 3, "visibility": "friends" }));
+    assert_eq!(
+        puts[0].body,
+        json!({ "code": "MATH 251", "title": "Calculus III", "units": 3, "visibility": "friends" })
+    );
     assert_eq!(app.account().await.expect("account").pending_listings, 0);
 
     // A rename while the service is down waits in the queue and gets there later.
@@ -746,7 +751,10 @@ async fn the_browser_signs_in_through_the_local_routes() {
     let account: Account =
         http.get(format!("{local}/api/account")).send().await.expect("get").json().await.expect("json");
     assert!(!account.signed_in && account.skipped);
-    assert_eq!(http.get(format!("{local}/api/friends")).send().await.expect("friends").status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        http.get(format!("{local}/api/friends")).send().await.expect("friends").status(),
+        StatusCode::UNAUTHORIZED
+    );
     cleanup(&app);
 }
 
@@ -763,8 +771,14 @@ fn jpeg_segment(marker: u8, data: &[u8]) -> Vec<u8> {
     [&[0xff, marker][..], &u16::try_from(data.len() + 2).expect("small").to_be_bytes(), data].concat()
 }
 fn jpeg() -> Vec<u8> {
-    [vec![0xff, 0xd8], jpeg_segment(0xe0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"), jpeg_segment(0xda, b"\0"), vec![9; 20], vec![0xff, 0xd9]]
-        .concat()
+    [
+        vec![0xff, 0xd8],
+        jpeg_segment(0xe0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"),
+        jpeg_segment(0xda, b"\0"),
+        vec![9; 20],
+        vec![0xff, 0xd9],
+    ]
+    .concat()
 }
 fn jpeg_with_exif() -> Vec<u8> {
     let j = jpeg();
@@ -810,7 +824,9 @@ async fn a_photo_on_this_computer_replaces_the_initials_without_its_metadata() {
     assert_eq!(app.put_local_profile(edited).await.expect("edit").picture, "/api/profile/local/photo?v=3");
 
     // Only pictures that parse, and not huge ones; the photo there stays.
-    for bad in [b"hello, not a picture".to_vec(), vec![], b"RIFF\x24\0\0\0WAVEfmt ".to_vec(), b"\xff\xd8\xff\xe0\0".to_vec()] {
+    for bad in
+        [b"hello, not a picture".to_vec(), vec![], b"RIFF\x24\0\0\0WAVEfmt ".to_vec(), b"\xff\xd8\xff\xe0\0".to_vec()]
+    {
         let e = app.put_local_photo(&bad).await.unwrap_err();
         assert_eq!((e.status, e.message.as_str()), (StatusCode::BAD_REQUEST, NOT_A_PHOTO), "{bad:?}");
     }

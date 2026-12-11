@@ -4246,8 +4246,27 @@ export function createFixture(): Api {
 				error: ''
 			};
 			db.quizzes.push(q);
-			// the writer's progress plays over about eight seconds, then the quiz is ready
-			playWriter(q, Math.max(60, Math.round(8000 / writerScript(q).length)));
+			if (!cfg.autoCount) {
+				// the writer's progress plays over about eight seconds, then the quiz is ready
+				playWriter(q, Math.max(60, Math.round(8000 / writerScript(q).length)));
+				return clone(q);
+			}
+			// Auto, like the server: planning first (one point per objective in scope), then the plan written in
+			// batches of up to 15, each shown as it lands.
+			tell(q, 'note', 'Starting the question writer');
+			tell(q, 'step', `Planning how many questions the units need (at most ${cfg.count})`);
+			void wait(6000).then(() => {
+				if (q.status !== 'writing') return;
+				const scope = cfg.unitIds.length ? cfg.unitIds : unitsOf(cid).map((u) => u.id);
+				const points = scope
+					.flatMap((u) => db.units.find((x) => x.id === u)?.objectives.map((o) => ({ unitId: u, objective: o })) ?? [])
+					.slice(0, cfg.count);
+				q.plan = points.map((p) => ({ ...p, tests: p.objective, kind: cfg.kinds[0] ?? 'mcq', difficulty: 2 }));
+				q.config.count = Math.max(1, q.plan.length);
+				tell(q, 'note', `Planned ${q.config.count} questions`);
+				emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
+				playWriter(q, Math.max(60, Math.round(8000 / writerScript(q).length)), 1);
+			});
 			return clone(q);
 		},
 		async quiz(qid) {

@@ -14,6 +14,7 @@ import type {
 	Prereq,
 	QuestionKind,
 	QuizConfig,
+	Quiz,
 	QuizKind,
 	Rating,
 	SourceKind,
@@ -101,6 +102,10 @@ export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: strin
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
 /** The most questions a quiz of each kind may have; mirrors `quiz::max_count` on the server. */
 export const maxQuizCount = (k: QuizKind) => (k === 'practice' || k === 'mock' ? 100 : k === 'placement' ? 60 : 40);
+/** A kind's set number of questions, when it isn't Auto. */
+export const setQuizCount = (k: QuizKind) => (k === 'mock' ? 20 : k === 'pretest' ? 5 : k === 'placement' ? 10 : 8);
+/** An Auto quiz whose writer is still planning how many questions it needs (no plan yet). */
+export const planning = (q: Quiz) => q.status === 'writing' && !!q.config.autoCount && !q.plan?.length;
 
 export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
 	{ value: 'mcq', label: 'Multiple choice' },
@@ -237,14 +242,17 @@ export function unitTitle(g: CourseGraph | undefined, id: string): string {
 	return g?.units.find((u) => u.id === id)?.title ?? 'a unit';
 }
 
-/** Default quiz settings for a kind; the sheet shows every field so any of it can change. */
+/** Default quiz settings for a kind; the sheet shows every field so any of it can change. Practice and mock exams
+ * are Auto: as many questions as the units need, up to the kind's most (`count` is then that ceiling). */
 export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Course): QuizConfig {
 	const learning = kind === 'pretest' || kind === 'practice';
+	const autoCount = kind === 'practice' || kind === 'mock';
 	return {
 		kind,
 		unitIds: kind === 'mock' ? [] : unitIds,
 		includePrereqs: kind === 'checkpoint' || kind === 'mock' || kind === 'practice',
-		count: kind === 'mock' ? 20 : kind === 'pretest' ? 5 : kind === 'placement' ? 10 : 8,
+		count: autoCount ? maxQuizCount(kind) : setQuizCount(kind),
+		autoCount,
 		kinds: defaultKinds(kind, course),
 		difficulty: kind === 'practice' ? 'adaptive' : 'mixed',
 		timeLimitMin: kind === 'mock' ? 50 : null,

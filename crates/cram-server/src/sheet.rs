@@ -341,7 +341,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
         }
     }
     message.push_str(&format!("\nCall `{TOOL}` once with every section."));
-    let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, TOOL, None).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, &[TOOL], None).await?;
     let result = worker.run(&message, TOOL, Patience::Unlimited, 1, |v| validate(v, &units)).await;
     worker.close();
     let now = now_ms();

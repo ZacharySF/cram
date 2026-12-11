@@ -412,7 +412,7 @@ mod tests {
             let id = more.id.clone();
             async move {
                 let _ = std::fs::remove_file(app.data.join("args.txt"));
-                assert!(Worker::spawn(&app, &id, Prompt::QuizWriter, "submit_questions", effort).await.is_err());
+                assert!(Worker::spawn(&app, &id, Prompt::QuizWriter, &["submit_questions"], effort).await.is_err());
                 std::fs::read_to_string(app.data.join("args.txt")).expect("omp ran")
             }
         };

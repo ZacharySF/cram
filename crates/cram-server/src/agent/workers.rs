@@ -73,12 +73,12 @@ enum Wait {
 }
 
 impl Worker {
-    /// `effort`: the run's override of the course's effort level.
+    /// `tools`: the host tools it may call; `effort`: the run's override of the course's effort level.
     pub async fn spawn(
         app: &AppRef,
         course_id: &str,
         prompt: Prompt,
-        tool: &str,
+        tools: &[&str],
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
@@ -91,7 +91,7 @@ impl Worker {
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;
-        Self::launch(app, course_id, &app.prompts_dir(course_id), system, tool, types, effort, |file| {
+        Self::launch(app, course_id, &app.prompts_dir(course_id), system, tools, types, effort, |file| {
             app.agents.spawn_spec(app, &course, file, None, true, effort)
         })
         .await
@@ -101,10 +101,10 @@ impl Worker {
     pub async fn spawn_hearer(app: &AppRef, system: String, tool: &str) -> Result<Worker, String> {
         let dir = app.data.join("prompts");
         let spec = |file: &Path| app.agents.hearer_spec(app, file);
-        Self::launch(app, "", &dir, system, tool, QuestionTypes::default(), Effort::Low, spec).await
+        Self::launch(app, "", &dir, system, &[tool], QuestionTypes::default(), Effort::Low, spec).await
     }
 
-    /// Writes the system prompt to `dir`, starts omp with `spec`'s command line, gives it `tool`, and removes the
+    /// Writes the system prompt to `dir`, starts omp with `spec`'s command line, gives it `tools`, and removes the
     /// prompt file again once omp has read it.
     #[allow(clippy::too_many_arguments)]
     async fn launch(
@@ -112,12 +112,12 @@ impl Worker {
         course_id: &str,
         dir: &Path,
         system: String,
-        tool: &str,
+        tools: &[&str],
         types: QuestionTypes,
         effort: Effort,
         spec: impl FnOnce(&Path) -> Result<Spawn, String>,
     ) -> Result<Worker, String> {
-        let file = dir.join(format!("{}-{}.md", tool, new_id()));
+        let file = dir.join(format!("{}-{}.md", tools.first().copied().unwrap_or("worker"), new_id()));
         tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
         tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
         let spawned = match spec(&file) {
@@ -127,7 +127,7 @@ impl Worker {
         let _ = tokio::fs::remove_file(&file).await;
         let (omp, rx) = spawned?;
         app.agents.track(&omp);
-        omp.request("set_host_tools", definitions(&[tool], types), COMMAND_TIMEOUT).await?;
+        omp.request("set_host_tools", definitions(tools, types), COMMAND_TIMEOUT).await?;
         Ok(Worker {
             course_id: course_id.to_owned(),
             omp,
@@ -237,27 +237,29 @@ impl Worker {
                 }
             };
             match frame {
-                Frame::ToolCall { id, tool: name, arguments } if name == tool => match checked(arguments, &mut accept) {
-                    Ok(t) => {
-                        self.omp.tool_result(&id, "Received. You are done; stop now.", false);
-                        self.note("Delivered, and every one checks out");
-                        return Ok(t);
+                Frame::ToolCall { id, tool: name, arguments } if name == tool => {
+                    match checked(arguments, &mut accept) {
+                        Ok(t) => {
+                            self.omp.tool_result(&id, "Received. You are done; stop now.", false);
+                            self.note("Delivered, and every one checks out");
+                            return Ok(t);
+                        }
+                        Err(e) if rejected < retries => {
+                            rejected += 1;
+                            self.note(&format!("Sent back to be fixed: {e}"));
+                            self.omp.tool_result(
+                                &id,
+                                &format!("{e} Fix this and call {tool} again with everything."),
+                                true,
+                            );
+                        }
+                        Err(e) => {
+                            self.note(&format!("Still wrong after a fix: {e}"));
+                            self.omp.tool_result(&id, &e, true);
+                            return Err(e);
+                        }
                     }
-                    Err(e) if rejected < retries => {
-                        rejected += 1;
-                        self.note(&format!("Sent back to be fixed: {e}"));
-                        self.omp.tool_result(
-                            &id,
-                            &format!("{e} Fix this and call {tool} again with everything."),
-                            true,
-                        );
-                    }
-                    Err(e) => {
-                        self.note(&format!("Still wrong after a fix: {e}"));
-                        self.omp.tool_result(&id, &e, true);
-                        return Err(e);
-                    }
-                },
+                }
                 Frame::ToolCall { id, tool: name, .. } => {
                     self.omp.tool_result(&id, &format!("There is no tool {name} here; use {tool}."), true);
                 }
@@ -399,6 +401,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                 title: if prove_it { "Prove it".to_owned() } else { quiz_title(config.kind, &scope) },
                 config,
                 status: QuizStatus::Writing,
+                plan: Vec::new(),
                 questions: Vec::new(),
                 answers: Vec::new(),
                 score: None,
@@ -498,17 +501,26 @@ const ONE_CALL_MAX: usize = 20;
 /// The most questions in one batch.
 const BATCH: usize = 15;
 
-/// Splits a per-unit allocation into the batches the writer delivers one call each: the whole allocation up to
-/// `ONE_CALL_MAX`, else near-equal batches of at most `BATCH`. Units keep their order and a unit may straddle two
-/// batches; each unit's total over all batches is its allocation.
+/// How many questions go in each of the writer's calls: all `total` up to `ONE_CALL_MAX`, else near-equal batches of
+/// at most `BATCH`.
+fn batch_sizes(total: usize) -> Vec<usize> {
+    if total <= ONE_CALL_MAX {
+        return vec![total];
+    }
+    let n = total.div_ceil(BATCH);
+    (0..n).map(|i| total / n + usize::from(i < total % n)).collect()
+}
+
+/// Splits a per-unit allocation into the batches the writer delivers one call each (`batch_sizes`). Units keep
+/// their order and a unit may straddle two batches; each unit's total over all batches is its allocation.
 fn batches(allocation: &[(Id, u8)]) -> Vec<Vec<(Id, u8)>> {
     let total: usize = allocation.iter().map(|(_, n)| usize::from(*n)).sum();
     if total <= ONE_CALL_MAX {
         return vec![allocation.to_vec()];
     }
-    let n = total.div_ceil(BATCH);
-    let mut sizes = (0..n).map(|i| total / n + usize::from(i < total % n));
-    let mut out = Vec::with_capacity(n);
+    let sizes = batch_sizes(total);
+    let mut out = Vec::with_capacity(sizes.len());
+    let mut sizes = sizes.into_iter();
     let mut batch = Vec::new();
     let mut room = sizes.next().unwrap_or(0);
     for (unit, count) in allocation {
@@ -527,9 +539,123 @@ fn batches(allocation: &[(Id, u8)]) -> Vec<Vec<(Id, u8)>> {
     out
 }
 
+/// An Auto quiz's plan in the writer's batches, in plan order.
+fn plan_batches(plan: &[PlannedQuestion]) -> Vec<&[PlannedQuestion]> {
+    let mut rest = plan;
+    batch_sizes(plan.len())
+        .into_iter()
+        .map(|n| {
+            let (batch, tail) = rest.split_at(n);
+            rest = tail;
+            batch
+        })
+        .collect()
+}
+
+/// One `submit_questions` call's share of a quiz: questions per unit for a set count, or planned points for Auto.
+enum Part<'a> {
+    Allocated(Vec<(Id, u8)>),
+    Planned(&'a [PlannedQuestion]),
+}
+
+impl Part<'_> {
+    fn size(&self) -> usize {
+        match self {
+            Part::Allocated(batch) => batch.iter().map(|(_, n)| usize::from(*n)).sum(),
+            Part::Planned(points) => points.len(),
+        }
+    }
+
+    /// Its units, each once, in order.
+    fn units(&self) -> Vec<&str> {
+        let mut units: Vec<&str> = Vec::new();
+        let ids: Box<dyn Iterator<Item = &str>> = match self {
+            Part::Allocated(batch) => Box::new(batch.iter().map(|(u, _)| u.as_str())),
+            Part::Planned(points) => Box::new(points.iter().map(|p| p.unit_id.as_str())),
+        };
+        for id in ids {
+            if !units.contains(&id) {
+                units.push(id);
+            }
+        }
+        units
+    }
+}
+
 /// A prompt as compared for repeats: lowercase, whitespace collapsed.
 fn prompt_key(prompt: &str) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Where the quiz writer's tool calls come from: its [`Worker`], or a script in tests.
+trait Author {
+    /// Sends `message` and answers `tool`'s arguments once `accept` takes them, as [`Worker::run`] does.
+    async fn ask<T>(
+        &mut self,
+        message: &str,
+        tool: &str,
+        accept: impl FnMut(Value) -> Result<T, String>,
+    ) -> Result<T, String>;
+
+    /// A line from CRAM itself in the progress log.
+    fn note(&mut self, _text: &str) {}
+
+    /// The questions are counted from here: `total` in `parts` batches.
+    fn start(&mut self, _total: usize, _parts: usize) {}
+
+    /// The writer now writes questions `from + 1` to `from + size`.
+    fn batch(&mut self, _from: usize, _size: usize) {}
+}
+
+impl Author for Worker {
+    async fn ask<T>(
+        &mut self,
+        message: &str,
+        tool: &str,
+        accept: impl FnMut(Value) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.run(message, tool, Patience::Unlimited, 1, accept).await
+    }
+
+    fn note(&mut self, text: &str) {
+        Worker::note(self, text);
+    }
+
+    fn start(&mut self, total: usize, parts: usize) {
+        let effort = effort_label(self.effort());
+        if let Some(n) = self.narrator.as_mut() {
+            n.set_total(total);
+            let in_parts = if parts == 1 { String::new() } else { format!(" in {parts} parts") };
+            n.note(&format!("Writing {total} questions{in_parts} at {effort} effort, taking as long as it needs"));
+        }
+    }
+
+    fn batch(&mut self, from: usize, size: usize) {
+        Worker::batch(self, from, size);
+    }
+}
+
+/// What the quiz writer works from.
+struct Job {
+    snap: Snapshot,
+    sources: Vec<Source>,
+    logs: Vec<ReviewLog>,
+    quiz: Quiz,
+}
+
+async fn load_job(app: &AppRef, course_id: &str, quiz_id: &str) -> Result<Job, String> {
+    let (cid, qid) = (course_id.to_owned(), quiz_id.to_owned());
+    app.db
+        .call(move |c| {
+            Ok(Job {
+                snap: Snapshot::load(c, &cid)?,
+                sources: db::agent_sources(c, &cid)?,
+                logs: db::logs(c, &cid)?,
+                quiz: db::quiz(c, &qid)?,
+            })
+        })
+        .await
+        .map_err(|e| e.message)
 }
 
 async fn write_questions(
@@ -538,25 +664,48 @@ async fn write_questions(
     quiz_id: &str,
     stop: CancellationToken,
 ) -> Result<Vec<Question>, String> {
-    let (cid, qid) = (course_id.to_owned(), quiz_id.to_owned());
-    let (snap, sources, logs, quiz) = app
-        .db
-        .call(move |c| {
-            Ok((Snapshot::load(c, &cid)?, db::agent_sources(c, &cid)?, db::logs(c, &cid)?, db::quiz(c, &qid)?))
-        })
-        .await
-        .map_err(|e| e.message)?;
+    let job = load_job(app, course_id, quiz_id).await?;
+    let tell = {
+        let (app, cid, qid) = (Arc::clone(app), course_id.to_owned(), quiz_id.to_owned());
+        move |line: ProgressLine| {
+            app.agents.progress_push(&qid, line.clone());
+            app.emit(Event::QuizProgress { course_id: cid.clone(), quiz_id: qid.clone(), line });
+        }
+    };
+    let mut narrator =
+        Narrator::new("submit_questions", "question", "\"unitId\"", usize::from(job.quiz.config.count), tell);
+    narrator.note("Starting the question writer");
+    let tools: &[&str] =
+        if job.quiz.config.auto_count { &["plan_questions", "submit_questions"] } else { &["submit_questions"] };
+    let spawned = tokio::select! {
+        w = Worker::spawn(app, course_id, Prompt::QuizWriter, tools, job.quiz.config.effort) => w,
+        () = stop.cancelled() => Err(STOPPED.to_owned()),
+    };
+    let mut worker = spawned?;
+    worker.stop_on(stop);
+    worker.narrate(narrator);
+    let written = write_with(app, job, &mut worker).await;
+    worker.close();
+    written
+}
+
+#[derive(Deserialize)]
+struct PlanArg {
+    points: Vec<PlannedQuestion>,
+}
+
+/// Writes the quiz's questions with `author`. An Auto quiz is planned first (unless it already has a plan): the
+/// accepted plan is stored and its length becomes the quiz's count, so progress reads "Writing N of M" from then on;
+/// then every batch writes its slice of the plan, one question per point. A quiz of a set count is allocated per
+/// unit (`quiz::allocate`) and written in batches as before.
+async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<Vec<Question>, String> {
+    let Job { snap, sources, logs, mut quiz } = job;
     let clk = clock();
-    let allocation: Vec<(Id, u8)> =
-        quiz::allocate(&snap.view(), &quiz.config, clk).into_iter().filter(|(_, n)| *n > 0).collect();
-    if allocation.is_empty() {
-        return Err("no units to ask about".to_owned());
-    }
-    let total: usize = allocation.iter().map(|(_, n)| usize::from(*n)).sum();
     let ins = insights::build(&snap.view(), &logs, &snap.quizzes, clk);
-    let unit_section = |unit_id: &Id, n: u8| {
+    // What the writer is told about a unit, under a heading the caller gives.
+    let about = |unit_id: &str| {
         let Some(u) = snap.unit(unit_id) else { return String::new() };
-        let mut s = format!("\n## {n} question(s) for “{}” (unitId: {})\n{}\nObjectives:\n", u.title, u.id, u.summary);
+        let mut s = format!("{}\nObjectives:\n", u.summary);
         for o in &u.objectives {
             s.push_str(&format!("- {o}\n"));
         }
@@ -568,7 +717,7 @@ async fn write_questions(
         let weak: Vec<String> = ins
             .weak_objectives
             .iter()
-            .filter(|w| &w.unit_id == unit_id)
+            .filter(|w| w.unit_id == unit_id)
             .take(3)
             .map(|w| format!("{} ({:.0}%)", w.objective, w.score * 100.0))
             .collect();
@@ -578,54 +727,132 @@ async fn write_questions(
         s
     };
     let unit_title = |id: &str| snap.unit(id).map_or("a unit", |u| u.title.as_str());
+    let kinds_line = format!(
+        "Difficulty: {}.\nAllowed question kinds: {}.\n",
+        enc(&quiz.config.difficulty),
+        quiz.config.kinds.iter().map(enc).collect::<Vec<_>>().join(", "),
+    );
+    let instructions = quiz.config.instructions.trim().to_owned();
 
-    let allowed: HashSet<QuestionKind> = quiz.config.kinds.iter().copied().collect();
-    let plan = batches(&allocation);
-    let parts = plan.len();
-    let tell = {
-        let (app, cid, qid) = (Arc::clone(app), course_id.to_owned(), quiz_id.to_owned());
-        move |line: ProgressLine| {
-            app.agents.progress_push(&qid, line.clone());
-            app.emit(Event::QuizProgress { course_id: cid.clone(), quiz_id: qid.clone(), line });
+    if quiz.config.auto_count && quiz.plan.is_empty() {
+        let (scope, prereqs) = quiz::scope(&snap.view(), &quiz.config);
+        if scope.is_empty() {
+            return Err("no units to ask about".to_owned());
         }
+        let ceiling = quiz.config.count;
+        author.note(&format!("Planning how many questions the units need (at most {ceiling})"));
+        let mut message = format!(
+            "Plan a {} quiz before writing it: decide how many questions these units need. At most {ceiling} \
+             questions.\n{kinds_line}",
+            enc(&quiz.config.kind)
+        );
+        if quiz.config.kind == QuizKind::Mock {
+            message
+                .push_str("It is a mock exam: spread the points like the exam, more on units of higher exam weight.\n");
+        }
+        if quiz.config.difficulty == Difficulty::Adaptive {
+            message.push_str("Spend more points on the weak objectives listed.\n");
+        }
+        message.push_str("\n# Units in scope\n");
+        for id in &scope {
+            let w = snap.unit(id).map_or(1, |u| u.weight);
+            message.push_str(&format!("\n## “{}” (unitId: {id}), exam weight {w} of 3\n{}", unit_title(id), about(id)));
+        }
+        if !prereqs.is_empty() {
+            message.push_str(
+                "\n# Prerequisites to review\nA few points on what the units above actually build on, at most about \
+                 a quarter of the plan.\n",
+            );
+            for id in &prereqs {
+                message.push_str(&format!("\n## “{}” (unitId: {id})\n{}", unit_title(id), about(id)));
+            }
+        }
+        if !instructions.is_empty() {
+            message.push_str(&format!("\nInstructions from the learner: {instructions}\n"));
+        }
+        message.push_str(
+            "\nCall `plan_questions` once with every point, grouped by unit in the order above. Don't write questions \
+             yet.",
+        );
+        let units: HashSet<&str> = scope.iter().chain(&prereqs).map(String::as_str).collect();
+        let plan = author
+            .ask(&message, "plan_questions", |v| {
+                let a: PlanArg = args("plan_questions", v)?;
+                quiz::validate_plan(a.points, &units, &quiz.config.kinds, ceiling)
+            })
+            .await
+            .map_err(|e| format!("planning: {e}"))?;
+        quiz = store_plan(app, &quiz.id, plan).await?;
+        author.note(&format!("Planned {} questions", quiz.plan.len()));
+    }
+
+    let parts: Vec<Part> = if quiz.config.auto_count {
+        plan_batches(&quiz.plan).into_iter().map(Part::Planned).collect()
+    } else {
+        let allocation: Vec<(Id, u8)> =
+            quiz::allocate(&snap.view(), &quiz.config, clk).into_iter().filter(|(_, n)| *n > 0).collect();
+        batches(&allocation).into_iter().map(Part::Allocated).collect()
     };
-    let mut narrator = Narrator::new("submit_questions", "question", "\"unitId\"", total, tell);
-    narrator.note("Starting the question writer");
-    let spawned = tokio::select! {
-        w = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.effort) => w,
-        () = stop.cancelled() => Err(STOPPED.to_owned()),
-    };
-    let mut worker = spawned?;
-    worker.stop_on(stop);
-    let in_parts = if parts == 1 { String::new() } else { format!(" in {parts} parts") };
-    narrator.note(&format!(
-        "Writing {total} questions{in_parts} at {} effort, taking as long as it needs",
-        effort_label(worker.effort())
-    ));
-    worker.narrate(narrator);
+    let total: usize = parts.iter().map(Part::size).sum();
+    if total == 0 {
+        return Err("no units to ask about".to_owned());
+    }
+    let count = parts.len();
+    author.start(total, count);
+    let kind = enc(&quiz.config.kind);
+    let allowed: HashSet<QuestionKind> = quiz.config.kinds.iter().copied().collect();
     let mut written: Vec<Question> = Vec::with_capacity(total);
-    for (i, batch) in plan.iter().enumerate() {
-        let size: usize = batch.iter().map(|(_, n)| usize::from(*n)).sum();
-        let mut message = if parts == 1 {
-            format!("Write a {} quiz of exactly {total} questions.\n", enc(&quiz.config.kind))
+    for (i, part) in parts.iter().enumerate() {
+        let size = part.size();
+        let mut message = if count == 1 {
+            format!("Write a {kind} quiz of exactly {total} questions")
         } else {
-            worker.batch(written.len(), size);
+            author.batch(written.len(), size);
             format!(
-                "Write part {} of {parts} of a {} quiz of {total} questions: exactly {size} questions now.\n",
-                i + 1,
-                enc(&quiz.config.kind)
+                "Write part {} of {count} of a {kind} quiz of {total} questions: exactly {size} questions now",
+                i + 1
             )
         };
-        message.push_str(&format!(
-            "Difficulty: {}.\nAllowed question kinds: {}.\n",
-            enc(&quiz.config.difficulty),
-            quiz.config.kinds.iter().map(enc).collect::<Vec<_>>().join(", "),
-        ));
-        for (unit_id, n) in batch {
-            message.push_str(&unit_section(unit_id, *n));
+        message.push_str(match part {
+            Part::Allocated(_) => ".\n",
+            Part::Planned(_) => ", one for each planned point below, in this order.\n",
+        });
+        message.push_str(&kinds_line);
+        match part {
+            Part::Allocated(batch) => {
+                for (unit_id, n) in batch {
+                    message.push_str(&format!(
+                        "\n## {n} question(s) for “{}” (unitId: {unit_id})\n{}",
+                        unit_title(unit_id),
+                        about(unit_id)
+                    ));
+                }
+            }
+            Part::Planned(points) => {
+                message.push_str("\nPlanned points:\n");
+                for (n, p) in points.iter().enumerate() {
+                    message.push_str(&format!(
+                        "{}. unitId {} (“{}”); objective: {}; tests: {}; kind: {}; difficulty {}\n",
+                        n + 1,
+                        p.unit_id,
+                        unit_title(&p.unit_id),
+                        p.objective,
+                        p.tests,
+                        enc(&p.kind),
+                        p.difficulty
+                    ));
+                }
+                for unit_id in part.units() {
+                    message.push_str(&format!(
+                        "\n## “{}” (unitId: {unit_id})\n{}",
+                        unit_title(unit_id),
+                        about(unit_id)
+                    ));
+                }
+            }
         }
-        if !quiz.config.instructions.trim().is_empty() {
-            message.push_str(&format!("\nInstructions from the learner: {}\n", quiz.config.instructions.trim()));
+        if !instructions.is_empty() {
+            message.push_str(&format!("\nInstructions from the learner: {instructions}\n"));
         }
         if !written.is_empty() {
             message.push_str(
@@ -636,17 +863,29 @@ async fn write_questions(
                 message.push_str(&format!("- [{}] {}\n", unit_title(&q.unit_id), super::chat::clip(&q.prompt, 160)));
             }
         }
-        message.push_str(&if parts == 1 {
+        message.push_str(&if count == 1 {
             "\nCall `submit_questions` once with all questions.".to_owned()
         } else {
             format!("\nCall `submit_questions` once with these {size} questions.")
         });
 
-        let units: HashSet<String> = batch.iter().map(|(u, _)| u.clone()).collect();
+        let units: HashSet<String> = part.units().into_iter().map(str::to_owned).collect();
         let earlier: HashSet<String> = written.iter().map(|q| prompt_key(&q.prompt)).collect();
-        let questions = worker
-            .run(&message, "submit_questions", Patience::Unlimited, 1, |v| {
+        let questions = author
+            .ask(&message, "submit_questions", |v| {
                 let questions = validate_questions(v, size, &allowed, &units)?;
+                if let Part::Planned(points) = part
+                    && let Some(n) = questions.iter().zip(points.iter()).position(|(q, p)| q.unit_id != p.unit_id)
+                {
+                    return Err(format!(
+                        "Question {} is on unitId “{}”, but planned point {} is on “{}”. Write the points in the \
+                         order given.",
+                        n + 1,
+                        questions[n].unit_id,
+                        n + 1,
+                        points[n].unit_id
+                    ));
+                }
                 let mut seen = earlier.clone();
                 if let Some(n) = questions.iter().position(|q| !seen.insert(prompt_key(&q.prompt))) {
                     return Err(format!(
@@ -658,11 +897,11 @@ async fn write_questions(
                 Ok(questions)
             })
             .await
-            .map_err(|e| if parts == 1 || e == STOPPED { e } else { format!("part {} of {parts}: {e}", i + 1) })?;
+            .map_err(|e| if count == 1 || e == STOPPED { e } else { format!("part {} of {count}: {e}", i + 1) })?;
         written.extend(questions);
-        if i + 1 < parts {
+        if i + 1 < count {
             // Progress: the quiz shows how many are written while it is still Writing (not once it is stopped).
-            let (qid, so_far) = (quiz_id.to_owned(), written.clone());
+            let (qid, so_far) = (quiz.id.clone(), written.clone());
             let cid = app
                 .db
                 .call(move |c| {
@@ -677,13 +916,12 @@ async fn write_questions(
                 .await
                 .map_err(|e| e.message)?;
             if let Some(cid) = cid {
-                app.emit(Event::QuizChanged { course_id: cid, quiz_id: quiz_id.to_owned() });
+                app.emit(Event::QuizChanged { course_id: cid, quiz_id: quiz.id.clone() });
             }
         }
     }
-    worker.close();
     if quiz.config.shuffle {
-        shuffle(&mut written, fsrs::seed(quiz_id));
+        shuffle(&mut written, fsrs::seed(&quiz.id));
     }
     Ok(written)
 }
@@ -696,6 +934,24 @@ fn effort_label(effort: Effort) -> &'static str {
         Effort::ExtraHigh => "extra high",
         Effort::Max => "max",
     }
+}
+
+/// Keeps an Auto quiz's accepted plan; its count becomes the plan's length.
+async fn store_plan(app: &AppRef, quiz_id: &str, plan: Vec<PlannedQuestion>) -> Result<Quiz, String> {
+    let qid = quiz_id.to_owned();
+    let q = app
+        .db
+        .call(move |c| {
+            let mut q = db::quiz(c, &qid)?;
+            q.config.count = u8::try_from(plan.len()).unwrap_or(u8::MAX);
+            q.plan = plan;
+            db::update_quiz(c, &q)?;
+            Ok(q)
+        })
+        .await
+        .map_err(|e| e.message)?;
+    app.emit(Event::QuizChanged { course_id: q.course_id.clone(), quiz_id: q.id.clone() });
+    Ok(q)
 }
 
 #[derive(Deserialize)]
@@ -880,7 +1136,7 @@ fn agent_rewriter(
         let message = quiz::rewrite_request(&targets.iter().collect::<Vec<_>>());
         let allowed: HashSet<QuestionKind> = [QuestionKind::Mcq].into();
         let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
-        let mut worker = Worker::spawn(&app, &course_id, Prompt::QuizWriter, "submit_questions", None).await?;
+        let mut worker = Worker::spawn(&app, &course_id, Prompt::QuizWriter, &["submit_questions"], None).await?;
         let written = worker
             .run(&message, "submit_questions", Patience::Unlimited, 1, |v| {
                 validate_questions(v, targets.len(), &allowed, &units)
@@ -1127,7 +1383,7 @@ async fn grade_pending(app: &AppRef, quiz_id: &str) -> Vec<String> {
         };
         tried.insert(answer.question_id.clone());
         if worker.is_none() {
-            match Worker::spawn(app, &quiz.course_id, Prompt::Grader, "submit_grade", None).await {
+            match Worker::spawn(app, &quiz.course_id, Prompt::Grader, &["submit_grade"], None).await {
                 Ok(w) => worker = Some(w),
                 Err(e) => {
                     failures.push(e);
@@ -1234,7 +1490,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
     }
     if slot.is_none() {
         *slot = Some(
-            Worker::spawn(app, &course_id, Prompt::Grader, "submit_grade", None)
+            Worker::spawn(app, &course_id, Prompt::Grader, &["submit_grade"], None)
                 .await
                 .map_err(|e| ApiErr::unavailable(format!("Couldn't start the grader: {e}")))?,
         );
@@ -1347,8 +1603,12 @@ mod tests {
                   "explanation": format!("At $x = 1$ the curve is at $-2$:\n\n{graph}"), "objective": "o", "difficulty": 1 }
             ]})
         };
-        let good = writer_check(call(&format!("Where is $f$ increasing?\n\n{graph}"), "Where $f' > 0$.", "$x < -1$ or $x > 1$"))
-            .expect("good figures pass");
+        let good = writer_check(call(
+            &format!("Where is $f$ increasing?\n\n{graph}"),
+            "Where $f' > 0$.",
+            "$x < -1$ or $x > 1$",
+        ))
+        .expect("good figures pass");
         assert!(good[0].prompt.contains("```figure\n{\"x\""), "the figure is kept in the prompt");
         assert!(good[1].explanation.contains("x^3 - 3x"), "and in the explanation");
 
@@ -1363,6 +1623,164 @@ mod tests {
             "`questions[0].choices[0]`: a choice can't hold a figure; draw it once in the prompt and let the choices \
              refer to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")."
         );
+    }
+
+    /// The quiz writer as a script. `plans` answer `plan_questions` in turn until one is accepted (as the agent fixes a
+    /// rejected call); every `submit_questions` gets one question per point (or per allocated question) it is asked.
+    struct Script {
+        plans: Vec<Value>,
+        asked: Vec<String>,
+    }
+
+    impl Author for Script {
+        async fn ask<T>(
+            &mut self,
+            message: &str,
+            tool: &str,
+            mut accept: impl FnMut(Value) -> Result<T, String>,
+        ) -> Result<T, String> {
+            self.asked.push(tool.to_owned());
+            if tool == "plan_questions" {
+                let mut last = Err("no plan".to_owned());
+                for v in std::mem::take(&mut self.plans) {
+                    last = checked(v, &mut accept);
+                    if last.is_ok() {
+                        break;
+                    }
+                }
+                return last;
+            }
+            let mut units: Vec<String> = Vec::new();
+            for line in message.lines() {
+                if let Some((_, rest)) = line.split_once(". unitId ") {
+                    units.push(rest.split(' ').next().unwrap_or_default().to_owned());
+                } else if let Some(rest) = line.strip_prefix("## ")
+                    && let Some((n, tail)) = rest.split_once(" question(s) for ")
+                    && let Some((_, id)) = tail.rsplit_once("(unitId: ")
+                {
+                    let n: usize = n.parse().expect("a count");
+                    units.extend(std::iter::repeat_n(id.trim_end_matches(')').to_owned(), n));
+                }
+            }
+            let call = self.asked.len();
+            let questions: Vec<Value> = units
+                .iter()
+                .enumerate()
+                .map(|(i, u)| {
+                    json!({ "unitId": u, "kind": "mcq", "prompt": format!("Question {i} of call {call}"),
+                            "choices": ["a", "b", "c", "d"], "answer": "0", "explanation": "Because.",
+                            "objective": "o", "difficulty": 2 })
+                })
+                .collect();
+            checked(json!({ "questions": questions }), &mut accept)
+        }
+    }
+
+    /// A course with two units and a Writing practice quiz on both, as `create` stores it.
+    async fn practice(app: &Arc<App>, auto_count: bool, count: u8) -> (Quiz, Vec<Id>) {
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: "MATH 151".into(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let mut units = Vec::new();
+        for title in ["Derivative rules", "Chain rule"] {
+            let input = UnitInput {
+                title: title.into(),
+                summary: String::new(),
+                objectives: vec![format!("Use the {title}")],
+                est_minutes: 60,
+                weight: 2,
+                module: String::new(),
+                source_refs: vec![],
+            };
+            units.push(app.create_unit(course.id.clone(), input).await.expect("unit").id);
+        }
+        let config = QuizConfig {
+            count,
+            auto_count,
+            include_prereqs: false,
+            ..quiz::default_config(QuizKind::Practice, units.clone(), &course)
+        };
+        let q = Quiz {
+            id: new_id(),
+            course_id: course.id.clone(),
+            title: "Practice".into(),
+            config,
+            status: QuizStatus::Writing,
+            plan: Vec::new(),
+            questions: Vec::new(),
+            answers: Vec::new(),
+            score: None,
+            passed: None,
+            created_at: now_ms(),
+            started_at: None,
+            finished_at: None,
+            error: String::new(),
+        };
+        let stored = q.clone();
+        app.db.call(move |c| db::insert_quiz(c, &stored)).await.expect("insert");
+        (q, units)
+    }
+
+    fn plan_of(points: &[(&Id, String)]) -> Value {
+        let points: Vec<Value> = points
+            .iter()
+            .map(|(u, tests)| json!({ "unitId": u, "objective": "o", "tests": tests, "kind": "mcq", "difficulty": 2 }))
+            .collect();
+        json!({ "points": points })
+    }
+
+    #[tokio::test]
+    async fn an_auto_quiz_has_as_many_questions_as_its_accepted_plan() {
+        let app = app();
+        let (q, units) = practice(&app, true, 100).await;
+        let twice = plan_of(&[(&units[0], "Product rule".into()), (&units[1], "product rule.".into())]);
+        let points: Vec<(&Id, String)> =
+            (0..25).map(|i| (&units[usize::from(i >= 13)], format!("Point {i}"))).collect();
+        let mut script = Script { plans: vec![twice, plan_of(&points)], asked: Vec::new() };
+        let job = load_job(&app, &q.course_id, &q.id).await.expect("job");
+        let written = write_with(&app, job, &mut script).await.expect("written");
+
+        assert_eq!(script.asked, ["plan_questions", "submit_questions", "submit_questions"], "planned, then 13 + 12");
+        assert_eq!(written.len(), 25, "one question per planned point");
+        for (i, u) in units.iter().enumerate() {
+            let want = if i == 0 { 13 } else { 12 };
+            assert_eq!(written.iter().filter(|w| &w.unit_id == u).count(), want, "each point on its unit");
+        }
+        let stored = stored(&app, &q.id).await;
+        assert_eq!(stored.config.count, 25, "the count is the accepted plan's length, not the ceiling");
+        assert_eq!(stored.plan.len(), 25);
+        assert!(stored.config.auto_count);
+        assert_eq!(stored.plan[24].tests, "Point 24");
+    }
+
+    #[tokio::test]
+    async fn a_plan_over_the_ceiling_fails_the_quiz_and_a_set_count_is_never_planned() {
+        let app = app();
+        let (q, units) = practice(&app, true, 3).await;
+        let points: Vec<(&Id, String)> = (0..4).map(|i| (&units[0], format!("Point {i}"))).collect();
+        let mut script = Script { plans: vec![plan_of(&points)], asked: Vec::new() };
+        let job = load_job(&app, &q.course_id, &q.id).await.expect("job");
+        let e = write_with(&app, job, &mut script).await.unwrap_err();
+        assert!(e.starts_with("planning: ") && e.contains("at most 3"), "{e}");
+        assert!(stored(&app, &q.id).await.plan.is_empty(), "nothing kept");
+
+        let (q, units) = practice(&app, false, 10).await;
+        let mut script = Script { plans: Vec::new(), asked: Vec::new() };
+        let job = load_job(&app, &q.course_id, &q.id).await.expect("job");
+        let written = write_with(&app, job, &mut script).await.expect("written");
+        assert_eq!(script.asked, ["submit_questions"], "allocated and written in one call, as before");
+        assert_eq!(written.len(), 10);
+        assert!(units.iter().all(|u| written.iter().any(|w| &w.unit_id == u)), "every unit asked about");
+        let stored = stored(&app, &q.id).await;
+        assert_eq!((stored.config.count, stored.plan.len()), (10, 0));
     }
 
     fn question(id: &str, unit_id: &str, kind: QuestionKind, choices: &[&str], answer: &str) -> Question {
@@ -1416,6 +1834,7 @@ mod tests {
             title: "Checkpoint: Limits".into(),
             config,
             status: if started { QuizStatus::InProgress } else { QuizStatus::Ready },
+            plan: Vec::new(),
             questions: questions.into_iter().map(|q| Question { unit_id: unit.id.clone(), ..q }).collect(),
             answers: answered
                 .iter()
@@ -1609,9 +2028,18 @@ done
         std::fs::write(&omp, script).expect("omp");
         std::fs::set_permissions(&omp, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
         let spec = |_: &Path| Ok(Spawn { program: omp.clone(), args: Vec::new(), cwd: dir.clone() });
-        Worker::launch(app, "", &dir, "Write.".into(), "submit_questions", QuestionTypes::default(), Effort::Max, spec)
-            .await
-            .expect("the fake omp starts")
+        Worker::launch(
+            app,
+            "",
+            &dir,
+            "Write.".into(),
+            &["submit_questions"],
+            QuestionTypes::default(),
+            Effort::Max,
+            spec,
+        )
+        .await
+        .expect("the fake omp starts")
     }
 
     fn told(worker: &mut Worker) -> Arc<std::sync::Mutex<Vec<(ProgressKind, String)>>> {

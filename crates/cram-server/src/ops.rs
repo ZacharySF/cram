@@ -6,8 +6,8 @@ use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
 use crate::db;
-use crate::links;
 use crate::error::{ApiErr, ApiResult};
+use crate::links;
 use crate::priming;
 use crate::share;
 
@@ -754,4 +754,3 @@ pub fn link_source(course_id: &str, input: &NewLink) -> ApiResult<Source> {
 
 #[cfg(test)]
 mod tests;
-

@@ -254,6 +254,7 @@ mod tests {
             title: "Checkpoint".into(),
             config: default_config(QuizKind::Checkpoint, vec!["a".into()], &course),
             status: QuizStatus::Done,
+            plan: Vec::new(),
             questions: vec![
                 question("q1", QuestionKind::Mcq, "chain rule"),
                 question("q2", QuestionKind::Short, "chain rule"),

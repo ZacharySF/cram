@@ -87,6 +87,20 @@
 		}
 	}
 
+	/** Colours the dots already drawn: one colour, or a left-to-right sweep (source-in keeps each dot's shape). */
+	function paint(c: HTMLCanvasElement, tints: readonly string[]) {
+		const g = c.getContext('2d')!;
+		g.globalCompositeOperation = 'source-in';
+		if (tints.length > 1) {
+			const grad = g.createLinearGradient(0, 0, c.width, 0);
+			tints.forEach((col, i) => grad.addColorStop(i / (tints.length - 1), col));
+			g.fillStyle = grad;
+		} else g.fillStyle = tints[0] ?? ink.accent;
+		g.fillRect(0, 0, c.width, c.height);
+		g.globalCompositeOperation = 'source-over';
+	}
+
+	// the dots: redrawn when the shape changes, coloured with whatever the colours are now
 	$effect(() => {
 		const c = el;
 		if (!c || !w || !h) return;
@@ -125,16 +139,14 @@
 					g.fill();
 				} else g.fillRect(px, py, dot, dot);
 			}
-		// colour the dots: one colour, or a left-to-right sweep
-		g.globalCompositeOperation = 'source-in';
+		untrack(() => paint(c, colors ?? [ink.accent]));
+	});
+
+	// a new colour only recolours the dots (the Cat tutor's rainbow does this 15 times a second)
+	$effect(() => {
 		const tints = colors ?? [ink.accent];
-		if (tints.length > 1) {
-			const grad = g.createLinearGradient(0, 0, W, 0);
-			tints.forEach((col, i) => grad.addColorStop(i / (tints.length - 1), col));
-			g.fillStyle = grad;
-		} else g.fillStyle = tints[0] ?? ink.accent;
-		g.fillRect(0, 0, W, H);
-		g.globalCompositeOperation = 'source-over';
+		const c = untrack(() => el);
+		if (c && c.width) paint(c, tints);
 	});
 </script>
 

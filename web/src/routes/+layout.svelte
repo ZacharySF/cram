@@ -15,7 +15,9 @@
 	import QuickCram from '#lib/components/QuickCram.svelte';
 	import ImportSheet from '#lib/components/share/ImportSheet.svelte';
 	import ShareSheet from '#lib/components/share/ShareSheet.svelte';
-	import { cssVars, theme } from '#lib/dx/theme.svelte.ts';
+	import { cssVars, spinRainbow, theme } from '#lib/dx/theme.svelte.ts';
+	import { reducedMotion } from '#lib/dx/dither.ts';
+	import { catKey, toggleCat } from '#lib/cat/cat.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
@@ -35,6 +37,11 @@
 	});
 	$effect(() => {
 		document.documentElement.dataset.motion = theme.motion;
+	});
+	// the Cat tutor's rainbow turns while it is on; with motion reduced it stays a still rainbow
+	$effect(() => {
+		void theme.motion;
+		if (theme.cat && !reducedMotion()) return spinRainbow();
 	});
 
 	const courseId = $derived(page.params.id);
@@ -103,6 +110,18 @@
 				keywords: 'theme look color colour accent palette purple appearance chat bubble',
 				run: () => void goto('/profile#look')
 			},
+			...(theme.catFound
+				? [
+						{
+							id: 'cmd-cat',
+							kind: 'command' as const,
+							label: `Cat tutor: ${theme.cat ? 'on' : 'off'}`,
+							hint: theme.cat ? 'turn it off' : 'turn it on',
+							keywords: 'cat meow rainbow easter egg tutor whiteboard',
+							run: () => toggleCat()
+						}
+					]
+				: []),
 			{
 				id: 'cmd-account',
 				kind: 'command',
@@ -122,6 +141,7 @@
 			e.preventDefault();
 			ui.palette = !ui.palette;
 		}
+		catKey(e);
 	}
 </script>
 
@@ -131,6 +151,7 @@
 	<Field />
 	<div class="app">{@render children()}</div>
 	{#if demo}<p class="demo dx-label" title="Showing built-in demo data, not your courses. Remove ?fixture=1 (or open with ?fixture=0) to use the real server.">Demo data</p>{/if}
+	{#if theme.cat}<div class="rainbow" aria-hidden="true"></div>{/if}
 	{#if ui.palette}<Palette {items} onclose={() => (ui.palette = false)} />{/if}
 	<Notice />
 	{#if ui.newCourse}
@@ -153,6 +174,21 @@
 		position: relative;
 		z-index: 1;
 		min-block-size: 100dvh;
+	}
+	/* the Cat tutor is on: a still rainbow along the top edge, in the dither's steps */
+	.rainbow {
+		position: fixed;
+		z-index: 96;
+		inset-block-start: 0;
+		inset-inline: 0;
+		block-size: 3px;
+		pointer-events: none;
+		background: linear-gradient(
+			to right in oklch longer hue,
+			oklch(0.75 0.15 30),
+			oklch(0.75 0.15 29)
+		);
+		mask: repeating-linear-gradient(to right, #000 0 6px, transparent 6px 8px);
 	}
 	.demo {
 		position: fixed;

@@ -15,7 +15,7 @@
  * `?account=skipped` signed out after "Use without an account". `&device=wait|expired|failed` holds a device sign-in
  * in that state (it otherwise finishes on its own after six seconds).
  */
-import type { Api, StreamState } from './client.ts';
+import { http, type Api, type StreamState } from './client.ts';
 import type {
 	Account,
 	AgentInfo,
@@ -1255,6 +1255,16 @@ function seed(): Db {
 		response,
 		...s
 	});
+	/** a ```figure block, as an agent writes one */
+	const fig = (spec: object) => '```figure\n' + JSON.stringify(spec) + '\n```';
+	const figuresChat: Chat = {
+		...lessonChat,
+		id: 'chat_figures',
+		title: 'Derivatives as slopes',
+		status: 'asking',
+		createdAt: t - 9 * MIN,
+		updatedAt: t - MIN
+	};
 	const m = (mid: string, chatId: string, author: ChatMessage['author'], text: string, ago: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
 		id: mid,
 		chatId,
@@ -1345,7 +1355,15 @@ function seed(): Db {
 					title: 'The dot product measures how aligned two vectors are',
 					explanation:
 						'Multiply matching components and add: $\\vec a\\cdot\\vec b = a_1b_1 + a_2b_2$. The same number is $|\\vec a||\\vec b|\\cos\\theta$, so it is large when the vectors point the same way, zero when they are perpendicular, and negative when they point apart (Stewart §12.3, p. 808).',
-					picture: '',
+					picture: fig({
+						grid: true,
+						items: [
+							{ type: 'vector', to: [3, 4], label: '$\\vec a = \\langle 3, 4\\rangle$' },
+							{ type: 'vector', to: [2, 1], label: '$\\vec b = \\langle 2, 1\\rangle$' },
+							{ type: 'angle', at: [0, 0], from: [2, 1], to: [3, 4], label: '$\\theta$' }
+						],
+						caption: 'The smaller $\\theta$, the larger $\\vec a\\cdot\\vec b$ for the same lengths.'
+					}),
 					workedExample: [
 						{ step: '$\\vec a = \\langle 3, 4\\rangle$, $\\vec b = \\langle 2, 1\\rangle$', why: 'Write both in components.' },
 						{ step: '$\\vec a\\cdot\\vec b = 3\\cdot2 + 4\\cdot1 = 10$', why: 'Multiply matching components, then add.' },
@@ -1382,7 +1400,17 @@ function seed(): Db {
 			lesson: step('l_proj2', {
 				title: 'Another one: onto a slanted vector',
 				explanation: 'Same recipe when $\\vec b$ is not along an axis. Dividing by $|\\vec b|^2$ is what makes the length of $\\vec b$ not matter.',
-				picture: 'Sketch: $\\vec b$ leans up at about $45^\\circ$; $\\vec a$ is steeper. Drop a perpendicular from the tip of $\\vec a$ onto the line of $\\vec b$; the foot of it is the tip of the projection.',
+				picture: fig({
+					grid: true,
+					items: [
+						{ type: 'line', through: [[0, 0], [1, 1]], color: 'muted', dashed: true },
+						{ type: 'vector', to: [1, 3], label: '$\\vec a$' },
+						{ type: 'vector', to: [1, 1], label: '$\\vec b$' },
+						{ type: 'vector', to: [2, 2], color: 'accent', label: '$\\operatorname{proj}_{\\vec b}\\vec a$' },
+						{ type: 'segment', from: [1, 3], to: [2, 2], color: 'muted', dashed: true },
+						{ type: 'angle', at: [2, 2], from: [1, 3], to: [0, 0] }
+					]
+				}),
 				workedExample: [
 					{ step: '$\\vec a = \\langle 1, 3\\rangle$, $\\vec b = \\langle 1, 1\\rangle$', why: 'A slanted $\\vec b$ this time.' },
 					{ step: '$\\vec a\\cdot\\vec b = 1 + 3 = 4$', why: 'Matching components, added.' },
@@ -1392,6 +1420,107 @@ function seed(): Db {
 				objective: 'Find the projection of one vector onto another',
 				outlineStep: 1
 			})
+		}),
+		m('m_f0', 'chat_figures', 'learner', 'Why is the derivative the slope of the tangent line?', 9 * MIN),
+		m(
+			'm_f1',
+			'chat_figures',
+			'agent',
+			'Take $f(x) = x^2$ at $x = 1$. The secant through $x = 1$ and $x = 1 + h$ has slope $\\frac{f(1+h) - f(1)}{h} = 2 + h$. Drag $h$ toward $0$:\n\n' +
+				fig({
+					x: [-0.5, 2.8],
+					y: [-0.5, 6],
+					items: [
+						{ type: 'function', fn: 'x^2', label: '$y = x^2$' },
+						{ type: 'tangent', fn: 'x^2', at: 1, color: 'accent', dashed: true, label: 'tangent, slope $2$' },
+						{ type: 'secant', fn: 'x^2', at: [1, '1 + h'], color: 'a3', label: 'slope $2 + h$' }
+					],
+					sliders: [{ name: 'h', min: 0.02, max: 1.5, step: 0.01, value: 1, label: '$h$' }]
+				}) +
+				"\n\nAs $h \\to 0$ the secant turns into the tangent, and its slope $2 + h$ into $f'(1) = 2$.",
+			8 * MIN
+		),
+		m('m_f2', 'chat_figures', 'agent', '', 7 * MIN, {
+			entryId: '',
+			lesson: step(
+				'l_tan',
+				{
+					title: 'The derivative is the slope of the tangent',
+					explanation: "$$f'(a) = \\lim_{h\\to 0}\\frac{f(a+h)-f(a)}{h}$$\n\nThe tangent line at $a$ is $y = f(a) + f'(a)(x - a)$ (Stewart §2.7, p. 143).",
+					picture: fig({
+						x: [-1, 3],
+						items: [
+							{ type: 'function', fn: 'x^2', label: '$y = x^2$' },
+							{ type: 'tangent', fn: 'x^2', at: 1, label: 'slope $2$ at $x = 1$' },
+							{ type: 'point', at: [1, 1], label: '$(1, 1)$' }
+						],
+						caption: 'The tangent at $(1, 1)$: $y = 1 + 2(x - 1) = 2x - 1$.'
+					}),
+					workedExample: [
+						{ step: '$f(1+h) = 1 + 2h + h^2$', why: 'Expand it fully.' },
+						{ step: '$\\frac{f(1+h) - f(1)}{h} = \\frac{2h + h^2}{h} = 2 + h$', why: 'Subtract, then cancel the $h$.' },
+						{ step: "$f'(1) = \\lim_{h\\to0}(2 + h) = 2$", why: 'Let $h \\to 0$.' }
+					],
+					objective: 'Find a tangent line from the limit definition',
+					outlineStep: null
+				},
+				{ choice: 'gotIt', text: '' }
+			)
+		}),
+		m('m_f3', 'chat_figures', 'agent', '', 6 * MIN, {
+			entryId: '',
+			lesson: step(
+				'l_sum',
+				{
+					title: 'Adding vectors tip to tail',
+					explanation:
+						'Put the tail of $\\vec b$ on the tip of $\\vec a$; the sum runs from the first tail to the last tip. With $\\vec a = \\langle 3, 0\\rangle$ and $\\vec b = \\langle 0, 4\\rangle$ the sum has length $\\sqrt{3^2 + 4^2} = 5$.',
+					picture: fig({
+						grid: true,
+						items: [
+							{ type: 'vector', to: [3, 0], label: '$\\vec a$' },
+							{ type: 'vector', from: [3, 0], to: [3, 4], label: '$\\vec b$' },
+							{ type: 'vector', to: [3, 4], color: 'accent', label: '$\\vec a + \\vec b$, length $5$' },
+							{ type: 'angle', at: [3, 0], from: [0, 0], to: [3, 4] }
+						]
+					}),
+					workedExample: [],
+					objective: 'Add vectors and find the length of the sum',
+					outlineStep: null
+				},
+				{ choice: 'gotIt', text: '' }
+			)
+		}),
+		m(
+			'm_f4',
+			'chat_figures',
+			'agent',
+			'The area under $y = x^2$ from $0$ to $b$ is $\\int_0^b x^2\\,dx = \\frac{b^3}{3}$. Move $b$ and watch it grow like a cube:\n\n' +
+				fig({
+					x: [0, 3],
+					y: [0, 9],
+					items: [
+						{ type: 'function', fn: 'x^2', label: '$y = x^2$' },
+						{ type: 'area', under: 'x^2', from: 0, to: 'b', label: '$\\frac{b^3}{3}$' }
+					],
+					sliders: [{ name: 'b', min: 0.5, max: 3, step: 0.01, value: 2, label: '$b$' }]
+				}) +
+				'\n\nAnd a reply whose figure had a typo, drawn quietly as what went wrong:\n\n' +
+				fig({ items: [{ type: 'function', fn: 'sinx' }] }),
+			5 * MIN
+		),
+		m('m_f5', 'chat_figures', 'agent', 'One for you.', 4 * MIN, {
+			widget: {
+				id: 'w_line',
+				kind: 'choice',
+				prompt:
+					'Which solution set is drawn?\n\n' +
+					fig({ kind: 'numberline', x: [-2, 6], points: [{ at: 3, open: true, label: '$3$' }], intervals: [{ to: 3, ends: '()', label: 'solutions' }] }),
+				choices: ['$x < 3$', '$x \\le 3$', '$x > 3$', '$x \\ge 3$'],
+				askConfidence: true,
+				askThinking: false,
+				reply: null
+			}
 		})
 	];
 
@@ -1716,7 +1845,7 @@ function seed(): Db {
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
 		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs, ...calcParts.prereqs],
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
-		chats: [builder, tutor, branch, lessonChat],
+		chats: [builder, tutor, branch, lessonChat, figuresChat],
 		messages,
 		quizzes: [proveIt, ready, legacy, passed, done, missed],
 		logs,
@@ -1734,6 +1863,12 @@ function seed(): Db {
 
 export function createFixture(): Api {
 	const db = seed();
+	// the demo has no Piper, so the cat falls back to the browser's voice; `?tts=live` (kept for the tab, `?tts=0`
+	// forgets it) asks the real server behind the dev proxy instead, to hear Piper with the demo's chats
+	const ttsParam = new URLSearchParams(location.search).get('tts');
+	if (ttsParam === 'live') sessionStorage.setItem('cram.fixture.tts', 'live');
+	if (ttsParam === '0') sessionStorage.removeItem('cram.fixture.tts');
+	const liveTts = sessionStorage.getItem('cram.fixture.tts') === 'live';
 	const listeners = new Set<(e: Event) => void>();
 	const emit = (e: Event) => {
 		for (const l of listeners) l(clone(e));
@@ -3465,6 +3600,11 @@ export function createFixture(): Api {
 			// omp takes a moment to read it
 			await wait(1200);
 			return demoHear(b.text ?? '');
+		},
+		async tts(b) {
+			if (liveTts) return http.tts(b);
+			await tick();
+			throw new Error('The demo has no Piper voice.');
 		},
 		sourceUrl: (sid) => {
 			const s = db.sources.find((x) => x.id === sid);

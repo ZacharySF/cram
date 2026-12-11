@@ -2,7 +2,7 @@
 async page => {
   const b = page.context().browser();
   const dir = '/home/dreams/Projects/cram/docs/assets/';
-  const jobs = [['hero.html', 'hero.png', ''], ['how.html', 'how-it-works-dark.png', '#dark'], ['how.html', 'how-it-works-light.png', '#light']];
+  const jobs = [['hero.html', 'hero-v2.png', ''], ['how.html', 'how-it-works-dark-v2.png', '#dark'], ['how.html', 'how-it-works-light-v2.png', '#light']];
   const done = [];
   for (const [src, out, hash] of jobs) {
     const ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });

@@ -496,6 +496,113 @@ export type FeedbackTiming =
 /**  Only at the end (exam conditions). */
 "end";
 
+export type Figure = {
+	/**  `plot` (default) or `numberline`. */
+	kind?: FigureKind | null,
+	/**  Markdown + KaTeX, over the figure. */
+	title?: string | null,
+	/**  Markdown + KaTeX, under it. */
+	caption?: string | null,
+	/**  `[min, max]`; fitted to the items when absent. */
+	x?: [FigureExpr, FigureExpr] | null,
+	y?: [FigureExpr, FigureExpr] | null,
+	/**  A faint grid at the ticks (default false). */
+	grid?: boolean | null,
+	/**  Axes with ticks (default true). */
+	axes?: boolean | null,
+	/**
+	 *  Width over height. Default: equal scales when the figure has geometry (vectors, circles, polygons, angles),
+	 *  else 1.6.
+	 */
+	aspect?: number | null,
+	/**  What a plot draws, in order (later on top). */
+	items?: FigureItem[] | null,
+	/**  A number line's marked points. */
+	points?: FigureMark[] | null,
+	/**  A number line's intervals. */
+	intervals?: FigureInterval[] | null,
+	/**  Values the learner drags; their names may appear in any expression. */
+	sliders?: FigureSlider[] | null,
+};
+
+/**  The palette's sweep and inks, so every theme (and the Cat tutor's board) draws a figure in its own colours. */
+export type FigureColor = "a1" | "a2" | "a3" | "accent" | "ink" | "muted";
+
+/**  Which ends of an interval belong to it, in interval notation. */
+export type FigureEnds = "[]" | "[)" | "(]" | "()";
+
+/**
+ *  A number, or an expression in the figure grammar: numbers, `+ - * / ^`, parentheses, implicit products (`2x`,
+ *  `x(x+1)`), the functions sin cos tan asin acos atan sinh cosh tanh exp ln log sqrt abs floor ceil sign min max,
+ *  the constants pi and e, and the slider names. Coordinates may use slider names; curves also use `x` (or `t`).
+ */
+export type FigureExpr = number | string;
+
+/**  A number line interval; a missing end runs off that side (to infinity). */
+export type FigureInterval = {
+	from?: FigureExpr | null,
+	to?: FigureExpr | null,
+	/**  Default `[]`. */
+	ends?: FigureEnds | null,
+	label?: string | null,
+	color?: FigureColor | null,
+};
+
+/**  One thing a plot draws, with its label (Markdown + KaTeX), colour (default: the sweep, in turn) and dashing. */
+export type FigureItem = {
+	label?: string | null,
+	color?: FigureColor | null,
+	dashed?: boolean | null,
+} & FigureShape;
+
+export type FigureKind = 
+/**  Axes in the plane. */
+"plot" | 
+/**  One axis: points and intervals. */
+"numberline";
+
+/**  A number line point: a closed dot, or an open one. */
+export type FigureMark = {
+	at: FigureExpr,
+	open?: boolean | null,
+	label?: string | null,
+	color?: FigureColor | null,
+};
+
+export type FigureShape = 
+/**  y = fn(x), over `domain` (default: the whole window). */
+{ type: "function"; fn: string; domain?: [FigureExpr, FigureExpr] | null } | 
+/**  (x(t), y(t)) for t in `t`. */
+{ type: "parametric"; x: string; y: string; t: [FigureExpr, FigureExpr] } | { type: "point"; at: [FigureExpr, FigureExpr] } | 
+/**  An arrow from `from` (default the origin) to `to`. */
+{ type: "vector"; to: [FigureExpr, FigureExpr]; from?: [FigureExpr, FigureExpr] | null } | { type: "segment"; from: [FigureExpr, FigureExpr]; to: [FigureExpr, FigureExpr] } | 
+/**  The infinite line through two points. */
+{ type: "line"; through: [([FigureExpr, FigureExpr]), ([FigureExpr, FigureExpr])] } | { type: "polygon"; points: ([FigureExpr, FigureExpr])[] } | { type: "circle"; center: [FigureExpr, FigureExpr]; r: FigureExpr } | 
+/**  The region under `under` (down to the x-axis), or `between` a top and a bottom curve, from `from` to `to`. */
+{ type: "area"; under?: string | null; between?: [string, string] | null; from: FigureExpr; to: FigureExpr } | 
+/**  The tangent line to `fn` at x = `at`, with its point. */
+{ type: "tangent"; fn: string; at: FigureExpr } | 
+/**  The secant line of `fn` through x = at[0] and x = at[1], with both points. */
+{ type: "secant"; fn: string; at: [FigureExpr, FigureExpr] } | 
+/**  Markdown + KaTeX placed at a point. */
+{ type: "text"; at: [FigureExpr, FigureExpr]; text: string } | 
+/**  The angle at `at` from the ray toward `from` to the ray toward `to` (a square when it is right). */
+{ type: "angle"; at: [FigureExpr, FigureExpr]; from: [FigureExpr, FigureExpr]; to: [FigureExpr, FigureExpr] };
+
+/**  A value the learner drags under the figure. */
+export type FigureSlider = {
+	/**  A short identifier (`h`, `c`, `a1`), not a function, constant, `x` or `t`. */
+	name: string,
+	min: number,
+	max: number,
+	/**  Default (max − min) / 100. */
+	step?: number | null,
+	/**  The starting value; default `min`. */
+	value?: number | null,
+	/**  Markdown + KaTeX; default the name. */
+	label?: string | null,
+};
+
 export type ForecastPoint = {
 	day: string,
 	recall: number,
@@ -677,7 +784,7 @@ export type LessonStep = {
 	title: string,
 	/**  Markdown + KaTeX. */
 	explanation: string,
-	/**  A ```mermaid diagram or a short described sketch (markdown); empty when none. */
+	/**  A ```figure block (or a ```mermaid one for a flow), as markdown; empty when none. */
 	picture: string,
 	/**  Revealed one step at a time. */
 	workedExample: WorkedStep[],
@@ -1487,6 +1594,11 @@ export type ToolNote = {
 	/**  One human line. */
 	summary: string,
 	ok: boolean,
+};
+
+/**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */
+export type TtsRequest = {
+	text?: string,
 };
 
 export type Unit = {

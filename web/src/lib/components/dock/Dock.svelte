@@ -146,7 +146,7 @@
 				{@const on = t.id === shown?.id}
 				{@const title = t.chat ? t.chat.title : (t.view?.label ?? '')}
 				<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
-					<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.show(store.id, t.id)}>
+					<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
 						{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
 						<span class="name">{title}</span>
 						{#if t.chat?.status === 'working'}<Braille label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
@@ -185,7 +185,7 @@
 					active={shown?.chat?.id ?? null}
 					open={d.tabs}
 					onpick={(id) => {
-						ui.dock.show(store.id, id);
+						ui.dock.pick(store.id, id);
 						listOpen = false;
 					}}
 					ondelete={(id) => deleteChat(store, id)}

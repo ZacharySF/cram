@@ -46,6 +46,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/links", post(add_link))
         .route("/links/check", post(check_link))
         .route("/hear", post(hear))
+        .route("/tts", post(tts))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", axum::routing::delete(delete_source))
         .route("/sources/{id}/accept", post(accept_source))
@@ -375,6 +376,12 @@ async fn accept_source(State(app): S, Path(id): Path<String>) -> J<Source> {
 
 async fn hear(State(app): S, Json(b): Json<HearRequest>) -> J<Heard> {
     Ok(Json(crate::hear::hear(&app, &b.text).await?))
+}
+
+/// The Cat tutor's words in Piper's voice (`tts.rs`): a WAV, or 503 when Piper or a voice is missing.
+async fn tts(State(app): S, Json(b): Json<TtsRequest>) -> ApiResult<Response> {
+    let wav = crate::tts::speak(&app.data, &crate::tts::Lookup::env(), &b.text).await?;
+    Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav).into_response())
 }
 
 /// The one link check (`links::check`), asked before a course exists, so New course can say what's wrong as a link

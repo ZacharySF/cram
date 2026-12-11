@@ -1,7 +1,5 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import ArrowUp from '@lucide/svelte/icons/arrow-up';
-	import Square from '@lucide/svelte/icons/square';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -15,14 +13,15 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import WidgetCard from './WidgetCard.svelte';
-	import EffortChip from './EffortChip.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
+	import Composer from './Composer.svelte';
+	import { ChatSession } from './chat-session.svelte.ts';
 	import Button from '#lib/dx/Button.svelte';
-	import { chooseNext, lessonDone, nextStep } from '#lib/actions.ts';
+	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
-	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
+	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
+	import type { Chat, ChatMessage } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -36,56 +35,22 @@
 	 */
 	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
 
-	const res = $derived(store.messagesOf(chat.id));
-	const messages = $derived(res.value ?? []);
-	const streaming = $derived(
-		Object.entries(store.streaming)
-			.filter(([id, s]) => s.chatId === chat.id && !messages.some((m) => m.id === id))
-			.map(([id, s]) => ({ id, text: s.text }))
+	const session = new ChatSession(
+		() => store,
+		() => chat
 	);
-	const working = $derived(chat.status === 'working');
 	const parent = $derived(chat.parentId ? store.chats.find((c) => c.id === chat.parentId) : undefined);
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
-	const agentOff = $derived(live.agent.value?.available === false);
-	// the lesson plan is pinned over the log, not shown in it
-	const log = $derived(messages.filter((m) => !m.outline));
-	const outline = $derived(messages.findLast((m) => m.outline)?.outline ?? null);
-	const openWidget = $derived(messages.some((m) => m.widget && !m.widget.reply));
-	// a waiting lesson step still takes words: only an open question holds the composer
-	const locked = $derived(agentOff || (chat.status === 'asking' && openWidget));
-	const lessonWaits = $derived(chat.status === 'asking' && !openWidget);
-	// the step the tutor listens to: the newest, unanswered, with no question open after it
-	const liveLesson = $derived.by(() => {
-		if (working || openWidget) return null;
-		const last = messages.findLast((m) => m.lesson)?.lesson;
-		return last && !last.response ? last.id : null;
-	});
-	// the lesson is over (plan done, or the unit mastered): the Tutor offers what to learn next
-	const finished = $derived(chat.role === 'tutor' && !working && chat.status !== 'asking' && lessonDone(store, chat));
-	// the stuck ladder climbs across the tutor's retries of a problem: hint, next step, solution, then afresh
-	const rungs = $derived.by(() => {
-		const out = new Map<string, StuckRung>();
-		let prev: StuckRung | null = null;
-		for (const m of messages) {
-			if (!m.widget) continue;
-			out.set(m.widget.id, prev === 'hint' ? 'step' : prev === 'step' ? 'solution' : 'hint');
-			prev = m.widget.reply?.stuck ?? null;
-		}
-		return out;
-	});
 
-	let text = $state('');
-	let sending = $state(false);
-	let sendError = $state<string | null>(null);
 	let scroller = $state<HTMLElement>();
 	let composer = $state<HTMLTextAreaElement>();
 	let pinned = $state(true);
 
 	// keep to the bottom while new words arrive, unless the learner scrolled up to read
 	$effect(() => {
-		void messages.length;
-		void streaming.map((s) => s.text.length).join();
+		void session.messages.length;
+		void session.streaming.map((m) => m.text.length).join();
 		const el = scroller;
 		if (el && pinned) requestAnimationFrame(() => requestAnimationFrame(() => (el.scrollTop = el.scrollHeight)));
 	});
@@ -95,31 +60,6 @@
 		composer.focus();
 		ui.dock.focusTab = null;
 	});
-
-	async function send(e?: SubmitEvent) {
-		e?.preventDefault();
-		const t = text.trim();
-		if (!t || sending) return;
-		sending = true;
-		sendError = null;
-		try {
-			await api.send(chat.id, { text: t });
-			text = '';
-			pinned = true;
-		} catch (err) {
-			sendError = message(err);
-		} finally {
-			sending = false;
-		}
-	}
-
-	async function stop() {
-		try {
-			await api.stop(chat.id);
-		} catch (err) {
-			ui.say(`Couldn’t stop it: ${message(err)}`);
-		}
-	}
 
 	// ── selection → new chat / quote / card ──
 	type Sel = { text: string; messageId: string; x: number; y: number };
@@ -169,23 +109,13 @@
 			.split('\n')
 			.map((l) => `> ${l}`)
 			.join('\n');
-		text = `${text.trim() ? `${text.trimEnd()}\n\n` : ''}${q}\n\n`;
+		session.text = `${session.text.trim() ? `${session.text.trimEnd()}\n\n` : ''}${q}\n\n`;
 		await tick();
 		composer?.focus();
-		composer?.setSelectionRange(text.length, text.length);
+		composer?.setSelectionRange(session.text.length, session.text.length);
 	}
 
 	const branchesAt = (m: ChatMessage) => branches.filter((b) => b.branchMessageId === m.id);
-
-	/** "Why does that work?" under a lesson step: a side thread on that step in a new tab; the lesson keeps waiting. */
-	async function whyBranch(m: ChatMessage) {
-		const l = m.lesson;
-		if (!l) return;
-		const excerpt = `${l.title}: ${l.explanation}`.slice(0, 600);
-		const c = await api.branch(chat.id, { messageId: m.id, excerpt, message: 'Why does that work?' });
-		store.upsertChat(c);
-		ui.dock.open({ courseId: store.id, chatId: c.id });
-	}
 </script>
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
@@ -217,14 +147,14 @@
 				<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
 			{/if}
 		</header>
-		{#if outline}<div class="pinned"><LessonPlan {outline} /></div>{/if}
+		{#if session.outline}<div class="pinned"><LessonPlan outline={session.outline} /></div>{/if}
 
-		{#if res.error && !res.value}
-			<div class="dx-error" role="alert"><span>Couldn’t load this chat: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
-		{:else if !res.value}
+		{#if session.res.error && !session.res.value}
+			<div class="dx-error" role="alert"><span>Couldn’t load this chat: {session.res.error}</span><button type="button" class="dx-link" onclick={() => session.res.load()}>Try again</button></div>
+		{:else if !session.res.value}
 			<div class="wait"><Loader kind="breathe" size={16} label="Loading the chat" /></div>
 		{/if}
-		{#each log as m (m.id)}
+		{#each session.log as m (m.id)}
 			<article class="msg {m.author}" data-mid={m.id} in:dissolve={{ duration: 200 }}>
 				{#if m.author === 'system'}
 					<p class="tool" class:bad={m.tool ? !m.tool.ok : false}>
@@ -237,26 +167,26 @@
 				{:else if m.text}
 					<div class="agent"><Markdown text={m.text} /></div>
 				{/if}
-				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === liveLesson} total={outline?.steps.length ?? 0} onwhy={() => whyBranch(m)} />{/if}
-				{#if m.widget}<WidgetCard widget={m.widget} rung={rungs.get(m.widget.id)} />{/if}
+				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
+				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} />{/if}
 				{#each branchesAt(m) as b (b.id)}
 					<button type="button" class="branch-chip dx-chip" onclick={() => ui.dock.show(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
 				{/each}
 			</article>
 		{/each}
-		{#each streaming as s (s.id)}
+		{#each session.streaming as s (s.id)}
 			<article class="msg agent" data-mid={s.id}>
 				<div class="agent"><Markdown text={s.text} /></div>
 			</article>
 		{/each}
-		{#if working}
+		{#if session.working}
 			<p class="working"><Loader kind="spiral" size={14} label="The agent is working" /> <span class="dx-label">Working</span></p>
 		{:else if chat.status === 'asking'}
-			<p class="working dx-label">{lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
+			<p class="working dx-label">{session.lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
 		{/if}
-		{#if finished}
+		{#if session.finished}
 			{@const next = nextStep(store, chat.id)}
 			<section class="whats-next dx-pane" aria-label="Lesson finished" in:dissolve={{ duration: 200 }}>
 				<p class="dx-label">Lesson finished</p>
@@ -268,50 +198,14 @@
 		{/if}
 	</div>
 
-	<form class="compose" onsubmit={send}>
-		{#if sendError}<div class="dx-error" role="alert"><span>Didn’t send: {sendError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-		<div class="field">
-			<textarea
-				bind:this={composer}
-				bind:value={text}
-				rows="1"
-				placeholder={agentOff
-					? 'The agents are off'
-					: locked
-						? 'Answer the question above first'
-						: lessonWaits
-							? 'Or tell the tutor what’s unclear'
-							: working
-								? 'Add a follow-up (sent when it’s done)'
-								: chat.excerpt && !messages.length
-									? 'What do you want to know about this passage?'
-									: `Ask the ${ROLE_LABEL[chat.role].toLowerCase()}…`}
-				aria-label="Message"
-				disabled={locked}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-						e.preventDefault();
-						void send();
-					}
-				}}
-			></textarea>
-			{#if working}
-				<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={stop}><Square /></button>
-			{/if}
-			<button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending || locked}><ArrowUp /></button>
-		</div>
-		<div class="under">
-			{#if !agentOff}<EffortChip {chat} {store} />{/if}
-			<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line · select text to branch</p>
-		</div>
-	</form>
+	<Composer {session} bind:el={composer} onsent={() => (pinned = true)} />
 </section>
 
 {#if sel}
 	{@const s = sel}
 	<div class="selbar dx-pane dx-raised" style:left={`${s.x}px`} style:top={`${s.y}px`} role="toolbar" aria-label="Selection" transition:dissolve={{ duration: 120 }}>
 		<button type="button" class="new" onpointerdown={(e) => e.preventDefault()} onclick={() => newChatFrom(s)} disabled={splitting}><MessageSquarePlus size={14} aria-hidden="true" /> New chat from this</button>
-		<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => quote(s)} disabled={locked}><Quote size={14} aria-hidden="true" /> Quote</button>
+		<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => quote(s)} disabled={session.locked}><Quote size={14} aria-hidden="true" /> Quote</button>
 		<button
 			type="button"
 			onpointerdown={(e) => e.preventDefault()}
@@ -471,77 +365,6 @@
 		gap: 8px;
 		margin: 0;
 	}
-	.compose {
-		display: grid;
-		gap: 6px;
-		padding: 10px var(--side) 16px;
-	}
-	.field {
-		display: flex;
-		align-items: flex-end;
-		gap: 4px;
-		padding: 5px 5px 5px 12px;
-		border: 1px solid var(--dx-line-2);
-		border-radius: var(--dx-r);
-		background: var(--dx-sunk);
-	}
-	.field:focus-within {
-		border-color: var(--dx-chat);
-	}
-	.field:has(textarea:disabled) {
-		opacity: 0.45;
-		border-style: dashed;
-	}
-	.field textarea {
-		flex: 1;
-		min-block-size: 36px;
-		max-block-size: 220px;
-		field-sizing: content;
-		resize: none;
-		padding: 7px 0;
-		background: none;
-		border: 0;
-		outline: none;
-		font: inherit;
-		font-size: 15px;
-		color: var(--dx-ink);
-	}
-	.field textarea::placeholder {
-		color: var(--dx-ink-3);
-	}
-	.send {
-		display: grid;
-		place-items: center;
-		flex: none;
-		inline-size: 36px;
-		block-size: 36px;
-		padding: 0;
-		border: 0;
-		border-radius: 999px;
-		background: var(--dx-ink);
-		color: var(--dx-ground);
-		cursor: pointer;
-	}
-	.send :global(svg) {
-		inline-size: 17px;
-		block-size: 17px;
-	}
-	.send:disabled {
-		background: var(--dx-line-2);
-		color: var(--dx-ink-3);
-		cursor: default;
-	}
-	.under {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px 12px;
-	}
-	.keys {
-		margin: 0;
-		font-family: var(--dx-mono);
-		font-size: 11px;
-	}
 	/* the selection bar: a square toolbar; New chat from this is the inverted one */
 	.selbar {
 		position: fixed;
@@ -582,9 +405,6 @@
 		cursor: default;
 	}
 	@media (pointer: coarse) {
-		.keys {
-			display: none;
-		}
 		.selbar button {
 			min-block-size: 44px;
 		}
@@ -594,14 +414,8 @@
 			--top: 16px;
 			font-size: 15.5px;
 		}
-		.compose {
-			padding-block-end: 10px;
-		}
 		.you {
 			max-inline-size: 88%;
-		}
-		.keys {
-			display: none;
 		}
 	}
 </style>

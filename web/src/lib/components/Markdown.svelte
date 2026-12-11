@@ -47,7 +47,7 @@
 </script>
 
 <script lang="ts">
-	import { ink } from '#lib/dx/theme.svelte.ts';
+	import { theme } from '#lib/dx/theme.svelte.ts';
 
 	/** Rendered markdown. ```mermaid blocks load the diagram renderer on first sight only. */
 	let { text, inline = false, class: klass = '' }: { text: string; inline?: boolean; class?: string } = $props();
@@ -58,7 +58,8 @@
 	$effect(() => {
 		void html;
 		const el = box;
-		const accent = ink.accent;
+		// the chosen accent, not the Cat tutor's rainbow: a diagram renders once
+		const accent = theme.p.accent;
 		if (!el) return;
 		const blocks = [...el.querySelectorAll<HTMLElement>('.mermaid[data-src]')];
 		if (!blocks.length) return;

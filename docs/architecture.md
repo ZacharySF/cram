@@ -312,6 +312,14 @@ requests to `127.0.0.1`:
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **Cat tutor** (an easter egg, `lib/cat/`): nine clicks on the CRAM mark within four seconds, or typing `meow`
+  outside a text field, turns it on (confetti, a toast) or off; once found it has a switch in Look and the palette.
+  While on, the accent turns round the hue wheel (`spinRainbow` in `dx/theme.svelte.ts`: a step 15 times a second,
+  held while a pointer is down or the wheel turns, still under reduced motion; the map's baked glows keep the chosen
+  accent) and every tutor chat the learner opens (`ui.dock.open`, a dock tab) shows on the cat's stage
+  (`CatStage.svelte`) over the course: the same chat (`ChatSession`, shared with ChatView), the tutor's words written
+  on a whiteboard as the cat says them with the Web Speech API (`teacher.svelte.ts`, `speakable.ts`), hopping per
+  word; silent and paced by a clock where there is no speech. Esc goes back to the dock on that chat.
 
 ## Agents (omp RPC)
 

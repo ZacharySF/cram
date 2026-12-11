@@ -3,8 +3,8 @@
  * the `.dx` root (`cssVars`); canvases read `ink`, whose getters follow the chosen palette, so every dithered thing
  * redraws when it changes. The world is one of Dusk, Ember and Tide (grounds, hairlines, the sweep); the accent is the
  * world's own or a colour the learner picks (a swatch or any hue), and it only ever shows through the dither and the
- * accent ink. The chat colour tints your side of a chat. All of it, the dot style and reduced motion persist in
- * localStorage.
+ * accent ink. The chat colour tints your side of a chat. All of it, the dot style, reduced motion and the Cat tutor
+ * easter egg (whose rainbow turns the accent round the hue wheel) persist in localStorage.
  */
 
 import { hexHue } from './colour.ts';
@@ -132,6 +132,8 @@ type Saved = {
 	id?: unknown;
 	dots?: DotStyle;
 	motion?: MotionPref;
+	cat?: unknown;
+	catFound?: unknown;
 };
 
 function load(): Saved {
@@ -159,6 +161,12 @@ class Theme {
 	chatHue = $state(DEFAULT_CHAT_HUE);
 	dots = $state<DotStyle>('fine');
 	motion = $state<MotionPref>('system');
+	/** the Cat tutor easter egg is on: the accent turns through the rainbow and tutors are a cat at a whiteboard */
+	cat = $state(false);
+	/** the egg was found once: from then on it has a switch in Look and the palette */
+	catFound = $state(false);
+	/** the rainbow's hue while the cat is on: turned by `spinRainbow`, still under reduced motion */
+	catHue = $state(0);
 
 	constructor() {
 		const s = load();
@@ -173,6 +181,9 @@ class Theme {
 		if (finite(s.chatHue)) this.chatHue = wrap(s.chatHue);
 		if (s.dots && DOT_STYLES.includes(s.dots)) this.dots = s.dots;
 		if (s.motion === 'reduce' || s.motion === 'system') this.motion = s.motion;
+		this.cat = s.cat === true;
+		this.catFound = s.catFound === true || this.cat;
+		if (this.cat) this.catHue = this.hue;
 	}
 
 	/** the accent's hue: a swatch's, the hand-picked one, or the world's own */
@@ -193,7 +204,7 @@ class Theme {
 	/** your side of a chat: fill and readable text */
 	chatColour = $derived.by(() => {
 		const c = this.chat;
-		if (c === 'match') return { fill: this.p.accent, ink: this.p.accentInk };
+		if (c === 'match') return { fill: ink.accent, ink: ink.accentInk };
 		const h = c === 'custom' ? this.chatHue : (SWATCHES.find((s) => s.id === c)?.hue ?? this.hue);
 		return { fill: hueAccent(h), ink: hueInk(h) };
 	});
@@ -226,10 +237,20 @@ class Theme {
 		this.save();
 	}
 
+	/** Turns the Cat tutor on or off; the rainbow starts from the accent it replaces. */
+	setCat(on: boolean) {
+		this.cat = on;
+		if (on) {
+			this.catFound = true;
+			this.catHue = this.hue;
+		}
+		this.save();
+	}
+
 	save() {
 		try {
-			const { world, accent, accentHue, chat, chatHue, dots, motion } = this;
-			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion }));
+			const { world, accent, accentHue, chat, chatHue, dots, motion, cat, catFound } = this;
+			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion, cat, catFound }));
 		} catch {
 			// storage full or disabled: the choice lasts for this tab
 		}
@@ -237,16 +258,59 @@ class Theme {
 }
 export const theme = new Theme();
 
+/** The rainbow: once round the hue wheel in 150 steps of a fifteenth of a second (ten seconds; a cached dither tile each). */
+const RAINBOW_STEPS = 150;
+const RAINBOW_FPS = 15;
+/** how long the rainbow holds after the last wheel turn or drag */
+const RAINBOW_HOLD_MS = 400;
+
+/**
+ * Turns the Cat tutor's rainbow: the accent's hue goes round the wheel every ten seconds, a step 15 times a second.
+ * Only the accent's CSS variables and the canvases that paint in it follow; the map's baked glows keep the chosen
+ * accent. A step restyles the whole page (the accent lives on the root), so the rainbow holds its breath while a
+ * pointer is down or the wheel turns: panning, zooming, dragging and scrolling never wait on it. Returns the stop.
+ */
+export function spinRainbow(): () => void {
+	let step = Math.round((theme.catHue / 360) * RAINBOW_STEPS);
+	let down = false;
+	let until = 0;
+	const hold = () => (until = performance.now() + RAINBOW_HOLD_MS);
+	const press = () => (down = true);
+	const release = () => {
+		down = false;
+		hold();
+	};
+	const opts = { capture: true, passive: true };
+	addEventListener('pointerdown', press, opts);
+	addEventListener('pointerup', release, opts);
+	addEventListener('pointercancel', release, opts);
+	addEventListener('wheel', hold, opts);
+	addEventListener('blur', release);
+	const id = setInterval(() => {
+		if (down || performance.now() < until) return;
+		step = (step + 1) % RAINBOW_STEPS;
+		theme.catHue = (step * 360) / RAINBOW_STEPS;
+	}, 1000 / RAINBOW_FPS);
+	return () => {
+		clearInterval(id);
+		removeEventListener('pointerdown', press, opts);
+		removeEventListener('pointerup', release, opts);
+		removeEventListener('pointercancel', release, opts);
+		removeEventListener('wheel', hold, opts);
+		removeEventListener('blur', release);
+	};
+}
+
 const n = (l: number, cScale = 1, a?: number) =>
 	`oklch(${l} ${(theme.p.c * cScale).toFixed(4)} ${theme.p.h}${a === undefined ? '' : ` / ${a}`})`;
 
-/** Canvas-side colours of the current palette. */
+/** Canvas-side colours of the current palette; the accent turns through the rainbow while the Cat tutor is on. */
 export const ink = {
 	get accent() {
-		return theme.p.accent;
+		return theme.cat ? hueAccent(theme.catHue) : theme.p.accent;
 	},
 	get accentInk() {
-		return theme.p.accentInk;
+		return theme.cat ? hueInk(theme.catHue) : theme.p.accentInk;
 	},
 	get a1() {
 		return theme.p.a1;
@@ -294,7 +358,7 @@ export const ink = {
  */
 function ditherVars(): string[] {
 	const hover = rampTile(36, 0.34, n(0.74, 1, 0.55));
-	const on = rampTile(36, 0.5, theme.p.accent);
+	const on = rampTile(36, 0.5, ink.accent);
 	const flat = levelTile(5, 2, n(0.74, 1, 0.5));
 	return [
 		`--dx-dot-hover: url(${hover.url})`,
@@ -315,8 +379,8 @@ export function cssVars(): string {
 		`--dx-a1: ${p.a1}`,
 		`--dx-a2: ${p.a2}`,
 		`--dx-a3: ${p.a3}`,
-		`--dx-accent: ${p.accent}`,
-		`--dx-accent-ink: ${p.accentInk}`,
+		`--dx-accent: ${ink.accent}`,
+		`--dx-accent-ink: ${ink.accentInk}`,
 		`--dx-chat: ${theme.chatColour.fill}`,
 		`--dx-chat-ink: ${theme.chatColour.ink}`,
 		`--dx-right-h: ${theme.feedback.right}`,

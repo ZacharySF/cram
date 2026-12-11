@@ -4,11 +4,14 @@
  * side by side; `full`, the dock over the whole screen. Everything is remembered per course on this computer.
  *
  * Every screen opens things here with `ui.dock.open({ chatId })` or `ui.dock.open({ view: 'priming', size: 'full' })`;
- * the course shell renders it (Dock.svelte). On phones any open size is a full-screen layer.
+ * the course shell renders it (Dock.svelte). On phones any open size is a full-screen layer. While the Cat tutor easter
+ * egg is on, a tutor chat the learner opens shows on the cat's stage over the course (`stage`, CatStage.svelte);
+ * closing the stage leaves it in the dock.
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import type { DockViewId } from './components/dock/views.ts';
+import { theme } from './dx/theme.svelte.ts';
 
 /** The course screens that carry the dock (the course shell); from anywhere else, opening it goes to the map. */
 const SHELL = /^\/c\/[^/]+(\/(plan|cram|insights|quizzes|settings|sources))?\/?$/;
@@ -59,6 +62,8 @@ export class Dock {
 	/** Phones: the dock is a full-screen layer, up or not; the sizes are the laptop's and stay as they were. */
 	phone = $state(false);
 	layer = $state(false);
+	/** The chat on the Cat tutor's stage, while the egg is on; the stage shows it only for a tutor chat. */
+	stage = $state<{ courseId: string; chatId: string } | null>(null);
 
 	constructor() {
 		if (typeof matchMedia === 'undefined') return;
@@ -101,6 +106,7 @@ export class Dock {
 			if (!d.tabs.includes(tab)) d.tabs.push(tab);
 			d.active = tab;
 		}
+		if (o.chatId) this.#onStage(courseId, o.chatId);
 		if (this.phone) this.layer = true;
 		else this.resize(courseId, o.size ?? (d.size === 'closed' ? d.last : d.size));
 		if (o.focus && d.active) this.focusTab = d.active;
@@ -115,6 +121,16 @@ export class Dock {
 		if (!d.tabs.includes(tab)) d.tabs.push(tab);
 		d.active = tab;
 		this.save();
+	}
+
+	/** The learner picked a tab (or a chat in All chats): shows it, and a tutor chat on the cat's stage while that is on. */
+	pick(courseId: string, tab: DockTab) {
+		this.show(courseId, tab);
+		if (!tabView(tab)) this.#onStage(courseId, tab);
+	}
+
+	#onStage(courseId: string, chatId: string) {
+		if (theme.cat) this.stage = { courseId, chatId };
 	}
 
 	/** Closes a tab; the one beside it shows. */

@@ -38,9 +38,10 @@
 	const L = $derived(computeLayout(g, moved, ranked));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
 	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
-	 * your accent when you picked one. */
+	 * your accent when you picked one. The glows are baked, so they keep the chosen accent while the Cat tutor's rainbow
+	 * turns everything else. */
 	const bandCount = $derived(L.bands.length);
-	const hues = $derived(moduleHues(bandCount, glowSweep(ink.sweep, theme.accent === 'world' ? null : ink.accent)));
+	const hues = $derived(moduleHues(bandCount, glowSweep(ink.sweep, theme.accent === 'world' ? null : theme.p.accent)));
 	// the glows are baked into two bitmaps whenever the layout or colours change; panning and zooming only move them.
 	// A worker paints them on the transferred canvases, so a drag never waits on a repaint.
 	const glowColors = $derived(hues.map((h) => rgbOf(h.glow)));

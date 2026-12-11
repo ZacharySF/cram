@@ -8,11 +8,14 @@
 	import { isOpen } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { viewTab } from '#lib/dock.svelte.ts';
+	import { theme } from '#lib/dx/theme.svelte.ts';
+	import CatStage from '#lib/cat/CatStage.svelte';
 
 	/**
 	 * Every course screen: the course's live store is loaded here once; screens read it. Where the learner is (a chat
 	 * in the Tutor, a quiz, finding what you know, a cram session) is recorded for the play button's Continue; a
-	 * review records itself, with its count.
+	 * review records itself, with its count. While the Cat tutor easter egg is on, a tutor chat opened from anywhere in
+	 * the course shows on the cat's stage over it.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -43,12 +46,23 @@
 		}
 	});
 	const title = $derived(store.graph.value?.course.title);
+	const staged = $derived(theme.cat && ui.dock.stage?.courseId === store.id ? store.chats.find((c) => c.id === ui.dock.stage?.chatId) : undefined);
+	// leaving the course closes its stage: coming back later opens on the course, not on the cat
+	$effect(() => {
+		const id = store.id;
+		return () => {
+			if (ui.dock.stage?.courseId === id) ui.dock.stage = null;
+		};
+	});
 </script>
 
 <svelte:head><title>{title ? `${title} · CRAM` : 'CRAM'}</title></svelte:head>
 
 {#if store.graph.value}
 	{@render children()}
+	{#if staged?.role === 'tutor'}
+		{#key staged.id}<CatStage {store} chat={staged} />{/key}
+	{/if}
 {:else if store.graph.error}
 	<main class="gone">
 		<h1 class="dx-title">Couldn’t open this course</h1>

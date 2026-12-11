@@ -272,13 +272,14 @@
 		width: calc(421 / 550 * 100%);
 		height: calc(260 / 290 * 100%);
 	}
-	/* the board's white, above where the cat's paw reaches */
+	/* the board's whole white (measured from board.png: x 22 to 414, y 14 to 250 in the scene), inset a little; the
+	   cat may sit over the lower right of the writing, which is fine */
 	.writing {
 		position: absolute;
-		left: calc(29 / 550 * 100%);
+		left: calc(30 / 550 * 100%);
 		top: calc(20 / 290 * 100%);
-		width: calc(386 / 550 * 100%);
-		height: calc(146 / 290 * 100%);
+		width: calc(378 / 550 * 100%);
+		height: calc(222 / 290 * 100%);
 		font-size: clamp(10px, 2.6cqi, 30px);
 	}
 	.cat {

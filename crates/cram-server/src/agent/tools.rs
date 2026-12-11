@@ -331,7 +331,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                     "count": {
                         "type": "integer", "minimum": 1, "maximum": quiz::max_count(QuizKind::Mock),
                         "description": format!(
-                            "At most {} for a checkpoint or pretest, {} for placement, {} for practice or a mock exam.",
+                            "How many questions. At most {} for a checkpoint or pretest, {} for placement, {} for practice or a mock exam. Leave out for practice or a mock exam to let the quiz writer plan as many as the units need, each point once.",
                             quiz::max_count(QuizKind::Checkpoint),
                             quiz::max_count(QuizKind::Placement),
                             quiz::max_count(QuizKind::Mock)
@@ -369,6 +369,29 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                     }
                 },
                 "required": ["questions"]
+            }),
+        ),
+        "plan_questions" => (
+            "Deliver the plan of an Auto quiz before any question is written: one point per distinct thing to test, all in one call.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "points": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unitId": { "type": "string" },
+                                "objective": { "type": "string", "description": "The unit objective it tests, verbatim." },
+                                "tests": { "type": "string", "description": "What exactly this question tests, in one line: the one skill, fact or facet no other point covers." },
+                                "kind": { "type": "string", "enum": QUESTION_KINDS },
+                                "difficulty": { "type": "integer", "minimum": 1, "maximum": 3 }
+                            },
+                            "required": ["unitId", "objective", "tests", "kind", "difficulty"]
+                        }
+                    }
+                },
+                "required": ["points"]
             }),
         ),
         "submit_priming_questions" => (
@@ -1170,6 +1193,7 @@ async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let mut config = quiz::default_config(a.kind, unit_ids, &s.course);
     if let Some(n) = a.count {
         config.count = n;
+        config.auto_count = false;
     }
     if let Some(d) = a.difficulty {
         config.difficulty = d;

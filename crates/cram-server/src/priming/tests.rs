@@ -186,7 +186,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 18);
+    assert_eq!(version, 19);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");
@@ -432,6 +432,7 @@ async fn prove_it_grades_each_unit_on_its_own() {
         title: "Prove it".into(),
         config,
         status: QuizStatus::Grading,
+        plan: Vec::new(),
         questions,
         answers,
         score: None,
@@ -577,6 +578,7 @@ fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
             &course,
         ),
         status,
+        plan: vec![],
         questions: vec![],
         answers: vec![],
         score: None,

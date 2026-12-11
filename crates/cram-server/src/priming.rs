@@ -1300,7 +1300,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     }
     let types = snap.course.settings.question_types;
     let message = writer_message(&units, &sources, types);
-    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL, None).await?;
+    let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, &[TOOL], None).await?;
     let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units, types)).await;
     worker.close();
     result

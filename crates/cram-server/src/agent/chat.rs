@@ -1495,6 +1495,7 @@ mod tests {
             title: "Checkpoint: The chain rule".into(),
             config: cram_core::quiz::default_config(QuizKind::Checkpoint, vec!["u".into()], &course),
             status: QuizStatus::Done,
+            plan: Vec::new(),
             questions: vec![Question {
                 id: "q1".into(),
                 unit_id: "u".into(),

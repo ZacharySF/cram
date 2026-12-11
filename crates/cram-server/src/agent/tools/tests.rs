@@ -87,6 +87,7 @@ async fn checkpoint(app: &Arc<App>) -> (Course, Unit, Quiz) {
         title: "The chain rule".into(),
         config,
         status: QuizStatus::Ready,
+        plan: Vec::new(),
         questions: vec![
             question(1, "Differentiate a composition"),
             question(2, "Differentiate a composition"),

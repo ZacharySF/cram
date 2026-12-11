@@ -5,11 +5,12 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { api, type Upload as UploadFile } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Source, SourceKind } from '#lib/api/bindings.ts';
+	import type { Source } from '#lib/api/bindings.ts';
 	import { SOURCE_KINDS, guessKind, sourceKindLabel } from '#lib/model.ts';
 	import { bytes, date } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -209,9 +210,7 @@
 				<li>
 					<FileText size={16} aria-hidden="true" />
 					<span class="main"><span class="name">{f.file.name}</span><span class="dx-label">{bytes(f.file.size)}</span></span>
-					<select class="dx-chip" bind:value={f.kind} aria-label={`Kind of ${f.file.name}`}>
-						{#each SOURCE_KINDS as k (k.value)}<option value={k.value as SourceKind}>{k.label}</option>{/each}
-					</select>
+					<Select look="chip" options={SOURCE_KINDS} bind:value={f.kind} label={`Kind of ${f.file.name}`} />
 					<button type="button" class="dx-link" onclick={() => (pending = pending.filter((x) => x.key !== f.key))}>Drop</button>
 				</li>
 			{/each}

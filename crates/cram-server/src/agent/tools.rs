@@ -41,6 +41,7 @@ pub const TUTOR_TOOLS: &[&str] = &[
     "update_card",
     "update_unit",
     "start_unit",
+    "attach_unit",
     "make_quiz",
 ];
 pub const GUIDE_TOOLS: &[&str] = &[
@@ -316,6 +317,10 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
         ),
         "ask_learner" => ask_spec(types),
         "start_unit" => ("Mark a unit as started (learning has begun).", unit_id),
+        "attach_unit" => (
+            "Link this chat to the unit it teaches, so its cards, mastery and checkpoint land there and the map shows the chat on it. For a chat started without a unit, once the topic clearly belongs to one.",
+            unit_id,
+        ),
         "make_quiz" => (
             "Create a quiz the learner takes in the Quiz view. Questions are written in the background.",
             json!({
@@ -1085,6 +1090,30 @@ async fn start_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let unit = resolve(&s, &a.unit_id)?.clone();
     ctx.app.start_unit(unit.id.clone()).await.map_err(api)?;
     Ok(Outcome::ok(json!({ "started": unit.id }), format!("Started {}", unit.title)))
+}
+
+/// Links the chat to the unit it teaches (a Tutor chat started without one). A chat still called "Tutor" takes the
+/// unit's name; one named after the learner's topic keeps it.
+pub async fn attach_unit(ctx: &Ctx, chat_id: &str, v: Value) -> Outcome {
+    let attached = async {
+        let a: UnitArg = args("attach_unit", v)?;
+        let s = snapshot(ctx).await?;
+        let unit = resolve(&s, &a.unit_id)?.clone();
+        let id = chat_id.to_owned();
+        let row = ctx.app.db.call(move |c| db::chat(c, &id)).await.map_err(api)?;
+        if row.chat.course_id != ctx.course_id {
+            return Err("This chat belongs to another course.".to_owned());
+        }
+        let title = (row.chat.title == super::chat::OPEN_TUTOR_TITLE).then(|| format!("Learning {}", unit.title));
+        let patch = ChatPatch { title, unit_ids: Some(vec![unit.id.clone()]), effort: None };
+        super::chat::patch(&ctx.app, chat_id.to_owned(), patch).await.map_err(api)?;
+        Ok(Outcome::ok(
+            json!({ "attached": unit.id, "title": unit.title }),
+            format!("Linked this chat to {}", unit.title),
+        ))
+    }
+    .await;
+    attached.unwrap_or_else(|e| Outcome::fail(e, "Tried to link this chat to a unit, but it didn't work"))
 }
 
 #[derive(Deserialize)]

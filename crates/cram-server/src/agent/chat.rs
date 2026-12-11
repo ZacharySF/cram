@@ -483,7 +483,11 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
         "set_outline" => set_outline(&app, &live, &call_id, arguments).await,
         _ => {
             let ctx = Ctx { app: Arc::clone(&app), course_id: live.course_id.clone() };
-            let out = tools::run(&ctx, &tool, arguments).await;
+            let out = if tool == "attach_unit" {
+                tools::attach_unit(&ctx, &live.chat_id, arguments).await
+            } else {
+                tools::run(&ctx, &tool, arguments).await
+            };
             tool_line(&app, &live.chat_id, &tool, out.summary, out.ok, out.link).await;
             live.omp.tool_result(&call_id, &out.text, !out.ok);
         }
@@ -767,17 +771,7 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
             return Err(ApiErr::not_found("Unit"));
         }
     }
-    if input.role == ChatRole::Tutor && input.unit_ids.is_empty() {
-        return Err(ApiErr::bad("A tutor chat teaches a unit: pick one."));
-    }
-    let titles = unit_titles(&units, &input.unit_ids);
-    let title = match input.role {
-        ChatRole::Builder => "Building the map".to_owned(),
-        ChatRole::Tutor => format!("Learning {}", titles.join(", ")),
-        ChatRole::Guide if !input.message.trim().is_empty() => clip(&input.message, 48),
-        ChatRole::Guide if !titles.is_empty() => format!("About {}", titles.join(", ")),
-        ChatRole::Guide => "Questions".to_owned(),
-    };
+    let title = chat_title(input.role, &unit_titles(&units, &input.unit_ids), &input.message);
     let effort = input.effort.unwrap_or(course.settings.effort);
     let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), effort)).await?;
     if input.role == ChatRole::Tutor {
@@ -805,8 +799,31 @@ fn quiz_line(q: &Quiz) -> String {
     format!("“{}” ({score}{passed})", q.title)
 }
 
-/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one.
+/// The title of a Tutor chat without a unit, until it knows one (`attach_unit` then names the chat after it).
+pub const OPEN_TUTOR_TITLE: &str = "Tutor";
+
+/// A new chat's title: a Tutor's from its units, else from the topic typed as its first message, else "Tutor"; a
+/// Guide's from the question or its units.
+fn chat_title(role: ChatRole, units: &[String], message: &str) -> String {
+    match role {
+        ChatRole::Builder => "Building the map".to_owned(),
+        ChatRole::Tutor if !units.is_empty() => format!("Learning {}", units.join(", ")),
+        ChatRole::Tutor if !message.trim().is_empty() => format!("Learning {}", clip(message, 48)),
+        ChatRole::Tutor => OPEN_TUTOR_TITLE.to_owned(),
+        ChatRole::Guide if !message.trim().is_empty() => clip(message, 48),
+        ChatRole::Guide if !units.is_empty() => format!("About {}", units.join(", ")),
+        ChatRole::Guide => "Questions".to_owned(),
+    }
+}
+
+/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one. Without a
+/// unit, the learner hasn't said what to learn yet: the tutor asks.
 fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
+    if unit_ids.is_empty() {
+        return "Teach me something in this course. Ask me what I want to learn, and suggest two or three things \
+                worth my time now."
+            .to_owned();
+    }
     let begin = "Let's begin this unit.";
     let Some(q) = unit_ids.iter().find_map(|u| cram_core::quiz::latest(quizzes, u)) else {
         return begin.to_owned();
@@ -1416,6 +1433,57 @@ mod tests {
         assert!(opener.contains("`latestQuiz`"), "{opener}");
         q.status = QuizStatus::Writing;
         assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
+    }
+
+    #[tokio::test]
+    async fn a_tutor_chat_without_a_unit_asks_what_to_learn() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let input = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![],
+            message: String::new(),
+            effort: None,
+        };
+        let chat = create(&app, input).await.expect("a tutor without a unit");
+        assert_eq!((chat.title.as_str(), chat.unit_ids.len()), (OPEN_TUTOR_TITLE, 0));
+        let opener = tutor_opener(&[], &chat.unit_ids);
+        assert!(opener.starts_with("Teach me something in this course. Ask me what I want to learn"), "{opener}");
+        assert_eq!(chat_title(ChatRole::Tutor, &[], " the chain rule,  quickly "), "Learning the chain rule, quickly");
+        assert_eq!(chat_title(ChatRole::Tutor, &["Limits".into()], "the chain rule"), "Learning Limits");
+
+        // the open prompt: the tutor finds the unit itself; with a unit it is the usual one
+        let open = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[], &[], clock());
+        assert!(open.contains("tutor for: no unit yet") && open.contains("## Without a unit"), "{open}");
+        assert!(open.contains("`attach_unit`"));
+        let unit = app
+            .create_unit(
+                course.id.clone(),
+                UnitInput {
+                    title: "The chain rule".into(),
+                    summary: String::new(),
+                    objectives: vec![],
+                    est_minutes: 30,
+                    weight: 1,
+                    module: String::new(),
+                    source_refs: vec![],
+                },
+            )
+            .await
+            .expect("unit");
+        let taught = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[&unit], &[], clock());
+        assert!(taught.contains("tutor for: The chain rule") && !taught.contains("## Without a unit"));
     }
 
     fn app() -> AppRef {

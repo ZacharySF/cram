@@ -235,7 +235,7 @@ modified.
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
-| POST `/chats` | `NewChat` → `Chat` |
+| POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
 | PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` |
@@ -375,6 +375,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `teach_step` `{title, explanation, picture?, workedExample?:[{step,why}], objective, outlineStep?, checkIn?}` | tutor, guide | A lesson card (stored as `ChatMessage.lesson`; always visible because it is the tool's arguments). With `checkIn` (default) it blocks until the learner presses Got it / Show me another example / Explain it differently / Let me try one, or types; returns `{choice, text, next}`. "Why does that work?" opens a branch instead. `outlineStep` moves the plan's marker. |
 | `ask_learner` `{kind, prompt, choices?, answer?, askConfidence?, askThinking?}` | tutor, guide | Shows an inline widget; blocks until the learner replies; returns `{answer, confidence, thinking, stuck?, correct?, next?}` (`correct` when `answer` was given and matching can judge; `next` says how to teach). Refused with "Teach first: …" when the learner just said they don't know, was stuck or answered wrong and no `teach_step` or teaching text came since (see "Teach first" below). |
 | `start_unit` `{unitId}` | tutor | Marks the unit started. |
+| `attach_unit` `{unitId}` | tutor | Links this chat to the unit it teaches (a Tutor started without one), so its cards, mastery and checkpoint land there; a chat still called "Tutor" takes the unit's name. Only units of the chat's course. |
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
@@ -382,7 +383,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 
 Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, and
 `hearer`, which stands alone with today's date)
-and are rendered with the course title, exam date and days left, and the chat's units.
+and are rendered with the course title, exam date and days left, and the chat's units. A Tutor chat without a unit
+also gets `tutor_open.md`: ask what to learn (or take the first message as the topic), find its unit and `attach_unit`.
 
 ### Teach first (`agent/lesson.rs`)
 

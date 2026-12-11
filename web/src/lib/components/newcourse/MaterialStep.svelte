@@ -9,9 +9,9 @@
 	import Button from '#lib/dx/Button.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
-	import type { SourceKind } from '#lib/api/bindings.ts';
 	import { bytes } from '#lib/format.ts';
 	import { SOURCE_KINDS } from '#lib/model.ts';
 	import type { Draft, Item } from './draft.svelte.ts';
@@ -193,9 +193,7 @@
 					<span class="meta">{it.error || meta(it)}</span>
 				</span>
 				{#if it.kind === 'file' && !it.photo && it.status === 'added'}
-					<select class="dx-chip kind" bind:value={it.source} aria-label={`Kind of ${it.file.name}`}>
-						{#each SOURCE_KINDS as k (k.value)}<option value={k.value as SourceKind}>{k.label}</option>{/each}
-					</select>
+					<Select look="chip" options={SOURCE_KINDS} bind:value={it.source} label={`Kind of ${it.file.name}`} />
 				{/if}
 				{#if it.status === 'sending'}
 					<span class="state reading"><Loader kind="breathe" size={12} color={ink.accent} label="Sending" />Sending…</span>
@@ -416,13 +414,6 @@
 	}
 	.failed .meta {
 		color: var(--dx-a2);
-	}
-	.kind {
-		appearance: none;
-		cursor: pointer;
-		font: inherit;
-		font-size: 12px;
-		color: var(--dx-ink);
 	}
 	.state {
 		display: inline-flex;

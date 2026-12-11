@@ -3115,6 +3115,31 @@ export function createFixture(): Api {
 		return `Here’s the core of ${unit ? `**${unit.title}**` : 'it'} in one line: $f_x(a,b) = \\lim_{h\\to0}\\frac{f(a+h,b)-f(a,b)}{h}$. Try the next widget when you’re ready, or select any sentence to branch off with a side question.`;
 	}
 
+	/** A Tutor chat started without a unit asks what to learn, with a few units worth the time now. */
+	function openTutorAsk(chat: Chat): string {
+		const open = unitsOf(chat.courseId)
+			.filter((u) => u.masteredAt === null)
+			.slice(0, 3)
+			.map((u) => `**${u.title}**`);
+		const some = open.length > 1 ? `${open.slice(0, -1).join(', ')} or ${open.at(-1)}` : (open[0] ?? '');
+		return `What do you want to learn?${some ? ` Worth your time now: ${some}.` : ''} Or name anything in the course, and say how deep.`;
+	}
+
+	/** Like the server's `attach_unit`: a Tutor without a unit links itself to the unit its topic belongs to. */
+	function attachTopic(chat: Chat, said: string) {
+		if (chat.role !== 'tutor' || chat.unitIds.length) return;
+		const words = said.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+		const best = unitsOf(chat.courseId)
+			.map((u) => ({ u, n: words.filter((w) => u.title.toLowerCase().includes(w)).length }))
+			.filter((x) => x.n > 0)
+			.sort((a, b) => b.n - a.n)[0]?.u;
+		if (!best) return;
+		chat.unitIds = [best.id];
+		if (chat.title === 'Tutor') chat.title = `Learning ${best.title}`;
+		note(chat, `Linked this chat to ${best.title}`, 'attach_unit');
+		emit({ type: 'graphChanged', courseId: chat.courseId });
+	}
+
 	/** A quick cram's tutor: reads what was added, gives the topic objectives, pins a short plan and teaches step one. */
 	async function quickTutor(chat: Chat) {
 		chat.status = 'working';
@@ -4174,7 +4199,7 @@ export function createFixture(): Api {
 			const c: Chat = {
 				id: id('chat'),
 				courseId: b.courseId,
-				title: units[0] ?? (b.role === 'guide' ? 'Ask anything' : 'New chat'),
+				title: units[0] ?? (b.role === 'tutor' ? (b.message ? `Learning ${b.message}` : 'Tutor') : b.role === 'guide' ? 'Ask anything' : 'New chat'),
 				role: b.role,
 				unitIds: b.unitIds,
 				parentId: null,
@@ -4189,8 +4214,10 @@ export function createFixture(): Api {
 			db.chats.push(c);
 			emit({ type: 'chatCreated', chat: clone(c) });
 			if (b.message) learner(c, b.message);
+			if (b.message) attachTopic(c, b.message);
 			if (b.role === 'tutor' && course(b.courseId).quick) void quickTutor(c);
 			else if (b.message) void reply(c, cannedReply(c, b.message));
+			else if (b.role === 'tutor' && !b.unitIds.length) void reply(c, openTutorAsk(c));
 			else if (b.role === 'tutor' && missedQuiz(c)) void quizTutor(c, missedQuiz(c)!);
 			else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
 			return clone(c);
@@ -4231,6 +4258,7 @@ export function createFixture(): Api {
 			await tick();
 			const c = chat(cid);
 			learner(c, b.text);
+			attachTopic(c, b.text);
 			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
 			void (quiz ? quizTutor(c, quiz) : reply(c, cannedReply(c, b.text)));
 		},

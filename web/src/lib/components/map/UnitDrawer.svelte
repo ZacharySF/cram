@@ -22,6 +22,7 @@
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
@@ -119,10 +120,8 @@
 			ui.say(`Couldn’t remove that link: ${message(err)}`);
 		}
 	}
-	function picked(e: Event & { currentTarget: HTMLSelectElement }, side: 'needs' | 'unlocks') {
-		const id = e.currentTarget.value;
-		e.currentTarget.value = '';
-		if (id) void link(side === 'needs' ? { from: id, to: unitId } : { from: unitId, to: id });
+	function picked(id: string, side: 'needs' | 'unlocks') {
+		void link(side === 'needs' ? { from: id, to: unitId } : { from: unitId, to: id });
 	}
 	/** Delete or Backspace on a linked unit removes it; focus moves to the next one, else the side's Add. */
 	function chipKey(e: KeyboardEvent, p: Prereq) {
@@ -130,7 +129,7 @@
 		e.preventDefault();
 		e.stopPropagation();
 		const li = (e.currentTarget as HTMLElement).closest('li');
-		const next = (li?.nextElementSibling ?? li?.previousElementSibling)?.querySelector<HTMLElement>('button, select');
+		const next = (li?.nextElementSibling ?? li?.previousElementSibling)?.querySelector<HTMLElement>('button');
 		void unlink(p, next);
 	}
 
@@ -484,20 +483,19 @@
 						{#if waiting}<span class="dx-dot" aria-hidden="true"></span>{/if}<span class="chip-name">{title(id)}</span>
 						{#if waiting}<span class="sr-only">, not mastered yet</span>{/if}
 					</button>
-					<button type="button" class="x" aria-label={`Remove ${title(id)} from ${label}`} title="Remove" onclick={(e) => unlink(p, e.currentTarget.closest('.side')?.querySelector('select'))}><X /></button>
+					<button type="button" class="x" aria-label={`Remove ${title(id)} from ${label}`} title="Remove" onclick={(e) => unlink(p, e.currentTarget.closest('.side')?.querySelector<HTMLElement>('[role="combobox"]'))}><X /></button>
 				</li>
 			{/each}
 			{#if groups.length}
-				<li class="add">
-					<Plus aria-hidden="true" />
-					<select class="add-pick" aria-label={kind === 'needs' ? 'Add a unit this one needs first' : 'Add a unit this one unlocks'} onchange={(e) => picked(e, kind)}>
-						<option value="">{ids.length ? 'Add' : 'Add one'}</option>
-						{#each groups as m (m.module)}
-							<optgroup label={m.module}>
-								{#each m.units as u (u.id)}<option value={u.id}>{u.title}</option>{/each}
-							</optgroup>
-						{/each}
-					</select>
+				<li>
+					<Select
+						look="add"
+						reset
+						options={groups.flatMap((m) => m.units.map((u) => ({ value: u.id, label: u.title, group: m.module })))}
+						placeholder={ids.length ? 'Add' : 'Add one'}
+						label={kind === 'needs' ? 'Add a unit this one needs first' : 'Add a unit this one unlocks'}
+						onchange={(id) => picked(id, kind)}
+					/>
 				</li>
 			{/if}
 			{#if !ids.length}
@@ -1064,8 +1062,7 @@
 		flex-wrap: wrap;
 		gap: 4px;
 	}
-	.link-chip,
-	.add {
+	.link-chip {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
@@ -1122,49 +1119,6 @@
 	.x :global(svg) {
 		inline-size: 12px;
 		block-size: 12px;
-	}
-	.add {
-		border-style: dashed;
-		color: var(--dx-ink-3);
-	}
-	.add:hover,
-	.add:focus-within {
-		color: var(--dx-ink);
-		border-color: var(--dx-line-3);
-		background: var(--dx-dot-hover-flat) left top / var(--dx-dot-flat-size), var(--dx-sunk);
-	}
-	.add > :global(svg) {
-		position: absolute;
-		inset-inline-start: 7px;
-		inline-size: 12px;
-		block-size: 12px;
-		pointer-events: none;
-	}
-	.add-pick {
-		appearance: none;
-		inline-size: 76px;
-		min-block-size: 24px;
-		padding: 0 8px 0 23px;
-		border: 0;
-		background: none;
-		font-family: var(--dx-mono);
-		font-size: 11px;
-		color: inherit;
-		cursor: pointer;
-	}
-	.add-pick:focus-visible {
-		outline: none;
-	}
-	.add:focus-within {
-		outline: 1px solid var(--dx-accent-ink);
-		outline-offset: 1px;
-	}
-	.add-pick option,
-	.add-pick optgroup {
-		font-family: var(--dx-sans);
-		font-size: 14px;
-		color: var(--dx-ink);
-		background: var(--dx-pane-solid);
 	}
 	.none {
 		align-self: center;
@@ -1339,20 +1293,15 @@
 		gap: 8px;
 	}
 	@media (pointer: coarse) {
-		.link-chip,
-		.add {
+		.link-chip {
 			min-block-size: 40px;
 		}
-		.go,
-		.add-pick {
+		.go {
 			min-block-size: 38px;
 		}
 		.x {
 			inline-size: 40px;
 			block-size: 38px;
-		}
-		.add-pick {
-			inline-size: 92px;
 		}
 	}
 	@media (max-width: 760px) {

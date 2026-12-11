@@ -3,13 +3,14 @@
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount } from '#lib/model.ts';
+	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount, unitChoices } from '#lib/model.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -22,7 +23,6 @@
 	let cfg = $state<QuizConfig>(structuredClone($state.snapshot(start)));
 	let limited = $state(start.timeLimitMin !== null);
 	let limit = $state(start.timeLimitMin ?? 20);
-	let adding = $state('');
 	let effort = $state(start.effort ?? 'normal');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -82,18 +82,16 @@
 				{:else}
 					<span class="dx-chip">Whole course</span>
 				{/each}
-				<select
-					class="dx-select add"
-					bind:value={adding}
-					aria-label="Add a unit to the scope"
-					onchange={() => {
-						if (adding && !cfg.unitIds.includes(adding)) cfg.unitIds = [...cfg.unitIds, adding];
-						adding = '';
+				<Select
+					look="add"
+					reset
+					options={unitChoices(g.units, (id) => cfg.unitIds.includes(id) && 'In scope')}
+					placeholder="Add a unit"
+					label="Add a unit to the scope"
+					onchange={(v) => {
+						if (!cfg.unitIds.includes(v)) cfg.unitIds = [...cfg.unitIds, v];
 					}}
-				>
-					<option value="">Add a unit…</option>
-					{#each g.units as u (u.id)}<option value={u.id} disabled={cfg.unitIds.includes(u.id)}>{u.title}</option>{/each}
-				</select>
+				/>
 			</div>
 			{#if needsScope}<p class="dx-hint">Pick the unit this quiz is for.</p>{/if}
 			<Toggle
@@ -199,11 +197,6 @@
 		border: 0;
 		color: var(--dx-ink-3);
 		cursor: pointer;
-	}
-	.add {
-		inline-size: auto;
-		min-inline-size: 180px;
-		flex: 1;
 	}
 	.limit {
 		display: flex;

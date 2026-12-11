@@ -112,7 +112,7 @@ fn card_schema() -> Value {
         "type": "object",
         "properties": {
             "kind": { "type": "string", "enum": ["basic", "cloze", "explain", "problem"] },
-            "front": { "type": "string", "description": "Markdown + KaTeX. Cloze: blanks written {{answer}}." },
+            "front": { "type": "string", "description": "Markdown + KaTeX (a ```figure block when the fact is a picture). Cloze: blanks written {{answer}}." },
             "back": { "type": "string" },
             "explanation": { "type": "string", "description": "Why the answer is right." },
             "hint": { "type": "string", "description": "A concrete example or mnemonic." },
@@ -139,7 +139,7 @@ macro_rules! ask_returns {
 /// `ask_learner`, by the course's question types: multiple choice only, or typed and explain-back too.
 fn ask_spec(types: QuestionTypes) -> (&'static str, Value) {
     let mut p = json!({
-        "prompt": { "type": "string", "description": "Markdown + KaTeX." },
+        "prompt": { "type": "string", "description": "Markdown + KaTeX; a ```figure block when the question is about a graph or a picture." },
         "choices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 6, "description": "4 distinct options: the right one and distractors from common mistakes, in shuffled order." },
         "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
         "explanation": { "type": "string", "description": "One or two sentences on why the right answer is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
@@ -294,7 +294,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "properties": {
                     "title": { "type": "string" },
                     "explanation": { "type": "string", "description": "Markdown + KaTeX. A concrete picture first, then the rule; why it works and when to use it. Cite source locators." },
-                    "picture": { "type": "string", "description": "Optional: a small ```mermaid block, or a short described sketch." },
+                    "picture": { "type": "string", "description": "Optional: a ```figure block (a graph, tangent, area, vectors, geometry, a number line; sliders when the idea is a change), or a ```mermaid block for a flow. Never ASCII art or a described sketch." },
                     "workedExample": {
                         "type": "array",
                         "description": "A fully worked example, one entry per step.",
@@ -463,6 +463,11 @@ pub fn args<T: DeserializeOwned>(tool: &str, v: Value) -> Result<T, String> {
     let v = if v.is_null() { json!({}) } else { v };
     serde_json::from_value(v)
         .map_err(|e| format!("The arguments to {tool} don't match its schema: {e}. Fix them and call it again."))
+}
+
+/// What an agent is told when a ```figure block in its tool call would not draw.
+pub fn figure_error(tool: &str, e: &str) -> String {
+    format!("{e}. Nothing was shown or saved. Fix the figure and call {tool} again.")
 }
 
 // ───────────────────────────── execution ─────────────────────────────

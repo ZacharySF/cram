@@ -144,3 +144,16 @@ pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Sourc
         .replace("{{ask}}", ask)
         .replace("{{check_why}}", check_why)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_figures_the_prompts_show_all_draw() {
+        for prompt in [COMMON, BUILDER, TUTOR, GUIDE, QUIZ_WRITER, GRADER, PRIMING_WRITER, SHEET_WRITER, QUICK] {
+            cram_core::figure::check_markdown(prompt).unwrap();
+        }
+        assert_eq!(cram_core::figure::blocks(COMMON).len(), 4);
+    }
+}

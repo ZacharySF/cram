@@ -723,6 +723,15 @@
 		flex: 1;
 		min-inline-size: 0;
 	}
+	/* as in ChoiceList: a figure in a choice is a small still picture */
+	.pick .text :global(.fig) {
+		max-inline-size: 280px;
+		margin: 6px 0 0;
+		pointer-events: none;
+	}
+	.pick .text :global(.fig .slide) {
+		display: none;
+	}
 	.typed {
 		font-size: 16px;
 	}

@@ -124,10 +124,7 @@ impl Worker {
                 Ok(Some(v)) => classify(&v),
             };
             match frame {
-                Frame::ToolCall { id, tool: name, arguments } if name == tool => match cram_core::figure::check_args(&arguments)
-                    .map_err(|e| format!("{e}."))
-                    .and_then(|()| accept(arguments))
-                {
+                Frame::ToolCall { id, tool: name, arguments } if name == tool => match checked(arguments, &mut accept) {
                     Ok(t) => {
                         self.omp.tool_result(&id, "Received. You are done; stop now.", false);
                         return Ok(t);
@@ -191,6 +188,13 @@ impl Worker {
         }
         Ok(())
     }
+}
+
+/// What a worker does with its tool's arguments: every ```figure in them must draw (and none sits in a choice), then
+/// `accept` takes them. An error goes back to the agent as the tool's result.
+fn checked<T>(arguments: Value, accept: impl FnOnce(Value) -> Result<T, String>) -> Result<T, String> {
+    cram_core::figure::check_args(&arguments).map_err(|e| if e.ends_with('?') { e } else { format!("{e}.") })?;
+    accept(arguments)
 }
 
 impl Drop for Worker {
@@ -1121,6 +1125,42 @@ mod tests {
         let u = |i: usize, n: u8| (format!("u{i}"), n);
         assert_eq!(split, [vec![u(0, 13)], vec![u(0, 13)], vec![u(0, 4), u(1, 8)], vec![u(1, 12)]], "50 → 13+13+12+12");
         assert_eq!(prompt_key("  What is\n the  Gradient? "), prompt_key("what is the gradient?"));
+    }
+
+    /// The quiz writer's whole check of a `submit_questions` call, as `Worker::run` applies it.
+    fn writer_check(v: Value) -> Result<Vec<Question>, String> {
+        let allowed = HashSet::from([QuestionKind::Mcq, QuestionKind::Numeric]);
+        let units = HashSet::from(["u1".to_owned()]);
+        checked(v, |v| validate_questions(v, 2, &allowed, &units))
+    }
+
+    #[test]
+    fn the_quiz_writer_takes_good_figures_and_names_a_broken_one() {
+        let graph = "```figure\n{\"x\": [-2, 2], \"items\": [{\"type\": \"function\", \"fn\": \"x^3 - 3x\", \"label\": \"$f$\"}]}\n```";
+        let call = |prompt: &str, explanation: &str, choice: &str| {
+            json!({ "questions": [
+                { "unitId": "u1", "kind": "mcq", "prompt": prompt, "choices": [choice, "$(-1, 1)$", "$(-2, 2)$", "nowhere"],
+                  "answer": "0", "explanation": explanation, "objective": "o", "difficulty": 2 },
+                { "unitId": "u1", "kind": "numeric", "prompt": "Read $f(1)$ off the graph.", "answer": "-2",
+                  "explanation": format!("At $x = 1$ the curve is at $-2$:\n\n{graph}"), "objective": "o", "difficulty": 1 }
+            ]})
+        };
+        let good = writer_check(call(&format!("Where is $f$ increasing?\n\n{graph}"), "Where $f' > 0$.", "$x < -1$ or $x > 1$"))
+            .expect("good figures pass");
+        assert!(good[0].prompt.contains("```figure\n{\"x\""), "the figure is kept in the prompt");
+        assert!(good[1].explanation.contains("x^3 - 3x"), "and in the explanation");
+
+        let broken = graph.replace("x^3 - 3x", "x^3 - 3sinx");
+        assert_eq!(
+            writer_check(call(&format!("Where is $f$ increasing?\n\n{broken}"), "", "$x > 1$")).unwrap_err(),
+            "`questions[0].prompt`, figure 1: item 1 `function`: `fn` = \"x^3 - 3sinx\": unknown name `sinx` at column 8; \
+             did you mean sin(x)?"
+        );
+        assert_eq!(
+            writer_check(call("Where is $f$ increasing?", "", graph)).unwrap_err(),
+            "`questions[0].choices[0]`: a choice can't hold a figure; draw it once in the prompt and let the choices \
+             refer to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")."
+        );
     }
 
     fn question(id: &str, unit_id: &str, kind: QuestionKind, choices: &[&str], answer: &str) -> Question {

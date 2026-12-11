@@ -3992,6 +3992,12 @@ export function createFixture(): Api {
 			db.chats = db.chats.filter((x) => !gone.has(x.id));
 			db.messages = db.messages.filter((m) => !gone.has(m.chatId));
 			emit({ type: 'graphChanged', courseId: c.courseId });
+			// an open session's blocks forget the chats, so "Open the tutor" starts a fresh one
+			const s = crams.get(c.courseId);
+			if (s && s.finishedAt === null && s.blocks.some((b) => b.chatId !== null && gone.has(b.chatId))) {
+				for (const b of s.blocks) if (b.chatId !== null && gone.has(b.chatId)) b.chatId = null;
+				cramChanged(s);
+			}
 		},
 		async messages(cid) {
 			await tick();

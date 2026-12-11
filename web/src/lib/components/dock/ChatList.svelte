@@ -2,6 +2,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { tick } from 'svelte';
 	import Braille from '#lib/dx/Braille.svelte';
+	import Button from '#lib/dx/Button.svelte';
 	import type { Chat } from '#lib/api/bindings.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ago } from '#lib/format.ts';
@@ -60,7 +61,7 @@
 	async function ask(id: string) {
 		asking = id;
 		await tick();
-		listEl?.querySelector<HTMLElement>('.confirm .keep')?.focus();
+		listEl?.querySelector<HTMLElement>('.confirm [data-keep]')?.focus();
 	}
 	async function keep() {
 		const id = asking;
@@ -69,13 +70,17 @@
 		listEl?.querySelector<HTMLElement>(`[data-chat="${id}"] .del`)?.focus();
 	}
 
+	// moves from the row holding the focus (its row button, its delete button or its confirm) to the next or previous
+	// row; an open confirm is left unanswered, as Keep
 	function key(e: KeyboardEvent) {
 		const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-		if (!d) return;
+		if (!d || deleting) return;
 		e.preventDefault();
-		const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button.row')];
-		const i = all.indexOf(document.activeElement as HTMLElement);
-		all[Math.max(0, Math.min(all.length - 1, i + d))]?.focus();
+		const items = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('li[role=treeitem]')];
+		const i = items.indexOf((document.activeElement as HTMLElement | null)?.closest<HTMLElement>('li[role=treeitem]') as HTMLElement);
+		const to = items[Math.max(0, Math.min(items.length - 1, i + d))];
+		if (to !== items[i]) asking = null;
+		to?.querySelector<HTMLElement>('button.row, [data-keep]')?.focus();
 	}
 </script>
 
@@ -90,15 +95,18 @@
 					class="confirm"
 					role="group"
 					aria-label={`Delete ${chat.title}`}
+					aria-describedby={`ask-${chat.id}`}
 					onkeydown={(e) => {
 						if (e.key !== 'Escape') return;
 						e.stopPropagation();
 						void keep();
 					}}
 				>
-					<span class="q">Delete this chat{n ? ` and its ${n} ${n === 1 ? 'branch' : 'branches'}` : ''}?</span>
-					<button type="button" class="yes" disabled={deleting} onclick={() => void remove(chat.id)}>{deleting ? 'Deleting…' : 'Delete'}</button>
-					<button type="button" class="keep" disabled={deleting} onclick={() => void keep()}>Keep</button>
+					<span class="q" id={`ask-${chat.id}`}>Delete this chat{n ? ` and its ${n} ${n === 1 ? 'branch' : 'branches'}` : ''}?</span>
+					<span class="acts">
+						<Button variant="secondary" busy={deleting} disabled={deleting} onclick={() => void remove(chat.id)}>{deleting ? 'Deleting…' : 'Delete'}</Button>
+						<Button variant="quiet" data-keep disabled={deleting} onclick={() => void keep()}>Keep</Button>
+					</span>
 				</div>
 			{:else}
 				<button type="button" class="row dx-dith" class:on={chat.id === active} onclick={() => onpick(chat.id)}>
@@ -113,7 +121,7 @@
 					</span>
 				</button>
 				{#if ondelete}
-					<button type="button" class="del" aria-label={`Delete ${chat.title}`} title="Delete this chat" disabled={deleting} onclick={() => void ask(chat.id)}><Trash2 aria-hidden="true" /></button>
+					<button type="button" class="del dx-icon" aria-label={`Delete ${chat.title}`} title="Delete this chat" disabled={deleting} onclick={() => void ask(chat.id)}><Trash2 aria-hidden="true" /></button>
 				{/if}
 			{/if}
 		</li>
@@ -128,6 +136,8 @@
 		margin: 0;
 		padding: 4px;
 		display: grid;
+		/* one column no wider than the panel, so long titles ellipsize and the delete buttons stay in view */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1px;
 	}
 	li {
@@ -165,19 +175,8 @@
 		cursor: pointer;
 		font-size: 13.5px;
 	}
-	/* the delete button: shows on the row's hover or focus (always on touch) */
+	/* the delete button (a dx-icon, dither on hover): shows on the row's hover or focus (always on touch) */
 	.del {
-		display: inline-grid;
-		place-items: center;
-		flex: none;
-		inline-size: 28px;
-		block-size: 28px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--dx-r);
-		background: none;
-		color: var(--dx-ink-3);
-		cursor: pointer;
 		opacity: 0;
 	}
 	li:hover .del,
@@ -187,7 +186,6 @@
 	.del:hover,
 	.del:focus-visible {
 		color: var(--dx-a2);
-		background: var(--dx-line-2);
 	}
 	.del :global(svg) {
 		inline-size: 14px;
@@ -197,51 +195,26 @@
 		flex: 1;
 		min-inline-size: 0;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
+		gap: 6px 8px;
 		min-block-size: 34px;
-		padding: 0 4px 0 8px;
+		padding: 4px 4px 4px 8px;
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r);
 		font-size: 13px;
 		color: var(--dx-ink);
 	}
+	/* the question wraps rather than hiding the branch count */
 	.q {
-		flex: 1;
+		flex: 1 1 12ch;
 		min-inline-size: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
-	.confirm button {
-		flex: none;
-		min-block-size: 26px;
-		padding: 0 10px;
-		border: 1px solid var(--dx-line-2);
-		border-radius: var(--dx-r);
-		background: none;
-		font: inherit;
-		font-size: 12.5px;
-		color: var(--dx-ink-2);
-		cursor: pointer;
-	}
-	.confirm button:hover,
-	.confirm button:focus-visible {
-		color: var(--dx-ink);
-		border-color: var(--dx-ink-3);
-	}
-	.confirm .yes {
-		color: var(--dx-a2);
-		border-color: color-mix(in oklch, var(--dx-a2) 45%, transparent);
-	}
-	.confirm .yes:hover,
-	.confirm .yes:focus-visible {
-		color: var(--dx-a2);
-		border-color: var(--dx-a2);
-	}
-	.confirm button:disabled {
-		cursor: default;
-		opacity: 0.6;
+	.acts {
+		display: flex;
+		gap: 4px;
+		margin-inline-start: auto;
 	}
 	.row:hover,
 	.row.on {
@@ -290,12 +263,7 @@
 			min-block-size: 44px;
 		}
 		.del {
-			inline-size: 40px;
-			block-size: 40px;
 			opacity: 1;
-		}
-		.confirm button {
-			min-block-size: 36px;
 		}
 	}
 </style>

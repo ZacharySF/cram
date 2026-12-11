@@ -1062,9 +1062,32 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
     Ok(chat)
 }
 
-/// Deletes the chat with every branch under it, stopping their agents.
+/// Deletes the chat with every branch under it, stopping their agents. Open cram blocks working in one of them
+/// forget it, so "Open the tutor" starts a fresh chat. Holds the spawn lock so a chat whose agent is still starting
+/// can't leave that process behind.
 pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
-    let rows = app.db.call(move |c| db::delete_chat(c, &chat_id)).await?;
+    let _spawning = app.agents.spawn_lock.lock().await;
+    let (rows, crams) = app
+        .db
+        .call(move |c| {
+            let rows = db::delete_chat(c, &chat_id)?;
+            let mut crams = db::open_crams(c, &rows[0].chat.course_id)?;
+            crams.retain_mut(|s| {
+                let mut hit = false;
+                for b in &mut s.blocks {
+                    if b.chat_id.as_ref().is_some_and(|id| rows.iter().any(|r| &r.chat.id == id)) {
+                        b.chat_id = None;
+                        hit = true;
+                    }
+                }
+                hit
+            });
+            for s in &crams {
+                db::update_cram(c, s)?;
+            }
+            Ok((rows, crams))
+        })
+        .await?;
     let lives: Vec<Arc<Live>> = {
         let mut pool = lock(&app.agents.pool);
         rows.iter().filter_map(|r| pool.remove(&r.chat.id)).collect()
@@ -1079,6 +1102,9 @@ pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
         let _ = tokio::fs::remove_file(app.prompts_dir(&row.chat.course_id).join(format!("{}.md", row.chat.id))).await;
     }
     app.emit(Event::GraphChanged { course_id: rows[0].chat.course_id.clone() });
+    for s in crams {
+        app.emit(Event::CramChanged { course_id: s.course_id, session_id: s.id });
+    }
     Ok(())
 }
 
@@ -1459,5 +1485,64 @@ mod tests {
             let kept = r.chat.title.starts_with("other");
             assert_eq!(std::path::Path::new(&r.session_file).exists(), kept, "{} session", r.chat.title);
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_cram_blocks_chat_lets_the_block_start_a_fresh_one() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let tutor = new_row(&course.id, "Partial derivatives".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        let mut branch = new_row(&course.id, "A branch".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        branch.chat.parent_id = Some(tutor.chat.id.clone());
+        let other = new_row(&course.id, "Vectors".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        let block = |chat: &ChatRow| CramBlock {
+            kind: PlanItemKind::Learn,
+            unit_id: None,
+            title: chat.chat.title.clone(),
+            minutes: 20,
+            depth: None,
+            status: CramBlockStatus::Active,
+            chat_id: Some(chat.chat.id.clone()),
+            started_at: None,
+        };
+        let session = CramSession {
+            id: new_id(),
+            course_id: course.id.clone(),
+            minutes: 60,
+            blocks: vec![block(&tutor), block(&branch), block(&other)],
+            started_at: now_ms(),
+            finished_at: None,
+        };
+        let (rows, s) = (vec![tutor.clone(), branch.clone(), other.clone()], session.clone());
+        app.db
+            .call(move |c| {
+                rows.iter().try_for_each(|r| db::insert_chat(c, r))?;
+                db::insert_cram(c, &s)
+            })
+            .await
+            .expect("insert");
+        let mut events = app.events.subscribe();
+
+        delete(&app, tutor.chat.id.clone()).await.expect("delete");
+
+        let sid = session.id.clone();
+        let after = app.db.call(move |c| db::cram(c, &sid)).await.expect("read");
+        let chats: Vec<Option<&str>> = after.blocks.iter().map(|b| b.chat_id.as_deref()).collect();
+        assert_eq!(chats, [None, None, Some(other.chat.id.as_str())], "blocks forget the deleted chats only");
+        let mut told = false;
+        while let Ok(e) = events.try_recv() {
+            told |= matches!(e, Event::CramChanged { ref session_id, .. } if *session_id == session.id);
+        }
+        assert!(told, "the session's change is announced");
     }
 }

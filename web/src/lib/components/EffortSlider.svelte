@@ -92,7 +92,9 @@
 		gap: 4px;
 	}
 	.step {
+		/* top-aligned, so the bars and the names stay in line when a label wraps */
 		display: grid;
+		align-content: start;
 		gap: 6px;
 		padding: 0;
 		background: none;
@@ -140,9 +142,7 @@
 	}
 	@media (pointer: coarse) {
 		.step {
-			/* top-aligned so the bars stay in one line when a label wraps */
 			min-block-size: 44px;
-			align-content: start;
 		}
 	}
 </style>

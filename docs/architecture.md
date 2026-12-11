@@ -237,7 +237,7 @@ modified.
 | GET `/courses/:id/chats` | → `Chat[]` |
 | POST `/chats` | `NewChat` → `Chat` |
 | PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
-| DELETE `/chats/:id` | → 204 |
+| DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` |
 | POST `/chats/:id/messages` | `SendMessage` → 202 (stream follows as events; while Working it is queued as a follow-up) |
 | POST `/chats/:id/stop` | → 204 |

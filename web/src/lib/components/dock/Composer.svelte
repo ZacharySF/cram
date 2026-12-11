@@ -124,7 +124,9 @@
 		color: var(--dx-ink-3);
 		cursor: default;
 	}
+	/* a size container, so the effort chip's popover can be no wider than the composer */
 	.under {
+		container-type: inline-size;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

@@ -102,7 +102,7 @@ CRAM is built around what actually works instead. It reads your course material 
 
 Every chat is a real [oh-my-pi](https://github.com/can1357/oh-my-pi) session. Agents don't just talk about your course: they call CRAM's tools to add units, link prerequisites, write and rewrite cards, create quizzes and ask you questions inline. Every tool call shows up in the chat as one quiet line, like "Added 3 cards to Partial derivatives", so you always know what changed. The chats sit on the map next to the units they're about, and branches hang off the chat they came from.
 
-Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. **All chats** lists every chat in the course with branches under their parent. Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Normal, More, Max) sets how hard an agent thinks, per course or per chat.
+Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. **All chats** lists every chat in the course with branches under their parent; delete one there (it asks first, and its branches go with it). Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Low, Medium, Normal, Extra high, Max) sets how hard an agent thinks, per course or per chat.
 
 <img src="docs/screenshots/dock-v2.jpg" width="100%" alt="The dock at half and half beside the map, with two tabs, Why hold y fixed? and Partial derivatives. The All chats list is open: Derivatives as slopes, Learning Vectors and the dot product and Partial derivatives are tutor chats waiting on your turn, Why hold y fixed? sits indented under Partial derivatives as its branch, and Built the map is the builder chat from 22 days ago. Under the list the branch's answer explains that f sub x is defined by freezing y.">
 
@@ -331,7 +331,7 @@ The README art lives in [`docs/assets/src/`](docs/assets/src/) as HTML pages tha
 | Learning steps | 1 min, 10 min; relearning 10 min |
 | Leech | 6 lapses, then the tutor rewrites the card |
 | Question types | Multiple choice (*Mixed* adds typed, numeric, cloze, explain and problem questions) |
-| Effort | Normal (More and Max think longer) |
+| Effort | Normal, omp's usual (Low and Medium think less, Extra high and Max longer) |
 
 All of these are per course, in Settings.
 

@@ -1066,7 +1066,7 @@ pub struct LessonStep {
     pub title: String,
     /// Markdown + KaTeX.
     pub explanation: String,
-    /// A ```mermaid diagram or a short described sketch (markdown); empty when none.
+    /// A ```figure block (or a ```mermaid one for a flow), as markdown; empty when none.
     pub picture: String,
     /// Revealed one step at a time.
     pub worked_example: Vec<WorkedStep>,
@@ -1154,6 +1154,247 @@ pub struct BranchChat {
 #[serde(rename_all = "camelCase")]
 pub struct SendMessage {
     pub text: String,
+}
+
+// ───────────────────────────── figures ─────────────────────────────
+//
+// What agents draw: a fenced ```figure block of JSON anywhere they write Markdown. The server checks every block an
+// agent sends through a host tool (cram_core::figure) and the UI draws it (web/src/lib/components/figure). Missing
+// fields take the defaults described here; expressions use one small grammar on both sides (see `FigureExpr`).
+
+/// A number, or an expression in the figure grammar: numbers, `+ - * / ^`, parentheses, implicit products (`2x`,
+/// `x(x+1)`), the functions sin cos tan asin acos atan sinh cosh tanh exp ln log sqrt abs floor ceil sign min max,
+/// the constants pi and e, and the slider names. Coordinates may use slider names; curves also use `x` (or `t`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(untagged)]
+pub enum FigureExpr {
+    Num(#[specta(type = Num)] f64),
+    Text(String),
+}
+
+/// A point `[x, y]`.
+pub type FigurePoint = [FigureExpr; 2];
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FigureKind {
+    /// Axes in the plane.
+    #[default]
+    Plot,
+    /// One axis: points and intervals.
+    Numberline,
+}
+
+/// The palette's sweep and inks, so every theme (and the Cat tutor's board) draws a figure in its own colours.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FigureColor {
+    A1,
+    A2,
+    A3,
+    Accent,
+    Ink,
+    Muted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Figure {
+    /// `plot` (default) or `numberline`.
+    #[serde(default)]
+    #[specta(optional)]
+    pub kind: Option<FigureKind>,
+    /// Markdown + KaTeX, over the figure.
+    #[serde(default)]
+    #[specta(optional)]
+    pub title: Option<String>,
+    /// Markdown + KaTeX, under it.
+    #[serde(default)]
+    #[specta(optional)]
+    pub caption: Option<String>,
+    /// `[min, max]`; fitted to the items when absent.
+    #[serde(default)]
+    #[specta(optional)]
+    pub x: Option<FigurePoint>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub y: Option<FigurePoint>,
+    /// A faint grid at the ticks (default false).
+    #[serde(default)]
+    #[specta(optional)]
+    pub grid: Option<bool>,
+    /// Axes with ticks (default true).
+    #[serde(default)]
+    #[specta(optional)]
+    pub axes: Option<bool>,
+    /// Width over height. Default: equal scales when the figure has geometry (vectors, circles, polygons, angles),
+    /// else 1.6.
+    #[serde(default)]
+    #[specta(optional, type = Option<Num>)]
+    pub aspect: Option<f64>,
+    /// What a plot draws, in order (later on top).
+    #[serde(default)]
+    #[specta(optional)]
+    pub items: Option<Vec<FigureItem>>,
+    /// A number line's marked points.
+    #[serde(default)]
+    #[specta(optional)]
+    pub points: Option<Vec<FigureMark>>,
+    /// A number line's intervals.
+    #[serde(default)]
+    #[specta(optional)]
+    pub intervals: Option<Vec<FigureInterval>>,
+    /// Values the learner drags; their names may appear in any expression.
+    #[serde(default)]
+    #[specta(optional)]
+    pub sliders: Option<Vec<FigureSlider>>,
+}
+
+/// One thing a plot draws, with its label (Markdown + KaTeX), colour (default: the sweep, in turn) and dashing.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FigureItem {
+    #[serde(flatten)]
+    pub shape: FigureShape,
+    #[serde(default)]
+    #[specta(optional)]
+    pub label: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub color: Option<FigureColor>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub dashed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
+pub enum FigureShape {
+    /// y = fn(x), over `domain` (default: the whole window).
+    Function {
+        #[serde(rename = "fn")]
+        f: String,
+        #[serde(default)]
+        #[specta(optional)]
+        domain: Option<FigurePoint>,
+    },
+    /// (x(t), y(t)) for t in `t`.
+    Parametric { x: String, y: String, t: FigurePoint },
+    Point { at: FigurePoint },
+    /// An arrow from `from` (default the origin) to `to`.
+    Vector {
+        to: FigurePoint,
+        #[serde(default)]
+        #[specta(optional)]
+        from: Option<FigurePoint>,
+    },
+    Segment { from: FigurePoint, to: FigurePoint },
+    /// The infinite line through two points.
+    Line { through: [FigurePoint; 2] },
+    Polygon { points: Vec<FigurePoint> },
+    Circle { center: FigurePoint, r: FigureExpr },
+    /// The region under `under` (down to the x-axis), or `between` a top and a bottom curve, from `from` to `to`.
+    Area {
+        #[serde(default)]
+        #[specta(optional)]
+        under: Option<String>,
+        #[serde(default)]
+        #[specta(optional)]
+        between: Option<[String; 2]>,
+        from: FigureExpr,
+        to: FigureExpr,
+    },
+    /// The tangent line to `fn` at x = `at`, with its point.
+    Tangent {
+        #[serde(rename = "fn")]
+        f: String,
+        at: FigureExpr,
+    },
+    /// The secant line of `fn` through x = at[0] and x = at[1], with both points.
+    Secant {
+        #[serde(rename = "fn")]
+        f: String,
+        at: FigurePoint,
+    },
+    /// Markdown + KaTeX placed at a point.
+    Text { at: FigurePoint, text: String },
+    /// The angle at `at` from the ray toward `from` to the ray toward `to` (a square when it is right).
+    Angle { at: FigurePoint, from: FigurePoint, to: FigurePoint },
+}
+
+/// A number line point: a closed dot, or an open one.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FigureMark {
+    pub at: FigureExpr,
+    #[serde(default)]
+    #[specta(optional)]
+    pub open: Option<bool>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub label: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub color: Option<FigureColor>,
+}
+
+/// Which ends of an interval belong to it, in interval notation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+pub enum FigureEnds {
+    #[serde(rename = "[]")]
+    Closed,
+    #[serde(rename = "[)")]
+    ClosedOpen,
+    #[serde(rename = "(]")]
+    OpenClosed,
+    #[serde(rename = "()")]
+    Open,
+}
+
+/// A number line interval; a missing end runs off that side (to infinity).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FigureInterval {
+    #[serde(default)]
+    #[specta(optional)]
+    pub from: Option<FigureExpr>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub to: Option<FigureExpr>,
+    /// Default `[]`.
+    #[serde(default)]
+    #[specta(optional)]
+    pub ends: Option<FigureEnds>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub label: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub color: Option<FigureColor>,
+}
+
+/// A value the learner drags under the figure.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FigureSlider {
+    /// A short identifier (`h`, `c`, `a1`), not a function, constant, `x` or `t`.
+    pub name: String,
+    #[specta(type = Num)]
+    pub min: f64,
+    #[specta(type = Num)]
+    pub max: f64,
+    /// Default (max − min) / 100.
+    #[serde(default)]
+    #[specta(optional, type = Option<Num>)]
+    pub step: Option<f64>,
+    /// The starting value; default `min`.
+    #[serde(default)]
+    #[specta(optional, type = Option<Num>)]
+    pub value: Option<f64>,
+    /// Markdown + KaTeX; default the name.
+    #[serde(default)]
+    #[specta(optional)]
+    pub label: Option<String>,
 }
 
 // ───────────────────────────── live events (SSE) ─────────────────────────────
@@ -1430,6 +1671,13 @@ pub struct CheckedLink {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HearRequest {
+    pub text: String,
+}
+
+/// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TtsRequest {
     pub text: String,
 }
 
@@ -2023,6 +2271,16 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LessonResponse,
         LessonOutline,
         OutlineStep,
+        FigureExpr,
+        FigureKind,
+        FigureColor,
+        Figure,
+        FigureItem,
+        FigureShape,
+        FigureMark,
+        FigureEnds,
+        FigureInterval,
+        FigureSlider,
         NewChat,
         BranchChat,
         SendMessage,
@@ -2044,6 +2302,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CheckedLink,
         HearRequest,
         Heard,
+        TtsRequest,
         ApiError,
         AgentInfo,
         ShareOptions,

@@ -81,6 +81,7 @@ import type {
 	UnitInput,
 	UnitPatch,
 	UnitFlagPatch,
+	TtsRequest,
 	UnitStruggling,
 	UpdateCheck,
 	WidgetReply
@@ -118,6 +119,8 @@ export interface Api {
 	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
 	/** What omp hears in a learner's words about a new course (503 when it can't: New course goes on without). */
 	hear(body: HearRequest): Promise<Heard>;
+	/** The Cat tutor's words as a WAV in Piper's voice (503 without Piper or a voice: the cat uses the browser's). */
+	tts(body: TtsRequest): Promise<Blob>;
 	createUnit(courseId: string, body: UnitInput): Promise<Unit>;
 	patchUnit(id: string, body: UnitPatch): Promise<Unit>;
 	deleteUnit(id: string): Promise<void>;
@@ -412,6 +415,7 @@ export const http: Api = {
 	acceptSource: (id) => call('POST', `/sources/${enc(id)}/accept`),
 	build: (courseId, instructions, choices) => call('POST', `/courses/${enc(courseId)}/build`, { ...choices, instructions }),
 	hear: (b) => call('POST', '/hear', b),
+	tts: async (b) => (await request('POST', '/tts', b)).blob(),
 	createUnit: (courseId, b) => call('POST', `/courses/${enc(courseId)}/units`, b),
 	patchUnit: (id, b) => call('PATCH', `/units/${enc(id)}`, b),
 	deleteUnit: (id) => call('DELETE', `/units/${enc(id)}`),

@@ -124,7 +124,10 @@ impl Worker {
                 Ok(Some(v)) => classify(&v),
             };
             match frame {
-                Frame::ToolCall { id, tool: name, arguments } if name == tool => match accept(arguments) {
+                Frame::ToolCall { id, tool: name, arguments } if name == tool => match cram_core::figure::check_args(&arguments)
+                    .map_err(|e| format!("{e}."))
+                    .and_then(|()| accept(arguments))
+                {
                     Ok(t) => {
                         self.omp.tool_result(&id, "Received. You are done; stop now.", false);
                         return Ok(t);

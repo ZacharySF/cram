@@ -79,7 +79,7 @@
 	</div>
 {:else if s?.state === 'done'}
 	<div class="device" role="status">
-		<p class="done"><span class="tick" aria-hidden="true"><Check /></span>{account.me ? `Signed in as ${account.me.name}` : 'Signed in'}</p>
+		<p class="done"><span class="tick dx-dots-on" aria-hidden="true"><Check /></span>{account.me ? `Signed in as ${account.me.name}` : 'Signed in'}</p>
 	</div>
 {:else if s && (s.state === 'expired' || s.state === 'failed')}
 	<div class="device" role="group" aria-label="Sign-in">
@@ -159,7 +159,6 @@
 		block-size: 26px;
 		border: 1px solid var(--dx-accent);
 		border-radius: var(--dx-r);
-		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
 		color: var(--dx-accent-ink);
 	}
 	.tick :global(svg) {

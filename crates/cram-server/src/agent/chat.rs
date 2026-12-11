@@ -470,6 +470,13 @@ fn builtin_summary(name: &str, args: &Value) -> String {
 }
 
 async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, arguments: Value) {
+    // a figure that would not draw goes back to the agent to fix, before anything is shown or stored
+    if let Err(e) = cram_core::figure::check_args(&arguments) {
+        tracing::info!("chat {}: {tool} sent a figure that does not draw: {e}", live.chat_id);
+        live.omp.tool_result(&call_id, &tools::figure_error(&tool, &e), true);
+        lock(&live.st).host_tasks.remove(&call_id);
+        return;
+    }
     match tool.as_str() {
         "ask_learner" => ask(&app, &live, &call_id, arguments).await,
         "teach_step" => teach(&app, &live, &call_id, arguments).await,

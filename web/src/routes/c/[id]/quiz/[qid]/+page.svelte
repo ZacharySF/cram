@@ -594,6 +594,7 @@
 		min-block-size: 100dvh;
 		display: grid;
 		grid-template-rows: auto auto 1fr;
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.progress {
 		position: relative;
@@ -632,6 +633,7 @@
 	}
 	.stage {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		justify-items: center;
 		align-content: start;
 		gap: 16px;
@@ -811,10 +813,12 @@
 	.results {
 		inline-size: min(760px, 100%);
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 12px;
 	}
 	.score {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 		padding: 22px 24px;
 	}
@@ -854,6 +858,7 @@
 	}
 	.objs {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 10px;
 		padding: 16px 18px;
 	}
@@ -869,6 +874,7 @@
 		margin: 0;
 		padding: 0;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 	}
 	.review li {

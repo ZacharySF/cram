@@ -20,6 +20,7 @@ mod scheduler;
 mod share;
 mod share_client;
 mod sheet;
+mod tts;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;

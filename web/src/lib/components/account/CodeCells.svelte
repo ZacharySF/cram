@@ -11,7 +11,7 @@
 
 <span class="code" class:small bind:this={el} role="img" aria-label={`Code ${spoken}`}>
 	{#each chars as c, i (i)}
-		{#if c === '-'}<span class="gap" aria-hidden="true"><span class="sr">-</span></span>{:else}<span class="cell" aria-hidden="true">{c}</span>{/if}
+		{#if c === '-'}<span class="gap" aria-hidden="true"><span class="sr">-</span></span>{:else}<span class="cell dx-dots-on" aria-hidden="true">{c}</span>{/if}
 	{/each}
 </span>
 
@@ -29,9 +29,7 @@
 		block-size: 46px;
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r);
-		background:
-			var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x,
-			var(--dx-sunk);
+		background: var(--dx-sunk);
 		font: 400 26px / 1 var(--dx-pixel);
 		color: var(--dx-ink);
 	}

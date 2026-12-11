@@ -2,6 +2,8 @@
 	import Pipette from '@lucide/svelte/icons/pipette';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Button from '#lib/dx/Button.svelte';
+	import Toggle from '#lib/dx/Toggle.svelte';
+	import { toggleCat } from '#lib/cat/cat.ts';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { oklchHex } from '#lib/dx/colour.ts';
 	import { PALETTES, PALETTE_IDS, SWATCHES, hueAccent, ink, theme, type AccentId, type ChatId, type PaletteId } from '#lib/dx/theme.svelte.ts';
@@ -167,6 +169,13 @@
 					{@render row('Chat colour', chats, theme.chat, setChat, 'chat')}
 					{#if grey === 'chat'}<p class="dx-hint" role="status">That’s a grey, with no colour to follow. Pick one with a bit of colour in it.</p>{/if}
 					<p class="dx-hint">Your messages to the tutor and what you pick in its questions.</p>
+				</fieldset>
+			{/if}
+
+			{#if theme.catFound}
+				<fieldset>
+					<legend><span class="dx-label">Cat tutor</span> <span class="now">{theme.cat ? 'On' : 'Off'}</span></legend>
+					<Toggle checked={theme.cat} label="Cat tutor" hint="A rainbow accent, and a cat in glasses who teaches at a whiteboard, out loud." onchange={(on) => toggleCat(on)} />
 				</fieldset>
 			{/if}
 

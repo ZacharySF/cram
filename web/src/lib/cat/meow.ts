@@ -93,7 +93,10 @@ function rng(seed: string): () => number {
 /** The pitch of a syllable, Hz: its first vowel sets the step, its onset nudges it. */
 export function pitch(s: Syllable): number {
 	const vowel = /[aeiouy]/.exec(s.text)?.[0];
-	let semi = vowel ? VOWEL[vowel] : /\d/.test(s.text) ? Number(s.text) - 4 : -1;
+	// a syllable like "4x" or "f2" has no vowel: its first digit sets the step (all of it would be NaN, and a NaN
+	// frequency throws in the scheduler, which froze the board mid-message)
+	const digit = /\d/.exec(s.text)?.[0];
+	let semi = vowel ? VOWEL[vowel] : digit ? Number(digit) - 4 : -1;
 	const onset = s.text.charCodeAt(0) - 97;
 	if (onset >= 0 && onset < 26) semi += (onset % 3) - 1;
 	semi += (rng(s.text)() - 0.5) * 1.2;

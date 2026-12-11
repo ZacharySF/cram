@@ -61,3 +61,10 @@ test('the same word sounds the same; pitches stay in a soft range', () => {
 		assert.ok(f > 350 && f < 950, `${s.text}: ${f.toFixed(0)} Hz`);
 	}
 });
+
+test('math tokens without a vowel (4x, f2, 2h) still have a pitch', () => {
+	for (const s of syllables('if the tangent at x equals 2 is y equals 4x minus 5, then f2 and 2h')) {
+		const f = pitch(s);
+		assert.ok(Number.isFinite(f) && f > 350 && f < 950, `${s.text}: ${f}`);
+	}
+});

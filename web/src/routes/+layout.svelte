@@ -59,6 +59,14 @@
 				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
+				{
+					id: 'cmd-teach',
+					kind: 'command',
+					label: 'Teach me something',
+					hint: 'the tutor, on any topic',
+					keywords: 'tutor learn topic explain any no unit lesson',
+					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
+				},
 				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
 				{

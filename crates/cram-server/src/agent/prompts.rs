@@ -17,6 +17,8 @@ const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
+/// Added to the prompt of a Tutor chat without a unit: the learner picks the topic.
+const TUTOR_OPEN: &str = include_str!("../../prompts/tutor_open.md");
 const HEARER: &str = include_str!("../../prompts/hearer.md");
 
 /// The hearer's system prompt: today's date and weekday, so it can resolve "next Friday".
@@ -124,16 +126,22 @@ fn asking(types: QuestionTypes) -> (&'static str, &'static str, &'static str) {
 }
 
 pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Source], clock: Clock) -> String {
-    let unit_list = if units.is_empty() {
+    let tutor = matches!(prompt, Prompt::Chat(ChatRole::Tutor));
+    let open = tutor && units.is_empty();
+    let unit_list = if open {
+        "no unit yet (see “Without a unit” below)".to_owned()
+    } else if units.is_empty() {
         "none".to_owned()
     } else {
         units.iter().map(|u| u.title.as_str()).collect::<Vec<_>>().join(", ")
     };
-    let text = if course.quick && matches!(prompt, Prompt::Chat(ChatRole::Tutor)) {
-        format!("{COMMON}\n\n{}\n\n{QUICK}", prompt.body())
-    } else {
-        format!("{COMMON}\n\n{}", prompt.body())
-    };
+    let mut text = format!("{COMMON}\n\n{}", prompt.body());
+    if course.quick && tutor {
+        text.push_str(&format!("\n\n{QUICK}"));
+    }
+    if open {
+        text.push_str(&format!("\n\n{TUTOR_OPEN}"));
+    }
     let (questions, ask, check_why) = asking(course.settings.question_types);
     text.replace("{{course}}", &course.title)
         .replace("{{subject}}", &course.subject)
@@ -151,7 +159,9 @@ mod tests {
 
     #[test]
     fn the_figures_the_prompts_show_all_draw() {
-        for prompt in [COMMON, BUILDER, TUTOR, GUIDE, QUIZ_WRITER, GRADER, PRIMING_WRITER, SHEET_WRITER, QUICK] {
+        for prompt in
+            [COMMON, BUILDER, TUTOR, GUIDE, QUIZ_WRITER, GRADER, PRIMING_WRITER, SHEET_WRITER, QUICK, TUTOR_OPEN]
+        {
             cram_core::figure::check_markdown(prompt).unwrap();
         }
         assert_eq!(cram_core::figure::blocks(COMMON).len(), 6);

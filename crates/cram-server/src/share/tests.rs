@@ -278,6 +278,7 @@ pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
                         entry_id: format!("entry-{i}"),
                         lesson: None,
                         outline: None,
+                        images: vec![],
                     },
                 )?;
             }

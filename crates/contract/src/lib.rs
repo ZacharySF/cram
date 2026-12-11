@@ -992,6 +992,20 @@ pub struct ChatMessage {
     #[serde(default)]
     #[specta(optional)]
     pub outline: Option<LessonOutline>,
+    /// Pictures the learner put in the message (pasted, dropped or picked), in order. Absent on older messages.
+    #[serde(default)]
+    #[specta(optional)]
+    pub images: Vec<ChatImage>,
+}
+
+/// A picture in a chat message, kept in the course's folder and served at `GET /api/chats/{chatId}/images/{name}`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatImage {
+    /// The file name: `<message id>-<n>.<png|jpg|webp|gif>`.
+    pub name: String,
+    /// `image/png`, `image/jpeg`, `image/webp` or `image/gif`.
+    pub mime: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -1175,6 +1189,8 @@ pub struct BranchChat {
     pub message: String,
 }
 
+/// `POST /chats/{id}/messages` (multipart): this as JSON in the `message` field, plus up to six `image` fields (PNG,
+/// JPEG, WebP or GIF, known by their bytes). The text may be empty when there is a picture.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessage {
@@ -2342,6 +2358,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         ChatStatus,
         Chat,
         ChatMessage,
+        ChatImage,
         Author,
         ToolNote,
         Widget,

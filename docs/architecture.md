@@ -237,11 +237,12 @@ modified.
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
-| POST `/chats` | `NewChat` → `Chat` |
+| POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
 | PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
-| DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files removed; open cram blocks forget it) |
-| GET `/chats/:id/messages` | → `ChatMessage[]` |
-| POST `/chats/:id/messages` | `SendMessage` → 202 (stream follows as events; while Working it is queued as a follow-up) |
+| DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
+| GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
+| POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
+| GET `/chats/:id/images/:name` | → the picture (only a name one of this chat's messages lists) |
 | POST `/chats/:id/stop` | → 204 |
 | POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner; with an empty message it waits for the learner's question) |
 | POST `/chats/:id/quiz/:quiz` | → 204 ("Learn with the tutor" after a quiz: CRAM tells the unit's open Tutor chat in its own voice, never as the learner) |
@@ -360,9 +361,12 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 - **Quiz writing progress** (`agent/progress.rs`): the quiz writer's frames become `ProgressLine`s, a thinking
   paragraph each, each built-in tool call in the words of its intent (`Reading Stewart §2.3 p. 95`), a running count
   while `submit_questions` streams (`Writing question 4 of 12`, counted on the streamed `unitId` keys; a count replaces
-  the one before), and CRAM's own notes (started, sent back to be fixed, delivered). They are kept in memory per quiz
-  (last 50, dropped once the quiz is Ready) and streamed as `Event::QuizProgress`; the quiz page shows them under See
-  progress, and on the failure page.
+  the one before), and CRAM's own notes (started, sent back to be fixed, delivered). A quiz over 20 questions is
+  written in batches of about 15 by one writer with no time limit (each batch told what is already written, a repeat
+  sent back); each batch opens with a note (`Writing questions 16–30 of 100`), its count goes on from there, and the
+  questions so far are stored on the Writing quiz so the page says how many are written (a stopped or failed quiz
+  keeps none). Lines are kept in memory per quiz (last 50, dropped once the quiz is Ready) and streamed as
+  `Event::QuizProgress`; the quiz page shows them under See progress, and on the failure page.
 - Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
 - **Effort** (`Effort`: Low / Medium / Normal / Extra high / Max; the course default in `CourseSettings.effort`, per
   chat in `Chat.effort`, per run on builds and quizzes): always passed as `--thinking`, with Normal at omp's own
@@ -389,6 +393,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `teach_step` `{title, explanation, picture?, workedExample?:[{step,why}], objective, outlineStep?, checkIn?}` | tutor, guide | A lesson card (stored as `ChatMessage.lesson`; always visible because it is the tool's arguments). With `checkIn` (default) it blocks until the learner presses Got it / Show me another example / Explain it differently / Let me try one, or types; returns `{choice, text, next}`. "Why does that work?" opens a branch instead. `outlineStep` moves the plan's marker. |
 | `ask_learner` `{kind, prompt, choices?, answer?, askConfidence?, askThinking?}` | tutor, guide | Shows an inline widget; blocks until the learner replies; returns `{answer, confidence, thinking, stuck?, correct?, next?}` (`correct` when `answer` was given and matching can judge; `next` says how to teach). Refused with "Teach first: …" when the learner just said they don't know, was stuck or answered wrong and no `teach_step` or teaching text came since (see "Teach first" below). |
 | `start_unit` `{unitId}` | tutor | Marks the unit started. |
+| `attach_unit` `{unitId}` | tutor | Links this chat to the unit it teaches (a Tutor started without one), so its cards, mastery and checkpoint land there; a chat still called "Tutor" takes the unit's name. Only units of the chat's course. |
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
@@ -396,7 +401,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 
 Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, and
 `hearer`, which stands alone with today's date)
-and are rendered with the course title, exam date and days left, and the chat's units.
+and are rendered with the course title, exam date and days left, and the chat's units. A Tutor chat without a unit
+also gets `tutor_open.md`: ask what to learn (or take the first message as the topic), find its unit and `attach_unit`.
 
 ### Teach first (`agent/lesson.rs`)
 
@@ -449,6 +455,12 @@ SVG in the figure's own CSS pixels (a `viewBox` the measured width, max 440px ta
 ticks, curves sampled adaptively (`sample.ts`: split while the midpoint strays 0.3px from the chord, broken where
 undefined or at a pole between neighbours on opposite sides of the box), regions filled with an SVG pattern of the
 8×8 Bayer matrix at a fixed density (no filters), arrowheads, open/closed dots, KaTeX labels as HTML over the SVG,
+placed by `place.ts` (each item offers candidate spots, nearest first: along its curve, the eight compass points
+round a point or vector, beside a vline's ends or along an hline, inside a region; labels are measured once per set
+of texts and placed greedily, most constrained first, clear of other labels, of every drawn stroke (curves, vlines and
+hlines, and every dot, open or closed, as a small square), of the tick labels and inside the frame; a label
+with no clean spot or over 28 characters goes to a legend under the plot; while a slider moves, labels follow their
+chosen spot each frame and are placed anew at most ten times a second and on release),
 a crosshair readout of the nearest function, and `Slider.svelte` rows that redraw it per frame. Colours are CSS
 variables (`--fig-a1` … from the palette), so themes, the Cat tutor's rainbow and its whiteboard markers just work;
 on the board a figure is one write unit. Mermaid is themed from the same variables (resolved to hex for mermaid).

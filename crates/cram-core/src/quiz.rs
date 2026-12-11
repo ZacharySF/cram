@@ -490,6 +490,17 @@ fn apportion(weights: &[f64], total: u32, min_one: bool) -> Vec<u32> {
     counts
 }
 
+/// The most questions a quiz of `kind` may have. Unit quizzes stay short; Placement also carries Prove it (two per
+/// unit over many units); mock exams and practice go up to a full exam. The web's sheet mirrors these
+/// (`maxQuizCount` in model.ts).
+pub fn max_count(kind: QuizKind) -> u8 {
+    match kind {
+        QuizKind::Checkpoint | QuizKind::Pretest => 40,
+        QuizKind::Placement => 60,
+        QuizKind::Practice | QuizKind::Mock => 100,
+    }
+}
+
 /// Sensible defaults per quiz kind.
 pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig {
     use QuestionKind::*;
@@ -854,6 +865,9 @@ mod tests {
         assert_eq!((pr.count, pr.difficulty), (10, Difficulty::Adaptive));
         let m = default_config(QuizKind::Mock, vec![], &course);
         assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 1));
+        for k in [QuizKind::Checkpoint, QuizKind::Pretest, QuizKind::Placement, QuizKind::Practice, QuizKind::Mock] {
+            assert!(default_config(k, vec![], &course).count <= max_count(k), "{k:?}: the default fits");
+        }
     }
 
     /// The real legacy quiz's shape: mcq, numeric, short and problem questions; the short one already answered.

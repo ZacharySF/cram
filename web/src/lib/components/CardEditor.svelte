@@ -1,11 +1,12 @@
 <script lang="ts">
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Card, CardKind } from '#lib/api/bindings.ts';
-	import { CARD_KINDS, clozeShow } from '#lib/model.ts';
+	import { CARD_KINDS, clozeShow, unitChoices } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -34,6 +35,7 @@
 		oncancel?: () => void;
 	} = $props();
 
+	const uid = $props.id();
 	const units = $derived(store.graph.value?.units ?? []);
 	// svelte-ignore state_referenced_locally
 	let unit = $state(card?.unitId ?? unitId ?? units[0]?.id ?? '');
@@ -80,12 +82,10 @@
 <form class="editor" onsubmit={save}>
 	<div class="row">
 		{#if !card}
-			<label class="dx-field unit">
-				<span class="dx-label">Unit</span>
-				<select class="dx-select" bind:value={unit}>
-					{#each units as u (u.id)}<option value={u.id}>{u.title}</option>{/each}
-				</select>
-			</label>
+			<div class="dx-field unit">
+				<span class="dx-label" id={`${uid}-unit`}>Unit</span>
+				<Select options={unitChoices(units)} bind:value={unit} labelledby={`${uid}-unit`} placeholder="Pick a unit" />
+			</div>
 		{/if}
 		<div class="dx-field">
 			<span class="dx-label">Kind</span>

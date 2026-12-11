@@ -222,6 +222,14 @@ export type Chat = {
 	updatedAt: number,
 };
 
+/**  A picture in a chat message, kept in the course's folder and served at `GET /api/chats/{chatId}/images/{name}`. */
+export type ChatImage = {
+	/**  The file name: `<message id>-<n>.<png|jpg|webp|gif>`. */
+	name: string,
+	/**  `image/png`, `image/jpeg`, `image/webp` or `image/gif`. */
+	mime: string,
+};
+
 export type ChatMessage = {
 	id: string,
 	chatId: string,
@@ -239,6 +247,8 @@ export type ChatMessage = {
 	lesson?: LessonStep | null,
 	/**  The lesson plan (`set_outline`): shown pinned over the chat, not in the log. One per chat, updated in place. */
 	outline?: LessonOutline | null,
+	/**  Pictures the learner put in the message (pasted, dropped or picked), in order. Absent on older messages. */
+	images?: ChatImage[],
 };
 
 /**  Absent fields stay unchanged. */
@@ -1504,6 +1514,10 @@ export type SendCourse = {
 	publish?: ShareOptions | null,
 };
 
+/**
+ *  `POST /chats/{id}/messages` (multipart): this as JSON in the `message` field, plus up to six `image` fields (PNG,
+ *  JPEG, WebP or GIF, known by their bytes). The text may be empty when there is a picture.
+ */
 export type SendMessage = {
 	text: string,
 };

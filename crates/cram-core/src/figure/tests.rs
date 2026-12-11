@@ -206,3 +206,21 @@ fn piecewise_ends_holes_and_asymptotes() {
     assert_eq!(err(r#"{"items": [{"type": "vline", "y": 2}]}"#), "item 1 `vline`: unknown field `y`; `vline` takes x, label, color, dashed");
     assert!(err(r#"{"items": [{"type": "point", "at": [0, 0], "open": 1}]}"#).contains("invalid type"));
 }
+
+#[test]
+fn a_choice_holds_no_figure() {
+    let good = format!("```figure\n{TANGENT}\n```");
+    let args = json!({ "questions": [
+        { "prompt": format!("Read the slope off the tangent:\n\n{good}"), "choices": ["$2$", "$1$", "$0$"] },
+        { "prompt": "Which is the graph of $x^2$?", "choices": ["the first", good, "neither"] }
+    ]});
+    assert_eq!(
+        check_args(&args).unwrap_err(),
+        "`questions[1].choices[1]`: a choice can't hold a figure; draw it once in the prompt and let the choices refer \
+         to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")"
+    );
+    // the chat's ask_learner sends `choices` at the top
+    assert!(check_args(&json!({ "prompt": "p", "choices": [good] })).unwrap_err().starts_with("`choices[0]`: a choice"));
+    // a choice that only says "figure" is fine
+    check_args(&json!({ "prompt": "p", "choices": ["the figure on the left", "neither"] })).unwrap();
+}

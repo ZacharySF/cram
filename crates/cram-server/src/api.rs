@@ -30,7 +30,7 @@ use crate::error::{ApiErr, ApiResult};
 use crate::guard::{self, Guard};
 use crate::priming;
 use crate::share;
-use crate::{cram, quick, scheduler, sheet};
+use crate::{chat_images, cram, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -96,7 +96,11 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/chats", get(chats))
         .route("/chats", post(create_chat))
         .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
-        .route("/chats/{id}/messages", get(messages).post(send))
+        .route(
+            "/chats/{id}/messages",
+            get(messages).post(send).layer(DefaultBodyLimit::max(chat_images::MAX_MESSAGE_BYTES + 1024 * 1024)),
+        )
+        .route("/chats/{id}/images/{name}", get(chat_image))
         .route("/chats/{id}/stop", post(stop))
         .route("/chats/{id}/branch", post(branch))
         .route("/chats/{id}/quiz/{quiz}", post(go_over_quiz))
@@ -709,9 +713,69 @@ async fn messages(State(app): S, Path(id): Path<String>) -> J<Vec<ChatMessage>> 
     ))
 }
 
-async fn send(State(app): S, Path(id): Path<String>, Json(b): Json<SendMessage>) -> ApiResult<StatusCode> {
-    chat::send(&app, &id, b.text).await?;
+/// `POST /chats/{id}/messages` (multipart): the `message` field (`SendMessage` as JSON) and up to six `image` files.
+async fn send(State(app): S, Path(id): Path<String>, mut form: Multipart) -> ApiResult<StatusCode> {
+    let bad = |e: axum::extract::multipart::MultipartError| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            chat_images::too_big()
+        } else {
+            ApiErr::bad(format!("The message broke off: {e}"))
+        }
+    };
+    let mut input: Option<SendMessage> = None;
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut total = 0;
+    while let Some(mut field) = form.next_field().await.map_err(bad)? {
+        match field.name() {
+            Some("message") => {
+                let text = field.text().await.map_err(bad)?;
+                input = Some(serde_json::from_str(&text).map_err(|e| ApiErr::bad(format!("The message: {e}")))?);
+            }
+            Some("image") => {
+                let mut bytes = Vec::new();
+                while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                    total += chunk.len();
+                    if total > chat_images::MAX_MESSAGE_BYTES {
+                        return Err(chat_images::too_big());
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                files.push(bytes);
+            }
+            _ => {}
+        }
+    }
+    let input = input.ok_or_else(|| ApiErr::bad("Say something, or add a picture (form field `message`)."))?;
+    let pictures = chat_images::check_all(&files)?;
+    chat::send(&app, &id, input.text, pictures).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// A picture from one of the chat's messages (`ChatImage::name`), from its course folder.
+async fn chat_image(State(app): S, Path((id, name)): Path<(String, String)>) -> ApiResult<Response> {
+    let mime = chat_images::mime_for(&name).ok_or_else(|| ApiErr::not_found("Picture"))?;
+    let (row, ours) = app
+        .db
+        .call({
+            let name = name.clone();
+            move |c| {
+                let row = db::chat(c, &id)?;
+                let message_id = name.rsplit_once('-').map_or("", |(m, _)| m);
+                let ours = db::message(c, message_id)
+                    .is_ok_and(|m| m.chat_id == row.chat.id && m.images.iter().any(|i| i.name == name));
+                Ok((row, ours))
+            }
+        })
+        .await?;
+    if !ours {
+        return Err(ApiErr::not_found("Picture"));
+    }
+    let bytes = tokio::fs::read(app.chat_images_dir(&row.chat.course_id).join(&name))
+        .await
+        .map_err(|_| ApiErr::not_found("Picture"))?;
+    // a stored picture never changes: its name is its message's
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], bytes)
+        .into_response())
 }
 
 async fn stop(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {

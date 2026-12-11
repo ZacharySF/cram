@@ -76,6 +76,9 @@ pub struct Narrator {
     /// The key each item has once (`"unitId"`), counted in the streamed arguments.
     key: &'static str,
     total: usize,
+    /// The batch being written: items before it, and its size (the whole `total` unless batched).
+    from: usize,
+    size: usize,
     sink: Box<dyn FnMut(ProgressLine) + Send>,
     /// The paragraph being thought.
     thought: String,
@@ -101,6 +104,8 @@ impl Narrator {
             noun,
             key,
             total,
+            from: 0,
+            size: total,
             sink: Box::new(sink),
             thought: String::new(),
             said: false,
@@ -120,6 +125,14 @@ impl Narrator {
     /// A line from CRAM itself.
     pub fn note(&mut self, text: &str) {
         self.say(ProgressKind::Note, text);
+    }
+
+    /// The writer now writes items `from + 1` to `from + size`; the count goes on from there, and a line says so.
+    pub fn batch(&mut self, from: usize, size: usize) {
+        self.from = from;
+        self.size = size;
+        let line = format!("Writing {}s {}–{} of {}", self.noun, from + 1, from + size, self.total);
+        self.note(&line);
     }
 
     /// Reads one frame.
@@ -190,7 +203,8 @@ impl Narrator {
         self.tail = window[cut..].to_owned();
         if found > 0 {
             self.written += found;
-            let line = format!("Writing {} {} of {}", self.noun, self.written.min(self.total), self.total);
+            let at = self.from + self.written.min(self.size);
+            let line = format!("Writing {} {at} of {}", self.noun, self.total);
             self.say(ProgressKind::Count, &line);
         }
     }
@@ -271,6 +285,25 @@ mod tests {
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[0].1.ends_with('…') && said[0].1.chars().count() == LONGEST);
         assert_eq!(said[1], (ProgressKind::Thought, "Next thought.".to_owned()));
+    }
+
+    #[test]
+    fn a_batch_counts_on_from_the_questions_before_it() {
+        let lines: Arc<Mutex<Vec<ProgressLine>>> = Arc::default();
+        let sink = Arc::clone(&lines);
+        let mut n = Narrator::new("submit_questions", "question", "\"unitId\"", 100, move |l| {
+            sink.lock().expect("lines").push(l);
+        });
+        n.batch(15, 15);
+        n.frame(&update("toolcall_start", json!({ "block": { "type": "toolCall", "name": "submit_questions" } })));
+        n.frame(&update("toolcall_delta", json!({ "delta": "{\"unitId\":1},{\"unitId\":2}" })));
+        assert_eq!(
+            said(&lines),
+            [
+                (ProgressKind::Note, "Writing questions 16–30 of 100".to_owned()),
+                (ProgressKind::Count, "Writing question 17 of 100".to_owned()),
+            ]
+        );
     }
 
     #[test]

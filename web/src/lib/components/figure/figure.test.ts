@@ -87,11 +87,12 @@ test('piecewise ends, holes and asymptotes: dots on the curve, on top, hollow wh
 	assert.equal(at(0, 0)?.open, true);
 	assert.ok(d.prims.slice(-dots.length).every((p) => p.k === 'dot'), 'dots are drawn after every line');
 	const lines = d.prims.filter((p) => p.k === 'stroke' && p.width === 1.25);
+	const r = (n: number) => Math.round(n * 10) / 10;
 	assert.deepEqual(
 		lines.map((p) => p.k === 'stroke' && [p.d, p.color, p.dashed]),
 		[
-			[`M${Math.round(px(v, 2) * 10) / 10} 0V${Math.round(v.h * 10) / 10}`, 'muted', true],
-			[`M0 ${Math.round(py(v, 1) * 10) / 10}H${v.w}`, 'muted', false]
+			[`M${r(px(v, 2))} 0L${r(px(v, 2))} ${r(v.h)}`, 'muted', true],
+			[`M0 ${r(py(v, 1))}L${v.w} ${r(py(v, 1))}`, 'muted', false]
 		]
 	);
 	assert.equal(d.labels[0]?.text, '$x = 2$');

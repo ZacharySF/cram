@@ -196,3 +196,46 @@ async fn no_finished_quiz_no_latest_quiz() {
     let detail: Value = serde_json::from_str(&out.text).expect("json");
     assert!(detail["latestQuiz"].is_null(), "{}", detail["latestQuiz"]);
 }
+
+#[tokio::test]
+async fn a_tutor_without_a_unit_attaches_one_of_its_course_only() {
+    let app = app("attach");
+    let (course, unit, _) = checkpoint(&app).await;
+    let (other, elsewhere, _) = checkpoint(&app).await;
+    let new = |course_id: &str| NewChat {
+        course_id: course_id.to_owned(),
+        role: ChatRole::Tutor,
+        unit_ids: vec![],
+        message: String::new(),
+        effort: None,
+    };
+    let chat = super::super::chat::create(&app, new(&course.id)).await.expect("chat");
+    let ctx = Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
+    let read = |id: String| {
+        let app = Arc::clone(&app);
+        async move { app.db.call(move |c| db::chat(c, &id)).await.expect("chat").chat }
+    };
+
+    // a unit of another course, by id or by its title, is refused and nothing changes
+    let out = attach_unit(&ctx, &chat.id, json!({ "unitId": elsewhere.id })).await;
+    assert!(!out.ok, "{}", out.text);
+    assert!(read(chat.id.clone()).await.unit_ids.is_empty());
+    // and a chat of another course can't be linked through this one
+    let theirs = super::super::chat::create(&app, new(&other.id)).await.expect("their chat");
+    let out = attach_unit(&ctx, &theirs.id, json!({ "unitId": unit.id })).await;
+    assert!(!out.ok, "{}", out.text);
+    assert!(read(theirs.id.clone()).await.unit_ids.is_empty());
+
+    let mut events = app.events.subscribe();
+    let out = attach_unit(&ctx, &chat.id, json!({ "unitId": "The chain rule" })).await;
+    assert!(out.ok, "{}", out.text);
+    assert_eq!(out.summary, "Linked this chat to The chain rule");
+    let after = read(chat.id.clone()).await;
+    assert_eq!(after.unit_ids, std::slice::from_ref(&unit.id));
+    assert_eq!(after.title, "Learning The chain rule", "“Tutor” takes the unit's name");
+    let mut told = false;
+    while let Ok(e) = events.try_recv() {
+        told |= matches!(e, Event::GraphChanged { ref course_id } if *course_id == course.id);
+    }
+    assert!(told, "the map hears of it");
+}

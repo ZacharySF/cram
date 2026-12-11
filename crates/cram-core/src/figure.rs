@@ -935,7 +935,8 @@ pub fn check_markdown(md: &str) -> Result<(), String> {
 }
 
 /// Checks every ```figure block in every string of a tool call's arguments; the error names where it is
-/// (`` `workedExample[1].step`, figure 1: … ``).
+/// (`` `workedExample[1].step`, figure 1: … ``). A question's `choices` take no figure at all: a choice is one line on
+/// a button, so the picture goes in the prompt and the choices refer to it.
 pub fn check_args(v: &Value) -> Result<(), String> {
     fn walk(v: &Value, path: &mut String) -> Result<(), String> {
         match v {
@@ -943,9 +944,16 @@ pub fn check_args(v: &Value) -> Result<(), String> {
                 check_markdown(s).map_err(|e| if path.is_empty() { e } else { format!("`{path}`, {e}") })
             }
             Value::Array(a) => {
+                let choices = path == "choices" || path.ends_with(".choices");
                 for (i, x) in a.iter().enumerate() {
                     let len = path.len();
                     path.push_str(&format!("[{i}]"));
+                    if choices && x.as_str().is_some_and(|s| !blocks(s).is_empty()) {
+                        return Err(format!(
+                            "`{path}`: a choice can't hold a figure; draw it once in the prompt and let the choices \
+                             refer to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")"
+                        ));
+                    }
                     walk(x, path)?;
                     path.truncate(len);
                 }

@@ -446,9 +446,11 @@
 		{:else if quiz.status === 'writing'}
 			<section class="intro">
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
-				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>Writing {cfg.count} questions{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
+				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>{quiz.questions.length ? `Writing ${quiz.questions.length} of ${cfg.count} questions` : `Writing ${cfg.count} questions`}{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
 				<p class="dx-hint">
-					<span class="num">{clock(writingFor)}</span> so far. There’s no time limit: a short quiz takes a minute or two, a mock exam at high effort can take 20 minutes or more. It opens here by itself.
+					<span class="num">{clock(writingFor)}</span> so far. There’s no time limit: {cfg.count > 20
+						? `a quiz this long is written in ${Math.ceil(cfg.count / 15)} parts of about 15 questions, and at high effort can take 20 minutes or more.`
+						: 'a short quiz takes a minute or two, longer at high effort.'} It opens here by itself.
 				</p>
 				<div class="row end acts">
 					<button type="button" class="dx-link see" class:open={seeing} aria-expanded={seeing} aria-controls="writer-log" onclick={() => (seeing = !seeing)}>
@@ -796,6 +798,15 @@
 	.pick .text {
 		flex: 1;
 		min-inline-size: 0;
+	}
+	/* as in ChoiceList: a figure in a choice is a small still picture */
+	.pick .text :global(.fig) {
+		max-inline-size: 280px;
+		margin: 6px 0 0;
+		pointer-events: none;
+	}
+	.pick .text :global(.fig .slide) {
+		display: none;
 	}
 	.typed {
 		font-size: 16px;

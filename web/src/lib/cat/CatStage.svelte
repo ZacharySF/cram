@@ -12,6 +12,7 @@
 	import WidgetCard from '#lib/components/dock/WidgetCard.svelte';
 	import LessonCard from '#lib/components/dock/LessonCard.svelte';
 	import Composer from '#lib/components/dock/Composer.svelte';
+	import MessagePictures from '#lib/components/dock/MessagePictures.svelte';
 	import { ChatSession } from '#lib/components/dock/chat-session.svelte.ts';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
@@ -48,7 +49,7 @@
 	const thinking = $derived(session.working || session.streaming.length > 0);
 	/** on the desk: an open question first, else the newest lesson step or question */
 	const desk = $derived(session.log.findLast((m) => m.widget && !m.widget.reply) ?? session.log.findLast((m) => m.author === 'agent' && (m.lesson || m.widget)));
-	const transcript = $derived(session.log.filter((m) => m.author !== 'system' && (m.text.trim() || m.lesson || m.widget)));
+	const transcript = $derived(session.log.filter((m) => m.author !== 'system' && (m.text.trim() || m.lesson || m.widget || m.images?.length)));
 
 	let root = $state<HTMLElement>();
 	let earlier = $state(false);
@@ -95,7 +96,19 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="stage" class:still bind:this={root} role="dialog" aria-modal="true" aria-label={`Cat tutor: ${chat.title}`} tabindex="-1" transition:dissolve={{ duration: 200 }}>
+<div
+	class="stage"
+	class:still
+	bind:this={root}
+	role="dialog"
+	aria-modal="true"
+	aria-label={`Cat tutor: ${chat.title}`}
+	tabindex="-1"
+	ondragover={(e) => session.dragOver(e)}
+	ondragleave={(e) => session.dragLeave(e)}
+	ondrop={(e) => session.drop(e)}
+	transition:dissolve={{ duration: 200 }}
+>
 	<header class="bar">
 		<span class="dx-label who">Cat tutor</span>
 		<span class="title">{chat.title}</span>
@@ -140,6 +153,7 @@
 						<p class="dx-label">Earlier</p>
 						{#each transcript as m (m.id)}
 							<article class="msg {m.author}">
+								{#if m.images?.length}<MessagePictures chatId={chat.id} images={m.images} />{/if}
 								{#if m.text.trim()}<div class={m.author === 'learner' ? 'you' : 'agent'}><Markdown text={m.text} /></div>{/if}
 								{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
 								{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} />{/if}
@@ -272,13 +286,14 @@
 		width: calc(421 / 550 * 100%);
 		height: calc(260 / 290 * 100%);
 	}
-	/* the board's white, above where the cat's paw reaches */
+	/* the board's whole white (measured from board.png: x 22 to 414, y 14 to 250 in the scene), inset a little; the
+	   cat may sit over the lower right of the writing, which is fine */
 	.writing {
 		position: absolute;
-		left: calc(29 / 550 * 100%);
+		left: calc(30 / 550 * 100%);
 		top: calc(20 / 290 * 100%);
-		width: calc(386 / 550 * 100%);
-		height: calc(146 / 290 * 100%);
+		width: calc(378 / 550 * 100%);
+		height: calc(222 / 290 * 100%);
 		font-size: clamp(10px, 2.6cqi, 30px);
 	}
 	.cat {

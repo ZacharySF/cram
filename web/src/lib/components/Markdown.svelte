@@ -1,87 +1,145 @@
-<script lang="ts" module>
-	import { Marked, type Tokens } from 'marked';
-	import katex from 'katex';
-
-	const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-	const md = new Marked({
-		gfm: true,
-		breaks: false,
-		renderer: {
-			// raw HTML from an agent or a card is shown as text, never injected
-			html: ({ text }: Tokens.HTML | Tokens.Tag) => esc(text),
-			code({ text, lang }: Tokens.Code) {
-				if (lang === 'mermaid') return `<div class="mermaid" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre></div>`;
-				return `<pre><code>${esc(text)}</code></pre>`;
-			},
-			link({ href, text }: Tokens.Link) {
-				const external = /^https?:/i.test(href);
-				return `<a href="${esc(href)}"${external ? ' target="_blank" rel="noreferrer"' : ''}>${text}</a>`;
-			}
-		}
-	});
+<script lang="ts">
+	import { mount, unmount, untrack } from 'svelte';
+	import { theme } from '#lib/dx/theme.svelte.ts';
+	import { render } from './markdown.ts';
+	import Figure from './figure/Figure.svelte';
 
 	/**
-	 * Markdown + KaTeX: math is lifted out before markdown runs (so `_` and `*` inside it stay math), rendered by
-	 * KaTeX, and put back. `$$…$$` and `\[…\]` are display math; `$…$` inline.
+	 * Rendered markdown. ```figure blocks are drawn by Figure (kept alive while the text streams around them, so a
+	 * slider keeps its place); ```mermaid blocks load the diagram renderer on first sight only, themed from the
+	 * world's own colours.
 	 */
-	export function render(src: string, inline = false): string {
-		const math: string[] = [];
-		const hold = (tex: string, display: boolean) => {
-			let html: string;
-			try {
-				html = katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html' });
-			} catch {
-				html = esc(tex);
-			}
-			math.push(html);
-			return `\u0000${math.length - 1}\u0000`;
-		};
-		let s = src
-			.replace(/\$\$([\s\S]+?)\$\$/g, (_, t: string) => hold(t, true))
-			.replace(/\\\[([\s\S]+?)\\\]/g, (_, t: string) => hold(t, true))
-			.replace(/(^|[^\\$])\$([^\s$](?:[^$\n]*?[^\s\\$])?)\$(?!\d)/g, (_, pre: string, t: string) => pre + hold(t, false));
-		s = inline ? (md.parseInline(s) as string) : (md.parse(s) as string);
-		return s.replace(/\u0000(\d+)\u0000/g, (_, i: string) => math[Number(i)] ?? '');
-	}
-</script>
-
-<script lang="ts">
-	import { theme } from '#lib/dx/theme.svelte.ts';
-
-	/** Rendered markdown. ```mermaid blocks load the diagram renderer on first sight only. */
 	let { text, inline = false, class: klass = '' }: { text: string; inline?: boolean; class?: string } = $props();
 
 	let box = $state<HTMLElement>();
 	const html = $derived(render(text, inline));
 
+	/** the figures drawn here, by source (and which copy of it), each in a host element moved into its slot */
+	const figures = new Map<string, { host: HTMLElement; fig: ReturnType<typeof mount> }>();
+
 	$effect(() => {
 		void html;
 		const el = box;
-		// the chosen accent, not the Cat tutor's rainbow: a diagram renders once
-		const accent = theme.p.accent;
 		if (!el) return;
-		const blocks = [...el.querySelectorAll<HTMLElement>('.mermaid[data-src]')];
+		const seen = new Set<string>();
+		const copies = new Map<string, number>();
+		for (const slot of el.querySelectorAll<HTMLElement>('.figure[data-src]')) {
+			const src = slot.dataset.src ?? '';
+			const n = copies.get(src) ?? 0;
+			copies.set(src, n + 1);
+			const key = `${n}\u0000${src}`;
+			seen.add(key);
+			let f = figures.get(key);
+			if (!f) {
+				const host = document.createElement('div');
+				f = { host, fig: untrack(() => mount(Figure, { target: host, props: { src } })) };
+				figures.set(key, f);
+			}
+			slot.append(f.host);
+		}
+		for (const [key, f] of figures)
+			if (!seen.has(key)) {
+				void unmount(f.fig);
+				figures.delete(key);
+			}
+	});
+	$effect(() => () => {
+		for (const f of figures.values()) void unmount(f.fig);
+		figures.clear();
+	});
+
+	/** A CSS colour as mermaid can read it (hex or rgba), resolved where the diagram sits. */
+	function colour(el: HTMLElement, css: string, g: CanvasRenderingContext2D): string {
+		const probe = document.createElement('span');
+		probe.style.color = css;
+		probe.style.display = 'none';
+		el.append(probe);
+		const resolved = getComputedStyle(probe).color;
+		probe.remove();
+		g.clearRect(0, 0, 1, 1);
+		g.fillStyle = resolved;
+		g.fillRect(0, 0, 1, 1);
+		const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
+		return a === 255 ? `#${[r, gr, b].map((n) => n.toString(16).padStart(2, '0')).join('')}` : `rgba(${r}, ${gr}, ${b}, ${(a / 255).toFixed(3)})`;
+	}
+
+	$effect(() => {
+		void html;
+		const el = box;
+		// the chosen accent, not the Cat tutor's rainbow: a diagram renders once per palette
+		const accent = theme.p.accent;
+		const key = theme.p.name;
+		if (!el) return;
+		const blocks = [...el.querySelectorAll<HTMLElement>('.mermaid[data-src]')].filter((b) => b.dataset.theme !== key);
 		if (!blocks.length) return;
 		let gone = false;
 		void (async () => {
 			// dynamic on purpose: mermaid is large and most messages never contain a diagram
 			const { default: mermaid } = await import('mermaid');
+			if (gone) return;
+			const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+			if (!g) return;
+			const c = (v: string) => colour(el, `var(${v})`, g);
+			const ink = c('--dx-ink');
+			const pane = c('--dx-pane-solid');
+			const sunk = c('--dx-sunk');
+			const line = c('--dx-line-3');
+			const muted = c('--dx-ink-3');
+			const edge = colour(el, accent, g);
+			// Geist Mono, or the hand a surface asks for (the Cat tutor's whiteboard)
+			const font = getComputedStyle(el).getPropertyValue('--md-diagram-font').trim() || 'Geist Mono Variable, Geist Mono, monospace';
+			// the world's panes, hairlines and inks; the accent only on what is a node's edge
 			mermaid.initialize({
 				startOnLoad: false,
 				theme: 'base',
 				securityLevel: 'strict',
-				fontFamily: 'Geist Mono Variable, monospace',
+				fontFamily: font,
+				flowchart: { curve: 'linear', padding: 10 },
 				themeVariables: {
-					darkMode: true,
+					// light ink means a dark ground (everywhere but the Cat tutor's whiteboard)
+					darkMode: parseInt(ink.slice(1, 3), 16) > 128,
 					background: 'transparent',
-					primaryColor: '#151922',
-					primaryBorderColor: accent,
-					primaryTextColor: '#e9ecf2',
-					lineColor: '#7c8494',
-					secondaryColor: '#11141b',
-					tertiaryColor: '#0c0f14',
-					fontSize: '12px'
+					fontFamily: font,
+					fontSize: '12px',
+					primaryColor: pane,
+					primaryBorderColor: edge,
+					primaryTextColor: ink,
+					secondaryColor: sunk,
+					secondaryBorderColor: line,
+					secondaryTextColor: ink,
+					tertiaryColor: sunk,
+					tertiaryBorderColor: line,
+					tertiaryTextColor: ink,
+					mainBkg: pane,
+					nodeBorder: edge,
+					nodeTextColor: ink,
+					lineColor: muted,
+					textColor: ink,
+					titleColor: ink,
+					clusterBkg: sunk,
+					clusterBorder: line,
+					edgeLabelBackground: sunk,
+					actorBkg: pane,
+					actorBorder: edge,
+					actorTextColor: ink,
+					actorLineColor: line,
+					signalColor: muted,
+					signalTextColor: ink,
+					labelBoxBkgColor: pane,
+					labelBoxBorderColor: line,
+					labelTextColor: ink,
+					loopTextColor: ink,
+					noteBkgColor: sunk,
+					noteBorderColor: line,
+					noteTextColor: ink,
+					activationBkgColor: sunk,
+					activationBorderColor: line,
+					sequenceNumberColor: pane,
+					stateBkg: pane,
+					stateLabelColor: ink,
+					transitionColor: muted,
+					transitionLabelColor: ink,
+					specialStateColor: muted
 				}
 			});
 			for (const b of blocks) {
@@ -91,7 +149,7 @@
 					const { svg } = await mermaid.render(`mm-${Math.random().toString(36).slice(2)}`, src);
 					if (!gone) {
 						b.innerHTML = svg;
-						b.removeAttribute('data-src');
+						b.dataset.theme = key;
 					}
 				} catch {
 					// an unparseable diagram stays as its source text
@@ -187,5 +245,26 @@
 	.md :global(.mermaid svg) {
 		max-inline-size: 100%;
 		block-size: auto;
+	}
+	/* mermaid in the dx look: softened corners, hairline edges */
+	.md :global(.mermaid .node rect),
+	.md :global(.mermaid .cluster rect),
+	.md :global(.mermaid rect.actor),
+	.md :global(.mermaid .note) {
+		rx: var(--dx-r);
+		ry: var(--dx-r);
+	}
+	.md :global(.mermaid .flowchart-link),
+	.md :global(.mermaid .transition),
+	.md :global(.mermaid .messageLine0),
+	.md :global(.mermaid .messageLine1) {
+		stroke-width: 1px !important;
+	}
+	.md :global(.figure-pending) {
+		margin: 0 0 0.7em;
+		padding: 10px;
+		font-size: 12px;
+		color: var(--dx-ink-3);
+		border: 1px solid var(--dx-line);
 	}
 </style>

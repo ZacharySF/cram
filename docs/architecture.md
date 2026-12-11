@@ -398,6 +398,45 @@ The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, n
   message saying they don't know marks teaching as owed. Until a `teach_step` is shown or about 40 visible
   characters of reply text stream, `ask_learner` returns the "Teach first" tool error instead of showing a question.
 
+### Figures (```figure blocks)
+
+Agents draw by writing a fenced ```` ```figure ```` block of JSON anywhere they write Markdown. The spec is
+`contract::Figure` (generated into `bindings.ts`):
+
+- Frame: `kind` (`plot` | `numberline`), `x`, `y` (`[min, max]`, fitted to the items at the sliders' starting values
+  when absent: curves by their middle 90% so a pole doesn't flatten the window, 0 pulled in when near), `grid`,
+  `axes` (default true), `aspect` (width/height; default equal scales when there are vectors, circles, polygons or
+  angles, else 1.6), `title`, `caption`.
+- `items` (`FigureItem` = `FigureShape` tagged by `type`, plus `label`, `color` ∈ a1 a2 a3 accent ink muted,
+  `dashed`): function `{fn, domain?}`, parametric `{x, y, t}`, point `{at}`, vector `{to, from?}`, segment, line
+  `{through}`, polygon `{points}`, circle `{center, r}`, area `{under | between, from, to}`, tangent `{fn, at}`,
+  secant `{fn, at: [a, b]}`, text `{at, text}`, angle `{at, from, to}`. A number line has `points` (`{at, open?}`) and
+  `intervals` (`{from?, to?, ends: "[]" | "[)" | "(]" | "()"}`; a missing end is infinite).
+- `sliders` `{name, min, max, step?, value?, label?}`: their names are variables in every expression.
+- Expressions (`FigureExpr` = number or string): numbers, `+ - * / ^`, unary minus, parentheses, implicit products
+  (`2x`, `x(x+1)`), sin cos tan asin acos atan sinh cosh tanh exp ln log(10) sqrt abs floor ceil sign min max, pi, e;
+  `x` in curves, `t` in parametric, slider names everywhere. One grammar, written twice:
+  `cram_core::figure::Expr` (Rust) and `web/src/lib/components/figure/expr.ts` (hand-written parser compiled to
+  closures; no `eval`/`Function`). Both suggest fixes (`sinx` → `sin(x)`, `ax` → `a*x`, `x2` → `x^2`).
+
+**Validation reaches the agent.** `cram_core::figure::check_args` walks every string of a host tool call's arguments
+(chat tools in `agent/chat.rs` before dispatch; worker deliveries in `Worker::run`, as a rejection with a retry) and
+checks each block: JSON shape, unknown fields and types, expressions, finite coordinates at the sliders' starting
+values, curves that draw something in their window, a single backslash that JSON turned into a control character.
+The error names the place: `` `picture`, figure 1: item 3 `function`: `fn` = "sinx": unknown name `sinx` at column 1;
+did you mean sin(x)? ``. Free chat text can't be refused, so the UI runs the same checks (`figure.ts` `load`) and shows
+"This figure couldn't be drawn: …" quietly instead of crashing. `prompts::tests` keeps the prompt's examples valid.
+
+**Drawing** (`Figure.svelte`, mounted by `Markdown.svelte` into the `<div class="figure">` that `markdown.ts` leaves
+for each block; lifted before math so `$` in labels stays the figure's, kept alive while text streams around it):
+SVG in the figure's own CSS pixels (a `viewBox` the measured width, max 440px tall), hairline axes and grid, Geist Mono
+ticks, curves sampled adaptively (`sample.ts`: split while the midpoint strays 0.3px from the chord, broken where
+undefined or at a pole between neighbours on opposite sides of the box), regions filled with an SVG pattern of the
+8×8 Bayer matrix at a fixed density (no filters), arrowheads, open/closed dots, KaTeX labels as HTML over the SVG,
+a crosshair readout of the nearest function, and `Slider.svelte` rows that redraw it per frame. Colours are CSS
+variables (`--fig-a1` … from the palette), so themes, the Cat tutor's rainbow and its whiteboard markers just work;
+on the board a figure is one write unit. Mermaid is themed from the same variables (resolved to hex for mermaid).
+
 ## Learning strategies (what each feature is for)
 
 | Strategy | Where |
@@ -414,7 +453,7 @@ The tutor explains with `teach_step` lesson cards and asks with `ask_learner`, n
 | Elaboration & self-explanation | Tutor asks why/how; ExplainBack widgets; card explanations shown after every answer. |
 | Generation / prediction | Predict widgets before explanations; cloze cards. |
 | Worked examples → faded problems | `teach_step` lesson cards with step-by-step worked examples; faded then independent `ask_learner` problems; the stuck ladder (hint → next step → solution). |
-| Dual coding | Agents draw mermaid diagrams and use KaTeX; rendered in chat. |
+| Dual coding | Agents draw ```figure blocks (plots, tangents, areas, vectors, number lines, with sliders) and mermaid flows, with KaTeX; rendered wherever they write. |
 | Error log | Mistakes view; quiz answers they were sure about and got wrong become cards due within a day, "make cards from misses" for the rest; the tutor plans from the latest quiz (sure-and-wrong and their comments first); leeches routed to the tutor for rewriting. |
 | Distributed practice planning | Planner spreads learning before the exam, reserves a mock exam and a consolidation day. |
 | Short focused sessions | Session length setting; reviews end with a clear stop, no backlog guilt. |

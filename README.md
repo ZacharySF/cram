@@ -210,6 +210,8 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 
 `ask_learner` puts a question card in the chat and waits for your answer, so a lesson feels like a conversation rather than a lecture. Branching uses omp's own session fork, so a branch really does start from the parent's exact history. At most three chat processes run at once (laptops have finite memory); idle ones close and resume from their session file when you come back.
 
+Agents draw instead of describing. Anywhere they write Markdown (chat replies, lesson cards, questions, cards) a ```` ```figure ```` block of JSON becomes a real figure in CRAM's look: function plots, tangents and secants, shaded areas, vectors and geometry, number lines, with KaTeX labels, a readout of the curve under your pointer, and sliders you drag to watch something change (a secant turning into the tangent as h shrinks). The server checks every figure an agent sends through a tool and hands a bad one back naming the item and the problem, so what reaches you draws. Flows and sequences stay ```` ```mermaid ````, in the same palette.
+
 Agents are optional. Without omp on your `PATH` CRAM says so in one calm line, and you can still build the map and write cards by hand, review and follow the plan; New course starts at the name. Quiz writing, tutoring, Find what you know questions and grading explanations are the parts that need an agent.
 
 The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-server/prompts/). Edit them and rebuild.

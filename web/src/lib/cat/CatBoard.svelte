@@ -47,7 +47,7 @@
 				return;
 			}
 			if (!(n instanceof HTMLElement || n instanceof SVGElement)) return;
-			if (n.matches('.katex-display, .katex, .mermaid, pre, img, svg, hr')) {
+			if (n.matches('.katex-display, .katex, .mermaid, .figure, .figure-pending, pre, img, svg, hr')) {
 				n.classList.add('cw');
 				out.push(n as HTMLElement);
 				return;
@@ -110,6 +110,9 @@
 		--dx-line: oklch(0.3 0.08 262 / 0.25);
 		--dx-line-2: oklch(0.3 0.08 262 / 0.35);
 		--dx-line-3: oklch(0.3 0.08 262 / 0.5);
+		--dx-pane-solid: oklch(0.985 0.004 262);
+		/* diagrams in the cat's hand */
+		--md-diagram-font: 'Patrick Hand', 'Comic Sans MS', cursive;
 		block-size: 100%;
 		overflow-y: auto;
 		overflow-x: hidden;
@@ -147,6 +150,25 @@
 	}
 	.board :global(.katex) {
 		font-size: 0.95em;
+	}
+	/* figures in marker colours: red, green and blue markers, the rainbow's own accent for fills */
+	.board :global(.fig) {
+		--fig-a1: oklch(0.52 0.19 27);
+		--fig-a2: oklch(0.5 0.14 150);
+		--fig-a3: oklch(0.48 0.15 255);
+		--fig-accent-ink: var(--dx-accent-ink);
+		--fig-bg: transparent;
+		border-color: transparent;
+		padding-inline: 0;
+		/* a figure the board can show whole, beside the cat */
+		max-inline-size: min(100%, 400px);
+	}
+	.board :global(.fig .axes text) {
+		font-family: inherit;
+		font-size: 13px;
+	}
+	.board :global(.fig .label) {
+		text-shadow: none;
 	}
 	/* the pen: each word drawn in from the left as the cat reaches it */
 	.board :global(.cw) {

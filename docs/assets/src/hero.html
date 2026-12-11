@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- README hero. Render: docs/assets/src/render.js → docs/assets/hero.png (1200×520 at 2×). -->
+<!-- README hero. Render: docs/assets/src/render.js → docs/assets/hero-v2.png (1200×520 at 2×). -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -7,8 +7,10 @@
 <style>
   html, body { margin: 0; background: #05070b; }
   #stage { position: relative; width: 1200px; height: 520px; overflow: hidden; background: #05070b; }
-  canvas { position: absolute; inset: 0; width: 1200px; height: 520px; }
-  .word { position: absolute; left: 72px; top: 60px; font-family: 'Geist Pixel'; font-size: 132px; line-height: 1; color: #eef0f4; letter-spacing: 2px; }
+  #c { position: absolute; inset: 0; width: 1200px; height: 520px; }
+  /* the name: the mark beside CRAM in Geist Bold, as in web/src/lib/dx/Logo.svelte */
+  .logo { position: absolute; left: 72px; top: 62px; display: flex; align-items: center; gap: 34px; }
+  .logo .word { font-family: 'Geist'; font-weight: 700; font-size: 84px; line-height: 1; letter-spacing: .01em; color: #eef0f4; }
   .tag { position: absolute; left: 76px; top: 212px; font-family: 'Hanken Grotesk'; font-weight: 500; font-size: 27px; color: #e3e5ea; }
   .sub { position: absolute; left: 77px; top: 256px; font-family: 'Geist Mono'; font-size: 14px; color: #8c919c; letter-spacing: .2px; }
   .lab { position: absolute; font-family: 'Geist Mono'; font-size: 11px; color: #8c919c; }
@@ -20,11 +22,12 @@
 <body>
 <div id="stage">
   <canvas id="c" width="2400" height="1040"></canvas>
-  <div class="word">CRAM</div>
+  <div class="logo"><cram-mark size="112" scheme="dark"></cram-mark><span class="word">CRAM</span></div>
   <div class="tag">Learn it once. Keep it until the exam.</div>
   <div class="sub">study maps · spaced repetition · agent tutors · checkpoint quizzes</div>
   <div id="labels"></div>
 </div>
+<script src="../../../brand/cram-mark.js"></script>
 <script src="dither.js"></script>
 <script>
 const S = 2, g = document.getElementById('c').getContext('2d');
@@ -34,35 +37,37 @@ const line = 'rgba(220,226,240,.16)', line2 = 'rgba(220,226,240,.32)';
 // faint dot field, denser toward the bottom right
 dither(g, 0, 0, 2400, 1040, 8, (u, v) => 0.05 + 0.10 * v * u, ['rgba(150,160,190,.22)']);
 
-// ── the map: units and prerequisites ──
-const W = 118, H = 54;
+// ── the map: units and prerequisites, top to bottom like the app's (prerequisites above what they unlock) ──
+const W = 118, H = 50;
 const nodes = [
-  { id: 'a', x: 690, y: 44,  t: 'Vectors', s: 'Mastered', m: .95, c: [coral, apricot] },
-  { id: 'b', x: 690, y: 154, t: 'Dot & cross', s: 'Mastered', m: .9, c: [coral, apricot] },
-  { id: 'c', x: 850, y: 99, t: 'Partial derivatives', s: 'Learning', m: .55, c: [apricot, sky] },
-  { id: 'd', x: 850, y: 209, t: 'Double integrals', s: 'Ready', m: 0, ready: true },
-  { id: 'e', x: 1010, y: 44, t: 'Gradient', s: 'Locked', m: 0, locked: true },
-  { id: 'f', x: 1010, y: 154, t: 'Lagrange', s: 'Locked', m: 0, locked: true },
-  { id: 'g', x: 1010, y: 264, t: 'Divergence', s: 'Locked', m: 0, locked: true },
+  { id: 'a', x: 770, y: 40,  t: 'Vectors', s: 'Mastered', m: .95, c: [coral, apricot] },
+  { id: 'b', x: 930, y: 40,  t: 'Dot & cross', s: 'Mastered', m: .9, c: [coral, apricot] },
+  { id: 'c', x: 770, y: 140, t: 'Partial derivatives', s: 'Learning', m: .55, c: [apricot, sky] },
+  { id: 'd', x: 930, y: 140, t: 'Double integrals', s: 'Ready', m: 0, ready: true },
+  { id: 'e', x: 690, y: 240, t: 'Gradient', s: 'Locked', m: 0, locked: true },
+  { id: 'f', x: 850, y: 240, t: 'Lagrange', s: 'Locked', m: 0, locked: true },
+  { id: 'g', x: 1010, y: 240, t: 'Divergence', s: 'Locked', m: 0, locked: true },
 ];
 const at = Object.fromEntries(nodes.map(n => [n.id, n]));
 const edges = [['a','c'],['b','c'],['b','d'],['c','e'],['c','f'],['d','g']];
 g.lineWidth = 1.4 * S;
 for (const [f, t] of edges) {
   const A = at[f], B = at[t];
-  const x1 = (A.x + W) * S, y1 = (A.y + H / 2) * S, x2 = B.x * S - 6, y2 = (B.y + H / 2) * S;
+  const x1 = (A.x + W / 2) * S, y1 = (A.y + H) * S, x2 = (B.x + W / 2) * S, y2 = B.y * S - 6;
   g.strokeStyle = B.locked ? line : line2;
-  g.beginPath(); g.moveTo(x1, y1); g.bezierCurveTo((x1 + x2) / 2, y1, (x1 + x2) / 2, y2, x2, y2); g.stroke();
+  g.beginPath(); g.moveTo(x1, y1); g.bezierCurveTo(x1, (y1 + y2) / 2, x2, (y1 + y2) / 2, x2, y2); g.stroke();
   g.fillStyle = B.locked ? line : line2;
-  g.beginPath(); g.moveTo(x2 + 6, y2); g.lineTo(x2 - 4, y2 - 4); g.lineTo(x2 - 4, y2 + 4); g.fill();
+  g.beginPath(); g.moveTo(x2, y2 + 6); g.lineTo(x2 - 4, y2 - 4); g.lineTo(x2 + 4, y2 - 4); g.fill();
 }
 const labels = document.getElementById('labels');
 for (const n of nodes) {
   const x = n.x * S, y = n.y * S, w = W * S, h = H * S;
+  g.save(); g.beginPath(); g.roundRect(x, y, w, h, 4 * S); g.clip();
   g.fillStyle = '#0b0e14'; g.fillRect(x, y, w, h);
-  if (n.m) dither(g, x, y, w, h, 3 * S / 2, (u, v) => v < 0.74 ? 0 : -0.1 + (v - 0.74) / 0.26 * (0.6 + n.m), n.c);
+  if (n.m) dither(g, x, y, w, h, 3 * S / 2, (u, v) => v < 0.8 ? 0 : -0.1 + (v - 0.8) / 0.2 * (0.6 + n.m), n.c);
+  g.restore();
   g.strokeStyle = n.ready ? coral : n.locked ? 'rgba(220,226,240,.10)' : 'rgba(220,226,240,.22)';
-  g.lineWidth = (n.ready ? 1.6 : 1) * S; g.strokeRect(x + .5, y + .5, w - 1, h - 1);
+  g.lineWidth = (n.ready ? 1.6 : 1) * S; g.beginPath(); g.roundRect(x + .5 * S, y + .5 * S, w - S, h - S, 4 * S); g.stroke();
   const el = document.createElement('div');
   el.className = 'node' + (n.locked ? ' locked' : '');
   el.style.left = (n.x + 9) + 'px'; el.style.top = (n.y + 8) + 'px'; el.style.width = (W - 16) + 'px';
@@ -108,7 +113,6 @@ lab('recall', 76, Y1 - 6); lab('target', 76, yOf(0.9) - 7);
 lab('each review lands right before you would forget', xOf(reviews[2]) + 10, Y1 - 30);
 lab('exam', xOf(days) - 40, Y1 - 30, 'color: oklch(0.85 0.09 45)');
 lab('today', X0 - 2, Y0 + 10);
-lab('30 days', xOf(days) - 52, Y0 + 10);
 </script>
 </body>
 </html>

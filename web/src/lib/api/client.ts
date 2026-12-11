@@ -20,6 +20,7 @@ import type {
 	CardInput,
 	CardPatch,
 	Chat,
+	ChatImage,
 	ChatMessage,
 	ChatPatch,
 	CheckRequest,
@@ -152,7 +153,10 @@ export interface Api {
 	/** Deletes the chat with every branch under it; their agents stop. */
 	deleteChat(id: string): Promise<void>;
 	messages(chatId: string): Promise<ChatMessage[]>;
-	send(chatId: string, body: SendMessage): Promise<void>;
+	/** Sends a message with any pictures (prepared by `#lib/pictures.ts`; at most six). */
+	send(chatId: string, body: SendMessage, pictures?: Blob[]): Promise<void>;
+	/** Where a chat message's picture is served. */
+	chatImageUrl(chatId: string, image: ChatImage): string;
 	stop(chatId: string): Promise<void>;
 	branch(chatId: string, body: BranchChat): Promise<Chat>;
 	/** Answers an agent's question, with how sure (set before the reveal): graded on the card at once. */
@@ -446,7 +450,13 @@ export const http: Api = {
 	patchChat: (id, b) => call('PATCH', `/chats/${enc(id)}`, b),
 	deleteChat: (id) => call('DELETE', `/chats/${enc(id)}`),
 	messages: (chatId) => call('GET', `/chats/${enc(chatId)}/messages`),
-	send: (chatId, b) => call('POST', `/chats/${enc(chatId)}/messages`, b),
+	send(chatId, b, pictures = []) {
+		const form = new FormData();
+		form.append('message', JSON.stringify(b));
+		pictures.forEach((p, i) => form.append('image', p, `picture-${i + 1}.${p.type.split('/')[1] ?? 'bin'}`));
+		return call('POST', `/chats/${enc(chatId)}/messages`, form);
+	},
+	chatImageUrl: (chatId, image) => `${BASE}/chats/${enc(chatId)}/images/${enc(image.name)}`,
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
 	goOverQuiz: (chatId, quizId) => call('POST', `/chats/${enc(chatId)}/quiz/${enc(quizId)}`),

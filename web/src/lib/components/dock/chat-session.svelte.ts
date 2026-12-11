@@ -1,13 +1,17 @@
 /**
  * One chat as both of its faces read it: the dock's ChatView and the Cat tutor's stage. Its messages and the ones
  * still streaming, whether the agent works or waits, which lesson step listens, the stuck ladder, and the learner's
- * draft with Send and Stop.
+ * draft (words and pictures) with Send and Stop.
  */
 import { api } from '#lib/api/client.ts';
 import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
 import { lessonDone } from '#lib/actions.ts';
 import { ui } from '#lib/ui.svelte.ts';
+import { MAX_PICTURES, picturesIn, prepare, room } from '#lib/pictures.ts';
+
+/** A picture waiting in the draft: scaled and re-encoded, with a URL for its thumbnail. */
+export type DraftPicture = { id: number; blob: Blob; url: string };
 
 export class ChatSession {
 	#store: () => CourseStore;
@@ -64,16 +68,86 @@ export class ChatSession {
 	text = $state('');
 	sending = $state(false);
 	sendError = $state<string | null>(null);
+	pictures = $state<DraftPicture[]>([]);
+	/** pictures still being scaled down */
+	preparing = $state(0);
+	pictureError = $state<string | null>(null);
+	#nextPicture = 0;
+
+	/** Adds pasted, dropped or picked pictures to the draft, up to `MAX_PICTURES`. */
+	async addPictures(files: File[]) {
+		const { take, dropped } = room(this.pictures.length + this.preparing, files.length);
+		this.pictureError = dropped ? `Up to ${MAX_PICTURES} pictures in one message.` : null;
+		const list = files.slice(0, take);
+		this.preparing += list.length;
+		await Promise.all(
+			list.map(async (f) => {
+				try {
+					const blob = await prepare(f);
+					this.pictures.push({ id: this.#nextPicture++, blob, url: URL.createObjectURL(blob) });
+				} catch (err) {
+					this.pictureError = message(err);
+				} finally {
+					this.preparing--;
+				}
+			})
+		);
+	}
+
+	removePicture(id: number) {
+		const p = this.pictures.find((x) => x.id === id);
+		if (p) URL.revokeObjectURL(p.url);
+		this.pictures = this.pictures.filter((x) => x.id !== id);
+		this.pictureError = null;
+	}
+
+	/** files are being dragged over the chat */
+	dragging = $state(false);
+
+	/** Files dragged over the chat may drop there (while a question holds the composer, they may not). */
+	dragOver(e: DragEvent) {
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		e.dataTransfer.dropEffect = this.locked ? 'none' : 'copy';
+		this.dragging = !this.locked;
+	}
+
+	dragLeave(e: DragEvent) {
+		if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) this.dragging = false;
+	}
+
+	/** Dropped files: the pictures among them join the draft. A dropped file never replaces CRAM in the tab. */
+	drop(e: DragEvent) {
+		this.dragging = false;
+		if (!e.dataTransfer?.types.includes('Files')) return;
+		e.preventDefault();
+		if (this.locked) return;
+		const files = picturesIn(e.dataTransfer.files);
+		if (files.length) void this.addPictures(files);
+		else this.pictureError = 'Only pictures can go in a message.';
+	}
+
+	/** Something to send: words or a picture, with no picture still being prepared. */
+	get ready(): boolean {
+		return (this.text.trim() !== '' || this.pictures.length > 0) && this.preparing === 0;
+	}
 
 	/** Sends the draft; true once it is sent. */
 	async send(): Promise<boolean> {
-		const t = this.text.trim();
-		if (!t || this.sending) return false;
+		if (!this.ready || this.sending) return false;
+		const pictures = this.pictures;
 		this.sending = true;
 		this.sendError = null;
 		try {
-			await api.send(this.chat.id, { text: t });
+			await api.send(
+				this.chat.id,
+				{ text: this.text.trim() },
+				pictures.map((p) => p.blob)
+			);
 			this.text = '';
+			for (const p of pictures) URL.revokeObjectURL(p.url);
+			this.pictures = [];
+			this.pictureError = null;
 			return true;
 		} catch (err) {
 			this.sendError = message(err);

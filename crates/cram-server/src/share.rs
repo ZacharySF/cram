@@ -828,6 +828,7 @@ fn apply(
                     entry_id: String::new(),
                     lesson: None,
                     outline: None,
+                    images: vec![],
                 },
             )?;
         }

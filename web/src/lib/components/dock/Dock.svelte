@@ -15,10 +15,10 @@
 	import ChatView from './ChatView.svelte';
 	import { DOCK_VIEWS, type DockViewDef } from './views.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat } from '#lib/api/bindings.ts';
+	import type { Chat, ChatRole } from '#lib/api/bindings.ts';
 	import { DOCK_MIN, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
 	import { ROLE_ABOUT, ROLE_LABEL } from '#lib/model.ts';
-	import { deleteChat } from '#lib/actions.ts';
+	import { deleteChat, startChat } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -70,8 +70,20 @@
 		return () => removeEventListener('pointerdown', away);
 	});
 
-	function newChat() {
-		ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: ui.selected.length === 1 ? 'tutor' : 'guide' };
+	function newChat(role: ChatRole = ui.selected.length === 1 ? 'tutor' : 'guide') {
+		ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role };
+	}
+	/** The empty dock's Tutor: a tutor on no unit at once, which asks what you want to learn. */
+	let teaching = $state(false);
+	async function teachMe() {
+		teaching = true;
+		try {
+			await startChat(store, 'tutor', [], '');
+		} catch {
+			// startChat already said why
+		} finally {
+			teaching = false;
+		}
 	}
 
 	const SIZES: { size: OpenSize; label: string; icon: typeof PanelRight }[] = [
@@ -155,7 +167,7 @@
 				</div>
 			{/each}
 		</div>
-		<button type="button" class="dx-icon add" aria-label="New chat" title="New chat" onclick={newChat}><Plus /></button>
+		<button type="button" class="dx-icon add" aria-label="New chat" title="New chat" onclick={() => newChat()}><Plus /></button>
 		<span class="grow"></span>
 		<button type="button" class="pick dx-dith" aria-haspopup="true" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
 			<span class="pick-word">All chats</span> <span class="num count">{chats.length}</span>
@@ -202,11 +214,19 @@
 				<h2 class="dx-title">Learn with the tutor</h2>
 				<p class="dx-soft">Agents teach, build the map and answer your questions here, next to whatever you are looking at. Select any part of an answer to open a new chat from it.</p>
 				<ul class="roles">
-					<li><span class="dx-label">Tutor</span><span>{ROLE_ABOUT.tutor}</span></li>
-					<li><span class="dx-label">Guide</span><span>{ROLE_ABOUT.guide}</span></li>
-					<li><span class="dx-label">Builder</span><span>{ROLE_ABOUT.builder}</span></li>
+					<li>
+						<button type="button" class="role dx-dith" disabled={teaching} aria-busy={teaching || undefined} onclick={teachMe}>
+							<span class="dx-label">Tutor</span><span>Teach me something: anything in the course. It asks what you want to learn.</span>
+						</button>
+					</li>
+					<li>
+						<button type="button" class="role dx-dith" onclick={() => newChat('guide')}><span class="dx-label">Guide</span><span>{ROLE_ABOUT.guide}</span></button>
+					</li>
+					<li>
+						<button type="button" class="role dx-dith" onclick={() => newChat('builder')}><span class="dx-label">Builder</span><span>{ROLE_ABOUT.builder}</span></button>
+					</li>
 				</ul>
-				<Button variant="primary" onclick={newChat}>Start a chat</Button>
+				<Button variant="primary" onclick={() => newChat()}>Start a chat</Button>
 			</div>
 		{/if}
 	</div>
@@ -435,19 +455,33 @@
 	}
 	.roles {
 		list-style: none;
-		margin: 0;
+		margin: 0 -10px;
 		padding: 0;
 		display: grid;
-		gap: 8px;
+		gap: 2px;
 		font-size: 13px;
 		color: var(--dx-ink-2);
 	}
-	.roles li {
+	.role {
 		display: grid;
 		grid-template-columns: 64px minmax(0, 1fr);
 		gap: 10px;
+		inline-size: 100%;
+		min-block-size: var(--dx-tap);
+		padding: 6px 10px 8px;
+		border: 0;
+		border-radius: var(--dx-r);
+		background: none;
+		text-align: start;
+		cursor: pointer;
 	}
-	.roles .dx-label {
+	.role:hover {
+		color: var(--dx-ink);
+	}
+	.role:disabled {
+		cursor: progress;
+	}
+	.role .dx-label {
 		padding-block-start: 2px;
 	}
 	/* narrow side column: the words of All chats go, the count stays */

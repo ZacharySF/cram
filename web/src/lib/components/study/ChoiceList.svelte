@@ -115,6 +115,16 @@
 		flex: 1;
 		min-inline-size: 0;
 	}
+	/* writers put figures in the prompt (the server refuses one in a choice); one that got here anyway is a small
+	   still picture: a click on it picks the row, and it has no slider or readout of its own */
+	.text :global(.fig) {
+		max-inline-size: 280px;
+		margin: 6px 0 0;
+		pointer-events: none;
+	}
+	.text :global(.fig .slide) {
+		display: none;
+	}
 	li.row {
 		color: var(--dx-ink-3);
 	}

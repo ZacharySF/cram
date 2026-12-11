@@ -8,6 +8,7 @@
 import type { Figure, FigureColor, FigureEnds, FigureExpr, FigureSlider } from '#lib/api/bindings.ts';
 import { parse, ExprError, FUNCTIONS, CONSTANTS, type Compiled } from './expr.ts';
 import { pathOf, px, py, regionPath, sampleFunction, sampleParametric, type View } from './sample.ts';
+import type { Cand } from './place.ts';
 
 /** A value of the sliders: an expression's variables after `x` / `t`. */
 type Num = (s: ArrayLike<number>) => number;
@@ -452,18 +453,21 @@ export function fit(m: Model): Frame {
 
 // ───────────────────────────── drawing ─────────────────────────────
 
-/** Where a label sits against its point: -1 left/above, 0 centred, 1 right/below. */
-export type Label = { x: number; y: number; ax: -1 | 0 | 1; ay: -1 | 0 | 1; text: string; color: FigureColor };
+/** A label to place: its item (`key`), and the spots it may take, nearest its item first (place.ts picks one). */
+export type Label = { key: number; text: string; color: FigureColor; cands: Cand[] };
 export type Prim =
 	| { k: 'stroke'; d: string; color: FigureColor; dashed: boolean; width?: number }
 	| { k: 'solid'; d: string; color: FigureColor }
 	| { k: 'dither'; d: string; color: FigureColor }
 	| { k: 'dot'; x: number; y: number; color: FigureColor; open: boolean };
-export type Drawing = { prims: Prim[]; labels: Label[] };
+/** `strokes`: everything drawn as a line, as polylines, for labels to keep off. */
+export type Drawing = { prims: Prim[]; labels: Label[]; strokes: number[][] };
 
 const f2 = (n: number) => Math.round(n * 10) / 10;
 /** a dot's radius, px */
 export const DOT = 3.5;
+/** how far a label sits off its point, px */
+const GAP = 7;
 
 /** An arrowhead at (x2, y2) pointing away from (x1, y1), and the shaft stopping at its base. */
 function arrow(x1: number, y1: number, x2: number, y2: number, size = 9): { shaft: string; head: string } {
@@ -481,8 +485,8 @@ function arrow(x1: number, y1: number, x2: number, y2: number, size = 9): { shaf
 	};
 }
 
-/** The visible stretch of the line through two pixel points, clipped to the box (with a margin). */
-function clipLine(ax: number, ay: number, bx: number, by: number, v: View): string {
+/** The visible stretch of the line through two pixel points, clipped to the box (with a margin), as [x1, y1, x2, y2]. */
+function clipLine(ax: number, ay: number, bx: number, by: number, v: View): number[] | null {
 	const dx = bx - ax;
 	const dy = by - ay;
 	const m = 4;
@@ -495,23 +499,65 @@ function clipLine(ax: number, ay: number, bx: number, by: number, v: View): stri
 		else t1 = Math.min(t1, r);
 		return true;
 	};
-	if (!(edge(-dx, ax + m) && edge(dx, v.w + m - ax) && edge(-dy, ay + m) && edge(dy, v.h + m - ay)) || t0 > t1) return '';
-	return `M${f2(ax + t0 * dx)} ${f2(ay + t0 * dy)}L${f2(ax + t1 * dx)} ${f2(ay + t1 * dy)}`;
+	if (!(edge(-dx, ax + m) && edge(dx, v.w + m - ax) && edge(-dy, ay + m) && edge(dy, v.h + m - ay)) || t0 > t1) return null;
+	return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
 }
 
-/** Keeps a label's anchor inside the box. */
-const inside = (x: number, y: number, v: View): [number, number] => [Math.min(v.w - 6, Math.max(6, x)), Math.min(v.h - 6, Math.max(6, y))];
+const pathLine = (l: number[]) => `M${f2(l[0])} ${f2(l[1])}L${f2(l[2])} ${f2(l[3])}`;
 
-/** A label a little off its point; `ax`, `ay` say which side of the anchor the label's box sits on. */
-function near(x: number, y: number, text: string, color: FigureColor, v: View, ax: -1 | 0 | 1 = 1, ay: -1 | 0 | 1 = -1): Label {
-	const [cx, cy] = inside(x, y, v);
-	return { x: cx, y: cy, ax, ay, text, color };
+/** The eight spots around a point, `r` px off it: up and right first. */
+function around(x: number, y: number, r = GAP): Cand[] {
+	const d = r * 0.71;
+	return [
+		{ x: x + d, y: y - d, ax: 1, ay: -1 },
+		{ x: x + r, y, ax: 1, ay: 0 },
+		{ x, y: y - r, ax: 0, ay: -1 },
+		{ x: x - d, y: y - d, ax: -1, ay: -1 },
+		{ x: x + d, y: y + d, ax: 1, ay: 1 },
+		{ x: x - r, y, ax: -1, ay: 0 },
+		{ x, y: y + r, ax: 0, ay: 1 },
+		{ x: x - d, y: y + d, ax: -1, ay: 1 }
+	];
 }
+
+/** Spots along a curve: `n` of its points inside the box, from its right end back, each with the eight around it. */
+function along(runs: number[][], v: View, n = 8): Cand[] {
+	const pts: number[] = [];
+	for (const r of runs)
+		for (let i = 0; i < r.length; i += 2) {
+			// straight stretches (lines, segments) are split so spots spread along them too
+			const steps = i ? Math.max(1, Math.ceil(Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]) / 12)) : 1;
+			for (let k = 1; k <= steps; k++) {
+				const x = i ? r[i - 2] + ((r[i] - r[i - 2]) * k) / steps : r[i];
+				const y = i ? r[i - 1] + ((r[i + 1] - r[i - 1]) * k) / steps : r[i + 1];
+				if (x >= 0 && x <= v.w && y >= 0 && y <= v.h) pts.push(x, y);
+			}
+		}
+	const count = pts.length / 2;
+	if (!count) return [];
+	const out: Cand[] = [];
+	for (let k = 0; k < Math.min(n, count); k++) {
+		const i = Math.round((count - 1) * (1 - k / Math.max(1, n - 1))) * 2;
+		out.push(...around(pts[i], pts[i + 1]));
+	}
+	return out;
+}
+
+/** A spot at a point and nudges away from it, the label centred on each: for text and labels inside a region. */
+function centred(x: number, y: number): Cand[] {
+	const out: Cand[] = [{ x, y, ax: 0, ay: 0 }];
+	for (const r of [10, 20, 32]) for (const c of around(x, y, r)) out.push({ x: c.x, y: c.y, ax: 0, ay: 0 });
+	return out;
+}
+
+/** A dot as a small square outline, so labels keep off it. */
+const dotStroke = (x: number, y: number) => [x - DOT, y - DOT, x + DOT, y - DOT, x + DOT, y + DOT, x - DOT, y + DOT, x - DOT, y - DOT];
 
 /** What to draw for the current slider values `s`, in the pixel box `v`. */
 export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 	const prims: Prim[] = [];
 	const labels: Label[] = [];
+	const strokes: number[][] = [];
 	const X = (x: number) => px(v, x);
 	const Y = (y: number) => py(v, y);
 	const P = (q: P): [number, number] => [X(q[0](s)), Y(q[1](s))];
@@ -519,36 +565,42 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 	/** a curve at the current sliders */
 	const at = (f: Curve) => (x: number) => f(x, s);
 	const fills: Prim[] = [];
-	for (const it of m.items) {
+	m.items.forEach((it, key) => {
 		const { shape: sh, color, dashed, label } = it;
+		const put = (cands: Cand[], text = label) => {
+			if (text) labels.push({ key, text, color, cands });
+		};
+		const line = (l: number[] | null, width: number) => {
+			if (!l) return;
+			prims.push({ k: 'stroke', d: pathLine(l), color, dashed, width });
+			strokes.push(l);
+		};
+		const dot = (x: number, y: number) => {
+			prims.push({ k: 'dot', x, y, color, open: false });
+			strokes.push(dotStroke(x, y));
+		};
 		switch (sh.type) {
 			case 'function': {
 				const [a, b] = sh.domain ? [Math.max(v.x0, sh.domain[0](s)), Math.min(v.x1, sh.domain[1](s))] : [v.x0, v.x1];
 				if (!(a < b)) break;
 				const runs = sampleFunction(at(sh.f), a, b, v);
 				prims.push({ k: 'stroke', d: pathOf(runs), color, dashed, width: 1.75 });
-				if (label) {
-					// at the right end of the visible stretch that sits furthest right
-					let best: [number, number] | null = null;
-					for (const r of runs)
-						for (let i = 0; i < r.length; i += 2)
-							if (r[i + 1] >= 26 && r[i + 1] <= v.h - 4 && r[i] <= v.w * 0.92 && (!best || r[i] > best[0])) best = [r[i], r[i + 1]];
-					if (best) labels.push(near(best[0], best[1] - 4, label, color, v, -1, -1));
-				}
+				strokes.push(...runs);
+				put(along(runs, v, 10));
 				break;
 			}
 			case 'parametric': {
 				const runs = sampleParametric(at(sh.x), at(sh.y), sh.t[0](s), sh.t[1](s), v);
 				prims.push({ k: 'stroke', d: pathOf(runs), color, dashed, width: 1.75 });
-				const last = runs.at(-1);
-				if (label && last) labels.push(near(last[last.length - 2], last[last.length - 1], label, color, v));
+				strokes.push(...runs);
+				put(along(runs, v, 10));
 				break;
 			}
 			case 'point': {
 				const [x, y] = P(sh.at);
 				if (!ok(x, y)) break;
-				prims.push({ k: 'dot', x, y, color, open: false });
-				if (label) labels.push(near(x + 6, y - 6, label, color, v));
+				dot(x, y);
+				put(around(x, y, GAP + 2));
 				break;
 			}
 			case 'vector': {
@@ -557,32 +609,26 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				if (!ok(x1, y1, x2, y2)) break;
 				const { shaft, head } = arrow(x1, y1, x2, y2);
 				if (shaft) prims.push({ k: 'stroke', d: shaft, color, dashed, width: 1.75 }, { k: 'solid', d: head, color });
-				if (label) {
-					// beside the middle, on the side away from the origin of the plot's attention (left of travel)
-					const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-					const nx = (y2 - y1) / len;
-					const ny = -(x2 - x1) / len;
-					const lx = (x1 + x2) / 2 + nx * 10;
-					const ly = (y1 + y2) / 2 + ny * 10;
-					labels.push(near(lx, ly, label, color, v, nx > 0.3 ? 1 : nx < -0.3 ? -1 : 0, ny > 0.3 ? 1 : ny < -0.3 ? -1 : 0));
-				}
+				strokes.push([x1, y1, x2, y2]);
+				// beside its middle first, then by its tip
+				put([...around((x1 + x2) / 2, (y1 + y2) / 2, GAP + 2), ...around(x2, y2, GAP + 4)]);
 				break;
 			}
 			case 'segment': {
 				const [x1, y1] = P(sh.from);
 				const [x2, y2] = P(sh.to);
 				if (!ok(x1, y1, x2, y2)) break;
-				prims.push({ k: 'stroke', d: `M${f2(x1)} ${f2(y1)}L${f2(x2)} ${f2(y2)}`, color, dashed, width: 1.5 });
-				if (label) labels.push(near((x1 + x2) / 2, (y1 + y2) / 2 - 6, label, color, v, 0, -1));
+				line([x1, y1, x2, y2], 1.5);
+				put(along([[x1, y1, (x1 + x2) / 2, (y1 + y2) / 2, x2, y2]], v, 3));
 				break;
 			}
 			case 'line': {
 				const [ax, ay] = P(sh.through[0]);
 				const [bx, by] = P(sh.through[1]);
 				if (!ok(ax, ay, bx, by) || (ax === bx && ay === by)) break;
-				const d = clipLine(ax, ay, bx, by, v);
-				if (d) prims.push({ k: 'stroke', d, color, dashed, width: 1.25 });
-				if (label) labels.push(near(bx + 6, by - 6, label, color, v));
+				const l = clipLine(ax, ay, bx, by, v);
+				line(l, 1.25);
+				if (l) put(along([[l[0], l[1], (l[0] + l[2]) / 2, (l[1] + l[3]) / 2, l[2], l[3]]], v, 6));
 				break;
 			}
 			case 'polygon': {
@@ -591,11 +637,10 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${f2(x)} ${f2(y)}`).join('') + 'Z';
 				fills.push({ k: 'dither', d, color });
 				prims.push({ k: 'stroke', d, color, dashed, width: 1.5 });
-				if (label) {
-					const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-					const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-					labels.push(near(cx, cy, label, color, v, 0, 0));
-				}
+				strokes.push([...pts.flat(), ...pts[0]]);
+				const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+				const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+				put(centred(cx, cy));
 				break;
 			}
 			case 'circle': {
@@ -605,7 +650,16 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				const ry = Math.abs(Y(r) - Y(0));
 				if (!ok(cx, cy, rx, ry) || r <= 0) break;
 				prims.push({ k: 'stroke', d: `M${f2(cx - rx)} ${f2(cy)}a${f2(rx)} ${f2(ry)} 0 1 0 ${f2(2 * rx)} 0a${f2(rx)} ${f2(ry)} 0 1 0 ${f2(-2 * rx)} 0Z`, color, dashed, width: 1.5 });
-				if (label) labels.push(near(cx + rx * 0.72 + 4, cy - ry * 0.72 - 4, label, color, v));
+				const ring: number[] = [];
+				for (let i = 0; i <= 48; i++) ring.push(cx + rx * Math.cos((i / 48) * 2 * Math.PI), cy + ry * Math.sin((i / 48) * 2 * Math.PI));
+				strokes.push(ring);
+				// outside the ring, from its upper right round
+				const cands: Cand[] = [];
+				for (const t of [-0.25, 0, -0.5, 0.25, -0.75, 0.5, 0.75, 1]) {
+					const ang = t * Math.PI;
+					cands.push(...around(cx + rx * Math.cos(ang), cy + ry * Math.sin(ang)).filter((c) => (c.x - cx) * Math.cos(ang) + (c.y - cy) * Math.sin(ang) > 0));
+				}
+				put(cands);
 				break;
 			}
 			case 'area': {
@@ -622,14 +676,17 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				for (const x of [lo, hi]) {
 					const t = top(x);
 					const u = bottom(x);
-					if (ok(t, u)) prims.push({ k: 'stroke', d: `M${f2(X(x))} ${f2(Y(t))}L${f2(X(x))} ${f2(Y(u))}`, color, dashed: false, width: 1 });
+					if (ok(t, u)) line([X(x), Y(t), X(x), Y(u)], 1);
 				}
-				if (label) {
-					const mid = (lo + hi) / 2;
-					const t = top(mid);
-					const u = bottom(mid);
-					if (ok(t, u)) labels.push(near(X(mid), (Y(t) + Y(u)) / 2, label, color, v, 0, 0));
+				// inside the region, from its middle outwards
+				const cands: Cand[] = [];
+				for (const f of [0.5, 0.38, 0.62, 0.25, 0.75]) {
+					const x = lo + (hi - lo) * f;
+					const t = top(x);
+					const u = bottom(x);
+					if (ok(t, u)) cands.push({ x: X(x), y: (Y(t) + Y(u)) / 2, ax: 0, ay: 0 }, { x: X(x), y: Y(t) * 0.3 + Y(u) * 0.7, ax: 0, ay: 0 });
 				}
+				put(cands);
 				break;
 			}
 			case 'tangent': {
@@ -638,32 +695,26 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				const h = 1e-5 * Math.max(1, Math.abs(a));
 				const slope = (sh.f(a + h, s) - sh.f(a - h, s)) / (2 * h);
 				if (!ok(y, slope)) break;
-				const d = clipLine(X(a), Y(y), X(a + 1), Y(y + slope), v);
-				if (d) prims.push({ k: 'stroke', d, color, dashed, width: 1.25 });
-				prims.push({ k: 'dot', x: X(a), y: Y(y), color, open: false });
-				if (label) {
-					// along the line, a little to the right of the point, on the side above it
-					const step = (v.x1 - v.x0) * 0.16;
-					const [lx, ly] = [X(a + step), Y(y + slope * step)];
-					labels.push(near(lx, ly + (slope > 0 ? 8 : -8), label, color, v, 1, slope > 0 ? 1 : -1));
-				}
+				const l = clipLine(X(a), Y(y), X(a + 1), Y(y + slope), v);
+				line(l, 1.25);
+				dot(X(a), Y(y));
+				if (l) put(along([[l[0], l[1], X(a), Y(y), l[2], l[3]]], v, 7));
 				break;
 			}
 			case 'secant': {
 				const [a, b] = [sh.at[0](s), sh.at[1](s)];
 				const [ya, yb] = [sh.f(a, s), sh.f(b, s)];
 				if (!ok(ya, yb)) break;
-				if (Math.abs(b - a) > 1e-12) {
-					const d = clipLine(X(a), Y(ya), X(b), Y(yb), v);
-					if (d) prims.push({ k: 'stroke', d, color, dashed, width: 1.25 });
-				}
-				prims.push({ k: 'dot', x: X(a), y: Y(ya), color, open: false }, { k: 'dot', x: X(b), y: Y(yb), color, open: false });
-				if (label) labels.push(near(X(b) + 6, Y(yb) + 6, label, color, v, 1, 1));
+				const l = Math.abs(b - a) > 1e-12 ? clipLine(X(a), Y(ya), X(b), Y(yb), v) : null;
+				line(l, 1.25);
+				dot(X(a), Y(ya));
+				dot(X(b), Y(yb));
+				put([...around(X(b), Y(yb), GAP + 2), ...(l ? along([[l[0], l[1], l[2], l[3]]], v, 6) : [])]);
 				break;
 			}
 			case 'text': {
 				const [x, y] = P(sh.at);
-				if (ok(x, y) && sh.text) labels.push(near(x, y, sh.text, color, v, 0, 0));
+				if (ok(x, y)) put(centred(x, y), sh.text);
 				break;
 			}
 			case 'angle': {
@@ -680,38 +731,47 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 				const r = Math.min(18, Math.hypot(ax - vx, ay - vy) * 0.4, Math.hypot(bx - vx, by - vy) * 0.4);
 				const pt = (t: number, rr = r): [number, number] => [vx + rr * Math.cos(t), vy + rr * Math.sin(t)];
 				let d: string;
+				const arc: number[] = [];
 				if (Math.abs(Math.abs(sweep) - Math.PI / 2) < 0.01) {
 					// a right angle: the little square
 					const q = r * 0.7;
 					const [p1x, p1y] = pt(t1, q);
 					const [p2x, p2y] = pt(t2, q);
 					d = `M${f2(p1x)} ${f2(p1y)}L${f2(p1x + p2x - vx)} ${f2(p1y + p2y - vy)}L${f2(p2x)} ${f2(p2y)}`;
+					arc.push(p1x, p1y, p1x + p2x - vx, p1y + p2y - vy, p2x, p2y);
 				} else {
 					const [p1x, p1y] = pt(t1);
 					const [p2x, p2y] = pt(t2);
 					d = `M${f2(p1x)} ${f2(p1y)}A${f2(r)} ${f2(r)} 0 0 ${sweep > 0 ? 1 : 0} ${f2(p2x)} ${f2(p2y)}`;
+					for (let i = 0; i <= 8; i++) arc.push(...pt(t1 + (sweep * i) / 8));
 				}
 				prims.push({ k: 'stroke', d, color, dashed, width: 1.25 });
-				if (label) {
-					const [lx, ly] = pt(t1 + sweep / 2, r + 12);
-					labels.push(near(lx, ly, label, color, v, 0, 0));
-				}
+				strokes.push(arc);
+				const mid = t1 + sweep / 2;
+				put([12, 20, 30].map((k) => ({ x: pt(mid, r + k)[0], y: pt(mid, r + k)[1], ax: 0, ay: 0 }) as Cand));
 				break;
 			}
 		}
-	}
-	return { prims: [...fills, ...prims], labels };
+	});
+	return { prims: [...fills, ...prims], labels, strokes };
 }
 
 /** A number line: intervals as bars along the axis, their ends and the points as open or closed dots. */
 export function drawLine(m: Model, v: View, s: ArrayLike<number>, axisY: number): Drawing {
 	const prims: Prim[] = [];
 	const labels: Label[] = [];
+	const strokes: number[][] = [];
 	const X = (x: number) => px(v, x);
-	for (const iv of m.intervals) {
+	/** above the axis at `x`, then a little to either side */
+	const above = (x: number): Cand[] => [
+		{ x, y: axisY - 8, ax: 0, ay: -1 },
+		{ x: x + 4, y: axisY - 8, ax: 1, ay: -1 },
+		{ x: x - 4, y: axisY - 8, ax: -1, ay: -1 }
+	];
+	m.intervals.forEach((iv, key) => {
 		const a = iv.from ? iv.from(s) : -Infinity;
 		const b = iv.to ? iv.to(s) : Infinity;
-		if (!(a <= b)) continue;
+		if (!(a <= b)) return;
 		// a ray runs into an arrowhead at the edge
 		const xa = Number.isFinite(a) ? X(a) : 6;
 		const xb = Number.isFinite(b) ? X(b) : v.w - 6;
@@ -723,18 +783,24 @@ export function drawLine(m: Model, v: View, s: ArrayLike<number>, axisY: number)
 		if (!Number.isFinite(b)) prims.push({ k: 'solid', d: arrow(v.w - 14, axisY, v.w, axisY, 11).head, color: iv.color });
 		if (Number.isFinite(a)) prims.push({ k: 'dot', x: xa, y: axisY, color: iv.color, open: iv.ends[0] === '(' });
 		if (Number.isFinite(b)) prims.push({ k: 'dot', x: xb, y: axisY, color: iv.color, open: iv.ends[1] === ')' });
+		for (const [x, end] of [
+			[xa, a],
+			[xb, b]
+		])
+			if (Number.isFinite(end)) strokes.push(dotStroke(x, axisY));
 		if (iv.label) {
 			const mid = (Math.max(0, lo) + Math.min(v.w, hi)) / 2;
-			labels.push(near(mid, axisY - 10, iv.label, iv.color, v, 0, -1));
+			labels.push({ key, text: iv.label, color: iv.color, cands: [0, -0.25, 0.25, -0.4, 0.4].flatMap((f) => above(mid + (hi - lo) * f)) });
 		}
-	}
-	for (const p of m.points) {
+	});
+	m.points.forEach((p, i) => {
 		const x = X(p.at(s));
-		if (!Number.isFinite(x)) continue;
+		if (!Number.isFinite(x)) return;
 		prims.push({ k: 'dot', x, y: axisY, color: p.color, open: p.open });
-		if (p.label) labels.push(near(x, axisY - 10, p.label, p.color, v, 0, -1));
-	}
-	return { prims, labels };
+		strokes.push(dotStroke(x, axisY));
+		if (p.label) labels.push({ key: 1000 + i, text: p.label, color: p.color, cands: above(x) });
+	});
+	return { prims, labels, strokes };
 }
 
 /** The curves the pointer reads off: every function, as (x) → y at the current sliders. */

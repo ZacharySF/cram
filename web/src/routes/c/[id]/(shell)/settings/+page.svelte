@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -68,6 +69,16 @@
 
 	const examAt = $derived(noExam ? null : fromInputs(examDay, examTime));
 	const models = $derived(live.agent.value?.models ?? []);
+	/** omp's default, then its models under their providers (the part before the slash), and a saved one it no longer lists. */
+	const modelChoices = $derived.by(() => {
+		const provider = (m: string) => (m.includes('/') ? m.slice(0, m.indexOf('/')) : 'Other');
+		const providers = [...new Set(models.map(provider))];
+		return [
+			{ value: '', label: 'omp’s default' },
+			...providers.flatMap((p) => models.filter((m) => provider(m) === p).map((m) => ({ value: m, label: m, group: p }))),
+			...(s.model && !models.includes(s.model) ? [{ value: s.model, label: s.model, group: 'Not listed now' }] : [])
+		];
+	});
 
 	// FSRS-6 with the default decay: an interval scales with r^(-2) − 1, so reviews scale with its inverse
 	const load = (r: number) => (Math.pow(0.9, -2) - 1) / (Math.pow(r, -2) - 1);
@@ -284,15 +295,11 @@
 
 				<fieldset>
 					<legend>Agents</legend>
-					<label class="dx-field">
-						<span class="dx-label">Model</span>
-						<select class="dx-select" bind:value={s.model}>
-							<option value="">omp’s default</option>
-							{#each models as m (m)}<option value={m}>{m}</option>{/each}
-							{#if s.model && !models.includes(s.model)}<option value={s.model}>{s.model}</option>{/if}
-						</select>
+					<div class="dx-field">
+						<span class="dx-label" id="settings-model">Model</span>
+						<Select options={modelChoices} bind:value={s.model} labelledby="settings-model" label="Model" />
 						<span class="dx-hint">Used by every agent in this course: the builder, the tutor, quizzes and grading.</span>
-					</label>
+					</div>
 					<EffortSlider bind:value={s.effort} model={s.model} agent={live.agent.value} hint="The usual for this course; a chat, a quiz or a build can pick its own." />
 				</fieldset>
 

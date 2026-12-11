@@ -70,9 +70,26 @@ export const CARD_KINDS: readonly { value: CardKind; label: string; about: strin
 export const ROLE_LABEL: Record<ChatRole, string> = { builder: 'Builder', tutor: 'Tutor', guide: 'Guide' };
 export const ROLE_ABOUT: Record<ChatRole, string> = {
 	builder: 'Reads your sources and edits the map and cards.',
-	tutor: 'Teaches one unit: asks first, explains, checks, writes cards.',
+	tutor: 'Teaches a unit, or whatever you ask it: explains, checks, writes cards.',
 	guide: 'Talk about anything in the course.'
 };
+
+/**
+ * Units as dropdown choices, under their modules when the course has more than one (in the map's order, each module's
+ * units together). `off` says why one can't be picked ("Attached"), or nothing.
+ */
+export function unitChoices(
+	units: readonly Pick<Unit, 'id' | 'title' | 'module'>[],
+	off: (id: string) => string | false = () => false
+): { value: string; label: string; group?: string; disabled?: string | false }[] {
+	const modules = [...new Set(units.map((u) => u.module.trim() || 'No module'))];
+	const grouped = modules.length > 1;
+	return modules.flatMap((m) =>
+		units
+			.filter((u) => (u.module.trim() || 'No module') === m)
+			.map((u) => ({ value: u.id, label: u.title, group: grouped ? m : undefined, disabled: off(u.id) }))
+	);
+}
 
 export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: string }[] = [
 	{ value: 'checkpoint', label: 'Checkpoint', about: 'Passing masters the unit and unlocks what depends on it.' },
@@ -82,6 +99,8 @@ export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: strin
 	{ value: 'mock', label: 'Mock exam', about: 'Cumulative and exam-like, weighted by what matters most.' }
 ];
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
+/** The most questions a quiz of each kind may have; mirrors `quiz::max_count` on the server. */
+export const maxQuizCount = (k: QuizKind) => (k === 'practice' || k === 'mock' ? 100 : k === 'placement' ? 60 : 40);
 
 export const QUESTION_KINDS: readonly { value: QuestionKind; label: string }[] = [
 	{ value: 'mcq', label: 'Multiple choice' },

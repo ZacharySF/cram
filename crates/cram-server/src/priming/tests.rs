@@ -186,7 +186,7 @@ async fn pre_priming_database_migrates_additively() {
         })
         .await
         .expect("read");
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");
@@ -892,6 +892,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     entry_id: String::new(),
                     lesson: None,
                     outline: None,
+                    images: vec![],
                 },
             )
         })

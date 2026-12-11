@@ -17,6 +17,8 @@ By kind:
 - trueFalse: choices ["True","False"]; `answer` "0" (true) or "1" (false).
 - numeric: one numeric result; `answer` = the number (no units; put units in the prompt); `tolerance` relative (0.01 typical).
 
+A question about a picture (reading a graph, a tangent's slope, an area, vectors, an inequality on a number line) draws it as a small ```figure in the prompt and asks what it shows; it never describes the picture in words. Figures go in the prompt or the explanation, never in the choices (refused): the choices refer to it ("on $(-1, 1)$"). Keep labels short and never let one give the answer away.
+
 Deliver all questions for all units in ONE call to `submit_priming_questions`, each with its `unitId` and `tier`. Then stop. Do not chat.
 
 Use KaTeX for math (`$...$`).

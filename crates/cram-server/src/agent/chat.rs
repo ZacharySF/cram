@@ -16,6 +16,7 @@ use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
 use super::tools::{self, Ctx, definitions, role_tools};
 use crate::app::{AppRef, clock, new_id, now_ms};
+use crate::chat_images;
 use crate::db::{self, ChatRow, enc};
 use crate::error::{ApiErr, ApiResult};
 
@@ -33,6 +34,8 @@ pub struct Live {
     /// The question types its tools were set up for (the course's setting when it started).
     question_types: QuestionTypes,
     omp: Arc<Omp>,
+    /// The model takes pictures (its `input` lists `image`, or omp didn't say).
+    sees_images: bool,
     st: Mutex<LiveState>,
     closing: AtomicBool,
 }
@@ -114,6 +117,7 @@ fn message(chat_id: &str, author: Author, text: String) -> ChatMessage {
         entry_id: String::new(),
         lesson: None,
         outline: None,
+        images: Vec::new(),
     }
 }
 
@@ -208,6 +212,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
         course_id: course.id.clone(),
         question_types: course.settings.question_types,
         omp,
+        sees_images: sees_images(&state),
         st: Mutex::new(LiveState {
             status: ChatStatus::Ready,
             outstanding: 0,
@@ -229,9 +234,25 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     Ok(live)
 }
 
+/// Whether the session's model takes pictures: `get_state`'s model lists its `input` kinds; without that list, yes.
+fn sees_images(state: &Value) -> bool {
+    state
+        .pointer("/model/input")
+        .and_then(Value::as_array)
+        .is_none_or(|kinds| kinds.iter().any(|k| k.as_str() == Some("image")))
+}
+
 /// Sends a prompt (a follow-up while the agent is working). `message_id`: the stored learner message it carries.
-/// `teach_first`: the learner said they don't know; the next question waits until something is taught.
-async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Option<String>, teach_first: bool) {
+/// `teach_first`: the learner said they don't know; the next question waits until something is taught. `images`:
+/// omp `ImageContent`s sent with it (`crate::chat_images`).
+async fn deliver(
+    app: &AppRef,
+    live: &Arc<Live>,
+    text: String,
+    message_id: Option<String>,
+    teach_first: bool,
+    images: Vec<Value>,
+) {
     let follow = {
         let mut st = lock(&live.st);
         st.outstanding += 1;
@@ -246,8 +267,17 @@ async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Optio
         st.outstanding > 1
     };
     set_status(app, &live.chat_id, ChatStatus::Working, "").await;
-    let fields =
-        if follow { json!({ "message": text, "streamingBehavior": "followUp" }) } else { json!({ "message": text }) };
+    if !images.is_empty() && !live.sees_images {
+        let line = "This model can’t see pictures, so the agent may get only your words. They stay saved here.";
+        tool_line(app, &live.chat_id, "pictures", line.into(), true, String::new()).await;
+    }
+    let mut fields = json!({ "message": text });
+    if follow {
+        fields["streamingBehavior"] = json!("followUp");
+    }
+    if !images.is_empty() {
+        fields["images"] = Value::Array(images);
+    }
     let result = live.omp.request("prompt", fields, COMMAND_TIMEOUT).await;
     let done_locally = match &result {
         Ok(data) => data.get("agentInvoked").and_then(Value::as_bool) == Some(false),
@@ -269,6 +299,19 @@ async fn deliver(app: &AppRef, live: &Arc<Live>, text: String, message_id: Optio
 
 /// Spawns (if needed) and prompts in the background; failures become the chat's Error status.
 fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<String>, teach_first: bool) {
+    deliver_later_with(app, chat_id, text, message_id, teach_first, Vec::new());
+}
+
+/// [`deliver_later`] with pictures. While a question or lesson step is open the text answers it, and the pictures
+/// follow in a prompt of their own (a tool's answer carries only words).
+fn deliver_later_with(
+    app: &AppRef,
+    chat_id: &str,
+    text: String,
+    message_id: Option<String>,
+    teach_first: bool,
+    images: Vec<Value>,
+) {
     let app = Arc::clone(app);
     let chat_id = chat_id.to_owned();
     tokio::spawn(async move {
@@ -276,8 +319,12 @@ fn deliver_later(app: &AppRef, chat_id: &str, text: String, message_id: Option<S
             Ok(live) => {
                 if !lock(&live.st).asks.is_empty() {
                     answer_asks(&app, &live, &text).await;
+                    if !images.is_empty() {
+                        let with = "The picture I sent with my answer.".to_owned();
+                        deliver(&app, &live, with, None, false, images).await;
+                    }
                 } else {
-                    deliver(&app, &live, text, message_id, teach_first).await;
+                    deliver(&app, &live, text, message_id, teach_first, images).await;
                 }
             }
             Err(e) => set_status(&app, &chat_id, ChatStatus::Error, &e.message).await,
@@ -483,7 +530,11 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
         "set_outline" => set_outline(&app, &live, &call_id, arguments).await,
         _ => {
             let ctx = Ctx { app: Arc::clone(&app), course_id: live.course_id.clone() };
-            let out = tools::run(&ctx, &tool, arguments).await;
+            let out = if tool == "attach_unit" {
+                tools::attach_unit(&ctx, &live.chat_id, arguments).await
+            } else {
+                tools::run(&ctx, &tool, arguments).await
+            };
             tool_line(&app, &live.chat_id, &tool, out.summary, out.ok, out.link).await;
             live.omp.tool_result(&call_id, &out.text, !out.ok);
         }
@@ -713,6 +764,11 @@ fn with_transcript(history: &[ChatMessage], text: &str, shared: bool) -> String 
             (None, None, None, Some(o)) => cram_core::lesson::outline_markdown(o),
             (None, None, None, None) => m.text.clone(),
         };
+        let body = match m.images.len() {
+            0 => body,
+            1 => format!("{body}\n[1 picture]"),
+            n => format!("{body}\n[{n} pictures]"),
+        };
         if !body.trim().is_empty() {
             out.push_str(&format!("{who}: {}\n\n", body.trim()));
         }
@@ -720,6 +776,15 @@ fn with_transcript(history: &[ChatMessage], text: &str, shared: bool) -> String 
     out.push_str("</transcript>\n\nContinue from here with me. My message:\n\n");
     out.push_str(text);
     out
+}
+
+/// The pictures in a transcript sent with [`with_transcript`], as omp `ImageContent`s: the newest
+/// [`chat_images::MAX_IMAGES`], oldest first.
+async fn transcript_pictures(app: &AppRef, course_id: &str, history: &[ChatMessage]) -> Vec<Value> {
+    let mut newest: Vec<ChatImage> =
+        history.iter().rev().flat_map(|m| m.images.iter().rev()).take(chat_images::MAX_IMAGES).cloned().collect();
+    newest.reverse();
+    chat_images::load_for_omp(&app.chat_images_dir(course_id), &newest).await
 }
 
 async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
@@ -767,17 +832,7 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
             return Err(ApiErr::not_found("Unit"));
         }
     }
-    if input.role == ChatRole::Tutor && input.unit_ids.is_empty() {
-        return Err(ApiErr::bad("A tutor chat teaches a unit: pick one."));
-    }
-    let titles = unit_titles(&units, &input.unit_ids);
-    let title = match input.role {
-        ChatRole::Builder => "Building the map".to_owned(),
-        ChatRole::Tutor => format!("Learning {}", titles.join(", ")),
-        ChatRole::Guide if !input.message.trim().is_empty() => clip(&input.message, 48),
-        ChatRole::Guide if !titles.is_empty() => format!("About {}", titles.join(", ")),
-        ChatRole::Guide => "Questions".to_owned(),
-    };
+    let title = chat_title(input.role, &unit_titles(&units, &input.unit_ids), &input.message);
     let effort = input.effort.unwrap_or(course.settings.effort);
     let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), effort)).await?;
     if input.role == ChatRole::Tutor {
@@ -786,7 +841,7 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
         }
     }
     if !input.message.trim().is_empty() {
-        send(app, &chat.id, input.message).await?;
+        send(app, &chat.id, input.message, Vec::new()).await?;
     } else if input.role == ChatRole::Tutor && app.agents.info(app).await.available {
         set_status(app, &chat.id, ChatStatus::Working, "").await;
         deliver_later(app, &chat.id, tutor_opener(&quizzes, &input.unit_ids), None, false);
@@ -805,8 +860,31 @@ fn quiz_line(q: &Quiz) -> String {
     format!("“{}” ({score}{passed})", q.title)
 }
 
-/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one.
+/// The title of a Tutor chat without a unit, until it knows one (`attach_unit` then names the chat after it).
+pub const OPEN_TUTOR_TITLE: &str = "Tutor";
+
+/// A new chat's title: a Tutor's from its units, else from the topic typed as its first message, else "Tutor"; a
+/// Guide's from the question or its units.
+fn chat_title(role: ChatRole, units: &[String], message: &str) -> String {
+    match role {
+        ChatRole::Builder => "Building the map".to_owned(),
+        ChatRole::Tutor if !units.is_empty() => format!("Learning {}", units.join(", ")),
+        ChatRole::Tutor if !message.trim().is_empty() => format!("Learning {}", clip(message, 48)),
+        ChatRole::Tutor => OPEN_TUTOR_TITLE.to_owned(),
+        ChatRole::Guide if !message.trim().is_empty() => clip(message, 48),
+        ChatRole::Guide if !units.is_empty() => format!("About {}", units.join(", ")),
+        ChatRole::Guide => "Questions".to_owned(),
+    }
+}
+
+/// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one. Without a
+/// unit, the learner hasn't said what to learn yet: the tutor asks.
 fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
+    if unit_ids.is_empty() {
+        return "Teach me something in this course. Ask me what I want to learn, and suggest two or three things \
+                worth my time now."
+            .to_owned();
+    }
     let begin = "Let's begin this unit.";
     let Some(q) = unit_ids.iter().find_map(|u| cram_core::quiz::latest(quizzes, u)) else {
         return begin.to_owned();
@@ -941,31 +1019,52 @@ pub fn build_prompt(title: &str, sources: &[Source], req: &BuildRequest) -> (Str
     (shown.join("\n"), prompt)
 }
 
-pub async fn send(app: &AppRef, chat_id: &str, text: String) -> ApiResult<()> {
-    if text.trim().is_empty() {
+/// The learner's message, with any pictures (checked by `chat_images::check_all`): saved with it, and sent to the
+/// agent with the words. A message may be pictures alone.
+pub async fn send(app: &AppRef, chat_id: &str, text: String, pictures: Vec<chat_images::Picture>) -> ApiResult<()> {
+    if text.trim().is_empty() && pictures.is_empty() {
         return Err(ApiErr::bad("The message is empty."));
     }
     let id = chat_id.to_owned();
     let (row, history) = app.db.call(move |c| Ok((db::chat(c, &id)?, db::messages(c, &id)?))).await?;
     require_agent(app).await?;
-    let m = store(app, message(chat_id, Author::Learner, text.clone())).await?;
+    let mut m = message(chat_id, Author::Learner, text.clone());
+    let dir = app.chat_images_dir(&row.chat.course_id);
+    m.images = chat_images::save(&dir, &m.id, &pictures).await?;
+    let saved = m.images.clone();
+    let m = match store(app, m).await {
+        Ok(m) => m,
+        Err(e) => {
+            chat_images::remove(&dir, &saved).await;
+            return Err(e);
+        }
+    };
     // Working at once (the process may take seconds to start), unless the text answers an open question.
     let live = lock(&app.agents.pool).get(chat_id).cloned();
     let asking = live.as_ref().is_some_and(|l| !lock(&l.st).asks.is_empty());
     if !asking {
         set_status(app, chat_id, ChatStatus::Working, "").await;
     }
+    let teach_first = lesson::dont_know(&text);
+    let said = match (text.trim().is_empty(), pictures.len()) {
+        (false, _) => text,
+        (true, 1) => "Here's a picture.".to_owned(),
+        (true, _) => "Here are some pictures.".to_owned(),
+    };
+    let mut images: Vec<Value> = pictures.iter().map(|p| chat_images::for_omp(&p.bytes, p.mime())).collect();
     // A shared transcript has no omp session: the first message starts one that knows the conversation. The first
     // message of a branch opened empty carries the passage it was opened on.
-    let teach_first = lesson::dont_know(&text);
     let prompt = if history.is_empty() && row.chat.parent_id.is_some() {
-        branch_opening(app, &row, &text).await?
+        let (prompt, earlier) = branch_opening(app, &row, &said).await?;
+        images.splice(0..0, earlier);
+        prompt
     } else if row.origin_key.is_some() && row.session_file.is_empty() && live.is_none() {
-        with_transcript(&history, &text, true)
+        images.splice(0..0, transcript_pictures(app, &row.chat.course_id, &history).await);
+        with_transcript(&history, &said, true)
     } else {
-        text
+        said
     };
-    deliver_later(app, chat_id, prompt, Some(m.id), teach_first);
+    deliver_later_with(app, chat_id, prompt, Some(m.id), teach_first, images);
     Ok(())
 }
 
@@ -979,22 +1078,23 @@ fn about_passage(excerpt: &str, question: &str) -> String {
 }
 
 /// The first message of a branch opened without a question ("New chat from this": nothing ran on opening, the
-/// learner asks first): the passage, plus the parent's conversation up to the branch point when the branch has no
-/// forked session to remember it (the parent was waiting on the learner, or is a shared transcript).
-async fn branch_opening(app: &AppRef, row: &db::ChatRow, text: &str) -> ApiResult<String> {
+/// learner asks first): the passage, plus the parent's conversation up to the branch point (and its pictures) when
+/// the branch has no forked session to remember it (the parent was waiting on the learner, or is a shared transcript).
+async fn branch_opening(app: &AppRef, row: &db::ChatRow, text: &str) -> ApiResult<(String, Vec<Value>)> {
     let asked = about_passage(&row.chat.excerpt, text);
     let (Some(pid), Some(mid)) = (row.chat.parent_id.clone(), row.chat.branch_message_id.clone()) else {
-        return Ok(asked);
+        return Ok((asked, Vec::new()));
     };
     if !row.session_file.is_empty() {
-        return Ok(asked);
+        return Ok((asked, Vec::new()));
     }
     let (parent, messages) = app.db.call(move |c| Ok((db::chat(c, &pid)?, db::messages(c, &pid)?))).await?;
     let Some(upto) = messages.iter().position(|m| m.id == mid) else {
-        return Ok(asked);
+        return Ok((asked, Vec::new()));
     };
     let shared = parent.origin_key.is_some() && parent.session_file.is_empty();
-    Ok(with_transcript(&messages[..=upto], &asked, shared))
+    let pictures = transcript_pictures(app, &row.chat.course_id, &messages[..=upto]).await;
+    Ok((with_transcript(&messages[..=upto], &asked, shared), pictures))
 }
 
 /// The tool line `stop` leaves in the chat (web `STOP_NOTE`): the stop is part of the chat, so it survives a reload
@@ -1067,9 +1167,10 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
 /// can't leave that process behind.
 pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
     let _spawning = app.agents.spawn_lock.lock().await;
-    let (rows, crams) = app
+    let (rows, crams, pictures) = app
         .db
         .call(move |c| {
+            let pictures = db::chat_tree_images(c, &chat_id)?;
             let rows = db::delete_chat(c, &chat_id)?;
             let mut crams = db::open_crams(c, &rows[0].chat.course_id)?;
             crams.retain_mut(|s| {
@@ -1085,7 +1186,7 @@ pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
             for s in &crams {
                 db::update_cram(c, s)?;
             }
-            Ok((rows, crams))
+            Ok((rows, crams, pictures))
         })
         .await?;
     let lives: Vec<Arc<Live>> = {
@@ -1101,6 +1202,7 @@ pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
         }
         let _ = tokio::fs::remove_file(app.prompts_dir(&row.chat.course_id).join(format!("{}.md", row.chat.id))).await;
     }
+    chat_images::remove(&app.chat_images_dir(&rows[0].chat.course_id), &pictures).await;
     app.emit(Event::GraphChanged { course_id: rows[0].chat.course_id.clone() });
     for s in crams {
         app.emit(Event::CramChanged { course_id: s.course_id, session_id: s.id });
@@ -1354,10 +1456,15 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
         return Ok(chat);
     }
     let text = about_passage(&req.excerpt, question);
-    let text = if seed { with_transcript(&messages[..=upto], &text, shared) } else { text };
+    let (text, pictures) = if seed {
+        let pictures = transcript_pictures(app, &parent.chat.course_id, &messages[..=upto]).await;
+        (with_transcript(&messages[..=upto], &text, shared), pictures)
+    } else {
+        (text, Vec::new())
+    };
     let m = store(app, message(&chat.id, Author::Learner, question.to_owned())).await?;
     set_status(app, &chat.id, ChatStatus::Working, "").await;
-    deliver_later(app, &chat.id, text, Some(m.id), false);
+    deliver_later_with(app, &chat.id, text, Some(m.id), false, pictures);
     Ok(chat)
 }
 
@@ -1416,6 +1523,57 @@ mod tests {
         assert!(opener.contains("`latestQuiz`"), "{opener}");
         q.status = QuizStatus::Writing;
         assert_eq!(tutor_opener(&[q], &["u".into()]), "Let's begin this unit.", "only finished quizzes");
+    }
+
+    #[tokio::test]
+    async fn a_tutor_chat_without_a_unit_asks_what_to_learn() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let input = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![],
+            message: String::new(),
+            effort: None,
+        };
+        let chat = create(&app, input).await.expect("a tutor without a unit");
+        assert_eq!((chat.title.as_str(), chat.unit_ids.len()), (OPEN_TUTOR_TITLE, 0));
+        let opener = tutor_opener(&[], &chat.unit_ids);
+        assert!(opener.starts_with("Teach me something in this course. Ask me what I want to learn"), "{opener}");
+        assert_eq!(chat_title(ChatRole::Tutor, &[], " the chain rule,  quickly "), "Learning the chain rule, quickly");
+        assert_eq!(chat_title(ChatRole::Tutor, &["Limits".into()], "the chain rule"), "Learning Limits");
+
+        // the open prompt: the tutor finds the unit itself; with a unit it is the usual one
+        let open = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[], &[], clock());
+        assert!(open.contains("tutor for: no unit yet") && open.contains("## Without a unit"), "{open}");
+        assert!(open.contains("`attach_unit`"));
+        let unit = app
+            .create_unit(
+                course.id.clone(),
+                UnitInput {
+                    title: "The chain rule".into(),
+                    summary: String::new(),
+                    objectives: vec![],
+                    est_minutes: 30,
+                    weight: 1,
+                    module: String::new(),
+                    source_refs: vec![],
+                },
+            )
+            .await
+            .expect("unit");
+        let taught = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[&unit], &[], clock());
+        assert!(taught.contains("tutor for: The chain rule") && !taught.contains("## Without a unit"));
     }
 
     fn app() -> AppRef {
@@ -1485,6 +1643,63 @@ mod tests {
             let kept = r.chat.title.starts_with("other");
             assert_eq!(std::path::Path::new(&r.session_file).exists(), kept, "{} session", r.chat.title);
         }
+    }
+
+    #[tokio::test]
+    async fn a_chats_pictures_go_with_it_and_its_branches_and_ride_along_a_transcript() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let root = new_row(&course.id, "root".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        let mut branch = new_row(&course.id, "branch".into(), ChatRole::Guide, vec![], Effort::Normal);
+        branch.chat.parent_id = Some(root.chat.id.clone());
+        let other = new_row(&course.id, "other".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        let dir = app.chat_images_dir(&course.id);
+        let gif = chat_images::check_all(&[b"GIF89a".to_vec(), b"GIF87a".to_vec()]).expect("gifs");
+        let mut said = Vec::new();
+        for (chat, text) in [(&root, "this one"), (&branch, ""), (&other, "keep me")] {
+            let mut m = message(&chat.chat.id, Author::Learner, text.into());
+            m.images = chat_images::save(&dir, &m.id, &gif).await.expect("save");
+            said.push(m);
+        }
+        let (rows, ms) = (vec![root.clone(), branch.clone(), other.clone()], said.clone());
+        app.db
+            .call(move |c| {
+                rows.iter().try_for_each(|r| db::insert_chat(c, r))?;
+                ms.iter().try_for_each(|m| db::insert_message(c, m))
+            })
+            .await
+            .expect("insert");
+
+        let rid = root.chat.id.clone();
+        let history = app.db.call(move |c| db::messages(c, &rid)).await.expect("read");
+        assert_eq!(history[0].images, said[0].images, "the message keeps its pictures");
+        assert!(with_transcript(&history, "and?", false).contains("Learner: this one\n[2 pictures]"));
+        let sent = transcript_pictures(&app, &course.id, &history).await;
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["mimeType"], "image/gif");
+
+        delete(&app, root.chat.id.clone()).await.expect("delete");
+        let on_disk = |m: &ChatMessage| m.images.iter().map(|i| dir.join(&i.name).exists()).collect::<Vec<_>>();
+        assert_eq!(on_disk(&said[0]), [false, false], "the chat's pictures are gone");
+        assert_eq!(on_disk(&said[1]), [false, false], "and its branch's");
+        assert_eq!(on_disk(&said[2]), [true, true], "another chat's stay");
+    }
+
+    #[test]
+    fn a_model_without_image_input_is_known_from_get_state() {
+        assert!(sees_images(&json!({ "model": { "id": "m", "input": ["text", "image"] } })));
+        assert!(!sees_images(&json!({ "model": { "id": "m", "input": ["text"] } })));
+        assert!(sees_images(&json!({ "model": { "id": "m" } })), "omp didn't say: the pictures go, omp decides");
     }
 
     #[tokio::test]

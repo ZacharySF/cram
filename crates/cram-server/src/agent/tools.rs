@@ -41,6 +41,7 @@ pub const TUTOR_TOOLS: &[&str] = &[
     "update_card",
     "update_unit",
     "start_unit",
+    "attach_unit",
     "make_quiz",
 ];
 pub const GUIDE_TOOLS: &[&str] = &[
@@ -294,7 +295,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "properties": {
                     "title": { "type": "string" },
                     "explanation": { "type": "string", "description": "Markdown + KaTeX. A concrete picture first, then the rule; why it works and when to use it. Cite source locators." },
-                    "picture": { "type": "string", "description": "Optional: a ```figure block (a graph, tangent, area, vectors, geometry, a number line; sliders when the idea is a change), or a ```mermaid block for a flow. Never ASCII art or a described sketch." },
+                    "picture": { "type": "string", "description": "Optional: a ```figure block (a graph, tangent, area, vectors, geometry, a number line; sliders when the idea is a change), or a ```mermaid block for a flow. Never ASCII art or a described sketch. Labels short (a name like $|x|$); explanations in the caption." },
                     "workedExample": {
                         "type": "array",
                         "description": "A fully worked example, one entry per step.",
@@ -316,6 +317,10 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
         ),
         "ask_learner" => ask_spec(types),
         "start_unit" => ("Mark a unit as started (learning has begun).", unit_id),
+        "attach_unit" => (
+            "Link this chat to the unit it teaches, so its cards, mastery and checkpoint land there and the map shows the chat on it. For a chat started without a unit, once the topic clearly belongs to one.",
+            unit_id,
+        ),
         "make_quiz" => (
             "Create a quiz the learner takes in the Quiz view. Questions are written in the background.",
             json!({
@@ -323,7 +328,15 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "properties": {
                     "kind": { "type": "string", "enum": ["checkpoint", "pretest", "placement", "practice", "mock"] },
                     "unitIds": { "type": "array", "items": { "type": "string" }, "description": "Units in scope (ids or titles); empty for a whole-course mock." },
-                    "count": { "type": "integer", "minimum": 1, "maximum": 60 },
+                    "count": {
+                        "type": "integer", "minimum": 1, "maximum": quiz::max_count(QuizKind::Mock),
+                        "description": format!(
+                            "At most {} for a checkpoint or pretest, {} for placement, {} for practice or a mock exam.",
+                            quiz::max_count(QuizKind::Checkpoint),
+                            quiz::max_count(QuizKind::Placement),
+                            quiz::max_count(QuizKind::Mock)
+                        )
+                    },
                     "difficulty": { "type": "string", "enum": ["easier", "mixed", "harder", "adaptive"] },
                     "kinds": { "type": "array", "items": { "type": "string", "enum": QUESTION_KINDS }, "description": "Question kinds; leave out for the course's question types (multiple choice, or a mix)." },
                     "instructions": { "type": "string" }
@@ -332,7 +345,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
             }),
         ),
         "submit_questions" => (
-            "Deliver the quiz questions, all in one call.",
+            "Deliver the quiz questions you were asked for, all in one call.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1077,6 +1090,30 @@ async fn start_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let unit = resolve(&s, &a.unit_id)?.clone();
     ctx.app.start_unit(unit.id.clone()).await.map_err(api)?;
     Ok(Outcome::ok(json!({ "started": unit.id }), format!("Started {}", unit.title)))
+}
+
+/// Links the chat to the unit it teaches (a Tutor chat started without one). A chat still called "Tutor" takes the
+/// unit's name; one named after the learner's topic keeps it.
+pub async fn attach_unit(ctx: &Ctx, chat_id: &str, v: Value) -> Outcome {
+    let attached = async {
+        let a: UnitArg = args("attach_unit", v)?;
+        let s = snapshot(ctx).await?;
+        let unit = resolve(&s, &a.unit_id)?.clone();
+        let id = chat_id.to_owned();
+        let row = ctx.app.db.call(move |c| db::chat(c, &id)).await.map_err(api)?;
+        if row.chat.course_id != ctx.course_id {
+            return Err("This chat belongs to another course.".to_owned());
+        }
+        let title = (row.chat.title == super::chat::OPEN_TUTOR_TITLE).then(|| format!("Learning {}", unit.title));
+        let patch = ChatPatch { title, unit_ids: Some(vec![unit.id.clone()]), effort: None };
+        super::chat::patch(&ctx.app, chat_id.to_owned(), patch).await.map_err(api)?;
+        Ok(Outcome::ok(
+            json!({ "attached": unit.id, "title": unit.title }),
+            format!("Linked this chat to {}", unit.title),
+        ))
+    }
+    .await;
+    attached.unwrap_or_else(|e| Outcome::fail(e, "Tried to link this chat to a unit, but it didn't work"))
 }
 
 #[derive(Deserialize)]

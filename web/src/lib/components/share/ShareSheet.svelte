@@ -8,13 +8,14 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
+	import Select from '#lib/dx/Select.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { ShareInfo, ShareOptions } from '#lib/api/bindings.ts';
 	import SendToFriends from './SendToFriends.svelte';
-	import { ancestors } from '#lib/model.ts';
+	import { ancestors, unitChoices } from '#lib/model.ts';
 	import { ago, bytes, date } from '#lib/format.ts';
 	import { saveAuthor, saveFile, savedAuthor } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -45,7 +46,6 @@
 	let includeSources = $state(saved?.includeSources ?? false);
 	let author = $state(saved?.author || savedAuthor());
 	let note = $state(saved?.note ?? '');
-	let adding = $state('');
 	let showOptions = $state(!saved);
 
 	const SCOPES: { value: Scope; label: string }[] = [
@@ -229,27 +229,22 @@
 									<button type="button" class="x" aria-label={`Leave out ${title(id)}`} onclick={() => (picked = picked.filter((x) => x !== id))}><X size={12} /></button>
 								</span>
 							{/each}
-							<select
-								class="dx-select add"
-								bind:value={adding}
-								aria-label="Add a unit"
-								onchange={() => {
-									if (adding && !picked.includes(adding)) picked = [...picked, adding];
-									adding = '';
+							<Select
+								look="add"
+								reset
+								options={unitChoices(g.units, (id) => picked.includes(id) && 'Picked')}
+								placeholder={picked.length ? 'Add a unit' : 'Pick a unit'}
+								label="Add a unit"
+								onchange={(v) => {
+									if (!picked.includes(v)) picked = [...picked, v];
 								}}
-							>
-								<option value="">{picked.length ? 'Add a unit…' : 'Pick a unit…'}</option>
-								{#each g.units as u (u.id)}<option value={u.id} disabled={picked.includes(u.id)}>{u.title}</option>{/each}
-							</select>
+							/>
 						</div>
 						<p class="dx-hint">
 							{fromMap.length && !saved ? 'Starts from the units selected on the map. ' : ''}Prerequisites to units left out are dropped.
 						</p>
 					{:else if scope === 'branch'}
-						<select class="dx-select" bind:value={branchOf} aria-label="The unit the branch leads to">
-							<option value="">Pick the unit it leads to…</option>
-							{#each g.units as u (u.id)}<option value={u.id}>{u.title}</option>{/each}
-						</select>
+						<Select options={unitChoices(g.units)} bind:value={branchOf} placeholder="Pick the unit it leads to" label="The unit the branch leads to" />
 						<p class="dx-hint">
 							{branchOf && unitIds.length > 1 ? `${title(branchOf)} and the ${plural(unitIds.length - 1, 'unit')} it builds on.` : branchOf ? `${title(branchOf)} builds on nothing else, so it goes alone.` : 'A unit and everything it builds on.'}
 						</p>
@@ -419,11 +414,6 @@
 		border: 0;
 		color: var(--dx-ink-3);
 		cursor: pointer;
-	}
-	.add {
-		inline-size: auto;
-		min-inline-size: 180px;
-		flex: 1;
 	}
 	.toggles {
 		display: grid;

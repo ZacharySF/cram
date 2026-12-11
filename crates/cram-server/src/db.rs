@@ -35,6 +35,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/015_answering.sql"),
     include_str!("../migrations/016_accounts_safety.sql"),
     include_str!("../migrations/017_unit_struggling.sql"),
+    include_str!("../migrations/018_chat_images.sql"),
 ];
 
 #[derive(Clone)]
@@ -291,6 +292,7 @@ fn message_row(r: &Row) -> rusqlite::Result<ChatMessage> {
         entry_id: r.get("entry_id")?,
         lesson: opt_json(r.get("lesson")?)?,
         outline: opt_json(r.get("outline")?)?,
+        images: opt_json(r.get("images")?)?.unwrap_or_default(),
     })
 }
 
@@ -1077,16 +1079,37 @@ pub fn set_session_file(c: &Connection, id: &str, file: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// The chat with every branch under it, as a recursive `tree(id)` CTE over `?1`.
+const CHAT_TREE: &str = "WITH RECURSIVE tree(id) AS (SELECT id FROM chats WHERE id = ?1 \
+                         UNION SELECT chats.id FROM chats JOIN tree ON chats.parent_id = tree.id)";
+
+/// The pictures in the chat's messages and in every branch under it, to delete with them.
+pub fn chat_tree_images(c: &Connection, id: &str) -> ApiResult<Vec<ChatImage>> {
+    let lists = all(
+        c,
+        &format!("{CHAT_TREE} SELECT images FROM chat_messages WHERE chat_id IN tree AND images IS NOT NULL"),
+        [id],
+        |r| r.get::<_, String>(0),
+    )?;
+    let mut images = Vec::new();
+    for list in lists {
+        images.extend(serde_json::from_str::<Vec<ChatImage>>(&list)?);
+    }
+    Ok(images)
+}
+
 /// Deletes the chat and every branch under it; answers the deleted rows (the chat first).
 pub fn delete_chat(c: &Connection, id: &str) -> ApiResult<Vec<ChatRow>> {
-    const TREE: &str = "WITH RECURSIVE tree(id) AS (SELECT id FROM chats WHERE id = ?1 \
-                        UNION SELECT chats.id FROM chats JOIN tree ON chats.parent_id = tree.id)";
-    let rows =
-        all(c, &format!("{TREE} SELECT * FROM chats WHERE id IN tree ORDER BY id != ?1, created_at"), [id], chat_row)?;
+    let rows = all(
+        c,
+        &format!("{CHAT_TREE} SELECT * FROM chats WHERE id IN tree ORDER BY id != ?1, created_at"),
+        [id],
+        chat_row,
+    )?;
     if rows.is_empty() {
         return Err(ApiErr::not_found("Chat"));
     }
-    c.execute(&format!("{TREE} DELETE FROM chats WHERE id IN tree"), [id])?;
+    c.execute(&format!("{CHAT_TREE} DELETE FROM chats WHERE id IN tree"), [id])?;
     Ok(rows)
 }
 
@@ -1125,7 +1148,7 @@ pub fn outline_message(c: &Connection, chat_id: &str) -> ApiResult<Option<ChatMe
 pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
     c.execute(
         "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id, lesson, \
-         lesson_id, outline) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+         lesson_id, outline, images) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
         params![
             m.id,
             m.chat_id,
@@ -1139,6 +1162,7 @@ pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
             m.lesson.as_ref().map(to_json),
             m.lesson.as_ref().map(|l| l.id.clone()),
             m.outline.as_ref().map(to_json),
+            (!m.images.is_empty()).then(|| to_json(&m.images)),
         ],
     )?;
     c.execute("UPDATE chats SET updated_at = ?2 WHERE id = ?1", params![m.chat_id, m.at])?;

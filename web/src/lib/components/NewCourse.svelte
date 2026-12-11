@@ -239,9 +239,18 @@
 		background: var(--dx-ink-3);
 	}
 	.dots button.on {
+		position: relative;
+		isolation: isolate;
 		inline-size: 28px;
-		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x, color-mix(in oklch, var(--dx-accent) 55%, transparent);
-		image-rendering: pixelated;
+		background: color-mix(in oklch, var(--dx-accent) 55%, transparent);
+	}
+	.dots button.on::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: var(--dx-accent);
+		mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 	}
 	.head {
 		display: grid;

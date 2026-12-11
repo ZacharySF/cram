@@ -393,12 +393,19 @@
 		background: var(--dx-dot-hover) left bottom / var(--dx-dot-hover-size) repeat-x;
 	}
 	.selbar button.new {
+		position: relative;
+		isolation: isolate;
 		background: var(--dx-ink);
 		color: var(--dx-ground);
 		font-weight: 600;
 	}
-	.selbar button.new:hover:not(:disabled) {
-		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x, var(--dx-ink);
+	.selbar button.new:hover:not(:disabled)::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: var(--dx-accent);
+		mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 	}
 	.selbar button:disabled {
 		opacity: 0.5;

@@ -208,7 +208,8 @@
 		position: absolute;
 		inset: auto 0 0;
 		block-size: 7px;
-		background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
+		background: var(--dx-accent);
+		mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 		image-rendering: pixelated;
 		pointer-events: none;
 	}

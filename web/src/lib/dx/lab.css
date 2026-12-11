@@ -225,9 +225,29 @@ body {
 .dx-dith[aria-selected='true']::before,
 .dx-dith[aria-pressed='true']::before,
 .dx-dith[aria-checked='true']::before {
-	background-image: var(--dx-dot-on);
-	background-size: var(--dx-dot-on-size);
+	background: var(--dx-accent);
+	mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 	opacity: 1;
+}
+
+/*
+ * The accent dither rising from the foot of any element, for one-off places (`position: relative` comes with it):
+ * the accent is a plain colour seen through a fixed dot mask, so it can change (the Cat tutor's rainbow) without
+ * swapping an image.
+ */
+.dx-dots-on {
+	position: relative;
+	isolation: isolate;
+}
+.dx-dots-on::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	pointer-events: none;
+	background: var(--dx-accent);
+	mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 }
 
 /* icon buttons: square, quiet until pointed at */
@@ -382,7 +402,8 @@ button.dx-chip:hover::after {
 }
 .dx-chip[aria-pressed='true']::after {
 	opacity: 1;
-	background: var(--dx-dot-on) left bottom / var(--dx-dot-on-size) repeat-x;
+	background: var(--dx-accent);
+	mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
 }
 @media (pointer: coarse) {
 	button.dx-chip {

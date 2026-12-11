@@ -258,7 +258,7 @@ class Theme {
 }
 export const theme = new Theme();
 
-/** The rainbow: once round the hue wheel in 150 steps of a fifteenth of a second (ten seconds; a cached dither tile each). */
+/** The rainbow: once round the hue wheel in 150 steps of a fifteenth of a second (ten seconds). */
 const RAINBOW_STEPS = 150;
 const RAINBOW_FPS = 15;
 /** how long the rainbow holds after the last wheel turn or drag */
@@ -353,17 +353,18 @@ export const ink = {
 };
 
 /**
- * The dither tiles behind `.dx-dith` and the controls' hover and selected states: a faint ink ramp for hover, the
- * accent's for the current one (both rising from the foot), and flat faint ink for small square controls.
+ * The dither tiles behind `.dx-dith` and the controls' hover and selected states: a faint ink ramp for hover, a mask
+ * for the current one (both rising from the foot; the accent shows through it as a plain colour, so a changing accent
+ * never swaps an image and nothing flickers), and flat faint ink for small square controls.
  */
 function ditherVars(): string[] {
 	const hover = rampTile(36, 0.34, n(0.74, 1, 0.55));
-	const on = rampTile(36, 0.5, ink.accent);
+	const on = rampTile(36, 0.5, '#fff');
 	const flat = levelTile(5, 2, n(0.74, 1, 0.5));
 	return [
 		`--dx-dot-hover: url(${hover.url})`,
 		`--dx-dot-hover-size: ${hover.w}px ${hover.h}px`,
-		`--dx-dot-on: url(${on.url})`,
+		`--dx-dot-on-mask: url(${on.url})`,
 		`--dx-dot-on-size: ${on.w}px ${on.h}px`,
 		`--dx-dot-hover-flat: url(${flat.url})`,
 		`--dx-dot-flat-size: ${flat.css}px ${flat.css}px`

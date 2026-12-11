@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.png" width="100%" alt="CRAM: learn it once, keep it until the exam. The pixel wordmark beside a small study map (Vectors and Dot & cross mastered, Partial derivatives being learned, Double integrals ready, Gradient, Lagrange and Divergence locked), above a dithered recall curve that drops toward a target line and jumps back up at each review, with the last review landing just before the exam.">
+  <img src="docs/assets/hero-v2.png" width="100%" alt="CRAM: learn it once, keep it until the exam. The CRAM mark, a C dissolving in coral to sky dither with a dot in its mouth, beside CRAM in bold, and a small study map running top to bottom: Vectors and Dot & cross mastered at the top, Partial derivatives being learned and Double integrals ready below them, and Gradient, Lagrange and Divergence locked at the bottom. Underneath, a dithered recall curve drops toward a target line and jumps back up at each review, with the last review landing just before the exam.">
 </p>
 
 <p align="center">
@@ -74,8 +74,8 @@ CRAM is built around what actually works instead. It reads your course material 
 ## How it works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
-  <img src="docs/assets/how-it-works-light.png" width="100%" alt="Course material and the exam date go to a builder agent, which reads it all and makes the map of units and prerequisites. For each ready unit a tutor agent teaches it and writes cards, a checkpoint quiz proves it and unlocks the units that depend on it, and spaced review keeps the cards above the target recall, with one more review before the exam. Underneath, the plan lays out each day from today to the exam: learn, checkpoint, review, rest, a mock exam, a consolidation day, then the exam.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark-v2.png">
+  <img src="docs/assets/how-it-works-light-v2.png" width="100%" alt="Eight steps. Your course material and the exam date go to a builder agent, which reads it all and makes the map: units running top to bottom, prerequisites above what they unlock. Find what you know asks a short run of questions, each with how sure you are before the reveal, and colours the map as known, some of it or new; the plan is built from it. A tutor agent teaches the unit with lesson cards and figures, then probe, predict, check, and writes cards from what you miss. A checkpoint proves it, and a pass unlocks the units that depend on it. FSRS-7 spaced review brings each card back as recall reaches the target, with one more review before the exam. Underneath, the plan lays out each day from today to the exam: learn, checkpoint, review, rest, a mock exam, a consolidation day, then the exam.">
 </picture>
 
 **You bring the course.** Tell CRAM about it in your own words, typed or spoken: the class, the exam, what worries you. An agent picks out the name, the exam date and time and the minutes a day, and the next few short steps come prefilled for you to check. Then add whatever material you've got. PDFs are fine (agents read them page range by page range), and so are links to web pages and videos.

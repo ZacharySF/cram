@@ -116,6 +116,8 @@
 	});
 	/** Stops the writer: the quiz fails as stopped, with Try again and what the writer did. */
 	let stopping = $state(false);
+	/** Stop asks first: stopping throws away what's been written. */
+	let confirmStop = $state(false);
 	async function stopWriting() {
 		stopping = true;
 		try {
@@ -464,7 +466,15 @@
 					<button type="button" class="dx-link see" class:open={seeing} aria-expanded={seeing} aria-controls="writer-log" onclick={() => (seeing = !seeing)}>
 						<ChevronRight size={13} aria-hidden="true" />{seeing ? 'Hide progress' : 'See progress'}
 					</button>
-					<button type="button" class="dx-link quiet" disabled={stopping} onclick={stopWriting}>{stopping ? 'Stopping…' : 'Stop writing'}</button>
+					{#if confirmStop && !stopping}
+						<span class="stop-ask" role="group" aria-label="Stop writing?">
+							<span class="dx-hint">Stop writing? What's written so far is lost.</span>
+							<button type="button" class="dx-link stop" onclick={() => { confirmStop = false; void stopWriting(); }}>Stop</button>
+							<button type="button" class="dx-link" onclick={() => (confirmStop = false)}>Keep writing</button>
+						</span>
+					{:else}
+						<button type="button" class="dx-link stop" disabled={stopping} onclick={() => (confirmStop = true)}>{stopping ? 'Stopping…' : 'Stop writing'}</button>
+					{/if}
 				</div>
 				{#if seeing}
 					<div id="writer-log" class="logwrap">
@@ -737,6 +747,19 @@
 	}
 	.dx-link.quiet:hover {
 		color: var(--dx-ink-2);
+	}
+	/* Stop writing is destructive: red, and it asks first */
+	.dx-link.stop {
+		color: oklch(0.68 0.19 25);
+	}
+	.dx-link.stop:hover {
+		color: oklch(0.76 0.17 25);
+	}
+	.stop-ask {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px 12px;
 	}
 	.logwrap {
 		inline-size: 100%;

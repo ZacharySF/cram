@@ -14,6 +14,7 @@
 	import { bytes, date } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
+	import { pastedName } from '#lib/components/newcourse/pasted.ts';
 
 	/**
 	 * The course's material: open, add (files, or a web page or video by its address), remove, and rebuild the map
@@ -38,6 +39,20 @@
 	function add(list: FileList | null | undefined) {
 		if (!list) return;
 		for (const f of list) pending.push({ file: f, kind: guessKind(f.name), key: ++n });
+	}
+
+	// a text excerpt pasted or typed here becomes a Markdown file beside the others, named by its title if it has one
+	let pastedText = $state('');
+	let pastedTitle = $state('');
+	function addText() {
+		const t = pastedText.trim();
+		if (!t) return;
+		const title = pastedTitle.trim().replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim();
+		const names = [...g.sources.map((s) => s.name), ...pending.map((p) => p.file.name)];
+		const name = title ? `${title}.md` : pastedName(names);
+		pending.push({ file: new File([t], name, { type: 'text/markdown' }), kind: 'notes', key: ++n });
+		pastedText = '';
+		pastedTitle = '';
 	}
 	async function upload() {
 		uploading = true;
@@ -182,6 +197,12 @@
 		<button type="button" class="dx-link" onclick={() => picker?.click()}>or choose files</button>
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => add(e.currentTarget.files)} />
 	</div>
+	<section class="paste" aria-label="Add text">
+		<span class="dx-label">Paste text</span>
+		<input class="dx-input" type="text" bind:value={pastedTitle} placeholder="Title (optional), e.g. Lecture 12 notes" aria-label="Title for the text" autocomplete="off" />
+		<textarea class="dx-textarea" bind:value={pastedText} rows="6" aria-label="Text for the agents to read" placeholder="Paste an excerpt, your notes, a page of the textbook…"></textarea>
+		<div><Button onclick={addText} disabled={!pastedText.trim()}>Add text</Button></div>
+	</section>
 	{#if pending.length}
 		<ul class="list">
 			{#each pending as f (f.key)}
@@ -278,6 +299,11 @@
 	.link input {
 		flex: 1;
 		min-inline-size: 0;
+	}
+	.paste {
+		display: grid;
+		gap: 8px;
+		max-inline-size: 900px;
 	}
 	.bad {
 		margin: -10px 0 0;

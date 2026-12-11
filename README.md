@@ -30,7 +30,7 @@ Finals week usually goes the same way. You reread the slides, it all feels famil
 CRAM is built around what actually works instead. It reads your course material and breaks it into units with real prerequisites, so you learn things in an order that makes sense. A tutor agent teaches each unit by making you predict, answer and explain, not by handing you a summary. A checkpoint quiz has to pass before anything that depends on the unit opens up. After that, every card comes back right when your recall is about to drop below the target, and the scheduler knows when your exam is, so nothing lapses the week before.
 
 <p align="center">
-  <img src="docs/screenshots/map.jpg" width="100%" alt="The map for MATH 251, zoomed to fit, running top to bottom by module (Vectors and space, Vector functions, Partial derivatives, Multiple integrals, Vector calculus). Mastered units such as Vectors and the dot product carry a coral dither, Lines and planes is fading in amber, Partial derivatives is being learned as a refresher, and Double integrals, Chain rule and the gradient and the other ready units have a coral outline, two of them marked knew it. Curl and divergence and the Divergence theorem are still locked. Small circles under units are their tutor chats. The sidebar shows the course, its final exam in 11 days, a Begin button for a 22-minute review, and the Study and Course sections.">
+  <img src="docs/screenshots/map-v2.jpg" width="100%" alt="The map for MATH 251, zoomed to fit, running top to bottom by module (Vectors and space, Vector functions, Partial derivatives, Multiple integrals, Vector calculus). Mastered units such as Vectors and the dot product carry a coral dither, Lines and planes is fading in amber, Partial derivatives is being learned as a refresher, and Double integrals, Chain rule and the gradient and the other ready units have a coral outline, two of them marked knew it. Curl and divergence and the Divergence theorem are still locked. Small circles under units are their tutor chats. The sidebar shows the course, its final exam in 11 days, a Begin button for a 22-minute review, and the Study and Course sections.">
 </p>
 <p align="center"><sub>The map: what you know, what you're learning, and what it unlocks. Screenshots use a demo course.</sub></p>
 
@@ -98,17 +98,17 @@ CRAM is built around what actually works instead. It reads your course material 
 
 ### Agents that change your study state
 
-<img src="docs/screenshots/agents.jpg" width="100%" alt="The MATH 251 map with the agent dock open beside it on the Partial derivatives tutor chat. The chat shows a link to its branch, Why hold y fixed?, the tool line 'Added 3 cards to Partial derivatives', and an inline question: for g(x, y) = e to the xy, which is g sub y, with four numbered choices, a how-sure rail from 1 to 10 running Guess, Unsure, Sure, a your-thinking box, I'm stuck: hint and Check. Below it the message box waits for the answer, with Effort: Normal.">
+<img src="docs/screenshots/agents-v2.jpg" width="100%" alt="The MATH 251 map with the agent dock open beside it on the Partial derivatives tutor chat. The chat shows a link to its branch, Why hold y fixed?, the tool line 'Added 3 cards to Partial derivatives', and an inline question: for g(x, y) = e to the xy, which is g sub y, with four numbered choices, a how-sure rail from 1 to 10 running Guess, Unsure, Sure, a your-thinking box, I'm stuck: hint and Check. Below it the message box waits for the answer, with Effort: Normal.">
 
 Every chat is a real [oh-my-pi](https://github.com/can1357/oh-my-pi) session. Agents don't just talk about your course: they call CRAM's tools to add units, link prerequisites, write and rewrite cards, create quizzes and ask you questions inline. Every tool call shows up in the chat as one quiet line, like "Added 3 cards to Partial derivatives", so you always know what changed. The chats sit on the map next to the units they're about, and branches hang off the chat they came from.
 
 Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. **All chats** lists every chat in the course with branches under their parent. Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Normal, More, Max) sets how hard an agent thinks, per course or per chat.
 
-<img src="docs/screenshots/dock.jpg" width="100%" alt="The dock at half and half beside the map, with two tabs, Why hold y fixed? and Partial derivatives. The All chats list is open: Derivatives as slopes, Learning Vectors and the dot product and Partial derivatives are tutor chats waiting on your turn, Why hold y fixed? sits indented under Partial derivatives as its branch, and Built the map is the builder chat from 22 days ago. Under the list the branch's answer explains that f sub x is defined by freezing y.">
+<img src="docs/screenshots/dock-v2.jpg" width="100%" alt="The dock at half and half beside the map, with two tabs, Why hold y fixed? and Partial derivatives. The All chats list is open: Derivatives as slopes, Learning Vectors and the dot product and Partial derivatives are tutor chats waiting on your turn, Why hold y fixed? sits indented under Partial derivatives as its branch, and Built the map is the builder chat from 22 days ago. Under the list the branch's answer explains that f sub x is defined by freezing y.">
 
 Open a unit on the map and its panel keeps the essentials in view, status, mastery and recall, over three tabs: **About** (what it is, **Needs first** and **Unlocks**, which you can edit, and why it's locked if it is), **Your level** (what you knew, how it's holding, *I'm struggling with this*) and **Study** (every way to learn, check or prove it). The foot always offers the step that makes sense now, with one other way in beside it.
 
-<img src="docs/screenshots/unit.jpg" width="100%" alt="The Partial derivatives unit open in its panel beside the map: Learning, 35% mastery and 88% recall; the About tab with its summary, three objectives, Needs first: Functions of several variables, Unlocks: Chain rule and the gradient and Curl and divergence, each with an Add button, and its module, 55 minutes to learn, central on the exam. The foot offers Continue with tutor and Checkpoint quiz.">
+<img src="docs/screenshots/unit-v2.jpg" width="100%" alt="The Partial derivatives unit open in its panel beside the map: Learning, 35% mastery and 88% recall; the About tab with its summary, three objectives, Needs first: Functions of several variables, Unlocks: Chain rule and the gradient and Curl and divergence, each with an Add button, and its module, 55 minutes to learn, central on the exam. The foot offers Continue with tutor and Checkpoint quiz.">
 
 ### Quick cram, for one thing
 
@@ -116,7 +116,7 @@ Not everything needs a course. **Quick cram** on Home asks one thing, what you w
 
 ### Reviews at the forgetting point
 
-<img src="docs/screenshots/review.jpg" width="100%" alt="A review card from Lines and planes, marked 'at the forgetting point': Equation of the plane through (x0, y0, z0) with normal ⟨a, b, c⟩, with the answer a(x − x0) + b(y − y0) + c(z − z0) = 0 revealed. Four grade buttons with their keys and when the card comes back: Again (1, again soon), Good (2, back in 6 days), Hard (shift 1, back in 3 days), Easy (shift 2, back in 9 days).">
+<img src="docs/screenshots/review-v2.jpg" width="100%" alt="A review card from Lines and planes, marked 'at the forgetting point': Equation of the plane through (x0, y0, z0) with normal ⟨a, b, c⟩, with the answer a(x − x0) + b(y − y0) + c(z − z0) = 0 revealed. Four grade buttons with their keys and when the card comes back: Again (1, again soon), Good (2, back in 6 days), Hard (shift 1, back in 3 days), Easy (shift 2, back in 9 days).">
 
 Reviews take over the screen, one card at a time. Say how sure you are, recall the answer (or type it, and an agent grades explanations), then grade yourself. Each button tells you when the card will come back. Sessions mix units, so you have to work out which idea a card is asking about. There's no backlog counter. When a session is done it says so, lists anything you were sure about and still got wrong, and offers to have the tutor go over those.
 
@@ -124,8 +124,8 @@ Reviews take over the screen, one card at a time. Say how sure you are, recall t
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/screenshots/quiz.jpg" alt="A checkpoint question for Partial derivatives, question 1 of 5 with 14:58 left on the clock: if f(x, y) = x³y², what is f sub xy, with four numbered choices, the second picked, the how-sure rail set to 6 of 10 (Unsure), Not sure and I don't know buttons, and Check with its Enter key"></td>
-    <td width="50%" valign="top"><img src="docs/screenshots/results.jpg" alt="Checkpoint results for Functions of several variables: 75% against an 80% pass mark, Not yet, with Learn what you missed with the tutor first, then Retake, Back to the map and Make cards from my misses; a breakdown by objective; and each question with what you answered, the answer and why"></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/quiz-v2.jpg" alt="A checkpoint question for Partial derivatives, question 1 of 5 with 14:58 left on the clock: if f(x, y) = x³y², what is f sub xy, with four numbered choices, the second picked, the how-sure rail set to 6 of 10 (Unsure), Not sure and I don't know buttons, and Check with its Enter key"></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/results-v2.jpg" alt="Checkpoint results for Functions of several variables: 75% against an 80% pass mark, Not yet, with Learn what you missed with the tutor first, then Retake, Back to the map and Make cards from my misses; a breakdown by objective; and each question with what you answered, the answer and why"></td>
   </tr>
 </table>
 
@@ -135,24 +135,24 @@ When a checkpoint doesn't pass, the results lead with *Learn what you missed wit
 
 ### A plan to exam day
 
-<img src="docs/screenshots/plan.jpg" width="100%" alt="The Plan view: a note at the top saying Comfortable, everything fits before the exam with room to spare for a bad day, the mock exam on Saturday, Dec 19, three days out, and no new units in the last two days. Below, day columns from Today through Wednesday with minutes free and minutes planned: today is Review 9 cards and Prove it for the 2 units you know; the next days hold reviews, a refresher on Partial derivatives, checkpoints and Learn items for Extrema and Lagrange multipliers and Line integrals and Green's theorem.">
+<img src="docs/screenshots/plan-v2.jpg" width="100%" alt="The Plan view: a note at the top saying Comfortable, everything fits before the exam with room to spare for a bad day, the mock exam on Saturday, Dec 19, three days out, and no new units in the last two days. Below, day columns from Today through Wednesday with minutes free and minutes planned: today is Review 9 cards and Prove it for the 2 units you know; the next days hold reviews, a refresher on Partial derivatives, checkpoints and Learn items for Extrema and Lagrange multipliers and Line integrals and Green's theorem.">
 
 The plan is recomputed every time something changes. A skipped day just moves the work forward, and nothing turns red. The note at the top says plainly whether the time you have is enough. If it isn't, it says how far short you are and what would fix it, and puts the lowest-weight units last so they're the ones that get dropped.
 
 ### What you actually know
 
-<img src="docs/screenshots/insights.jpg" width="100%" alt="Insights: a dithered chart of predicted recall if you stopped reviewing today, falling from 88% today to 73% at the exam on Dec 22, under a dashed 90% target line; how sure versus how right (when you guess you're right 49% of the time, when you're unsure 100%, when you're sure 93%); the weakest objectives; and mistakes with confident ones first, each with Make a card and Ask the tutor, plus Ask the tutor about the sure ones.">
+<img src="docs/screenshots/insights-v2.jpg" width="100%" alt="Insights: a dithered chart of predicted recall if you stopped reviewing today, falling from 88% today to 73% at the exam on Dec 22, under a dashed 90% target line; how sure versus how right (when you guess you're right 49% of the time, when you're unsure 100%, when you're sure 93%); the weakest objectives; and mistakes with confident ones first, each with Make a card and Ask the tutor, plus Ask the tutor about the sure ones.">
 
 The forecast shows where your recall goes if you stop reviewing today, which is the reason the reviews are worth doing. Calibration tells you whether "sure" means anything when you say it. Mistakes are listed with the ones you were confident about first, because those are the ones worth fixing.
 
 ### Share a course with your class
 
-<img src="docs/screenshots/share-page.jpg" width="100%" alt="The share page for MATH 251 on cram.songseeker.cc: the CRAM mark at the top, the course name in pixel type, Calculus III, Engineering Mathematics III, shared by Zachary, a Final exam · Dec 22, 2026 chip, a dithered recall curve that jumps back up at each review, a note from Zachary about which sections and chapters it covers, Open in CRAM and Download .cram buttons, and the five modules listed on the right.">
+<img src="docs/screenshots/share-page-v2.jpg" width="100%" alt="The share page for MATH 251 on cram.songseeker.cc: the CRAM mark at the top, the course name in pixel type, Calculus III, Engineering Mathematics III, shared by Zachary, a Final exam · Dec 22, 2026 chip, a dithered recall curve that jumps back up at each review, a note from Zachary about which sections and chapters it covers, Open in CRAM and Download .cram buttons, and the five modules listed on the right.">
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/screenshots/share-sheet.jpg" alt="The Share sheet for MATH 251: Send to a friend with Priya, Marcus and Ana; the share link with Copy and Open share page, revision 2 published 3 days ago, a note that the course has changed since then, what it includes (whole course, quizzes, exam date, from Michael), Change what's included, Stop sharing this link, Download .cram and Publish update"></td>
-    <td width="50%" valign="top"><img src="docs/screenshots/update-banner.jpg" alt="An imported ECEN 214 map with a banner at the top: Priya updated this course, 2 new units, 1 changed unit, 1 removed unit, 6 new cards, 14 changed cards, 1 removed card; revision 4; your progress and your own edits stay as they are; Apply and Later"></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/share-sheet-v2.jpg" alt="The Share sheet for MATH 251: Send to a friend with Priya, Marcus and Ana; the share link with Copy and Open share page, revision 2 published 3 days ago, a note that the course has changed since then, what it includes (whole course, quizzes, exam date, from Michael), Change what's included, Stop sharing this link, Download .cram and Publish update"></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/update-banner-v2.jpg" alt="An imported ECEN 214 map with a banner at the top: Priya updated this course, 2 new units, 1 changed unit, 1 removed unit, 6 new cards, 14 changed cards, 1 removed card; revision 4; your progress and your own edits stay as they are; Apply and Later"></td>
   </tr>
 </table>
 
@@ -168,10 +168,10 @@ You never need an account. CRAM offers one once, with *Use without an account* r
 
 <table>
   <tr>
-    <td width="25%" valign="top"><img src="docs/screenshots/review-phone.jpg" alt="A review card on a phone, asking how sure you are before Show the answer"></td>
-    <td width="25%" valign="top"><img src="docs/screenshots/plan-phone.jpg" alt="The plan on a phone: the Comfortable note and today's column, with the tab bar along the bottom"></td>
-    <td width="25%" valign="top"><img src="docs/screenshots/insights-phone.jpg" alt="Insights on a phone: the recall forecast and how sure versus how right"></td>
-    <td width="25%" valign="top"><img src="docs/screenshots/results-phone.jpg" alt="Checkpoint results on a phone: 75% against an 80% pass mark, Not yet, Learn what you missed with the tutor, and the breakdown by objective"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/review-phone-v2.jpg" alt="A review card on a phone, asking how sure you are before Show the answer"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/plan-phone-v2.jpg" alt="The plan on a phone: the Comfortable note and today's column, with the tab bar along the bottom"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/insights-phone-v2.jpg" alt="Insights on a phone: the recall forecast and how sure versus how right"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/results-phone-v2.jpg" alt="Checkpoint results on a phone: 75% against an 80% pass mark, Not yet, Learn what you missed with the tutor, and the breakdown by objective"></td>
   </tr>
 </table>
 
@@ -218,7 +218,7 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 
 Agents draw instead of describing. Anywhere they write Markdown (chat replies, lesson cards, questions, cards) a ```` ```figure ```` block of JSON becomes a real figure in CRAM's look: function plots, tangents and secants, shaded areas, vectors and geometry, number lines, with KaTeX labels, a readout of the curve under your pointer, and sliders you drag to watch something change (a secant turning into the tangent as h shrinks). The server checks every figure an agent sends through a tool and hands a bad one back naming the item and the problem, so what reaches you draws. Flows and sequences stay ```` ```mermaid ````, in the same palette.
 
-<img src="docs/screenshots/figure.jpg" width="100%" alt="The dock at full screen on a tutor chat called Derivatives as slopes. Under the question 'Why is the derivative the slope of the tangent line?', the tutor's reply explains the secant through x = 1 and x = 1 + h, then draws y = x² with a dashed tangent of slope 2 and a secant labelled slope 2 + h, a slider for h set to 0.80, and a readout of x 1.54 and y 2.38 where the pointer rests. Below it, a Lesson card begins: The derivative is the slope of the tangent.">
+<img src="docs/screenshots/figure-v2.jpg" width="100%" alt="The dock at full screen on a tutor chat called Derivatives as slopes. Under the question 'Why is the derivative the slope of the tangent line?', the tutor's reply explains the secant through x = 1 and x = 1 + h, then draws y = x² with a dashed tangent of slope 2 and a secant labelled slope 2 + h, a slider for h set to 0.80, and a readout of x 1.54 and y 2.38 where the pointer rests. Below it, a Lesson card begins: The derivative is the slope of the tangent.">
 
 Agents are optional. Without omp on your `PATH` CRAM says so in one calm line, and you can still build the map and write cards by hand, review and follow the plan; New course starts at the name. Quiz writing, tutoring, Find what you know questions and grading explanations are the parts that need an agent.
 
@@ -272,7 +272,7 @@ The Cat tutor (the easter egg: type `meow`) talks in one of three ways, switched
 3. No restart needed: each message asks for Piper anew, and the bar shows `Voice: Piper` once it speaks.
 
 <p align="center">
-  <img src="docs/screenshots/cat.jpg" width="60%" alt="The Cat tutor's stage on the Partial derivatives chat: a ginger cat in black glasses lounging on an open book in front of a whiteboard, where the tutor's last message is written out by hand with its limit formula. On the right is the same inline question as in the dock, and the bar at the top has Meows, Voice and Off.">
+  <img src="docs/screenshots/cat-v2.jpg" width="60%" alt="The Cat tutor's stage on the Partial derivatives chat: a ginger cat in black glasses lounging on an open book in front of a whiteboard, where the tutor's last message is written out by hand with its limit formula. On the right is the same inline question as in the dock, and the bar at the top has Meows, Voice and Off.">
 </p>
 <p align="center"><sub>Same tutor and the same questions, with a whiteboard and a cat in glasses.</sub></p>
 

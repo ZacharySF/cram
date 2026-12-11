@@ -1368,25 +1368,48 @@ pub struct BuildRequest {
 
 /// How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
 /// is slower and uses more of the learner's plan.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Effort {
+    /// `low`.
+    Low,
+    /// `medium`.
+    Medium,
     /// omp's own default level, `high`.
     #[default]
     Normal,
     /// `xhigh`.
-    More,
+    ExtraHigh,
     /// `max` (models without it use their highest level).
     Max,
 }
 
+/// Hand-written so the old stored "more" (which already ran `xhigh`) reads as Extra high: specta can't export a
+/// `#[serde(alias)]`.
+impl<'de> Deserialize<'de> for Effort {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        const NAMES: &[&str] = &["low", "medium", "normal", "extraHigh", "max"];
+        let s = String::deserialize(d)?;
+        Ok(match s.as_str() {
+            "low" => Effort::Low,
+            "medium" => Effort::Medium,
+            "normal" => Effort::Normal,
+            "extraHigh" | "more" => Effort::ExtraHigh,
+            "max" => Effort::Max,
+            other => return Err(serde::de::Error::unknown_variant(other, NAMES)),
+        })
+    }
+}
+
 impl Effort {
-    /// The `--thinking` level omp gets. Always explicit, so each step is more than the last whatever omp's
-    /// configured default is.
+    /// The `--thinking` level omp gets. Always explicit, so each step is what it says whatever omp's configured
+    /// default is.
     pub fn omp_level(self) -> &'static str {
         match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
             Effort::Normal => "high",
-            Effort::More => "xhigh",
+            Effort::ExtraHigh => "xhigh",
             Effort::Max => "max",
         }
     }

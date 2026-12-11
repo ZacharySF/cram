@@ -1228,7 +1228,7 @@ function seed(): Db {
 		parentId: 'chat_tutor',
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
-		effort: 'normal',
+		effort: 'extraHigh',
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,

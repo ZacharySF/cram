@@ -75,7 +75,7 @@
 		inset-block-end: calc(100% + 6px);
 		inset-inline-start: 0;
 		z-index: 60;
-		inline-size: min(340px, calc(100vw - 32px));
+		inline-size: min(400px, calc(100vw - 32px));
 		padding: 12px 14px;
 		display: grid;
 		gap: 8px;

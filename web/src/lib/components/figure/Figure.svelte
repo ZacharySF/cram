@@ -350,6 +350,9 @@
 	}
 	.plot {
 		inline-size: 100%;
+		/* the plot is drawn at its box's measured width: it must not hold that box open (a grid track sized by its
+		   content would never shrink again after a resize or a phone turning) */
+		contain: inline-size;
 	}
 	.box {
 		position: relative;

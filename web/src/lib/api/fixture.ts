@@ -95,6 +95,8 @@ const now = () => Date.now();
 let seq = 0;
 const id = (p: string) => `${p}_${(++seq).toString(36).padStart(4, '0')}${Math.random().toString(36).slice(2, 6)}`;
 const clone = <T>(v: T): T => structuredClone(v);
+/** a ```figure block, as an agent writes one */
+const fig = (spec: object) => '```figure\n' + JSON.stringify(spec) + '\n```';
 const wait = (ms: number) => {
 	const { promise, resolve } = Promise.withResolvers<void>();
 	setTimeout(resolve, ms);
@@ -699,7 +701,22 @@ const CALC_SHEET: Record<string, { body: string; misses: string[] }> = {
 	implicit: { body: '- Differentiate both sides in $x$; every $y$ term gets a $\\frac{dy}{dx}$.\n- Collect $\\frac{dy}{dx}$ terms on one side, factor, divide.\n- **Trap:** $\\frac{d}{dx}(xy) = y + x\\frac{dy}{dx}$ (product rule).', misses: ['Forgot the product rule on $xy$.'] },
 	related: { body: '1. Draw it, name the variables, write what is given and what is asked.\n2. One equation linking them (Pythagoras, similar triangles, volume).\n3. Differentiate in $t$, **then** plug in numbers.\n- **Trap:** substituting values before differentiating.', misses: [] },
 	extrema: { body: '- Critical points: $f\'(c)=0$ or $f\'(c)$ undefined.\n- Closed interval $[a,b]$: compare $f$ at critical points and at $a$, $b$.', misses: [] },
-	shape: { body: '- $f\'>0$ increasing, $f\'<0$ decreasing.\n- $f\'\'>0$ concave up, $f\'\'<0$ concave down; inflection where concavity changes.\n- Second derivative test: $f\'(c)=0$, $f\'\'(c)>0$ is a local min.', misses: ['$f\'\'(c)=0$ alone does not make an inflection point.'] },
+	shape: {
+		body:
+			'- $f\'>0$ increasing, $f\'<0$ decreasing.\n- $f\'\'>0$ concave up, $f\'\'<0$ concave down; inflection where concavity changes.\n- Second derivative test: $f\'(c)=0$, $f\'\'(c)>0$ is a local min.\n\n' +
+			fig({
+				x: [-2.5, 2.5],
+				y: [-3, 3],
+				items: [
+					{ type: 'function', fn: 'x^3 - 3x', label: '$f$' },
+					{ type: 'point', at: [-1, 2], label: 'max' },
+					{ type: 'point', at: [1, -2], label: 'min' },
+					{ type: 'point', at: [0, 0], color: 'muted', label: 'inflection' }
+				],
+				caption: '$f(x) = x^3 - 3x$: $f\'$ changes sign at $\\pm1$, $f\'\'$ at $0$.'
+			}),
+		misses: ['$f\'\'(c)=0$ alone does not make an inflection point.']
+	},
 	optimization: { body: '1. Quantity to optimize as one function of one variable (use the constraint).\n2. Domain, critical points, check endpoints or a derivative test.\n- **Trap:** answering with $x$ when the question asks for the area.', misses: [] },
 	antider: { body: '- $\\int x^n dx = \\frac{x^{n+1}}{n+1}+C$, $\\int \\frac1x dx = \\ln|x| + C$\n- $\\int \\cos x\\,dx = \\sin x + C$, $\\int e^x dx = e^x + C$', misses: [] },
 	ftc: { body: '- Part 1: $\\frac{d}{dx}\\int_a^{g(x)} f(t)\\,dt = f(g(x))\\,g\'(x)$\n- Part 2: $\\int_a^b f(x)\\,dx = F(b) - F(a)$', misses: ['With $g(x)$ as the upper bound, multiply by $g\'(x)$.'] },
@@ -869,7 +886,15 @@ type BankSeed = [kind: 'mcq', prompt: string, choices: string[], answer: string,
 const BANK: Record<string, [recall: BankSeed, core: BankSeed, stretch: BankSeed]> = {
 	vec: [
 		['mcq', 'For $\\mathbf a=\\langle a_1,a_2,a_3\\rangle$ and $\\mathbf b=\\langle b_1,b_2,b_3\\rangle$, $\\mathbf a\\cdot\\mathbf b$ is', ['$a_1b_1+a_2b_2+a_3b_3$', '$\\langle a_1b_1, a_2b_2, a_3b_3\\rangle$', '$|\\mathbf a|+|\\mathbf b|$', '$a_1b_2-a_2b_1$'], '0', 'The dot product is a number: multiply matching components and add.', 0],
-		['mcq', 'Compute $\\langle 1,2,2\\rangle\\cdot\\langle 3,0,4\\rangle$.', ['$11$', '$\\langle 3,0,8\\rangle$', '$7$', '$15$'], '0', '$3 + 0 + 8 = 11$.', 0],
+		[
+			'mcq',
+			'Compute $\\vec a\\cdot\\vec b$ for the two vectors drawn.\n\n' +
+				fig({ grid: true, items: [{ type: 'vector', to: [3, 1], label: '$\\vec a$' }, { type: 'vector', to: [1, 2], label: '$\\vec b$' }] }),
+			['$5$', '$\\langle 3,2\\rangle$', '$7$', '$\\sqrt{50}$'],
+			'0',
+			'Read the components off the grid: $\\vec a=\\langle 3,1\\rangle$, $\\vec b=\\langle 1,2\\rangle$, so $3\\cdot1 + 1\\cdot2 = 5$. A dot product is a number, not $\\langle 3,2\\rangle$; $\\sqrt{50}$ is $|\\vec a||\\vec b|$, which forgets the $\\cos\\theta$.',
+			0
+		],
 		['mcq', 'The scalar projection of $\\mathbf b=\\langle 3,4,0\\rangle$ onto $\\mathbf a=\\langle 1,0,0\\rangle$ is', ['$3$', '$4$', '$5$', '$\\langle 3,0,0\\rangle$'], '0', '$\\mathbf a\\cdot\\mathbf b/|\\mathbf a| = 3$. The vector $\\langle 3,0,0\\rangle$ is the vector projection, not the scalar one.', 2]
 	],
 	cross: [
@@ -1255,8 +1280,6 @@ function seed(): Db {
 		response,
 		...s
 	});
-	/** a ```figure block, as an agent writes one */
-	const fig = (spec: object) => '```figure\n' + JSON.stringify(spec) + '\n```';
 	const figuresChat: Chat = {
 		...lessonChat,
 		id: 'chat_figures',
@@ -1821,6 +1844,180 @@ function seed(): Db {
 		error: ''
 	};
 
+	/**
+	 * MATH 151 quizzes whose questions draw: a graph to read in the prompt, figures in an explanation and in a model
+	 * answer, a number line, and a slider. One to take with feedback after each question, the same one with feedback at
+	 * the end, and one already done (a sure miss on the graph question is a card now).
+	 */
+	const cubic = { type: 'function', fn: 'x^3 - 3x', label: '$f$' };
+	const figQs = (p: string): Question[] => [
+		{
+			id: `${p}1`,
+			unitId: calcUnit('shape').id,
+			kind: 'mcq',
+			prompt: 'The graph of $f$ is drawn. Where is $f$ increasing?\n\n' + fig({ x: [-2.5, 2.5], y: [-3, 3], grid: true, items: [cubic] }),
+			choices: ['$(-\\infty, -1)$ and $(1, \\infty)$', '$(-1, 1)$', '$(-\\sqrt3, 0)$ and $(\\sqrt3, \\infty)$', '$(0, \\infty)$'],
+			answer: '0',
+			tolerance: 0,
+			explanation:
+				'$f$ rises where the curve climbs left to right: before the peak at $x=-1$ and after the dip at $x=1$. The zeros $\\pm\\sqrt3$ are where $f$ crosses the axis, not where it turns; $f > 0$ is not $f\' > 0$.\n\n' +
+				fig({
+					x: [-2.5, 2.5],
+					y: [-3, 3],
+					items: [cubic, { type: 'function', fn: '3x^2 - 3', dashed: true, label: "$f'$" }, { type: 'point', at: [-1, 0] }, { type: 'point', at: [1, 0] }],
+					caption: "$f'$ is above the axis exactly where $f$ increases."
+				}),
+			objective: 'Use the first and second derivative tests',
+			difficulty: 1
+		},
+		{
+			id: `${p}2`,
+			unitId: calcUnit('defn').id,
+			kind: 'numeric',
+			prompt: 'Find the slope of the tangent line to $y = x^2$ at $x = 1$.',
+			choices: [],
+			answer: '2',
+			tolerance: 0.01,
+			explanation:
+				'$\\lim_{h\\to0}\\frac{(1+h)^2 - 1}{h} = \\lim_{h\\to0}(2 + h) = 2$.\n\n' +
+				fig({ x: [-1, 3], y: [-1, 5], items: [{ type: 'function', fn: 'x^2', label: '$y = x^2$' }, { type: 'tangent', fn: 'x^2', at: 1, label: 'slope $2$' }] }),
+			objective: 'Differentiate from the definition',
+			difficulty: 1
+		},
+		{
+			id: `${p}3`,
+			unitId: calcUnit('extrema').id,
+			kind: 'explain',
+			prompt: 'Explain why $f\'(c) = 0$ does not by itself make $f(c)$ a local maximum or minimum.',
+			choices: [],
+			answer:
+				'$f\'(c) = 0$ only makes $c$ a critical number. An extremum needs $f\'$ to change sign at $c$. For $f(x) = x^3$, $f\'(0) = 0$ but $f\' \\ge 0$ on both sides, so $f$ keeps rising through $0$: no max, no min.\n\n' +
+				fig({ x: [-1.5, 1.5], y: [-2, 2], items: [{ type: 'function', fn: 'x^3', label: '$x^3$' }, { type: 'tangent', fn: 'x^3', at: 0, label: "$f'(0) = 0$" }] }),
+			tolerance: 0,
+			explanation: 'The first derivative test asks for a sign change of $f\'$, not just a zero.',
+			objective: 'Find absolute extrema on a closed interval',
+			difficulty: 2
+		},
+		{
+			id: `${p}4`,
+			unitId: calcUnit('shape').id,
+			kind: 'mcq',
+			prompt:
+				'The number line shows where $f\'(x) \\ge 0$. In interval notation that set is\n\n' +
+				fig({ kind: 'numberline', x: [-3, 4], points: [{ at: -1, label: '$-1$' }, { at: 2, open: true, label: '$2$' }], intervals: [{ from: -1, to: 2, ends: '[)' }] }),
+			choices: ['$[-1, 2)$', '$(-1, 2]$', '$(-\\infty, -1] \\cup (2, \\infty)$', '$(-1, 2)$'],
+			answer: '0',
+			tolerance: 0,
+			explanation: 'A filled dot is included, so $[-1$; an open dot is left out, so $2)$.',
+			objective: 'Use the first and second derivative tests',
+			difficulty: 1
+		},
+		{
+			id: `${p}5`,
+			unitId: calcUnit('defn').id,
+			kind: 'mcq',
+			prompt:
+				'Drag $h$ toward $0$: the secant through $x = 1$ and $x = 1 + h$ on $y = x^3$ turns into the tangent. What slope does it approach?\n\n' +
+				fig({
+					x: [-0.5, 2.5],
+					y: [-1, 9],
+					items: [{ type: 'function', fn: 'x^3', label: '$y = x^3$' }, { type: 'secant', fn: 'x^3', at: [1, '1 + h'], label: 'secant' }],
+					sliders: [{ name: 'h', min: 0.05, max: 1, step: 0.05, value: 1, label: '$h$' }]
+				}),
+			choices: ['$3$', '$1$', '$7$', '$0$'],
+			answer: '0',
+			tolerance: 0,
+			explanation: 'The secant slope is $\\frac{(1+h)^3 - 1}{h} = 3 + 3h + h^2 \\to 3$. $7$ is the secant at $h = 1$; $1$ is $f(1)$, not a slope.',
+			objective: 'Differentiate from the definition',
+			difficulty: 2
+		},
+		{
+			id: `${p}6`,
+			unitId: calcUnit('ftc').id,
+			kind: 'trueFalse',
+			prompt:
+				'True or false: the shaded area is $\\int_0^2 x^2\\,dx = \\tfrac83$.\n\n' +
+				fig({ x: [-0.5, 2.5], y: [0, 5], items: [{ type: 'function', fn: 'x^2' }, { type: 'area', under: 'x^2', from: 0, to: 2, label: '$A$' }] }),
+			choices: ['True', 'False'],
+			answer: '0',
+			tolerance: 0,
+			explanation: '$\\int_0^2 x^2\\,dx = \\left[\\tfrac{x^3}{3}\\right]_0^2 = \\tfrac83$.',
+			objective: 'Use FTC part 1 and part 2',
+			difficulty: 1
+		}
+	];
+	const figCfg: QuizConfig = {
+		...qCfg,
+		kind: 'practice',
+		unitIds: ['defn', 'extrema', 'shape', 'ftc'].map((k) => calcUnit(k).id),
+		includePrereqs: false,
+		count: 6,
+		kinds: ['mcq', 'numeric', 'explain', 'trueFalse'],
+		feedback: 'immediate',
+		shuffle: false
+	};
+	const figNow: Quiz = {
+		id: 'quiz_fig_now',
+		courseId: calc.id,
+		title: 'Practice: reading graphs',
+		config: figCfg,
+		status: 'ready',
+		questions: figQs('fn'),
+		answers: [],
+		score: null,
+		passed: null,
+		createdAt: t - 20 * MIN,
+		startedAt: null,
+		finishedAt: null,
+		error: ''
+	};
+	const figEnd: Quiz = { ...clone(figNow), id: 'quiz_fig_end', title: 'Practice: reading graphs (feedback at the end)', config: { ...figCfg, feedback: 'end', askConfidence: false }, questions: figQs('fe'), createdAt: t - 25 * MIN };
+	const figDoneQs = figQs('fd');
+	const missCard: Card = {
+		id: 'c_math151_fig_miss',
+		unitId: calcUnit('shape').id,
+		kind: 'basic',
+		front: `${figDoneQs[0].prompt}\n\n${figDoneQs[0].choices.map((c, i) => `- ${String.fromCharCode(65 + i)}. ${c}`).join('\n')}`,
+		back: `A. ${figDoneQs[0].choices[0]}`,
+		explanation: figDoneQs[0].explanation,
+		hint: '',
+		sourceLocator: '',
+		memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t - MIN, lastReview: t - 2 * HOUR, reps: 1, lapses: 0 },
+		suspended: false,
+		leech: false,
+		origin: 'agent',
+		createdAt: t - 2 * HOUR
+	};
+	const figDone: Quiz = {
+		...clone(figNow),
+		id: 'quiz_fig_done',
+		title: 'Practice: reading graphs (done)',
+		status: 'done',
+		questions: figDoneQs,
+		answers: [
+			{ questionId: 'fd1', response: '2', confidence: 'sure', sure: 9, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 30_000, cardId: missCard.id, note: 'I read off where $f > 0$.' },
+			{ questionId: 'fd2', response: '2', confidence: 'sure', sure: 8, score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 25_000 },
+			{
+				questionId: 'fd3',
+				response: 'A zero derivative is only a critical point; the derivative has to change sign.',
+				confidence: 'unsure',
+				sure: 6,
+				score: 0.5,
+				feedback: 'Right idea; an example like $x^3$ would show it.',
+				gradedBy: 'agent',
+				elapsedMs: 80_000
+			},
+			{ questionId: 'fd4', response: '1', confidence: 'guess', sure: 3, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 15_000 },
+			{ questionId: 'fd5', response: '', confidence: null, sure: null, score: 0, feedback: '', gradedBy: 'auto', elapsedMs: 12_000, pass: 'notSure' },
+			{ questionId: 'fd6', response: '0', confidence: 'sure', sure: 9, score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 20_000 }
+		],
+		score: 2.5 / 6,
+		passed: false,
+		createdAt: t - 2 * HOUR - 10 * MIN,
+		startedAt: t - 2 * HOUR - 9 * MIN,
+		finishedAt: t - 2 * HOUR
+	};
+
 	const logs: ReviewLog[] = [];
 	for (let d = 29; d >= 0; d--) {
 		const n = d % 7 === 3 ? 0 : 6 + ((d * 13) % 17);
@@ -1871,10 +2068,10 @@ function seed(): Db {
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
 		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs, ...calcParts.prereqs],
-		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
+		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards, missCard],
 		chats: [builder, tutor, branch, lessonChat, figuresChat],
 		messages,
-		quizzes: [proveIt, ready, legacy, passed, done, missed],
+		quizzes: [proveIt, ready, legacy, passed, done, missed, figNow, figEnd, figDone],
 		logs,
 		overrides: new Map(),
 		checkpoints: [

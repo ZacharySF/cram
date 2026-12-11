@@ -177,3 +177,21 @@ fn finds_figures_in_markdown_and_tool_arguments() {
     );
     check_args(&json!({ "prompt": "No figure here, just the word figure." })).unwrap();
 }
+
+#[test]
+fn a_choice_holds_no_figure() {
+    let good = format!("```figure\n{TANGENT}\n```");
+    let args = json!({ "questions": [
+        { "prompt": format!("Read the slope off the tangent:\n\n{good}"), "choices": ["$2$", "$1$", "$0$"] },
+        { "prompt": "Which is the graph of $x^2$?", "choices": ["the first", good, "neither"] }
+    ]});
+    assert_eq!(
+        check_args(&args).unwrap_err(),
+        "`questions[1].choices[1]`: a choice can't hold a figure; draw it once in the prompt and let the choices refer \
+         to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")"
+    );
+    // the chat's ask_learner sends `choices` at the top
+    assert!(check_args(&json!({ "prompt": "p", "choices": [good] })).unwrap_err().starts_with("`choices[0]`: a choice"));
+    // a choice that only says "figure" is fine
+    check_args(&json!({ "prompt": "p", "choices": ["the figure on the left", "neither"] })).unwrap();
+}

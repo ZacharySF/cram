@@ -892,6 +892,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     entry_id: String::new(),
                     lesson: None,
                     outline: None,
+                    images: vec![],
                 },
             )
         })

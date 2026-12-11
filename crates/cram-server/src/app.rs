@@ -58,6 +58,11 @@ impl App {
     pub fn prompts_dir(&self, course_id: &str) -> PathBuf {
         self.course_dir(course_id).join("prompts")
     }
+
+    /// Pictures learners put in the course's chats (`crate::chat_images`).
+    pub fn chat_images_dir(&self, course_id: &str) -> PathBuf {
+        self.course_dir(course_id).join("chat-images")
+    }
 }
 
 pub fn now_ms() -> Ms {

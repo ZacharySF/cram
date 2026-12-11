@@ -16,6 +16,7 @@
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
 	import Composer from './Composer.svelte';
+	import MessagePictures from './MessagePictures.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
@@ -120,7 +121,14 @@
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
 
-<section class="chat" aria-label={`${ROLE_LABEL[chat.role]} chat: ${chat.title}`}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section
+	class="chat"
+	aria-label={`${ROLE_LABEL[chat.role]} chat: ${chat.title}`}
+	ondragover={(e) => session.dragOver(e)}
+	ondragleave={(e) => session.dragLeave(e)}
+	ondrop={(e) => session.drop(e)}
+>
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		class="log"
@@ -163,7 +171,8 @@
 						<time class="dx-label" datetime={new Date(m.at).toISOString()}>{time(m.at)}</time>
 					</p>
 				{:else if m.author === 'learner'}
-					<div class="you"><Markdown text={m.text} /></div>
+					{#if m.images?.length}<MessagePictures chatId={chat.id} images={m.images} />{/if}
+					{#if m.text.trim()}<div class="you"><Markdown text={m.text} /></div>{/if}
 				{:else if m.text}
 					<div class="agent"><Markdown text={m.text} /></div>
 				{/if}

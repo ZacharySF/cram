@@ -306,6 +306,7 @@ impl Local {
                     entry_id: String::new(),
                     lesson: None,
                     outline: None,
+                    images: vec![],
                 })
                 .collect();
             self.chat_list.push(chat.clone());
@@ -433,6 +434,7 @@ fn sharer() -> Local {
         entry_id: format!("entry{i}"),
         lesson: None,
         outline: None,
+        images: vec![],
     };
     l.chats = vec![(
         chat.clone(),

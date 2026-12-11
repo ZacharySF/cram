@@ -1019,6 +1019,12 @@ type Db = {
 	seeded: Set<string>;
 };
 
+/** The demo's homework photo (a learner's picture in the Tutor chat): a ruled page with a problem written on it. */
+const DEMO_RULES = Array.from({ length: 14 }, (_, i) => `<line x1="0" x2="900" y1="${70 + i * 42}" y2="${70 + i * 42}" stroke="#b9cde0" stroke-width="2"/>`).join('');
+const DEMO_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+	`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640"><rect width="900" height="640" fill="#f7f3e8"/>${DEMO_RULES}<line x1="96" x2="96" y1="0" y2="640" stroke="#e3a2a2" stroke-width="2"/><g font-family="'Patrick Hand','Comic Sans MS',cursive" fill="#27324a" font-size="34"><text x="120" y="104">HW 14.3  #21</text><text x="120" y="188">Find f_x and f_y for</text><text x="160" y="272">f(x, y) = x² y + sin y</text><text x="120" y="356">f_x = 2xy</text><text x="120" y="440">f_y = x² + cos y   ← ?</text></g></svg>`
+)}`;
+
 function seed(): Db {
 	const t = now();
 	const today = startOfToday(t);
@@ -1310,7 +1316,7 @@ function seed(): Db {
 			'The map follows the syllabus: **vectors** first, then **vector functions**, **partial derivatives**, **multiple integrals**, and the **vector calculus** theorems at the end. The 2024 final leans hard on Lagrange multipliers and the divergence theorem, so those carry weight 3.\n\n```mermaid\ngraph LR\n  V[Vectors] --> P[Partials] --> G[Gradient] --> L[Line integrals]\n  P --> D[Double integrals] --> L\n```',
 			22 * DAY - 3 * MIN
 		),
-		m('m_t0', 'chat_tutor', 'learner', 'Let’s learn partial derivatives.', 2 * DAY),
+		m('m_t0', 'chat_tutor', 'learner', 'Let’s learn partial derivatives. This one’s from my homework.', 2 * DAY, { images: [{ name: 'm_t0-1.png', mime: 'image/png' }] }),
 		m(
 			'm_t1',
 			'chat_tutor',
@@ -3026,8 +3032,17 @@ export function createFixture(): Api {
 		emit({ type: 'chatMessage', message: msg });
 	}
 
-	function learner(chat: Chat, text: string) {
-		const msg: ChatMessage = { id: id('m'), chatId: chat.id, author: 'learner', text, tool: null, widget: null, at: now(), entryId: '' };
+	/** Pictures sent in this demo session, by `ChatImage` name (the seeded one is `DEMO_PICTURE`). */
+	const pictureUrls = new Map<string, string>();
+
+	function learner(chat: Chat, text: string, pictures: Blob[] = []) {
+		const mid = id('m');
+		const images = pictures.map((p, i) => {
+			const name = `${mid}-${i + 1}.${p.type === 'image/jpeg' ? 'jpg' : (p.type.split('/')[1] ?? 'png')}`;
+			pictureUrls.set(name, URL.createObjectURL(p));
+			return { name, mime: p.type };
+		});
+		const msg: ChatMessage = { id: mid, chatId: chat.id, author: 'learner', text, tool: null, widget: null, at: now(), entryId: '', images };
 		db.messages.push(msg);
 		emit({ type: 'chatMessage', message: msg });
 	}
@@ -3859,6 +3874,7 @@ export function createFixture(): Api {
 			const s = db.sources.find((x) => x.id === sid);
 			return s?.kind === 'link' ? s.path : `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
 		},
+		chatImageUrl: (_cid, image) => pictureUrls.get(image.name) ?? DEMO_PICTURE,
 		async deleteSource(sid) {
 			await tick();
 			const s = db.sources.find((x) => x.id === sid);
@@ -4254,13 +4270,17 @@ export function createFixture(): Api {
 			await tick();
 			return clone(db.messages.filter((m) => m.chatId === cid));
 		},
-		async send(cid, b) {
+		async send(cid, b, pictures = []) {
 			await tick();
+			if (!b.text.trim() && !pictures.length) throw new Error('The message is empty.');
 			const c = chat(cid);
-			learner(c, b.text);
+			learner(c, b.text, pictures);
 			attachTopic(c, b.text);
 			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
-			void (quiz ? quizTutor(c, quiz) : reply(c, cannedReply(c, b.text)));
+			const seen = pictures.length
+				? `I can see your ${pictures.length === 1 ? 'picture' : `${pictures.length} pictures`}. In the demo I can’t read them, but the real tutor works from what’s in them: the problem, your steps, where it went wrong.\n\n`
+				: '';
+			void (quiz ? quizTutor(c, quiz) : reply(c, seen + cannedReply(c, b.text)));
 		},
 		async goOverQuiz(cid, qid) {
 			await tick();

@@ -237,9 +237,10 @@ modified.
 | GET `/courses/:id/chats` | → `Chat[]` |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
 | PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
-| DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files removed; open cram blocks forget it) |
-| GET `/chats/:id/messages` | → `ChatMessage[]` |
-| POST `/chats/:id/messages` | `SendMessage` → 202 (stream follows as events; while Working it is queued as a follow-up) |
+| DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
+| GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
+| POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
+| GET `/chats/:id/images/:name` | → the picture (only a name one of this chat's messages lists) |
 | POST `/chats/:id/stop` | → 204 |
 | POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner; with an empty message it waits for the learner's question) |
 | POST `/chats/:id/quiz/:quiz` | → 204 ("Learn with the tutor" after a quiz: CRAM tells the unit's open Tutor chat in its own voice, never as the learner) |

@@ -154,6 +154,6 @@ mod tests {
         for prompt in [COMMON, BUILDER, TUTOR, GUIDE, QUIZ_WRITER, GRADER, PRIMING_WRITER, SHEET_WRITER, QUICK] {
             cram_core::figure::check_markdown(prompt).unwrap();
         }
-        assert_eq!(cram_core::figure::blocks(COMMON).len(), 4);
+        assert_eq!(cram_core::figure::blocks(COMMON).len(), 6);
     }
 }

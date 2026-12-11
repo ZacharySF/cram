@@ -192,9 +192,9 @@
 		</div>
 	{/if}
 
-	<footer>
+	<div data-footer>
 		<a href={`/c/${store.id}/plan`} class="dx-link" onclick={() => onclose()}>The whole plan</a>
-	</footer>
+	</div>
 </div>
 
 <style>
@@ -379,7 +379,7 @@
 		margin: 10px 8px;
 		font-size: 13.5px;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		justify-content: flex-end;
 		padding: 8px 14px;

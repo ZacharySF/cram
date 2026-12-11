@@ -193,10 +193,10 @@
 				</div>
 			</div>
 			{#if addError}<div class="dx-error" role="alert"><span>{addError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-			<footer>
+			<div data-footer>
 				<Button variant="quiet" onclick={() => (adding = false)}>Cancel</Button>
 				<Button variant="secondary" type="submit" busy={addBusy} disabled={!nu.title.trim()}>Add unit</Button>
-			</footer>
+			</div>
 		</form>
 	</Sheet>
 {/if}
@@ -310,7 +310,7 @@
 		grid-template-columns: 1fr 1.4fr;
 		gap: 12px;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;

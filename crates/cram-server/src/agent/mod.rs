@@ -308,20 +308,68 @@ mod tests {
     }
 
     #[test]
-    fn each_effort_step_asks_omp_for_more_than_its_default() {
-        // omp's own default level is `high`: Normal says so explicitly, and every step above it is higher.
+    fn each_effort_step_asks_omp_for_more_than_the_one_before() {
+        // Normal is omp's own default level, `high`, said explicitly; two steps below it and two above.
+        assert_eq!(Effort::Low.omp_level(), "low");
+        assert_eq!(Effort::Medium.omp_level(), "medium");
         assert_eq!(Effort::Normal.omp_level(), "high");
-        assert_eq!(Effort::More.omp_level(), "xhigh");
+        assert_eq!(Effort::ExtraHigh.omp_level(), "xhigh");
         assert_eq!(Effort::Max.omp_level(), "max");
+        assert_eq!(Effort::default(), Effort::Normal);
         let order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        let steps = [Effort::Low, Effort::Medium, Effort::Normal, Effort::ExtraHigh, Effort::Max];
         let rank = |e: Effort| order.iter().position(|l| *l == e.omp_level()).expect("a known level");
-        assert!(rank(Effort::Normal) < rank(Effort::More) && rank(Effort::More) < rank(Effort::Max));
+        assert!(steps.windows(2).all(|w| rank(w[0]) < rank(w[1])), "each step asks for more than the last");
+    }
+
+    #[test]
+    fn stored_efforts_keep_their_level_and_the_old_more_reads_as_extra_high() {
+        let all = [Effort::Low, Effort::Medium, Effort::Normal, Effort::ExtraHigh, Effort::Max];
+        let names: Vec<String> = all.iter().map(|e| serde_json::to_string(e).expect("ser")).collect();
+        assert_eq!(names, [r#""low""#, r#""medium""#, r#""normal""#, r#""extraHigh""#, r#""max""#]);
+        for (e, n) in all.iter().zip(&names) {
+            assert_eq!(serde_json::from_str::<Effort>(n).expect("de"), *e);
+        }
+        // the owner's More already ran `xhigh`: it stays there, written back under the new name
+        let more = serde_json::from_str::<Effort>(r#""more""#).expect("old value");
+        assert_eq!(more, Effort::ExtraHigh);
+        assert_eq!(more.omp_level(), "xhigh");
+        assert_eq!(serde_json::to_string(&more).expect("ser"), r#""extraHigh""#);
+    }
+
+    #[tokio::test]
+    async fn an_old_more_chat_and_course_setting_read_back_as_extra_high() {
+        let (app, _) = app();
+        let course = course(&app, Effort::Max).await;
+        let new = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Guide,
+            unit_ids: vec![],
+            message: String::new(),
+            effort: None,
+        };
+        let chat = chat::create(&app, new).await.expect("chat");
+        let (cid, chid) = (course.id.clone(), chat.id.clone());
+        let (chat, course) = app
+            .db
+            .call(move |c| {
+                c.execute("UPDATE chats SET effort = 'more' WHERE id = ?1", [&chid])?;
+                c.execute(
+                    "UPDATE courses SET settings = json_set(settings, '$.effort', 'more') WHERE id = ?1",
+                    [&cid],
+                )?;
+                Ok((crate::db::chat(c, &chid)?, crate::db::course(c, &cid)?))
+            })
+            .await
+            .expect("read back");
+        assert_eq!(chat.chat.effort, Effort::ExtraHigh);
+        assert_eq!(course.settings.effort, Effort::ExtraHigh);
     }
 
     #[tokio::test]
     async fn the_effort_level_reaches_the_omp_command_line_and_a_run_override_beats_the_course() {
         let (app, _) = app();
-        let more = course(&app, Effort::More).await;
+        let more = course(&app, Effort::ExtraHigh).await;
         let run = |effort| {
             let app = Arc::clone(&app);
             let id = more.id.clone();
@@ -331,16 +379,29 @@ mod tests {
                 std::fs::read_to_string(app.data.join("args.txt")).expect("omp ran")
             }
         };
-        assert!(run(None).await.contains("--thinking xhigh"), "the course default");
-        let max = run(Some(Effort::Max)).await;
-        assert!(max.contains("--thinking max") && !max.contains("--thinking xhigh"), "the run's override: {max}");
-        assert!(run(Some(Effort::Normal)).await.contains("--thinking high"), "Normal is omp's default, said out loud");
+        let level = |args: &str| {
+            let words: Vec<&str> = args.split_whitespace().collect();
+            let at = words.iter().position(|w| *w == "--thinking").expect("--thinking");
+            assert_eq!(words.iter().filter(|w| **w == "--thinking").count(), 1, "once: {args}");
+            words[at + 1].to_owned()
+        };
+        assert_eq!(level(&run(None).await), "xhigh", "the course default");
+        let overrides = [
+            (Effort::Low, "low"),
+            (Effort::Medium, "medium"),
+            (Effort::Normal, "high"),
+            (Effort::ExtraHigh, "xhigh"),
+            (Effort::Max, "max"),
+        ];
+        for (e, want) in overrides {
+            assert_eq!(level(&run(Some(e)).await), want, "the run's override: {e:?}");
+        }
     }
 
     #[tokio::test]
     async fn a_chat_keeps_its_effort_level_for_follow_ups() {
         let (app, _) = app();
-        let course = course(&app, Effort::More).await;
+        let course = course(&app, Effort::ExtraHigh).await;
         let new = |effort| NewChat {
             course_id: course.id.clone(),
             role: ChatRole::Guide,
@@ -349,22 +410,19 @@ mod tests {
             effort,
         };
         let default = chat::create(&app, new(None)).await.expect("chat");
-        assert_eq!(default.effort, Effort::More, "the course default");
+        assert_eq!(default.effort, Effort::ExtraHigh, "the course default");
         let max = chat::create(&app, new(Some(Effort::Max))).await.expect("chat");
         assert_eq!(max.effort, Effort::Max, "the override");
         let id = max.id.clone();
         let stored = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("stored");
         assert_eq!(stored.chat.effort, Effort::Max, "stored with the chat");
-        let patched = chat::patch(
-            &app,
-            max.id.clone(),
-            contract::ChatPatch { effort: Some(Effort::Normal), ..Default::default() },
-        )
-        .await
-        .expect("patched");
-        assert_eq!(patched.effort, Effort::Normal, "the control changes it for the next turns");
+        let patched =
+            chat::patch(&app, max.id.clone(), contract::ChatPatch { effort: Some(Effort::Low), ..Default::default() })
+                .await
+                .expect("patched");
+        assert_eq!(patched.effort, Effort::Low, "the control changes it for the next turns");
         let file = app.data.join("prompt.md");
         let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.effort).expect("spec");
-        assert!(spec.args.windows(2).any(|w| w == ["--thinking", "high"]));
+        assert!(spec.args.windows(2).any(|w| w == ["--thinking", "low"]));
     }
 }

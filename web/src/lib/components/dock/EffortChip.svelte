@@ -75,7 +75,8 @@
 		inset-block-end: calc(100% + 6px);
 		inset-inline-start: 0;
 		z-index: 60;
-		inline-size: min(340px, calc(100vw - 32px));
+		/* never past the composer (the size container around the chip), so a narrow dock keeps the whole rail */
+		inline-size: min(400px, 100cqi);
 		padding: 12px 14px;
 		display: grid;
 		gap: 8px;

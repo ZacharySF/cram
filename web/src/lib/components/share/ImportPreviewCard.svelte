@@ -167,14 +167,14 @@
 
 	{#if error}<div class="dx-error" role="alert"><span>Couldn’t add it: {error}</span><button type="button" class="dx-link" onclick={add}>Try again</button></div>{/if}
 
-	<footer>
+	<div data-footer>
 		{#if oncancel}<Button variant="quiet" onclick={oncancel}>Not now</Button>{/if}
 		{#if upToDate}
 			<Button variant="primary" onclick={openExisting}>Open my copy</Button>
 		{:else}
 			<Button variant="primary" {busy} onclick={add}>{p.existingCourseId ? 'Update my copy' : 'Add to my CRAM'}</Button>
 		{/if}
-	</footer>
+	</div>
 </article>
 
 <style>
@@ -270,7 +270,7 @@
 		align-items: center;
 		gap: 8px;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-end;

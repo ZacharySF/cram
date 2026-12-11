@@ -133,12 +133,12 @@
 			<li class="none">Nothing matches “{query}”.</li>
 		{/each}
 	</ul>
-	<footer class="dx-label">
+	<div data-footer class="dx-label">
 		<span><kbd>↑</kbd> <kbd>↓</kbd> move</span>
 		<span><kbd><CornerDownLeft size={10} /></kbd> go</span>
 		<span><kbd>ctrl 1–9</kbd> pick</span>
 		<span><kbd>esc</kbd> close</span>
-	</footer>
+	</div>
 </div>
 
 <style>
@@ -323,7 +323,7 @@
 		padding: 10px;
 		color: var(--dx-ink-3);
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px 16px;

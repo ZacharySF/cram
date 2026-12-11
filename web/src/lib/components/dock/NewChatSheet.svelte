@@ -73,10 +73,10 @@
 			<span class="dx-label">First message <span class="dx-faint">(optional)</span></span>
 			<textarea class="dx-textarea" bind:value={text} rows="3" placeholder={role === 'builder' ? 'Split “Double integrals” into rectangular and polar.' : 'Where do people usually go wrong here?'}></textarea>
 		</label>
-		<footer>
+		<div data-footer>
 			<Button variant="quiet" onclick={close}>Cancel</Button>
 			<Button variant="secondary" type="submit" disabled={!valid} {busy}>Start</Button>
-		</footer>
+		</div>
 	</form>
 </Sheet>
 
@@ -105,7 +105,7 @@
 		min-inline-size: 180px;
 		flex: 1;
 	}
-	footer {
+	[data-footer] {
 		display: flex;
 		justify-content: flex-end;
 		gap: 8px;

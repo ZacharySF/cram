@@ -1228,7 +1228,7 @@ function seed(): Db {
 		parentId: 'chat_tutor',
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
-		effort: 'normal',
+		effort: 'extraHigh',
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,
@@ -3983,8 +3983,21 @@ export function createFixture(): Api {
 		async deleteChat(cid) {
 			await tick();
 			const c = chat(cid);
-			db.chats = db.chats.filter((x) => x.id !== cid);
+			// like the server: every branch under it goes too
+			const gone = new Set([cid]);
+			for (let n = 0; n !== gone.size; ) {
+				n = gone.size;
+				for (const x of db.chats) if (x.parentId && gone.has(x.parentId)) gone.add(x.id);
+			}
+			db.chats = db.chats.filter((x) => !gone.has(x.id));
+			db.messages = db.messages.filter((m) => !gone.has(m.chatId));
 			emit({ type: 'graphChanged', courseId: c.courseId });
+			// an open session's blocks forget the chats, so "Open the tutor" starts a fresh one
+			const s = crams.get(c.courseId);
+			if (s && s.finishedAt === null && s.blocks.some((b) => b.chatId !== null && gone.has(b.chatId))) {
+				for (const b of s.blocks) if (b.chatId !== null && gone.has(b.chatId)) b.chatId = null;
+				cramChanged(s);
+			}
 		},
 		async messages(cid) {
 			await tick();

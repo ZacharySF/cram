@@ -73,6 +73,31 @@ export async function startChat(store: CourseStore, role: ChatRole, unitIds: str
 	}
 }
 
+/** The chat and every branch under it, the chat first. */
+export function chatTree(chats: Chat[], chatId: string): string[] {
+	const out = [chatId];
+	for (let i = 0; i < out.length; i++) for (const c of chats) if (c.parentId === out[i]) out.push(c.id);
+	return out;
+}
+
+/**
+ * Deletes a chat with every branch under it (the server stops their agents). Their tabs close, so the dock shows the
+ * next chat, and Continue forgets them. Answers whether it was deleted.
+ */
+export async function deleteChat(store: CourseStore, chatId: string): Promise<boolean> {
+	const gone = chatTree(store.chats, chatId);
+	try {
+		await api.deleteChat(chatId);
+	} catch (e) {
+		ui.say(`Couldn’t delete the chat: ${message(e)}`, { label: 'Retry', run: () => void deleteChat(store, chatId) });
+		return false;
+	}
+	lastSeen.forgetChats(store.id, gone);
+	for (const id of gone) ui.dock.closeTab(store.id, id);
+	store.removeChats(gone);
+	return true;
+}
+
 /** A review session; from a cram session (`back: 'cram'`) it is sized to the block and returns to the runner. */
 export function reviewUnits(courseId: string, unitIds: string[] = [], extra = false, from?: { back: 'cram'; minutes: number }): void {
 	const q = new URLSearchParams();

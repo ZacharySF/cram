@@ -4,6 +4,7 @@
 	import { BAYER8 } from '#lib/dx/dither.ts';
 	import { render } from '../markdown.ts';
 	import { DOT, draw, drawLine, fit, load, readable, type Drawing } from './figure.ts';
+	import { LEGEND, place, type Rect } from './place.ts';
 	import { dataX, px, py, tickLabel, ticks, type View } from './sample.ts';
 
 	/**
@@ -66,6 +67,79 @@
 		const ay = v.x0 < 0 && v.x1 > 0 ? crisp(px(v, 0)) : 0.5;
 		return { xt, yt, ax, ay };
 	});
+
+	// ── labels ──
+	/** the tick labels as boxes (10px Geist Mono: about 6px a character), which no label may cover */
+	const blocks = $derived.by((): Rect[] => {
+		if (!view || !m || !axes || !m.axes) return [];
+		const v = view;
+		const out: Rect[] = [];
+		const wide = (s: string) => s.length * 6.2 + 2;
+		for (const t of axes.xt.values) {
+			const x = px(v, t);
+			if (!(x > 10 && x < v.w - 10 && (t !== 0 || m.kind === 'numberline' || axes.ay < 1))) continue;
+			const base = axes.ax > v.h - 16 ? axes.ax - 6 : axes.ax + 14;
+			const w = wide(tickLabel(t, axes.xt.step));
+			out.push({ x0: x - w / 2, y0: base - 10, x1: x + w / 2, y1: base + 2 });
+		}
+		for (const t of axes.yt.values) {
+			const y = py(v, t);
+			if (!(y > 8 && y < v.h - 8 && (t !== 0 || axes.ax > v.h - 1))) continue;
+			const w = wide(tickLabel(t, axes.yt.step));
+			const x0 = axes.ay < 34 ? axes.ay + 5 : axes.ay - 5 - w;
+			out.push({ x0, y0: y - 6, x1: x0 + w, y1: y + 6 });
+		}
+		if (m.kind === 'plot' && axes.ay > 1 && axes.ax < v.h - 1) out.push({ x0: axes.ay - 13, y0: axes.ax + 3, x1: axes.ay - 3, y1: axes.ax + 15 });
+		return out;
+	});
+
+	/** every label's text, as one key: its sizes are measured again only when the texts change, not per frame */
+	const textKey = $derived([...new Set(drawing?.labels.map((l) => l.text) ?? [])].join('\u0000'));
+	let sizes = $state<Record<string, { w: number; h: number }>>({});
+	let measurer = $state<HTMLElement>();
+	$effect(() => {
+		void textKey;
+		const el = measurer;
+		if (!el) return;
+		const read = () => {
+			const next: Record<string, { w: number; h: number }> = {};
+			for (const s of el.querySelectorAll<HTMLElement>('[data-t]')) next[s.dataset.t ?? ''] = { w: s.offsetWidth, h: s.offsetHeight };
+			sizes = next;
+		};
+		read();
+		// KaTeX's and Geist's fonts may arrive later and change the boxes
+		void document.fonts?.ready.then(read);
+	});
+
+	/** each label's chosen spot (an index into its candidates) or LEGEND; placed at most ten times a second */
+	let placed = $state<Map<number, number>>(new Map());
+	let last = 0;
+	let timer: number | undefined;
+	function relayout() {
+		clearTimeout(timer);
+		timer = undefined;
+		last = performance.now();
+		const d = drawing;
+		const b = box;
+		if (!d || !b || !axes) return;
+		if (d.labels.some((l) => !sizes[l.text])) return;
+		const axisLines = m?.axes ? [[0, axes.ax, b.w, axes.ax], ...(m.kind === 'plot' ? [[axes.ay, 0, axes.ay, b.h]] : [])] : [];
+		placed = place(
+			d.labels.map((l) => ({ key: l.key, cands: l.cands, text: l.text, ...sizes[l.text] })),
+			{ w: b.w, h: b.h, strokes: d.strokes, axes: axisLines, blocks }
+		);
+	}
+	$effect(() => {
+		void drawing;
+		void sizes;
+		void blocks;
+		// while a slider moves, the labels follow their chosen spots every frame and are placed anew 10 times a second
+		const wait = last + 100 - performance.now();
+		if (wait <= 0) untrack(relayout);
+		else timer ??= window.setTimeout(relayout, wait);
+	});
+	$effect(() => () => clearTimeout(timer));
+	const legend = $derived(drawing?.labels.filter((l) => placed.get(l.key) === LEGEND) ?? []);
 
 	// ── dither ──
 	/** one 8×8 Bayer tile at a fixed density, 2px cells: the same ordered dither as every fill in CRAM */
@@ -199,27 +273,49 @@
 							<circle cx={hover.px} cy={hover.py} r="3" class="dot" style:fill={`var(--fig-${hover.color})`} style:stroke="var(--fig-bg)" />
 						{/if}
 					</svg>
-					{#each drawing.labels as l, i (i)}
-						<span
-							class="label"
-							class:on={l.ax === 0 && l.ay === 0}
-							style:left={`${l.x}px`}
-							style:top={`${l.y}px`}
-							style:color={`var(--fig-${l.color}-ink, var(--fig-${l.color}))`}
-							style:transform={`translate(${l.ax === 1 ? '0' : l.ax === -1 ? '-100%' : '-50%'}, ${l.ay === 1 ? '0' : l.ay === -1 ? '-100%' : '-50%'})`}
-							>{@html tex(l.text)}</span
-						>
+					{#each drawing.labels as l (l.key)}
+						{@const i = placed.get(l.key)}
+						{@const c = i === undefined || i === LEGEND ? undefined : l.cands[Math.min(i, l.cands.length - 1)]}
+						{#if c}
+							<span
+								class="label"
+								class:on={c.ax === 0 && c.ay === 0}
+								style:left={`${c.x}px`}
+								style:top={`${c.y}px`}
+								style:color={`var(--fig-${l.color}-ink, var(--fig-${l.color}))`}
+								style:transform={`translate(${c.ax === 1 ? '0' : c.ax === -1 ? '-100%' : '-50%'}, ${c.ay === 1 ? '0' : c.ay === -1 ? '-100%' : '-50%'})`}
+								>{@html tex(l.text)}</span
+							>
+						{/if}
 					{/each}
+					<div class="measure" bind:this={measurer} aria-hidden="true">
+						{#each textKey.split('\u0000').filter(Boolean) as t (t)}<span class="label" data-t={t}>{@html tex(t)}</span>{/each}
+					</div>
 					{#if hover}
 						<span class="readout dx-mono num" aria-hidden="true">x {num(hover.x)} · y {num(hover.y)}</span>
 					{/if}
 				</div>
 			{/if}
 		</div>
+		{#if legend.length}
+			<ul class="legend">
+				{#each legend as l (l.key)}
+					<li><span class="swatch" style:background={`var(--fig-${l.color})`} aria-hidden="true"></span><span style:color={`var(--fig-${l.color}-ink, var(--fig-${l.color}))`}>{@html tex(l.text)}</span></li>
+				{/each}
+			</ul>
+		{/if}
 		{#each m.sliders as s, i (s.name)}
 			<div class="slide">
 				<span class="name">{@html tex(s.label)}</span>
-				<Slider bind:value={values[i]} min={s.min} max={s.max} step={s.step} label={s.name} format={(v) => v.toFixed(stepDigits(s.step))} />
+				<Slider
+					bind:value={values[i]}
+					min={s.min}
+					max={s.max}
+					step={s.step}
+					label={s.name}
+					format={(v) => v.toFixed(stepDigits(s.step))}
+					onchange={relayout}
+				/>
 			</div>
 		{/each}
 		{#if m.caption}<div class="caption">{@html render(m.caption)}</div>{/if}
@@ -331,6 +427,35 @@
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r-sm);
 		pointer-events: none;
+	}
+	.measure {
+		position: absolute;
+		inset: 0 auto auto 0;
+		visibility: hidden;
+		pointer-events: none;
+	}
+	/* labels that had no clean spot by their item (or were too long for one): listed under the plot */
+	.legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 16px;
+		margin: 8px 0 0;
+		padding: 0;
+		list-style: none;
+		font-size: 13px;
+		line-height: 1.3;
+	}
+	.legend li {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-inline-size: 0;
+	}
+	.swatch {
+		flex: none;
+		inline-size: 14px;
+		block-size: 2px;
+		border-radius: 1px;
 	}
 	.slide {
 		display: grid;

@@ -435,6 +435,11 @@ SVG in the figure's own CSS pixels (a `viewBox` the measured width, max 440px ta
 ticks, curves sampled adaptively (`sample.ts`: split while the midpoint strays 0.3px from the chord, broken where
 undefined or at a pole between neighbours on opposite sides of the box), regions filled with an SVG pattern of the
 8×8 Bayer matrix at a fixed density (no filters), arrowheads, open/closed dots, KaTeX labels as HTML over the SVG,
+placed by `place.ts` (each item offers candidate spots, nearest first: along its curve, the eight compass points
+round a point or vector, inside a region; labels are measured once per set of texts and placed greedily, most
+constrained first, clear of other labels, of every drawn stroke, of the tick labels and inside the frame; a label
+with no clean spot or over 28 characters goes to a legend under the plot; while a slider moves, labels follow their
+chosen spot each frame and are placed anew at most ten times a second and on release),
 a crosshair readout of the nearest function, and `Slider.svelte` rows that redraw it per frame. Colours are CSS
 variables (`--fig-a1` … from the palette), so themes, the Cat tutor's rainbow and its whiteboard markers just work;
 on the board a figure is one write unit. Mermaid is themed from the same variables (resolved to hex for mermaid).

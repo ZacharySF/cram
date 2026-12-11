@@ -22,6 +22,7 @@ Figures: a ```figure block holds one JSON object; CRAM draws it in its own look.
 - `sliders`: [{name, min, max, step?, value?, label?}]. A slider's name can appear in any expression and the figure redraws as the learner drags it: use one when watching something change is the point (h → 0, scaling a vector, moving a bound).
 - Expressions: numbers, `+ - * / ^`, parentheses, implicit products (`2x`, `x(x+1)`), sin cos tan asin acos atan sinh cosh tanh exp ln log (base 10) sqrt abs floor ceil sign min max, pi, e; `x` in curves, `t` in parametric, and slider names. Write `sin(x)`, never `sinx`. Coordinates are numbers or expressions (`"3c"`, `"sqrt(2)"`).
 - Labels, captions and text are Markdown + KaTeX. Inside the JSON a backslash is written twice: `"$\\vec a$"`, `"$\\frac{1}{2}$"`.
+- Keep labels short: a name like `$f(x) = x^3$`, `$|x|$`, `$\\vec a$` or `slope $2$`. Put the explanation in the `caption` or your text. CRAM places each label clear of the curves and the other labels; a long one (over about 28 characters) or one with no room goes to a legend under the figure.
 
 A function and its tangent:
 ```figure

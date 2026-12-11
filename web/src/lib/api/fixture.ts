@@ -1509,6 +1509,33 @@ function seed(): Db {
 				fig({ items: [{ type: 'function', fn: 'sinx' }] }),
 			5 * MIN
 		),
+		m(
+			'm_f45',
+			'chat_figures',
+			'agent',
+			"Both have $f'(0)$ telling you something different at $0$:\n\n" +
+				fig({
+					x: [-1.5, 1.5],
+					y: [-1.5, 1.5],
+					items: [
+						{ type: 'function', fn: 'abs(x)', label: "$|x|$: $f'(0)$ undefined, local min" },
+						{ type: 'function', fn: 'x^3', label: "$x^3$: $f'(0) = 0$, not an extremum" },
+						{ type: 'point', at: [0, 0], label: '$(0, 0)$' }
+					]
+				}) +
+				'\n\nShort labels sit by their curves:\n\n' +
+				fig({
+					x: [-1.5, 1.5],
+					y: [-1.5, 1.5],
+					items: [
+						{ type: 'function', fn: 'abs(x)', label: '$|x|$' },
+						{ type: 'function', fn: 'x^3', label: '$x^3$' },
+						{ type: 'point', at: [0, 0], label: '$(0, 0)$' }
+					],
+					caption: "$|x|$ has a corner at $0$ ($f'(0)$ undefined, a local min); $x^3$ is flat there ($f'(0) = 0$) but keeps rising."
+				}),
+			4.5 * MIN
+		),
 		m('m_f5', 'chat_figures', 'agent', 'One for you.', 4 * MIN, {
 			widget: {
 				id: 'w_line',

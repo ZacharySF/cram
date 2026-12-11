@@ -294,7 +294,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "properties": {
                     "title": { "type": "string" },
                     "explanation": { "type": "string", "description": "Markdown + KaTeX. A concrete picture first, then the rule; why it works and when to use it. Cite source locators." },
-                    "picture": { "type": "string", "description": "Optional: a ```figure block (a graph, tangent, area, vectors, geometry, a number line; sliders when the idea is a change), or a ```mermaid block for a flow. Never ASCII art or a described sketch." },
+                    "picture": { "type": "string", "description": "Optional: a ```figure block (a graph, tangent, area, vectors, geometry, a number line; sliders when the idea is a change), or a ```mermaid block for a flow. Never ASCII art or a described sketch. Labels short (a name like $|x|$); explanations in the caption." },
                     "workedExample": {
                         "type": "array",
                         "description": "A fully worked example, one entry per step.",

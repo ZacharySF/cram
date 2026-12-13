@@ -210,6 +210,63 @@
 		border: 0;
 		background: none;
 	}
+	/* code blocks, highlighted by highlight.js (markdown.ts): one quiet hue per kind of token; a pane that draws on
+	 * a light ground (the cat's whiteboard) sets its own --md-code-* */
+	.md :global(.hljs-keyword),
+	.md :global(.hljs-selector-tag),
+	.md :global(.hljs-doctag),
+	.md :global(.hljs-section) {
+		color: var(--md-code-keyword, oklch(0.76 0.13 330));
+	}
+	.md :global(.hljs-type),
+	.md :global(.hljs-built_in),
+	.md :global(.hljs-title.class_),
+	.md :global(.hljs-selector-class),
+	.md :global(.hljs-name) {
+		color: var(--md-code-type, oklch(0.83 0.11 85));
+	}
+	.md :global(.hljs-title),
+	.md :global(.hljs-title.function_) {
+		color: var(--md-code-function, oklch(0.8 0.1 240));
+	}
+	.md :global(.hljs-string),
+	.md :global(.hljs-char),
+	.md :global(.hljs-regexp),
+	.md :global(.hljs-addition) {
+		color: var(--md-code-string, oklch(0.8 0.12 145));
+	}
+	.md :global(.hljs-number),
+	.md :global(.hljs-literal),
+	.md :global(.hljs-symbol),
+	.md :global(.hljs-bullet) {
+		color: var(--md-code-number, oklch(0.8 0.12 55));
+	}
+	.md :global(.hljs-meta),
+	.md :global(.hljs-attr),
+	.md :global(.hljs-attribute),
+	.md :global(.hljs-property),
+	.md :global(.hljs-variable),
+	.md :global(.hljs-template-variable),
+	.md :global(.hljs-selector-id) {
+		color: var(--md-code-meta, oklch(0.8 0.08 200));
+	}
+	.md :global(.hljs-meta .hljs-string) {
+		color: var(--md-code-string, oklch(0.8 0.12 145));
+	}
+	.md :global(.hljs-comment),
+	.md :global(.hljs-quote) {
+		color: var(--md-code-comment, var(--dx-ink-3));
+		font-style: italic;
+	}
+	.md :global(.hljs-deletion) {
+		color: var(--md-code-deletion, oklch(0.72 0.15 25));
+	}
+	.md :global(.hljs-emphasis) {
+		font-style: italic;
+	}
+	.md :global(.hljs-strong) {
+		font-weight: 650;
+	}
 	.md :global(blockquote) {
 		margin: 0 0 0.7em;
 		padding-inline-start: 12px;

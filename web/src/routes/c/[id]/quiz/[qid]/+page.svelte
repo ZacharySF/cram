@@ -14,6 +14,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
 	import WriterLog from '#lib/components/study/WriterLog.svelte';
@@ -295,6 +296,8 @@
 				.join('; ');
 		return r;
 	};
+	/** A typed answer to a question with a code block in it: written like in an editor, shown back as code. */
+	const codeAnswer = (qq: Question) => (qq.kind === 'explain' || qq.kind === 'problem') && isCode(qq.prompt);
 	const verdict = (a: Answer | undefined) =>
 		!a
 			? 'Skipped'
@@ -526,7 +529,7 @@
 						{:else if multi}
 							<ChoiceList choices={q.choices} right={null} revealed />
 						{:else}
-							<div class="given"><span class="dx-label">You</span><Markdown text={a.pass ? verdict(a) : a.response || '—'} /></div>
+							<div class="given"><span class="dx-label">You</span><Markdown text={a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(q) ? asCode(a.response) : a.response} /></div>
 						{/if}
 						<div class="feedback" in:dissolve={{ duration: 200 }}>
 							<p class="verdict" class:good={(a.score ?? 0) >= 1} role="status">
@@ -555,7 +558,7 @@
 								{/each}
 							</div>
 						{:else if q.kind === 'explain' || q.kind === 'problem'}
-							<textarea class="dx-textarea typed" bind:value={typed} rows="6" placeholder={HOLDER[q.kind]} aria-label="Your answer"></textarea>
+							<textarea class="dx-textarea typed" bind:value={typed} use:codeTyping={codeAnswer(q)} rows="6" placeholder={HOLDER[q.kind]} aria-label="Your answer"></textarea>
 						{:else}
 							<input class="dx-input typed" bind:value={typed} inputmode={q.kind === 'numeric' ? 'decimal' : 'text'} placeholder={HOLDER[q.kind]} aria-label="Your answer" />
 						{/if}
@@ -645,7 +648,7 @@
 							</p>
 							<div class="prompt small"><Markdown text={qq.prompt} /></div>
 							<div class="pair">
-								<div><span class="dx-label">You</span><Markdown text={!a ? '—' : a.pass ? verdict(a) : show(qq, a.response) || '—'} /></div>
+								<div><span class="dx-label">You</span><Markdown text={!a ? '—' : a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(qq) ? asCode(a.response) : show(qq, a.response)} /></div>
 								<div><span class="dx-label">Answer</span><Markdown text={show(qq, qq.answer)} /></div>
 							</div>
 							{#if a?.feedback}<div class="note"><span class="dx-label">Feedback</span><Markdown text={a.feedback} /></div>{/if}

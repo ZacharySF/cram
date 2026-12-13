@@ -8,6 +8,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import SureRail, { nudge, sureLevel } from '#lib/components/study/SureRail.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -86,6 +87,8 @@
 
 	const item = $derived(items[at] as ReviewItem | undefined);
 	const card = $derived(item?.card);
+	/** A card with a code block in its question takes its answer like an editor, and shows it back as code. */
+	const code = $derived(!!card && isCode(card.front));
 	const typed = $derived(!!card && (course.settings.typedAnswers || card.kind === 'explain' || card.kind === 'problem'));
 	const askSure = $derived(course.settings.askConfidence);
 	const needSure = $derived(askSure && sure === null);
@@ -324,8 +327,9 @@
 									bind:this={answer}
 									class="dx-textarea"
 									bind:value={response}
+									use:codeTyping={code}
 									rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
-									placeholder={needSure ? 'First, how sure are you?' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
+									placeholder={needSure ? 'First, how sure are you?' : code ? 'Write it like code. Ctrl Enter checks.' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
 									disabled={needSure}
 									aria-label="Your answer"
 								></textarea>
@@ -342,7 +346,7 @@
 									</p>
 								{/if}
 								{#if response.trim() && typed}
-									<div class="yours"><span class="dx-label">You wrote</span><Markdown text={response} /></div>
+									<div class="yours"><span class="dx-label">You wrote</span><Markdown text={code ? asCode(response) : response} /></div>
 								{/if}
 								{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
 								{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}

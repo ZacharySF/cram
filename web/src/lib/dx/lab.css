@@ -304,6 +304,14 @@ body {
 	line-height: 1.5;
 	min-block-size: 72px;
 }
+/* an answer box typing code (codetype.ts): mono, lines kept whole, tabs four wide */
+.dx-textarea.dx-code {
+	font-family: var(--dx-mono);
+	font-size: 13px;
+	white-space: pre;
+	overflow-x: auto;
+	tab-size: 4;
+}
 .dx-select {
 	appearance: none;
 	font-family: var(--dx-mono);

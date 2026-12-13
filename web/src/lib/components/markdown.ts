@@ -1,5 +1,6 @@
 import { Marked, type Tokens } from 'marked';
 import katex from 'katex';
+import hljs from 'highlight.js/lib/common';
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -11,7 +12,7 @@ const md = new Marked({
 		html: ({ text }: Tokens.HTML | Tokens.Tag) => esc(text),
 		code({ text, lang }: Tokens.Code) {
 			if (lang === 'mermaid') return `<div class="mermaid" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre></div>`;
-			return `<pre><code>${esc(text)}</code></pre>`;
+			return highlight(text, lang);
 		},
 		link({ href, text }: Tokens.Link) {
 			const external = /^https?:/i.test(href);
@@ -19,6 +20,16 @@ const md = new Marked({
 		}
 	}
 });
+
+/**
+ * A code block, syntax highlighted: in its fence's language when highlight.js knows it, else in the language it looks
+ * most like. highlight.js escapes the code itself, so markup in it still shows as text.
+ */
+function highlight(text: string, lang?: string): string {
+	const name = lang?.trim().split(/\s+/)[0]?.toLowerCase();
+	const r = name && hljs.getLanguage(name) ? hljs.highlight(text, { language: name, ignoreIllegals: true }) : hljs.highlightAuto(text);
+	return `<pre><code class="hljs${r.language ? ` language-${esc(r.language)}` : ''}">${r.value}</code></pre>`;
+}
 
 /** An opening or closing code fence: its character, its length, and the info string after it. */
 function fence(line: string): { c: string; n: number; info: string } | null {

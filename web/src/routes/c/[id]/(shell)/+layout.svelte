@@ -20,9 +20,12 @@
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
+	import BookOpen from '@lucide/svelte/icons/book-open';
+	import Library from '@lucide/svelte/icons/library';
 	import { onMount, untrack } from 'svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
+	import Parallax from '#lib/dx/Parallax.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
@@ -40,13 +43,14 @@
 	import { account, initials } from '#lib/account.svelte.ts';
 
 	/**
-	 * The course shell. Down the left, one sidebar: the logo with search, share and your profile; the course as a block
-	 * (it switches courses); Begin, today's one next step; the sections; and Collapse (`[`). Folded (by hand, or on its
-	 * own under 1140px) it floats over the screen as a slim rail of icons, names on hover. On the right, the agent
-	 * dock: the course's chats in tabs, beside the screen, half and half, or over all of it (`/` opens it and puts the
-	 * cursor in its box). On phones a top row holds the course and Begin, the sections move to a tab bar at the
-	 * bottom, and the dock is a full-screen layer. Begin continues what the learner was last on while it is
-	 * unfinished, else begins today's next step.
+	 * The course shell. Down the left, one sidebar: the logo with search, share and your profile; Continue, today's
+	 * one next step; the sections; and Collapse (`[`). Folded (by hand, or on its own under 1140px) it floats over the
+	 * screen as a slim rail: the logo and tools, the play button, and one button each for Study and Course; pointed at
+	 * (or reached with the keyboard) it opens over the screen as the whole sidebar. On the right, the agent dock: the
+	 * course's chats in tabs, beside the screen, half and half, or full screen over everything, the sidebar too (`/`
+	 * opens it and puts the cursor in its box). On phones a top row holds the course and the play button, the
+	 * sections move to a tab bar at the bottom, and the dock is a full-screen layer. The play button continues what
+	 * the learner was last on while it is unfinished, else begins today's next step.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -156,7 +160,6 @@
 		railPick = strip ? 'open' : 'shut';
 		localStorage.setItem(RAIL_KEY, railPick);
 	}
-
 	// Begin: the accent outline thickens and the dither rises while pointed at; pressed, it fills. The arrow beside it
 	// opens What's next (its chooser), hung off whichever Begin shows: the sidebar's, or the phone's top row.
 	let beginHot = $state(false);
@@ -164,6 +167,11 @@
 	const beginLift = $derived(beginDown ? 1 : beginHot ? 0.5 : 0);
 	let anchors = $state<{ top?: HTMLElement; rail?: HTMLElement }>({});
 	const choosing = $derived(ui.whatsNext === id);
+	// the folded rail opens as the whole sidebar while pointed at, while the keyboard is in it, or while What's next
+	// (hung off its play button) is open
+	let railHover = $state(false);
+	let railKeys = $state(false);
+	const folded = $derived(strip && !railHover && !railKeys && !choosing);
 
 	let area = $state<HTMLElement>();
 
@@ -211,28 +219,30 @@
 				<span class="play" aria-hidden="true"><Play /></span>
 				{#if !compact}
 					<span class="go-text">
-						<span class="go-line"><b>{play.verb}</b>{play.verb === 'Continue' ? ' · ' : ' '}{play.step.label}</span>
-						<span class="go-detail">{play.step.detail}</span>
+						<span class="go-line"><b>Continue</b> {play.step.label.replace(/^Learn: /, '')}</span>
 					</span>
 				{/if}
 			</button>
-			<button
-				type="button"
-				class="choose dx-dith"
-				class:on={choosing}
-				data-choose
-				aria-haspopup="dialog"
-				aria-expanded={choosing}
-				aria-label="What’s next: choose something else"
-				title="What’s next: choose something else"
-				data-tip="What’s next"
-				onclick={() => (ui.whatsNext = choosing ? null : id)}><ChevronDown aria-hidden="true" /></button
-			>
+			{#if !(compact && where === 'rail')}
+				<button
+					type="button"
+					class="choose dx-dith"
+					class:on={choosing}
+					data-choose
+					aria-haspopup="dialog"
+					aria-expanded={choosing}
+					aria-label="What’s next: choose something else"
+					title="What’s next: choose something else"
+					data-tip="What’s next"
+					onclick={() => (ui.whatsNext = choosing ? null : id)}><ChevronDown aria-hidden="true" /></button
+				>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
 
-<div class="shell" class:strip class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
+<Parallax />
+<div class="shell" class:strip class:folded class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
 	<header class="top dx-pane">
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
 		<CourseSwitcher current={g.course} {sub} />
@@ -240,9 +250,18 @@
 		{@render begin(true, 'top')}
 	</header>
 
-	<aside class="rail dx-pane" aria-label="Course sidebar">
+	<aside
+		class="rail dx-pane"
+		aria-label="Course sidebar"
+		onpointerenter={() => (railHover = true)}
+		onpointerleave={() => (railHover = false)}
+		onfocusin={(e) => (railKeys = (e.target as HTMLElement).matches(':focus-visible'))}
+		onfocusout={(e) => {
+			if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) railKeys = false;
+		}}
+	>
 		<div class="head">
-			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!strip} /></a>
+			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!folded} /></a>
 			<div class="tools">
 				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
 				<button
@@ -259,8 +278,12 @@
 				>
 			</div>
 		</div>
-		<CourseSwitcher current={g.course} {sub} side compact={strip} />
-		<div class="go">{@render begin(strip, 'rail')}</div>
+		<div class="go">{@render begin(folded, 'rail')}</div>
+		<!-- folded: one button per group; pointing at the rail opens the whole sidebar with every section -->
+		<div class="mini" aria-hidden={!folded}>
+			<a href={`/c/${id}`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Study' && isOn(n.href))} tabindex="-1" data-tip="Study"><BookOpen aria-hidden="true" /></a>
+			<a href={`/c/${id}/insights`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Course' && isOn(n.href))} tabindex="-1" data-tip="Course"><Library aria-hidden="true" /></a>
+		</div>
 		<nav class="places" aria-label="Course">
 			{#each GROUPS as group (group)}
 				<div class="group">
@@ -283,8 +306,8 @@
 			{/each}
 		</nav>
 		<div class="foot">
-			<button type="button" class="place dx-dith" title={strip ? 'Expand the sidebar ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Expand the sidebar' : 'Collapse the sidebar'} aria-expanded={!strip} data-tip="Expand · [" onclick={toggleRail}>
-				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">Collapse</span><kbd class="hint-key">[</kbd>
+			<button type="button" class="place dx-dith" title={strip ? 'Keep the sidebar open ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Keep the sidebar open' : 'Collapse the sidebar'} aria-expanded={!strip} onclick={toggleRail}>
+				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">{strip ? 'Keep open' : 'Collapse'}</span><kbd class="hint-key">[</kbd>
 			</button>
 		</div>
 	</aside>
@@ -562,37 +585,11 @@
 	.go-line b {
 		font-weight: 700;
 	}
-	.go-detail {
-		font-family: var(--dx-mono);
-		font-size: 11px;
-		color: var(--dx-ink-2);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
 	.begin.compact {
 		flex: none;
 		min-block-size: 40px;
 		padding: 5px;
 		justify-content: center;
-	}
-	/* folded: the arrow is a short strip under the play square */
-	.strip .begin-wrap {
-		flex-direction: column;
-	}
-	.strip .begin {
-		border-radius: var(--dx-r) var(--dx-r) 0 0;
-	}
-	.strip .choose {
-		inline-size: auto;
-		block-size: 18px;
-		border-inline-start: 0;
-		border-block-start: 1px solid color-mix(in oklch, var(--dx-accent) 35%, transparent);
-		border-radius: 0 0 var(--dx-r) var(--dx-r);
-	}
-	.strip .choose :global(svg) {
-		inline-size: 13px;
-		block-size: 13px;
 	}
 
 	.places {
@@ -664,6 +661,10 @@
 		padding-block-start: 8px;
 		border-block-start: 1px solid var(--dx-line);
 	}
+	/* the folded rail's one button per group: only while folded */
+	.mini {
+		display: none;
+	}
 
 	/* ── the screen and the dock ── */
 	.area {
@@ -683,6 +684,19 @@
 	}
 	.shell[data-dock='full'] .main {
 		display: none;
+	}
+	/* full screen: the dock covers the sidebar too (the phone layout has its own) */
+	@media (min-width: 761px) {
+		.shell[data-dock='full'] {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'area';
+		}
+		.shell[data-dock='full'] .rail {
+			display: none;
+		}
+		.shell.strip[data-dock='full'] .area {
+			padding-inline-start: 0;
+		}
 	}
 	.main {
 		min-inline-size: 0;
@@ -708,8 +722,9 @@
 
 	/*
 	 * Folded (under 1140px unless picked, or by hand): the sidebar floats over the screen's left edge as a slim
-	 * square rail: the mark, the course, Begin, the sections and the tools, each named on hover. The screen takes the
-	 * whole width, kept clear of the rail.
+	 * square rail: the mark and the tools, the play button, and one button each for Study and Course, each named on
+	 * hover. Pointed at (or reached with the keyboard) the rail opens over the screen as the whole sidebar. The
+	 * screen takes the whole width, kept clear of the rail.
 	 */
 	.shell.strip {
 		grid-template-columns: minmax(0, 1fr);
@@ -723,56 +738,56 @@
 		z-index: 30;
 		inset-block: calc(var(--dx-gap) + 6px);
 		inset-inline-start: calc(var(--dx-gap) + 6px);
+		inline-size: var(--rail);
+		background: var(--dx-pane-2);
+		border-color: var(--dx-line-2);
+		box-shadow: 0 16px 40px -18px oklch(0 0 0 / 0.8);
+	}
+	.folded .rail {
 		inline-size: 50px;
 		overflow: visible;
 		padding: 8px 5px;
 		gap: 6px;
 		align-items: stretch;
-		background: var(--dx-pane-2);
-		border-color: var(--dx-line-2);
-		box-shadow: 0 16px 40px -18px oklch(0 0 0 / 0.8);
 	}
-	.strip .head {
+	.folded .head {
 		flex-direction: column;
 		gap: 4px;
 		padding: 0 0 6px;
 		border-block-end: 1px solid var(--dx-line);
 	}
-	.strip .home {
+	.folded .home {
 		justify-content: center;
 		min-block-size: 32px;
 	}
-	.strip .tools {
+	.folded .tools {
 		flex-direction: column;
 		gap: 2px;
 	}
-	.strip .tool {
+	.folded .tool {
 		inline-size: 38px;
 		block-size: 34px;
 	}
-	.strip .group-label,
-	.strip .label,
-	.strip .hint-key {
+	.folded .places,
+	.folded .foot {
 		display: none;
 	}
-	.strip .places {
-		overflow: visible;
+	.folded .mini {
+		display: grid;
 		gap: 6px;
-	}
-	.strip .group + .group {
 		padding-block-start: 6px;
 		border-block-start: 1px solid var(--dx-line);
 	}
-	.strip .place {
+	.folded .place {
 		justify-content: center;
 		padding: 0;
 		min-block-size: 36px;
 	}
 	/* a name on hover, to the right of the rail */
-	.strip [data-tip] {
+	.folded [data-tip] {
 		position: relative;
 	}
-	.strip [data-tip]::after {
+	.folded [data-tip]::after {
 		content: attr(data-tip);
 		position: absolute;
 		z-index: 40;
@@ -792,8 +807,8 @@
 		opacity: 0;
 		transition: opacity 100ms var(--dx-ease);
 	}
-	.strip [data-tip]:hover::after,
-	.strip [data-tip]:focus-visible::after {
+	.folded [data-tip]:hover::after,
+	.folded [data-tip]:focus-visible::after {
 		opacity: 1;
 	}
 
@@ -820,19 +835,16 @@
 			padding: 0 6px 0 10px;
 			min-block-size: 52px;
 		}
-		.top .begin-wrap,
-		.strip .top .begin-wrap {
+		.top .begin-wrap {
 			flex: none;
 			flex-direction: row;
 		}
-		.top .begin,
-		.strip .top .begin {
+		.top .begin {
 			min-block-size: 40px;
 			min-inline-size: 44px;
 			border-radius: var(--dx-r) 0 0 var(--dx-r);
 		}
-		.top .choose,
-		.strip .top .choose {
+		.top .choose {
 			inline-size: 32px;
 			block-size: auto;
 			border-block-start: 0;

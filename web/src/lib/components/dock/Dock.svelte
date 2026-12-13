@@ -3,10 +3,8 @@
 	import X from '@lucide/svelte/icons/x';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import Columns2 from '@lucide/svelte/icons/columns-2';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
-	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import { untrack } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
 	import Braille from '#lib/dx/Braille.svelte';
@@ -86,8 +84,9 @@
 		}
 	}
 
-	const SIZES: { size: OpenSize; label: string; icon: typeof PanelRight }[] = [
-		{ size: 'side', label: 'Beside the screen', icon: PanelRight },
+	// two buttons: half and half, and full screen (over the sidebar too); pressing the one that is on puts the dock
+	// back beside the screen. Dragging the edge still picks any width, and closes it near the right.
+	const SIZES: { size: OpenSize; label: string; icon: typeof Columns2 }[] = [
 		{ size: 'half', label: 'Half and half', icon: Columns2 },
 		{ size: 'full', label: 'Full screen', icon: Maximize2 }
 	];
@@ -175,10 +174,16 @@
 		</button>
 		<div class="sizes" role="group" aria-label="Dock size">
 			{#each SIZES as s (s.size)}
-				<button type="button" class="dx-icon size dx-dith" aria-pressed={d.size === s.size} aria-label={s.label} title={s.label} onclick={() => ui.dock.resize(store.id, s.size)}><s.icon /></button>
+				<button
+					type="button"
+					class="dx-icon size dx-dith"
+					aria-pressed={d.size === s.size}
+					aria-label={s.label}
+					title={d.size === s.size ? `${s.label}: on (press to put it back beside the screen)` : s.label}
+					onclick={() => ui.dock.resize(store.id, d.size === s.size ? 'side' : s.size)}><s.icon /></button
+				>
 			{/each}
 		</div>
-		<button type="button" class="dx-icon shut" aria-label="Close the dock" title="Close the dock (/ opens it)" onclick={() => ui.dock.close(store.id)}><PanelRightClose /></button>
 		<button type="button" class="dx-icon back" aria-label="Back to the course" title="Back" onclick={() => ui.dock.close(store.id)}><X /></button>
 	</header>
 
@@ -399,7 +404,6 @@
 		border-inline-start: 1px solid var(--dx-line);
 	}
 	.size,
-	.shut,
 	.back {
 		inline-size: 28px;
 		block-size: 28px;
@@ -408,8 +412,7 @@
 		color: var(--dx-ink);
 		border-color: color-mix(in oklch, var(--dx-accent) 55%, transparent);
 	}
-	.size :global(svg),
-	.shut :global(svg) {
+	.size :global(svg) {
 		inline-size: 15px;
 		block-size: 15px;
 	}
@@ -505,8 +508,7 @@
 			padding-block-end: env(safe-area-inset-bottom);
 		}
 		.edge,
-		.sizes,
-		.shut {
+		.sizes {
 			display: none;
 		}
 		.back {

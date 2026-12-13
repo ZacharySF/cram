@@ -443,12 +443,28 @@ pub fn scope(view: &CourseView, config: &QuizConfig) -> (Vec<Id>, Vec<Id>) {
     (scope, prereqs)
 }
 
-/// Checks an Auto quiz's plan as the quiz writer sent it: 1 to `ceiling` points, each on a unit in `units`, of a
-/// kind in `kinds`, saying what it tests, and no two testing the same thing (compared without case, spacing or
-/// punctuation). Difficulty is kept to 1–3. The error tells the writer what to fix.
+/// The most points an Auto quiz's plan may give each unit: twice its objectives (one more for a unit of high exam
+/// weight) for a unit in scope, one for a prerequisite. A second point on an objective is for a genuinely separate
+/// skill; beyond that it is padding.
+pub fn plan_limits(view: &CourseView, scope: &[Id], prereqs: &[Id]) -> HashMap<Id, usize> {
+    let unit = |id: &Id| view.units.iter().find(|u| &u.id == id);
+    let mut limits: HashMap<Id, usize> = scope
+        .iter()
+        .filter_map(|id| unit(id).map(|u| (id.clone(), 2 * u.objectives.len().max(1) + usize::from(u.weight >= 3))))
+        .collect();
+    for id in prereqs {
+        limits.entry(id.clone()).or_insert(1);
+    }
+    limits
+}
+
+/// Checks an Auto quiz's plan as the quiz writer sent it: 1 to `ceiling` points, each on a unit of `limits` and no
+/// more points on a unit than its limit ([`plan_limits`]), of a kind in `kinds`, saying what it tests, and no two
+/// testing the same thing (compared without case, spacing or punctuation). Difficulty is kept to 1–3. The error
+/// tells the writer what to fix.
 pub fn validate_plan(
     points: Vec<PlannedQuestion>,
-    units: &HashSet<&str>,
+    limits: &HashMap<Id, usize>,
     kinds: &[QuestionKind],
     ceiling: u8,
 ) -> Result<Vec<PlannedQuestion>, String> {
@@ -462,13 +478,29 @@ pub fn validate_plan(
             points.len()
         ));
     }
+    let mut per_unit: HashMap<&str, usize> = HashMap::new();
+    for p in &points {
+        *per_unit.entry(p.unit_id.as_str()).or_default() += 1;
+    }
+    let mut over: Vec<String> = per_unit
+        .iter()
+        .filter_map(|(u, n)| limits.get(*u).filter(|max| n > max).map(|max| format!("“{u}” has {n}, at most {max}")))
+        .collect();
+    if !over.is_empty() {
+        over.sort();
+        return Err(format!(
+            "Too many points on a unit ({}): that is padding. Keep one point per objective, a second only where the \
+             objective holds a separate skill, and merge the rest.",
+            over.join("; ")
+        ));
+    }
     let mut seen: HashMap<String, usize> = HashMap::new();
     points
         .into_iter()
         .enumerate()
         .map(|(i, p)| {
             let n = i + 1;
-            if !units.contains(p.unit_id.as_str()) {
+            if !limits.contains_key(&p.unit_id) {
                 return Err(format!("Point {n} has unitId “{}”, which is not one of this quiz's units.", p.unit_id));
             }
             if !kinds.contains(&p.kind) {
@@ -957,7 +989,7 @@ mod tests {
     #[test]
     fn a_plan_is_checked_before_anything_is_written() {
         use QuestionKind::*;
-        let units = HashSet::from(["a", "b"]);
+        let units: HashMap<Id, usize> = HashMap::from([("a".into(), 3), ("b".into(), 3)]);
         let kinds = [Mcq, Numeric];
         let good = vec![point("a", Mcq, "Product rule on x·sin x"), point("b", Numeric, "Quotient rule: value at a point")];
         let plan = validate_plan(good.clone(), &units, &kinds, 2).expect("a good plan");
@@ -981,13 +1013,19 @@ mod tests {
         assert!(e.contains("explain") && e.contains("allowed kinds: mcq"), "a kind the course doesn't ask: {e}");
 
         assert!(validate_plan(vec![point("a", Mcq, "  ")], &units, &kinds, 10).is_err(), "says what it tests");
+
+        let padded: Vec<PlannedQuestion> = (0..4).map(|i| point("b", Mcq, &format!("Facet {i}"))).collect();
+        let e = validate_plan(padded, &units, &kinds, 10).unwrap_err();
+        assert!(e.contains("“b” has 4, at most 3") && e.contains("padding"), "over a unit's limit: {e}");
     }
 
     #[test]
     fn the_scope_is_the_picked_units_and_apart_from_them_their_prerequisites() {
         let course = course(None);
-        let units: Vec<Unit> =
+        let mut units: Vec<Unit> =
             ["a", "b", "c"].iter().enumerate().map(|(i, id)| unit(id, "M", 1, NOW + i as i64)).collect();
+        units[2].objectives = vec!["one".into(), "two".into(), "three".into()];
+        units[2].weight = 3;
         let prereqs = [edge("a", "b"), edge("b", "c")];
         let view = CourseView {
             course: &course,
@@ -1002,6 +1040,9 @@ mod tests {
         assert_eq!((s, p), (vec!["c".to_owned()], vec!["a".to_owned(), "b".to_owned()]));
         let (s, p) = scope(&view, &config(&[], 10, false, Difficulty::Mixed));
         assert_eq!((s, p), (vec!["a".to_owned(), "b".to_owned(), "c".to_owned()], vec![]));
+        let limits = plan_limits(&view, &["c".to_owned()], &["a".to_owned(), "b".to_owned()]);
+        assert_eq!(limits["c"], 7, "two per objective and one for high exam weight");
+        assert_eq!((limits["a"], limits["b"]), (1, 1), "a prerequisite gets one point");
     }
 
     /// The real legacy quiz's shape: mcq, numeric, short and problem questions; the short one already answered.

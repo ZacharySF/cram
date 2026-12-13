@@ -182,7 +182,7 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
     let unit_id = json!({ "type": "object", "properties": { "unitId": { "type": "string", "description": "Unit id (or exact title)." } }, "required": ["unitId"] });
     Some(match name {
         "course_overview" => (
-            "The course: exam date and days left, every unit with status, mastery and recall, prerequisites, and the sources (id, name, kind, path).",
+            "The course: exam date and days left, every unit with status, mastery and recall, prerequisites, and the sources (id, name, kind, path, whether the learner made it a priority, and their note on it).",
             empty,
         ),
         "unit_detail" => (
@@ -637,7 +637,7 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
         "today": clk.today(),
         "units": units,
         "prereqs": prereqs,
-        "sources": sources.iter().map(|x| json!({ "id": x.id, "name": x.name, "kind": enc(&x.kind), "path": x.path })).collect::<Vec<_>>(),
+        "sources": sources.iter().map(|x| json!({ "id": x.id, "name": x.name, "kind": enc(&x.kind), "path": x.path, "priority": x.priority, "note": x.note })).collect::<Vec<_>>(),
     });
     Ok(Outcome::ok(out, "Looked over the course"))
 }

@@ -49,7 +49,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/hear", post(hear))
         .route("/tts", post(tts))
         .route("/sources/{id}/file", get(source_file))
-        .route("/sources/{id}", axum::routing::delete(delete_source))
+        .route("/sources/{id}", patch(patch_source).delete(delete_source))
         .route("/sources/{id}/accept", post(accept_source))
         .route("/courses/{id}/build", post(build))
         .route("/courses/{id}/units", post(create_unit))
@@ -361,6 +361,8 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
             bytes,
             added_at: now,
             accepted: true,
+            priority: false,
+            note: String::new(),
         })
         .collect();
     let copy = sources.clone();
@@ -384,6 +386,10 @@ async fn add_link(State(app): S, Path(course_id): Path<String>, Json(b): Json<Ne
 
 async fn accept_source(State(app): S, Path(id): Path<String>) -> J<Source> {
     Ok(Json(app.accept_source(id).await?))
+}
+
+async fn patch_source(State(app): S, Path(id): Path<String>, Json(b): Json<SourcePatch>) -> J<Source> {
+    Ok(Json(app.patch_source(id, b).await?))
 }
 
 async fn hear(State(app): S, Json(b): Json<HearRequest>) -> J<Heard> {

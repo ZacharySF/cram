@@ -76,6 +76,8 @@ fn agents_open_files_and_only_allowed_public_links() {
         bytes: 0,
         added_at: 0,
         accepted,
+        priority: false,
+        note: String::new(),
     };
     assert!(agents_may_open(&source(SourceKind::Textbook, "/home/x/book.pdf", true)));
     assert!(agents_may_open(&source(SourceKind::Link, "https://openstax.org/", true)));

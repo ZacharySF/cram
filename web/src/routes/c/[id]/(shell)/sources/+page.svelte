@@ -3,6 +3,8 @@
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Globe from '@lucide/svelte/icons/globe';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import Flag from '@lucide/svelte/icons/flag';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Select from '#lib/dx/Select.svelte';
@@ -19,11 +21,14 @@
 
 	/**
 	 * The course's material: open, add (files, or a web page or video by its address), remove, and rebuild the map
-	 * from it. A link that came in an imported course stays closed to the agents until it is allowed here.
+	 * from it. A link that came in an imported course stays closed to the agents until it is allowed here. Any source
+	 * can be flagged as a priority (listed first, and the agents use it first) and carry a comment for the agents.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const agentOff = $derived(live.agent.value?.available === false);
+	// priorities first, otherwise in the order they were added
+	const listed = $derived([...g.sources].sort((a, b) => Number(b.priority ?? false) - Number(a.priority ?? false)));
 
 	let pending = $state<(UploadFile & { key: number })[]>([]);
 	let dragging = $state(false);
@@ -113,6 +118,51 @@
 			allowing = null;
 		}
 	}
+
+	/** Puts the server's copy of a source back in the graph. */
+	function put(s: Source) {
+		const i = g.sources.findIndex((x) => x.id === s.id);
+		if (i >= 0) g.sources[i] = s;
+	}
+	async function togglePriority(s: Source) {
+		const before = { ...s };
+		put({ ...s, priority: !s.priority });
+		try {
+			put(await api.patchSource(s.id, { priority: !before.priority }));
+		} catch (err) {
+			put(before);
+			ui.say(`Couldn’t change its priority: ${message(err)}`);
+		}
+	}
+
+	// the comment being written: one source at a time
+	let commenting = $state<string | null>(null);
+	let draft = $state('');
+	let saving = $state(false);
+	function openComment(s: Source) {
+		commenting = s.id;
+		draft = s.note ?? '';
+	}
+	async function saveComment(s: Source) {
+		saving = true;
+		try {
+			put(await api.patchSource(s.id, { note: draft }));
+			commenting = null;
+		} catch (err) {
+			ui.say(`Couldn’t save the comment: ${message(err)}`);
+		} finally {
+			saving = false;
+		}
+	}
+	function commentKey(e: KeyboardEvent, s: Source) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			void saveComment(s);
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			commenting = null;
+		}
+	}
 	async function rebuild() {
 		building = true;
 		try {
@@ -135,13 +185,29 @@
 	</header>
 
 	<ul class="list">
-		{#each g.sources as s (s.id)}
-			<li>
+		{#each listed as s (s.id)}
+			<li class:priority={s.priority}>
 				{#if s.kind === 'link'}<Globe size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
 				<span class="main">
 					<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="name">{s.name} <ExternalLink size={11} aria-hidden="true" /></a>
 					<span class="dx-label">{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added {date(s.addedAt)}</span>
+					{#if s.note && commenting !== s.id}<span class="note">{s.note}</span>{/if}
 				</span>
+				<button
+					type="button"
+					class="dx-chip"
+					aria-pressed={!!s.priority}
+					title={s.priority ? 'Priority: the agents use this one first. Click to take it back.' : 'Make it a priority: listed first, and the agents use it first'}
+					onclick={() => togglePriority(s)}><Flag size={12} aria-hidden="true" /><span>{s.priority ? 'Priority' : 'Prioritize'}</span></button
+				>
+				<button
+					type="button"
+					class="dx-chip"
+					aria-pressed={commenting === s.id}
+					aria-expanded={commenting === s.id}
+					title="A comment for the agents: what to use it for, which parts matter"
+					onclick={() => (commenting === s.id ? (commenting = null) : openComment(s))}><MessageSquare size={12} aria-hidden="true" /><span>{s.note ? 'Edit comment' : 'Comment'}</span></button
+				>
 				{#if s.accepted === false}
 					<span class="dx-hint closed" title="It came in an imported course. The agents don't open it until you allow it.">Agents don’t open it yet</span>
 					<Button variant="secondary" busy={allowing === s.id} disabled={allowing !== null} onclick={() => allow(s)}>Allow</Button>
@@ -153,6 +219,27 @@
 					<button type="button" class="dx-link" onclick={() => (confirm = null)}>Keep</button>
 				{:else}
 					<button type="button" class="dx-link" onclick={() => (confirm = s.id)}>Remove</button>
+				{/if}
+				{#if commenting === s.id}
+					<div class="comment">
+						<!-- svelte-ignore a11y_autofocus -->
+						<textarea
+							class="dx-textarea"
+							bind:value={draft}
+							rows="2"
+							maxlength="2000"
+							autofocus
+							aria-label={`Comment on ${s.name}`}
+							placeholder="Only chapters 4–6 are on the exam. Use its notation for the questions."
+							onkeydown={(e) => commentKey(e, s)}
+						></textarea>
+						<div class="comment-actions">
+							<Button variant="secondary" busy={saving} disabled={saving || draft.trim() === (s.note ?? '')} onclick={() => saveComment(s)}>Save comment</Button>
+							{#if s.note}<button type="button" class="dx-link" disabled={saving} onclick={() => ((draft = ''), saveComment(s))}>Delete comment</button>{/if}
+							<button type="button" class="dx-link" onclick={() => (commenting = null)}>Cancel</button>
+							<span class="dx-hint">Ctrl Enter saves · the agents read it</span>
+						</div>
+					</div>
 				{/if}
 			</li>
 		{:else}
@@ -250,10 +337,33 @@
 	}
 	.list li {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 12px;
 		padding: 10px 14px;
 		min-block-size: 52px;
+	}
+	/* a priority source: the accent down its edge */
+	.list li.priority {
+		box-shadow: inset 2px 0 0 var(--dx-accent);
+	}
+	.note {
+		color: var(--dx-ink-2);
+		font-size: 13px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.comment {
+		flex-basis: 100%;
+		display: grid;
+		gap: 8px;
+		padding-inline-start: 28px;
+	}
+	.comment-actions {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 12px;
 	}
 	.list li + li {
 		border-block-start: 1px solid var(--dx-line);

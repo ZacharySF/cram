@@ -199,6 +199,23 @@ impl App {
         Ok(s)
     }
 
+    /// The learner flags a source as a priority or comments on it, for the agents (`db::set_source_marks`).
+    pub async fn patch_source(&self, id: String, p: SourcePatch) -> ApiResult<Source> {
+        let note = p.note.map(|n| n.trim().to_owned());
+        if note.as_ref().is_some_and(|n| n.chars().count() > crate::priming::NOTE_MAX) {
+            return Err(ApiErr::bad(format!("Keep the comment under {} characters.", crate::priming::NOTE_MAX)));
+        }
+        let s = self
+            .db
+            .call(move |c| {
+                db::source(c, &id)?;
+                db::set_source_marks(c, &id, p.priority, note.as_deref())
+            })
+            .await?;
+        self.emit(Event::GraphChanged { course_id: s.course_id.clone() });
+        Ok(s)
+    }
+
     // ───────────────────────────── units ─────────────────────────────
 
     pub async fn create_unit(&self, course_id: String, input: UnitInput) -> ApiResult<Unit> {
@@ -749,6 +766,8 @@ pub fn link_source(course_id: &str, input: &NewLink) -> ApiResult<Source> {
         bytes: 0,
         added_at: now_ms(),
         accepted: true,
+        priority: false,
+        note: String::new(),
     })
 }
 

@@ -84,6 +84,7 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	TtsRequest,
+	SourcePatch,
 	UnitStruggling,
 	UpdateCheck,
 	WidgetReply
@@ -117,6 +118,8 @@ export interface Api {
 	deleteSource(id: string): Promise<void>;
 	/** Lets agents open a link that came in an imported course. */
 	acceptSource(id: string): Promise<Source>;
+	/** Flags a source as a priority or comments on it; agents see both. A field left out stays as it was. */
+	patchSource(id: string, patch: SourcePatch): Promise<Source>;
 	/** Starts the map builder; `choices` are New course's videos and card kinds. */
 	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
 	/** What omp hears in a learner's words about a new course (503 when it can't: New course goes on without). */
@@ -423,6 +426,7 @@ export const http: Api = {
 	sourceUrl: (id) => `${BASE}/sources/${enc(id)}/file`,
 	deleteSource: (id) => call('DELETE', `/sources/${enc(id)}`),
 	acceptSource: (id) => call('POST', `/sources/${enc(id)}/accept`),
+	patchSource: (id, patch) => call('PATCH', `/sources/${enc(id)}`, patch),
 	build: (courseId, instructions, choices) => call('POST', `/courses/${enc(courseId)}/build`, { ...choices, instructions }),
 	hear: (b) => call('POST', '/hear', b),
 	tts: async (b) => (await request('POST', '/tts', b)).blob(),

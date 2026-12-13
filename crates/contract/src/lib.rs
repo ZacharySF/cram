@@ -138,6 +138,12 @@ pub struct Source {
     /// (the import preview lists them; `POST /sources/:id/accept`); everything added on this computer is allowed.
     #[serde(default = "allowed")]
     pub accepted: bool,
+    /// The learner flagged it as a priority: agents lean on it first (`PATCH /sources/:id`). Local, never shared.
+    #[serde(default)]
+    pub priority: bool,
+    /// The learner's comment on it, for the agents: what to use it for, which parts matter. Local, never shared.
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -2469,6 +2475,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         UnitFlag,
         UnitFlagPatch,
         UnitStruggling,
+        SourcePatch,
         SchedulerInfo,
         Visibility,
         Me,
@@ -2662,6 +2669,17 @@ pub struct UnitFlagPatch {
 #[serde(rename_all = "camelCase")]
 pub struct UnitStruggling {
     pub struggling: bool,
+}
+
+/// The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left
+/// out stays as it was; an empty or blank note clears it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourcePatch {
+    #[specta(optional)]
+    pub priority: Option<bool>,
+    #[specta(optional)]
+    pub note: Option<String>,
 }
 
 // ───────────────────────────── priming ("Find what you know") ─────────────────────────────

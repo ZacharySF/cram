@@ -613,6 +613,9 @@ fn apply(
             bytes,
             added_at: now,
             accepted: s.kind != SourceKind::Link || accept_links,
+            // the learner's own marks stay on the sharer's computer
+            priority: false,
+            note: String::new(),
         };
         db::insert_source(tx, &source)?;
         db::set_origin(tx, Shared::Sources, &id, Some((&s.key, &share::source_hash(s))))?;

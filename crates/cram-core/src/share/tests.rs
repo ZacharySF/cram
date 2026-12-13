@@ -113,6 +113,8 @@ impl Local {
                 bytes: s.bytes,
                 added_at: NOW,
                 accepted: true,
+                priority: false,
+                note: String::new(),
             });
             self.track(&id, &s.key, source_hash(s));
         }
@@ -349,6 +351,8 @@ fn sharer() -> Local {
         bytes: 1234,
         added_at: NOW,
         accepted: true,
+        priority: false,
+        note: String::new(),
     }];
     let mut a = unit("a", "Vectors", 2, NOW - 3 * DAY);
     a.source_refs = vec![SourceRef { source_id: "src".into(), locator: "ch. 12".into() }];

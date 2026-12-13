@@ -213,6 +213,8 @@ pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
         bytes: 30,
         added_at: now_ms(),
         accepted: true,
+        priority: false,
+        note: String::new(),
     };
     let s = source.clone();
     app.db.call(move |c| db::insert_source(c, &s)).await.expect("source");

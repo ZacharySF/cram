@@ -530,9 +530,11 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
             return Err("no units to ask about".to_owned());
         }
         let ceiling = quiz.config.count;
+        let limits = quiz::plan_limits(&snap.view(), &scope, &prereqs);
         let mut message = format!(
-            "Plan a {} quiz before writing it: decide how many questions these units need. At most {ceiling} \
-             questions.\n{kinds_line}",
+            "Plan a {} quiz before writing it: decide how many questions these units need. Start from one point per \
+             objective; add a second only where an objective holds a separate skill. At most {ceiling} questions, \
+             and no more per unit than its limit below.\n{kinds_line}",
             enc(&quiz.config.kind)
         );
         if quiz.config.kind == QuizKind::Mock {
@@ -544,12 +546,17 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
         message.push_str("\n# Units in scope\n");
         for id in &scope {
             let w = snap.unit(id).map_or(1, |u| u.weight);
-            message.push_str(&format!("\n## “{}” (unitId: {id}), exam weight {w} of 3\n{}", unit_title(id), about(id)));
+            message.push_str(&format!(
+                "\n## “{}” (unitId: {id}), exam weight {w} of 3, at most {} points\n{}",
+                unit_title(id),
+                limits.get(id).copied().unwrap_or(1),
+                about(id)
+            ));
         }
         if !prereqs.is_empty() {
             message.push_str(
-                "\n# Prerequisites to review\nA few points on what the units above actually build on, at most about \
-                 a quarter of the plan.\n",
+                "\n# Prerequisites to review\nAt most one point each, only on what the units above actually use; \
+                 leave out a prerequisite they don't lean on.\n",
             );
             for id in &prereqs {
                 message.push_str(&format!("\n## “{}” (unitId: {id})\n{}", unit_title(id), about(id)));
@@ -562,11 +569,10 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
             "\nCall `plan_questions` once with every point, grouped by unit in the order above. Don't write questions \
              yet.",
         );
-        let units: HashSet<&str> = scope.iter().chain(&prereqs).map(String::as_str).collect();
         let plan = author
             .ask(&message, "plan_questions", |v| {
                 let a: PlanArg = args("plan_questions", v)?;
-                quiz::validate_plan(a.points, &units, &quiz.config.kinds, ceiling)
+                quiz::validate_plan(a.points, &limits, &quiz.config.kinds, ceiling)
             })
             .await
             .map_err(|e| format!("planning: {e}"))?;
@@ -1453,7 +1459,8 @@ mod tests {
             let input = UnitInput {
                 title: title.into(),
                 summary: String::new(),
-                objectives: vec![format!("Use the {title}")],
+                // Seven objectives: room for up to 14 points each.
+                objectives: (1..=7).map(|i| format!("Use the {title}, case {i}")).collect(),
                 est_minutes: 60,
                 weight: 2,
                 module: String::new(),

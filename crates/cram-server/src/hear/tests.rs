@@ -150,7 +150,10 @@ async fn a_date_in_the_past_goes_back_to_the_hearer_to_fix() {
         ],
     );
     let heard = hear(&app, "phys 206 exam is the 3rd").await.expect("heard");
-    assert_eq!((heard.course.as_str(), heard.exam_day.as_deref(), heard.exam_time), ("PHYS 206", Some(ahead.as_str()), None));
+    assert_eq!(
+        (heard.course.as_str(), heard.exam_day.as_deref(), heard.exam_time),
+        ("PHYS 206", Some(ahead.as_str()), None)
+    );
     assert_eq!(heard.minutes_per_day, None, "0 is not said");
     let sent = read(&bin, "in.jsonl");
     assert!(sent.contains(r#""isError":true"#) && sent.contains("before today"), "{sent}");
@@ -196,5 +199,9 @@ fn the_exam_day_and_time_are_read_strictly() {
     let too_many = validate(json!({ "minutesPerDay": 900 }), clock).unwrap_err();
     assert!(too_many.contains("0 to 600"), "{too_many}");
     let long = validate(json!({ "course": "x".repeat(100), "topics": vec!["t"; 20] }), clock).expect("valid");
-    assert_eq!((long.course.chars().count(), long.topics.len()), (40, 1), "clipped, and one topic said 20 times is one");
+    assert_eq!(
+        (long.course.chars().count(), long.topics.len()),
+        (40, 1),
+        "clipped, and one topic said 20 times is one"
+    );
 }

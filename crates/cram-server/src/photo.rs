@@ -13,8 +13,10 @@ pub struct Photo {
 pub const KINDS: [(&str, &str); 3] = [("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")];
 
 /// PNG chunks that draw the picture (colour, transparency, animation); text, EXIF, times and the rest go.
-const PNG_KEEP: [&[u8; 4]; 14] =
-    [b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"sBIT", b"bKGD", b"acTL", b"fcTL", b"fdAT"];
+const PNG_KEEP: [&[u8; 4]; 14] = [
+    b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"sBIT", b"bKGD", b"acTL",
+    b"fcTL", b"fdAT",
+];
 
 fn be32(b: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)

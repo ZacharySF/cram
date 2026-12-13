@@ -289,7 +289,8 @@ impl ShareClient {
     }
 
     pub async fn redeem_invite(&self, token: &str, code: &str) -> ApiResult<Friends> {
-        let req = self.call(Method::POST, &["friends", "invites", "redeem"], Some(token))?.json(&json!({ "code": code }));
+        let req =
+            self.call(Method::POST, &["friends", "invites", "redeem"], Some(token))?.json(&json!({ "code": code }));
         self.account_json(req).await
     }
 

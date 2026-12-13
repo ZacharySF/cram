@@ -4,6 +4,7 @@
 	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import SureRail, { nudge } from '#lib/components/study/SureRail.svelte';
 	import Thinking from '#lib/components/study/Thinking.svelte';
@@ -49,6 +50,8 @@
 
 	const reply = $derived(widget.reply ?? sent);
 	const picks = $derived(widget.choices.length > 0);
+	/** A typed answer to a question with a code block in it: written like in an editor, shown back as code. */
+	const code = $derived(!picks && isCode(widget.prompt));
 	const answer = $derived(picks ? (picked === null ? '' : widget.choices[picked]) : typed.trim());
 	const needsSure = $derived(widget.askConfidence);
 	const ready = $derived(answer.length > 0 && (!needsSure || sure !== null));
@@ -115,7 +118,7 @@
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
 		{#if reply.stuck}
 			<p class="asked"><LifeBuoy size={14} aria-hidden="true" /> {RUNG[reply.stuck].asked}</p>
-			{#if reply.answer}<div class="given"><Markdown text={reply.answer} /></div>{/if}
+			{#if reply.answer}<div class="given"><Markdown text={code ? asCode(reply.answer) : reply.answer} /></div>{/if}
 		{:else}
 			{#if verdict !== null}
 				<p class="verdict" class:right={verdict} role="status">
@@ -127,7 +130,7 @@
 			{#if picks}
 				<ChoiceList choices={widget.choices} picked={pick >= 0 ? pick : null} right={widget.answer ?? null} revealed />
 			{:else}
-				<div class="given"><Markdown text={reply.answer} /></div>
+				<div class="given"><Markdown text={code ? asCode(reply.answer) : reply.answer} /></div>
 			{/if}
 			{#if widget.explanation}<div class="why"><Markdown text={widget.explanation} /></div>{/if}
 		{/if}
@@ -150,7 +153,7 @@
 		{#if picks}
 			<ChoiceList choices={widget.choices} bind:picked disabled={!!busy} />
 		{:else}
-			<textarea class="dx-textarea" bind:value={typed} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
+			<textarea class="dx-textarea" bind:value={typed} use:codeTyping={code} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
 		{/if}
 		{#if needsSure}<SureRail bind:value={sure} disabled={!!busy} />{/if}
 		{#if widget.askThinking}<Thinking bind:value={thinking} />{/if}

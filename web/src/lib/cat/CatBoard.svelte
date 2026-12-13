@@ -111,6 +111,14 @@
 		--dx-line-2: oklch(0.3 0.08 262 / 0.35);
 		--dx-line-3: oklch(0.3 0.08 262 / 0.5);
 		--dx-pane-solid: oklch(0.985 0.004 262);
+		/* code in marker colours: red keywords, green strings, blue names */
+		--md-code-keyword: oklch(0.5 0.19 27);
+		--md-code-type: oklch(0.5 0.13 60);
+		--md-code-function: oklch(0.48 0.15 255);
+		--md-code-string: oklch(0.5 0.14 150);
+		--md-code-number: oklch(0.52 0.15 45);
+		--md-code-meta: oklch(0.48 0.1 210);
+		--md-code-deletion: oklch(0.5 0.19 27);
 		/* diagrams in the cat's hand */
 		--md-diagram-font: 'Patrick Hand', 'Comic Sans MS', cursive;
 		block-size: 100%;

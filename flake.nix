@@ -33,7 +33,7 @@
               ];
             };
             fetcherVersion = 4;
-            hash = "sha256-ts+G/D8MtgFSyDZHIHmCn+XVFws+71SAW3ZM2zchDzo=";
+            hash = "sha256-f+q2zRx2+56cSXGsRZrtKg3ozXPA9SRFgukh14tVLaY=";
           };
 
           src = fs.toSource {

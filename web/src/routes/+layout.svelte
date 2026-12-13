@@ -9,6 +9,7 @@
 	import { page } from '$app/state';
 	import Field from '#lib/dx/Field.svelte';
 	import Palette, { type PaletteItem } from '#lib/dx/Palette.svelte';
+	import Parallax from '#lib/dx/Parallax.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import ReloadBar from '#lib/components/ReloadBar.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
@@ -158,7 +159,11 @@
 
 <div class="dx root" style={cssVars()}>
 	<Field />
-	<div class="app">{@render children()}</div>
+	<div class="app">
+		{@render children()}
+		<!-- making a course over any page keeps the depth behind the sheet; Home and the course screens draw their own, so this one waits -->
+		{#if ui.newCourse}<Parallax />{/if}
+	</div>
 	{#if demo}<p class="demo dx-label" title="Showing built-in demo data, not your courses. Remove ?fixture=1 (or open with ?fixture=0) to use the real server.">Demo data</p>{/if}
 	{#if theme.cat}<div class="rainbow" aria-hidden="true"></div>{/if}
 	{#if ui.palette}<Palette {items} onclose={() => (ui.palette = false)} />{/if}

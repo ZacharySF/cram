@@ -29,7 +29,7 @@ export const PRIME_KEY = 'F';
 export const primable = (course: { quick?: boolean }) => !course.quick;
 
 /**
- * The course-wide entry (map toolbar, palette): resume an open session, find what you know on a course never
+ * The course-wide entry (the palette): resume an open session, find what you know on a course never
  * primed (or skipped), check again once it's done.
  */
 export function primeEntry(status: PrimingStatus, session: PrimingSession | null | undefined): { label: string; hint: string } {

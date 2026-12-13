@@ -1,6 +1,5 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
-	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import X from '@lucide/svelte/icons/x';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -15,8 +14,8 @@
 	import PrimingOffer from '#lib/components/priming/PrimingOffer.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import { newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { PRIME_KEY, isOpen, primable, primeEntry } from '#lib/priming.ts';
+	import { newQuiz, reviewUnits } from '#lib/actions.ts';
+	import { isOpen } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -35,18 +34,6 @@
 			store.priming.value !== undefined &&
 			(g.course.priming === 'notStarted' || g.course.priming === 'inProgress')
 	);
-	// the persistent way in, next to Add unit (the offer can be closed; this can't)
-	const entry = $derived(primeEntry(g.course.priming, store.priming.value));
-	let primeBusy = $state(false);
-	async function primeNow() {
-		primeBusy = true;
-		try {
-			await startPriming(store);
-		} finally {
-			primeBusy = false;
-		}
-	}
-
 	// opening another unit (or closing) starts it on its first page: drops a linked `part`
 	function show(id: string | null) {
 		const u = new URL(page.url.href);
@@ -141,11 +128,6 @@
 		</div>
 		{#if g.units.length}
 			<div class="corner">
-				{#if primable(g.course)}
-					<Button variant="quiet" busy={primeBusy} disabled={primeBusy} title={`${entry.label}: ${entry.hint} (${PRIME_KEY})`} aria-keyshortcuts={PRIME_KEY} onclick={primeNow}>
-						{#snippet icon()}<ScanSearch />{/snippet}{entry.label}
-					</Button>
-				{/if}
 				<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add unit</Button>
 			</div>
 		{/if}

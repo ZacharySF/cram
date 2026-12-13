@@ -227,11 +227,15 @@ async fn patch_course(State(app): S, Path(id): Path<String>, Json(b): Json<Cours
 /// deleted and the error says why.
 async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
     let cid = id.clone();
-    let course = app.db.call(move |c| db::course(c, &cid)).await?;
+    let (course, quizzes) = app.db.call(move |c| Ok((db::course(c, &cid)?, db::quizzes(c, &cid)?))).await?;
     app.unlist_first(&course).await?;
     chat::close_course(&app, &id);
     let cid = id.clone();
     app.db.call(move |c| db::delete_course(c, &cid)).await?;
+    for q in &quizzes {
+        app.agents.stop_writing(&q.id);
+        app.agents.progress_clear(&q.id);
+    }
     let dir = app.course_dir(&id);
     if let Err(e) = tokio::fs::remove_dir_all(&dir).await
         && e.kind() != std::io::ErrorKind::NotFound

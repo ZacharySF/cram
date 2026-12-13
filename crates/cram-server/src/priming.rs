@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::prompts::Prompt;
 use crate::agent::tools::args;
-use crate::agent::workers::{self, Patience, QuestionArg, Worker, validate_question};
+use crate::agent::workers::{self, Patience, QuestionArg, WRITE_TIMEOUT, Worker, validate_question};
 use crate::app::{AppRef, Snapshot, clock, new_id, now_ms};
 use crate::db::{self, PrimingAnswerRow, SessionRow};
 use crate::error::{ApiErr, ApiResult};
@@ -925,6 +925,9 @@ async fn renew_prove_it(app: &AppRef, course_id: &str) -> ApiResult<Option<Id>> 
         ProveItPlan::Keep(id) => return Ok(Some(id)),
         ProveItPlan::Renew { delete, create } => {
             for quiz_id in delete {
+                // A quiz still being written has a writer to stop.
+                app.agents.stop_writing(&quiz_id);
+                app.agents.progress_clear(&quiz_id);
                 app.emit(Event::QuizChanged { course_id: course_id.to_owned(), quiz_id });
             }
             create
@@ -1300,7 +1303,8 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     let types = snap.course.settings.question_types;
     let message = writer_message(&units, &sources, types);
     let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, &[TOOL], None).await?;
-    let result = worker.run(&message, TOOL, Patience::Unlimited, 1, |v| validate_bank(v, &units, types)).await;
+    let result =
+        worker.run(&message, TOOL, Patience::Within(WRITE_TIMEOUT), 1, |v| validate_bank(v, &units, types)).await;
     worker.close();
     result
 }

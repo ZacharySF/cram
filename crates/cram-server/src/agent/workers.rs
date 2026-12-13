@@ -24,6 +24,9 @@ use futures_util::future::BoxFuture;
 
 const GRADE_TIMEOUT: Duration = Duration::from_secs(90);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// A writer nobody can stop (cram sheet, priming bank, multiple-choice rewrite) gives up after this long, so a stuck
+/// one frees its writer slot. Generous: at Max effort a healthy writer can think quietly for many minutes.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Why a stopped writer ended.
 pub const STOPPED: &str = "stopped";
@@ -33,8 +36,8 @@ pub const STOPPED: &str = "stopped";
 pub enum Patience {
     /// A short job someone is waiting on (grading, checking, hearing): given up after this long.
     Within(Duration),
-    /// A writer: as long as it needs. A quiet agent is thinking (at Max effort it can be silent a long time), not
-    /// stuck; only its process exiting, the model reporting an error, or a stop ends it early.
+    /// A quiz writer, which the learner can stop: as long as it needs. A quiet agent is thinking (at Max effort it can
+    /// be silent a long time), not stuck; only its process exiting, the model reporting an error, or a stop ends it.
     Unlimited,
 }
 
@@ -677,11 +680,12 @@ async fn write_questions(
     narrator.note("Starting the question writer");
     let tools: &[&str] =
         if job.quiz.config.auto_count { &["plan_questions", "submit_questions"] } else { &["submit_questions"] };
-    let spawned = tokio::select! {
-        w = Worker::spawn(app, course_id, Prompt::QuizWriter, tools, job.quiz.config.effort) => w,
-        () = stop.cancelled() => Err(STOPPED.to_owned()),
-    };
-    let mut worker = spawned?;
+    // Not raced against `stop`: dropping a spawn midway leaks its prompt file and a not-yet-ready omp.
+    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, tools, job.quiz.config.effort).await?;
+    if stop.is_cancelled() {
+        worker.close();
+        return Err(STOPPED.to_owned());
+    }
     worker.stop_on(stop);
     worker.narrate(narrator);
     let written = write_with(app, job, &mut worker).await;
@@ -787,7 +791,7 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
                 quiz::validate_plan(a.points, &limits, &quiz.config.kinds, ceiling)
             })
             .await
-            .map_err(|e| format!("planning: {e}"))?;
+            .map_err(|e| if e == STOPPED { e } else { format!("planning: {e}") })?;
         quiz = store_plan(app, &quiz.id, plan).await?;
         author.note(&format!("Planned {} questions", quiz.plan.len()));
     }
@@ -1144,7 +1148,7 @@ fn agent_rewriter(
         let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
         let mut worker = Worker::spawn(&app, &course_id, Prompt::QuizWriter, &["submit_questions"], None).await?;
         let written = worker
-            .run(&message, "submit_questions", Patience::Unlimited, 1, |v| {
+            .run(&message, "submit_questions", Patience::Within(WRITE_TIMEOUT), 1, |v| {
                 validate_questions(v, targets.len(), &allowed, &units)
             })
             .await;

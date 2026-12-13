@@ -440,8 +440,11 @@ function anchors(it: Item, s: ArrayLike<number>): [number, number][] {
 				[sh.from(s), 0],
 				[sh.to(s), 0]
 			];
-		case 'function':
-			return sh.domain ? [[sh.domain[0](s), NaN] as [number, number], [sh.domain[1](s), NaN]] : [];
+		case 'function': {
+			// its open and closed dots are drawn wherever they are: the window has to reach them
+			const ends: [number, number][] = sh.domain ? [[sh.domain[0](s), NaN], [sh.domain[1](s), NaN]] : [];
+			return [...ends, ...sh.dots.map((d): [number, number] => [d.x(s), NaN])];
+		}
 		case 'parametric': {
 			const out: [number, number][] = [];
 			const [a, b] = [sh.t[0](s), sh.t[1](s)];

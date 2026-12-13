@@ -113,3 +113,8 @@ test('an asymptote breaks the curve and widens the window to its line', () => {
 	const stroke = draw(m, v, []).prims.find((p) => p.k === 'stroke');
 	assert.ok(stroke?.k === 'stroke' && stroke.d.split('M').length - 1 === 2, 'two branches, no line down the pole');
 });
+
+test('a hole outside the usual window widens it so the dot shows', () => {
+	const f = fit(load('{"items": [{"type": "function", "fn": "(x^2-49)/(x-7)", "open": [7]}]}'));
+	assert.deepEqual([f.x0, f.x1], [-5, 8]);
+});

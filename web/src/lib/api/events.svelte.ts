@@ -404,6 +404,7 @@ class Live {
 			if (s.graph.value) void s.graph.load();
 			if (s.plan.value) void s.plan.load();
 			if (s.quizzes.value) void s.quizzes.load();
+			for (const r of s.quiz.values()) if (r.value) void r.load();
 			for (const r of s.progress.values()) void r.load();
 			for (const r of s.messages.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();

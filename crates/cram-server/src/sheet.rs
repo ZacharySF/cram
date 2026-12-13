@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::prompts::Prompt;
 use crate::agent::tools::args;
-use crate::agent::workers::{Patience, Worker};
+use crate::agent::workers::{Patience, WRITE_TIMEOUT, Worker};
 use crate::app::{AppRef, Snapshot, clock, now_ms};
 use crate::db::{self, SheetRow};
 use crate::error::{ApiErr, ApiResult};
@@ -342,7 +342,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     }
     message.push_str(&format!("\nCall `{TOOL}` once with every section."));
     let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, &[TOOL], None).await?;
-    let result = worker.run(&message, TOOL, Patience::Unlimited, 1, |v| validate(v, &units)).await;
+    let result = worker.run(&message, TOOL, Patience::Within(WRITE_TIMEOUT), 1, |v| validate(v, &units)).await;
     worker.close();
     let now = now_ms();
     Ok(result?

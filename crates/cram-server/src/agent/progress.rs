@@ -184,12 +184,15 @@ impl Narrator {
                 self.say(ProgressKind::Thought, &paragraph);
             }
         }
-        if !self.said && self.thought.len() > PARAGRAPH {
-            let long = std::mem::take(&mut self.thought);
-            self.say(ProgressKind::Thought, &long);
-            self.said = true;
-        } else if self.said {
-            self.thought.clear();
+        if self.said || self.thought.len() > PARAGRAPH {
+            let rest = std::mem::take(&mut self.thought);
+            if !std::mem::replace(&mut self.said, true) {
+                self.say(ProgressKind::Thought, &rest);
+            }
+            // Half of a paragraph break may have come in this delta: keep it for the next one to complete.
+            if rest.ends_with('\n') {
+                self.thought.push('\n');
+            }
         }
     }
 
@@ -282,16 +285,20 @@ mod tests {
 
     #[test]
     fn a_long_unbroken_thought_is_said_once_cut_short() {
-        let (mut n, lines) = heard();
-        for _ in 0..40 {
-            n.frame(&update("thinking_delta", json!({ "delta": "word ".repeat(10) })));
+        for ending in [&["end\n\nNext thought."][..], &["end\n", "\nNext thought."]] {
+            let (mut n, lines) = heard();
+            for _ in 0..40 {
+                n.frame(&update("thinking_delta", json!({ "delta": "word ".repeat(10) })));
+            }
+            for delta in ending {
+                n.frame(&update("thinking_delta", json!({ "delta": delta })));
+            }
+            n.frame(&json!({ "type": "message_end", "messageId": "m1", "message": { "role": "assistant" } }));
+            let said = said(&lines);
+            assert_eq!(said.len(), 2, "{ending:?}: {said:?}");
+            assert!(said[0].1.ends_with('…') && said[0].1.chars().count() == LONGEST);
+            assert_eq!(said[1], (ProgressKind::Thought, "Next thought.".to_owned()), "{ending:?}");
         }
-        n.frame(&update("thinking_delta", json!({ "delta": "end\n\nNext thought." })));
-        n.frame(&json!({ "type": "message_end", "messageId": "m1", "message": { "role": "assistant" } }));
-        let said = said(&lines);
-        assert_eq!(said.len(), 2, "{said:?}");
-        assert!(said[0].1.ends_with('…') && said[0].1.chars().count() == LONGEST);
-        assert_eq!(said[1], (ProgressKind::Thought, "Next thought.".to_owned()));
     }
 
     #[test]

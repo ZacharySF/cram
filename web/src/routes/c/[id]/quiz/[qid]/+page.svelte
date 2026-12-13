@@ -116,8 +116,9 @@
 	});
 	/** Stops the writer: the quiz fails as stopped, with Try again and what the writer did. */
 	let stopping = $state(false);
-	/** Stop asks first: stopping throws away what's been written. */
-	let confirmStop = $state(false);
+	/** Stop asks first: stopping throws away what's been written. The quiz it asks about, so a later quiz on this page
+	 * (Try again, Retake) starts unasked. */
+	let confirmStop = $state<string | null>(null);
 	async function stopWriting() {
 		stopping = true;
 		try {
@@ -443,6 +444,27 @@
 	</header>
 
 	<main class="stage">
+		{#snippet writerActions(from: number)}
+			<div class="row end acts">
+				<button type="button" class="dx-link see" class:open={seeing} aria-expanded={seeing} aria-controls="writer-log" onclick={() => (seeing = !seeing)}>
+					<ChevronRight size={13} aria-hidden="true" />{seeing ? 'Hide progress' : 'See progress'}
+				</button>
+				{#if confirmStop === qid && !stopping}
+					<span class="stop-ask" role="group" aria-label="Stop writing?">
+						<span class="dx-hint">Stop writing? What's written so far is lost.</span>
+						<button type="button" class="dx-link stop" onclick={() => { confirmStop = null; void stopWriting(); }}>Stop</button>
+						<button type="button" class="dx-link" onclick={() => (confirmStop = null)}>Keep writing</button>
+					</span>
+				{:else}
+					<button type="button" class="dx-link stop" disabled={stopping} onclick={() => (confirmStop = qid)}>{stopping ? 'Stopping…' : 'Stop writing'}</button>
+				{/if}
+			</div>
+			{#if seeing}
+				<div id="writer-log" class="logwrap">
+					<WriterLog lines={progress?.value ?? []} {from} empty={progress?.error ? `Couldn’t load the progress: ${progress.error}` : 'Starting the writer…'} />
+				</div>
+			{/if}
+		{/snippet}
 		{#if res.error && !quiz}
 			<div class="dx-error" role="alert"><span>Couldn’t open the quiz: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
 		{:else if !quiz || !cfg}
@@ -452,6 +474,7 @@
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
 				<p class="writing"><Loader kind="spiral" size={18} label="Planning" /> <span>Planning the questions{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
 				<p class="dx-hint">The writer is working out how many questions these units need, each point once (at most {cfg.count}). Then it writes them; the quiz opens here by itself.</p>
+				{@render writerActions(quiz.createdAt)}
 			</section>
 		{:else if quiz.status === 'writing'}
 			<section class="intro">
@@ -462,25 +485,7 @@
 						? `a quiz this long is written in ${Math.ceil(cfg.count / 15)} parts of about 15 questions, and at high effort can take 20 minutes or more.`
 						: 'a short quiz takes a minute or two, longer at high effort.'} It opens here by itself.
 				</p>
-				<div class="row end acts">
-					<button type="button" class="dx-link see" class:open={seeing} aria-expanded={seeing} aria-controls="writer-log" onclick={() => (seeing = !seeing)}>
-						<ChevronRight size={13} aria-hidden="true" />{seeing ? 'Hide progress' : 'See progress'}
-					</button>
-					{#if confirmStop && !stopping}
-						<span class="stop-ask" role="group" aria-label="Stop writing?">
-							<span class="dx-hint">Stop writing? What's written so far is lost.</span>
-							<button type="button" class="dx-link stop" onclick={() => { confirmStop = false; void stopWriting(); }}>Stop</button>
-							<button type="button" class="dx-link" onclick={() => (confirmStop = false)}>Keep writing</button>
-						</span>
-					{:else}
-						<button type="button" class="dx-link stop" disabled={stopping} onclick={() => (confirmStop = true)}>{stopping ? 'Stopping…' : 'Stop writing'}</button>
-					{/if}
-				</div>
-				{#if seeing}
-					<div id="writer-log" class="logwrap">
-						<WriterLog lines={progress?.value ?? []} from={quiz.createdAt} empty={progress?.error ? `Couldn’t load the progress: ${progress.error}` : 'Starting the writer…'} />
-					</div>
-				{/if}
+				{@render writerActions(quiz.createdAt)}
 			</section>
 		{:else if quiz.status === 'failed'}
 			<section class="intro">

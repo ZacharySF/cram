@@ -232,7 +232,7 @@ modified.
 | POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions of the kinds the course's Question types allow; with `autoCount` it first plans them with `plan_questions`: the accepted plan is stored in `Quiz.plan` and `config.count` becomes its length, `QuizChanged` then; `QuizChanged` when Ready/Failed) |
 | GET `/quizzes/:id` | → `Quiz` |
 | GET `/quizzes/:id/progress` | → `ProgressLine[]`: the writer's last 50 lines while the quiz is written (and after it failed, until the server restarts); each new one also arrives as `QuizProgress` |
-| POST `/quizzes/:id/stop` | → `Quiz`: stops the writer (its omp is killed) and the quiz fails as stopped, keeping its progress log; a quiz Writing with no writer (the server restarted under it) fails the same way; one no longer Writing comes back unchanged. Deleting a quiz being written stops its writer too |
+| POST `/quizzes/:id/stop` | → `Quiz`: stops the writer (its omp is killed) and the quiz fails as stopped, keeping its progress log; a quiz Writing with no writer (the server restarted under it) fails the same way; one no longer Writing comes back unchanged. Deleting a quiz being written stops its writer too, whether it is deleted by hand, with its course, or replaced by a renewed Prove it quiz |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
 | POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
@@ -363,11 +363,12 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
   so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
   checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
-- **How long a worker may take** (`workers::Patience`): writers (quiz questions, priming questions, cram sheet, the
-  multiple-choice rewrite) take as long as they need (`Unlimited`): a quiet agent is thinking, not stuck, so they end
-  early only when omp's process exits (the error quotes its last stderr lines), the model reports an error, or the
-  learner stops the quiz writer. Grading (90 s), checking (30 s) and the hearer (90 s), which someone waits on, keep
-  one fixed deadline (`Within`).
+- **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
+  writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
+  omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
+  nobody can stop (priming questions, cram sheet, the multiple-choice rewrite) give up after `WRITE_TIMEOUT` (20 min),
+  so a stuck one frees its writer slot. Grading (90 s), checking (30 s) and the hearer (90 s), which someone waits on,
+  keep one fixed deadline (`Within`).
 - **Quiz writing progress** (`agent/progress.rs`): the quiz writer's frames become `ProgressLine`s, a thinking
   paragraph each, each built-in tool call in the words of its intent (`Reading Stewart §2.3 p. 95`), a running count
   while `submit_questions` streams (`Writing question 4 of 12`, counted on the streamed `unitId` keys; a count replaces

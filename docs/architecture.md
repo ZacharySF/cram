@@ -111,9 +111,11 @@ pub mod quiz {
     pub fn allocate(view: &CourseView, config: &QuizConfig, clock: Clock) -> Vec<(Id, u8)>;
     /// The units a quiz asks about: the scope (whole course when empty) and, apart, its prerequisites.
     pub fn scope(view: &CourseView, config: &QuizConfig) -> (Vec<Id>, Vec<Id>);
-    /// An Auto quiz's plan as the writer sent it: 1..=ceiling points, units in scope, allowed kinds, no two
-    /// testing the same thing.
-    pub fn validate_plan(points: Vec<PlannedQuestion>, units: &HashSet<&str>, kinds: &[QuestionKind], ceiling: u8)
+    /// Most points per unit in an Auto plan: 2 × objectives (+1 at exam weight 3) in scope, 1 per prerequisite.
+    pub fn plan_limits(view: &CourseView, scope: &[Id], prereqs: &[Id]) -> HashMap<Id, usize>;
+    /// An Auto quiz's plan as the writer sent it: 1..=ceiling points, units of `limits` and within each unit's
+    /// limit, allowed kinds, no two testing the same thing.
+    pub fn validate_plan(points: Vec<PlannedQuestion>, limits: &HashMap<Id, usize>, kinds: &[QuestionKind], ceiling: u8)
         -> Result<Vec<PlannedQuestion>, String>;
     /// Practice and mock exams default to Auto (`auto_count`, `count` = the kind's most as the ceiling).
     pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> QuizConfig;

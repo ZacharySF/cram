@@ -177,16 +177,27 @@ async fn pre_priming_database_migrates_additively() {
             [],
         )
         .expect("unit");
+        c.execute(
+            "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at) \
+             VALUES ('s1', 'c1', 'Stewart.pdf', 'textbook', '/books/stewart.pdf', 10, 1)",
+            [],
+        )
+        .expect("source");
     }
     let db = Db::open(&path).expect("migrate");
-    let (course, units, version) = db
+    let (course, units, sources, version) = db
         .call(|c| {
             let v: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            Ok((db::course(c, "c1")?, db::units(c, "c1")?, v))
+            Ok((db::course(c, "c1")?, db::units(c, "c1")?, db::sources(c, "c1")?, v))
         })
         .await
         .expect("read");
-    assert_eq!(version, 19);
+    assert_eq!(version, db::MIGRATIONS.len() as i64, "every migration ran");
+    assert!(
+        !sources[0].priority && sources[0].note.is_empty(),
+        "sources from before marks are plain: {:?}",
+        sources[0]
+    );
     assert_eq!(course.priming, PrimingStatus::NotStarted);
     assert_eq!(course.visibility, Visibility::Private, "courses from before accounts are private");
     assert!(!course.quick, "courses from before quick crams are ordinary courses");

@@ -37,6 +37,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/017_unit_struggling.sql"),
     include_str!("../migrations/018_chat_images.sql"),
     include_str!("../migrations/019_quiz_plan.sql"),
+    include_str!("../migrations/020_source_priority_note.sql"),
 ];
 
 #[derive(Clone)]
@@ -174,6 +175,8 @@ fn source_row(r: &Row) -> rusqlite::Result<Source> {
         bytes: u64::try_from(r.get::<_, i64>("bytes")?).unwrap_or(0),
         added_at: r.get("added_at")?,
         accepted: r.get("accepted")?,
+        priority: r.get("priority")?,
+        note: r.get("note")?,
     })
 }
 
@@ -661,8 +664,8 @@ pub fn source(c: &Connection, id: &str) -> ApiResult<Source> {
 
 pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
     c.execute(
-        "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at, accepted) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO sources (id, course_id, name, kind, path, bytes, added_at, accepted, priority, note) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             x.id,
             x.course_id,
@@ -671,7 +674,9 @@ pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
             x.path,
             i64::try_from(x.bytes).unwrap_or(i64::MAX),
             x.added_at,
-            x.accepted
+            x.accepted,
+            x.priority,
+            x.note
         ],
     )?;
     Ok(())
@@ -680,6 +685,15 @@ pub fn insert_source(c: &Connection, x: &Source) -> ApiResult<()> {
 /// The learner allowed agents to open this source.
 pub fn accept_source(c: &Connection, id: &str) -> ApiResult<Source> {
     c.execute("UPDATE sources SET accepted = 1 WHERE id = ?1", [id])?;
+    source(c, id)
+}
+
+/// The learner's marks on a source: a field left `None` stays as it was. The note arrives checked and trimmed.
+pub fn set_source_marks(c: &Connection, id: &str, priority: Option<bool>, note: Option<&str>) -> ApiResult<Source> {
+    c.execute(
+        "UPDATE sources SET priority = COALESCE(?2, priority), note = COALESCE(?3, note) WHERE id = ?1",
+        params![id, priority, note],
+    )?;
     source(c, id)
 }
 

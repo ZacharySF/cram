@@ -4024,6 +4024,15 @@ export function createFixture(): Api {
 			emit({ type: 'graphChanged', courseId: s.courseId });
 			return clone(s);
 		},
+		async patchSource(sid, patch) {
+			await tick();
+			const s = db.sources.find((x) => x.id === sid);
+			if (!s) throw new Error('That source is gone.');
+			if (patch.priority != null) s.priority = patch.priority;
+			if (patch.note != null) s.note = patch.note.trim();
+			emit({ type: 'graphChanged', courseId: s.courseId });
+			return clone(s);
+		},
 		async build(cid, instructions, choices) {
 			await tick();
 			const c: Chat = {

@@ -1625,11 +1625,24 @@ export type Source = {
 	 *  (the import preview lists them; `POST /sources/:id/accept`); everything added on this computer is allowed.
 	 */
 	accepted?: boolean,
+	/**  The learner flagged it as a priority: agents lean on it first (`PATCH /sources/:id`). Local, never shared. */
+	priority?: boolean,
+	/**  The learner's comment on it, for the agents: what to use it for, which parts matter. Local, never shared. */
+	note?: string,
 };
 
 export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other" | 
 /**  A web page or video: `path` holds its `http(s)` address and `bytes` is 0. Agents read it with `read`. */
 "link";
+
+/**
+ *  The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left
+ *  out stays as it was; an empty or blank note clears it.
+ */
+export type SourcePatch = {
+	priority?: boolean | null,
+	note?: string | null,
+};
 
 export type SourceRef = {
 	sourceId: string,

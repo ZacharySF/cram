@@ -82,8 +82,15 @@ pub fn source_lines(sources: &[Source]) -> String {
         .map(|s| {
             // Shared without the file: only its name and page references exist here.
             let path = if s.path.is_empty() { "(file not on this machine)" } else { s.path.as_str() };
-            let note = if s.kind == SourceKind::Link { " (a web page or video: `read` the address)" } else { "" };
-            format!("- {} · {} · {} · {path}{note}", s.id, enc(&s.kind), s.name)
+            let hint = if s.kind == SourceKind::Link { " (a web page or video: `read` the address)" } else { "" };
+            let priority = if s.priority { " · PRIORITY (the learner wants this one used first)" } else { "" };
+            // one line per source, however the learner wrapped their comment
+            let note = if s.note.is_empty() {
+                String::new()
+            } else {
+                format!(" · learner's note: {}", s.note.split_whitespace().collect::<Vec<_>>().join(" "))
+            };
+            format!("- {} · {} · {} · {path}{hint}{priority}{note}", s.id, enc(&s.kind), s.name)
         })
         .collect::<Vec<_>>()
         .join("\n")

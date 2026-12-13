@@ -208,6 +208,7 @@ modified.
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
 | DELETE `/sources/:id` | → 204 |
+| PATCH `/sources/:id` | `SourcePatch` `{priority?, note?}` → `Source` (the learner flags it as a priority or comments on it; both reach every agent's source list, and stay local: never shared) |
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
 | POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
@@ -390,7 +391,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 
 | Tool | Roles | Does |
 |---|---|---|
-| `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path). |
+| `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path, priority, the learner's note). |
 | `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: `quiz::results` plus `comesBack` for sure misses already carded, counts per focus), weak objectives, recent mistakes and confident errors, its prior, Find what you know answers with notes, and the questions the learner said they're `struggling` with. |
 | `learner_profile` | all | Calibration, recent mistakes, leeches, what is due, plan for today. |
 | `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. |

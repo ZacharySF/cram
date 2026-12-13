@@ -133,6 +133,8 @@ async fn make(
             bytes: f.bytes,
             added_at: course.created_at,
             accepted: true,
+            priority: false,
+            note: String::new(),
         });
     }
     let (c, u) = (course.clone(), unit.clone());

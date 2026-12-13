@@ -185,3 +185,59 @@ async fn a_shared_link_keeps_its_address_only_with_sources_and_waits_to_be_allow
         std::fs::remove_dir_all(&a.data).ok();
     }
 }
+
+#[tokio::test]
+async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
+    let app = app("priority");
+    let c = course(&app).await;
+    let s = app.add_link(c.id.clone(), link("https://pages.cs.wisc.edu/~remzi/OSTEP/", "OSTEP")).await.expect("link");
+    assert!(!s.priority && s.note.is_empty(), "new sources are plain: {s:?}");
+
+    let p = app
+        .patch_source(
+            s.id.clone(),
+            SourcePatch { priority: Some(true), note: Some("  Chapters 4–6 are the exam.  ".into()) },
+        )
+        .await
+        .expect("patch");
+    assert!(p.priority);
+    assert_eq!(p.note, "Chapters 4–6 are the exam.");
+
+    // one field at a time: the other stays
+    let p = app
+        .patch_source(s.id.clone(), SourcePatch { priority: None, note: Some("Skip the appendix.".into()) })
+        .await
+        .expect("note");
+    assert!(p.priority, "priority kept when only the note changes");
+    let stored = app
+        .db
+        .call({
+            let id = s.id.clone();
+            move |c| db::source(c, &id)
+        })
+        .await
+        .expect("stored");
+    assert_eq!((stored.priority, stored.note.as_str()), (true, "Skip the appendix."));
+
+    let lines = source_lines(std::slice::from_ref(&stored));
+    assert!(lines.contains("PRIORITY"), "{lines}");
+    assert!(lines.contains("learner's note: Skip the appendix."), "{lines}");
+
+    // taking it back
+    let p = app
+        .patch_source(s.id.clone(), SourcePatch { priority: Some(false), note: Some("   ".into()) })
+        .await
+        .expect("clear");
+    assert!(!p.priority && p.note.is_empty());
+    let lines = source_lines(std::slice::from_ref(&p));
+    assert!(!lines.contains("PRIORITY") && !lines.contains("note"), "{lines}");
+
+    let long = "x".repeat(crate::priming::NOTE_MAX + 1);
+    let err =
+        app.patch_source(s.id.clone(), SourcePatch { priority: None, note: Some(long) }).await.expect_err("too long");
+    assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
+    let err =
+        app.patch_source("nope".into(), SourcePatch { priority: Some(true), note: None }).await.expect_err("missing");
+    assert_eq!(err.status, axum::http::StatusCode::NOT_FOUND);
+    std::fs::remove_dir_all(&app.data).ok();
+}

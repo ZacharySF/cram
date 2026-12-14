@@ -92,7 +92,8 @@
 	];
 	const GROUPS = ['Study', 'Course'] as const;
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
-	const isOn = (href: string) => (href === '' ? here === '' || here === '/' : here.startsWith(href));
+	// a unit's page is part of the map
+	const isOn = (href: string) => (href === '' ? here === '' || here === '/' || here.startsWith('/unit/') : here.startsWith(href));
 	const rest = NAV.filter((n) => !n.phone);
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
 

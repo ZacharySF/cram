@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
@@ -25,11 +24,11 @@
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
 	 * modules as soft glows in the palette's hues with an ordered dither through them, chats as small round nodes
 	 * tethered under their units. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit
-	 * frames it. Click a unit to open it, Shift-click to select several, drag to pin it, double-click to unpin,
-	 * Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one. `cover` is how
-	 * much of the map's right side the open unit's panel hides, so opening a unit there brings it into view.
+	 * frames it. Click a unit to open its page, Shift-click to select several, drag to pin it, double-click to unpin,
+	 * Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one. `from` is the
+	 * unit whose page you came back from: the map starts at it and marks it, its links lit.
 	 */
-	let { store, open, cover = 0, onopen }: { store: CourseStore; open: string | null; cover?: number; onopen: (id: string) => void } = $props();
+	let { store, from, onopen }: { store: CourseStore; from: string | null; onopen: (id: string) => void } = $props();
 
 	const g = $derived(store.graph.value!);
 	let moved = $state(new Map<string, { x: number; y: number }>());
@@ -109,7 +108,7 @@
 			.map((s) => L.units.get(s.unitId))
 			.filter((p) => p !== undefined)
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
-		const v = startView(L.bounds, vw, vh, (open ? L.units.get(open) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
+		const v = startView(L.bounds, vw, vh, (from ? L.units.get(from) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
 		animate = smooth && !reducedMotion();
 		k = v.k;
 		tx = v.tx;
@@ -137,30 +136,6 @@
 		void L.bounds.h;
 		void g.units.length;
 		if (!touched && vw && vh) fit(g.units.length > 0);
-	});
-
-	// a unit opened under its own panel slides into the part of the map left showing (only when there is such a part),
-	// also once the map has its size on a first load straight onto a unit
-	$effect(() => {
-		const id = open;
-		const hidden = cover;
-		const room = vw - hidden;
-		void vh;
-		untrack(() => {
-			const p = id ? L.units.get(id) : undefined;
-			if (!p || !hidden || room < NODE_W * k + 48) return;
-			const left = tx + (p.x - NODE_W / 2) * k;
-			const right = tx + (p.x + NODE_W / 2) * k;
-			const top = ty + (p.y - NODE_H / 2) * k;
-			const bottom = ty + (p.y + NODE_H / 2) * k;
-			const dx = right > room - 24 ? room - 24 - right : left < 24 ? 24 - left : 0;
-			const dy = bottom > vh - 64 ? vh - 64 - bottom : top < 56 ? 56 - top : 0;
-			if (!dx && !dy) return;
-			touched = true;
-			animate = !reducedMotion();
-			tx += dx;
-			ty += dy;
-		});
 	});
 
 	function zoomAt(f: number, cx = vw / 2, cy = vh / 2) {
@@ -408,7 +383,7 @@
 				{@const b = L.units.get(p.to)}
 				{#if a && b}
 					{@const key = `${p.from}>${p.to}`}
-					{@const hot = edgeSel === key || open === p.from || open === p.to}
+					{@const hot = edgeSel === key || from === p.from || from === p.to}
 					<path class="edge" class:hot d={edgePath(a, b, L.ports.get(key))} marker-end={hot ? 'url(#arrow-on)' : 'url(#arrow)'} />
 					<path
 						class="hit"
@@ -453,7 +428,7 @@
 					class:knew={!cells && mark === 'knew'}
 					class:refresh={!cells && mark === 'refresh'}
 					class:outside={!!cells && !c}
-					class:open={open === u.id}
+					class:from={from === u.id}
 					class:picked={ui.selected.includes(u.id)}
 					class:dragging={moved.has(u.id)}
 					data-unit={u.id}
@@ -659,7 +634,7 @@
 	.unit.fading {
 		border-color: color-mix(in oklch, var(--dx-a2) 60%, transparent);
 	}
-	.unit.open {
+	.unit.from {
 		border-color: var(--dx-ink);
 		box-shadow: 0 0 0 1px var(--dx-ink);
 	}

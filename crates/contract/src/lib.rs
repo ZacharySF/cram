@@ -1791,6 +1791,25 @@ pub struct HearRequest {
     pub text: String,
 }
 
+/// What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardRewriteRequest {
+    pub ask: String,
+}
+
+/// A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+/// this through `PATCH /cards/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDraft {
+    pub kind: CardKind,
+    pub front: String,
+    pub back: String,
+    pub explanation: String,
+    pub hint: String,
+}
+
 /// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -2431,6 +2450,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewLink,
         CheckedLink,
         HearRequest,
+        CardRewriteRequest,
+        CardDraft,
         Heard,
         TtsRequest,
         ApiError,

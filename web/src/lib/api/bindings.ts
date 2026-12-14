@@ -171,6 +171,18 @@ export type Card = {
 	createdAt: number,
 };
 
+/**
+ *  A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+ *  this through `PATCH /cards/{id}`.
+ */
+export type CardDraft = {
+	kind: CardKind,
+	front: string,
+	back: string,
+	explanation: string,
+	hint: string,
+};
+
 export type CardInput = {
 	unitId: string,
 	kind: CardKind,
@@ -199,6 +211,11 @@ export type CardPatch = {
 	hint?: string | null,
 	kind?: CardKind | null,
 	suspended?: boolean | null,
+};
+
+/**  What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words. */
+export type CardRewriteRequest = {
+	ask?: string,
 };
 
 export type Chat = {

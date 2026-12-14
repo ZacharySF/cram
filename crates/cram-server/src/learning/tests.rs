@@ -66,6 +66,7 @@ async fn cpp(app: &Arc<App>) -> (Course, Vec<Unit>) {
         explanation: "Because the pointer stores the address.".into(),
         hint: "Think of an arrow.".into(),
         source_locator: String::new(),
+        provenance: None,
     };
     let inputs = vec![
         card(&units[0], CardKind::Problem, "What does `*p` give after `int x = 4; int* p = &x;`?", "`4`"),

@@ -8,6 +8,7 @@
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import Quote from '@lucide/svelte/icons/quote';
 	import Loader from '#lib/dx/Loader.svelte';
+	import Orbit from '#lib/dx/Orbit.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
@@ -189,7 +190,7 @@
 			</article>
 		{/each}
 		{#if session.working}
-			<p class="working"><Loader kind="spiral" size={14} label="The agent is working" /> <span class="dx-label">Working</span></p>
+			<p class="working"><Orbit size={18} label="The agent is thinking" /> <span class="dx-label">Thinking</span></p>
 		{:else if chat.status === 'asking'}
 			<p class="working dx-label">{session.lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}

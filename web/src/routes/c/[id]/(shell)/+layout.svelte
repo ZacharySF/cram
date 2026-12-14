@@ -45,9 +45,10 @@
 	/**
 	 * The course shell. Down the left, one sidebar: the logo with search, share and your profile; Continue, today's
 	 * one next step; the sections; and Collapse (`[`). Folded (by hand, or on its own under 1140px) it floats over the
-	 * screen as a slim rail: the logo and tools, the play button, and one button each for Study and Course; pointed at
-	 * (or reached with the keyboard) it opens over the screen as the whole sidebar. On the right, the agent dock: the
-	 * course's chats in tabs, beside the screen, half and half, or full screen over everything, the sidebar too (`/`
+	 * screen as a slim rail: the logo and tools, the play button, one button each for Study and Course (their sections
+	 * in a panel beside them on hover), and Expand at the foot, the only way to the whole sidebar. On the right, the
+	 * agent dock: the course's chats in tabs, beside the screen, half and half, or full screen over everything, the
+	 * sidebar too, which comes back over it while the pointer is at the left edge (`/`
 	 * opens it and puts the cursor in its box). On phones a top row holds the course and the play button, the
 	 * sections move to a tab bar at the bottom, and the dock is a full-screen layer. The play button continues what
 	 * the learner was last on while it is unfinished, else begins today's next step.
@@ -167,11 +168,22 @@
 	const beginLift = $derived(beginDown ? 1 : beginHot ? 0.5 : 0);
 	let anchors = $state<{ top?: HTMLElement; rail?: HTMLElement }>({});
 	const choosing = $derived(ui.whatsNext === id);
-	// the folded rail opens as the whole sidebar while pointed at, while the keyboard is in it, or while What's next
-	// (hung off its play button) is open
-	let railHover = $state(false);
-	let railKeys = $state(false);
-	const folded = $derived(strip && !railHover && !railKeys && !choosing);
+	// folded unless expanded with the button at its foot (or `[`); Study and Course show their sections on hover
+	const folded = $derived(strip);
+	// full-screen chat: the pointer at the left edge brings the sidebar back over it; it goes again once the pointer is
+	// past the sidebar (and its Study / Course panels), whichever way it got there
+	let edgeHover = $state(false);
+	const edgePeek = $derived(edgeHover && dockOpen && dock.size === 'full' && !ui.dock.phone);
+	let railEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!edgePeek) return;
+		const away = (e: PointerEvent) => {
+			const r = railEl?.getBoundingClientRect();
+			if (r && e.clientX > r.right + 16 && !railEl?.contains(e.target as Node)) edgeHover = false;
+		};
+		addEventListener('pointermove', away);
+		return () => removeEventListener('pointermove', away);
+	});
 
 	let area = $state<HTMLElement>();
 
@@ -242,7 +254,25 @@
 {/snippet}
 
 <Parallax />
-<div class="shell" class:strip class:folded class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
+{#snippet links(group: (typeof GROUPS)[number])}
+	{#each NAV.filter((n) => n.group === group) as n, i (n.label)}
+		{@const on = isOn(n.href)}
+		<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined}>
+			<n.icon aria-hidden="true" />
+			<span class="label">{n.label}</span>
+		</a>
+		{#if group === 'Study' && i === 1}
+			<button type="button" class="place dx-dith" aria-pressed={dockOpen} title={dockOpen ? 'Close the tutor dock (/ opens it)' : 'Open the tutor dock (/)'} onclick={() => ui.dock.toggle(id)}>
+				<MessagesSquare aria-hidden="true" />
+				<span class="label">Tutor</span>
+				<kbd class="hint-key">/</kbd>
+			</button>
+		{/if}
+	{/each}
+{/snippet}
+
+{#if dockOpen && dock.size === 'full'}<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>{/if}
+<div class="shell" class:strip class:folded class:edge-peek={edgePeek} class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
 	<header class="top dx-pane">
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
 		<CourseSwitcher current={g.course} {sub} />
@@ -250,20 +280,11 @@
 		{@render begin(true, 'top')}
 	</header>
 
-	<aside
-		class="rail dx-pane"
-		aria-label="Course sidebar"
-		onpointerenter={() => (railHover = true)}
-		onpointerleave={() => (railHover = false)}
-		onfocusin={(e) => (railKeys = (e.target as HTMLElement).matches(':focus-visible'))}
-		onfocusout={(e) => {
-			if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) railKeys = false;
-		}}
-	>
+	<aside class="rail dx-pane" aria-label="Course sidebar" bind:this={railEl}>
 		<div class="head">
 			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!folded} /></a>
 			<div class="tools">
-				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /><span class="rail-label" aria-hidden="true">Search</span></button>
+				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
 				<button
 					type="button"
 					class="tool dx-dith"
@@ -271,10 +292,10 @@
 					aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
 					data-tip="Share"
 					onclick={() => (ui.share = id)}
-					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}<span class="rail-label" aria-hidden="true">Share</span></button
+					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
 				>
 				<a href={profile.href} class="tool me dx-dith" title={profile.name} aria-label={profile.name} data-tip={profile.name}
-					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<Settings2 aria-hidden="true" />{/if}<span class="rail-label" aria-hidden="true">{profile.initials ? 'You' : 'Settings'}</span></a
+					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<Settings2 aria-hidden="true" />{/if}</a
 				>
 			</div>
 		</div>
@@ -282,35 +303,33 @@
 			{@render begin(folded, 'rail')}
 			<span class="rail-label" aria-hidden="true">Continue</span>
 		</div>
-		<!-- folded: one button per group; pointing at the rail opens the whole sidebar with every section -->
+		<!-- folded: one button per group, its sections in a panel beside it while pointed at (or focused) -->
 		<div class="mini" aria-hidden={!folded}>
-			<a href={`/c/${id}`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Study' && isOn(n.href))} tabindex="-1"><BookOpen aria-hidden="true" /><span class="rail-label">Study</span></a>
-			<a href={`/c/${id}/insights`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Course' && isOn(n.href))} tabindex="-1"><Library aria-hidden="true" /><span class="rail-label">Course</span></a>
+			{#each [{ group: 'Study', href: '', icon: BookOpen }, { group: 'Course', href: '/insights', icon: Library }] as const as m (m.group)}
+				<div class="fly">
+					<a href={`/c/${id}${m.href}`} class="place dx-dith" class:on={NAV.some((n) => n.group === m.group && isOn(n.href))} aria-haspopup="true"
+						><m.icon aria-hidden="true" /><span class="rail-label">{m.group}</span></a
+					>
+					<div class="flyout">
+						<nav class="fly-panel dx-pane dx-raised" aria-label={m.group}>
+							<span class="group-label dx-label">{m.group}</span>
+							{@render links(m.group)}
+						</nav>
+					</div>
+				</div>
+			{/each}
 		</div>
 		<nav class="places" aria-label="Course">
 			{#each GROUPS as group (group)}
 				<div class="group">
 					<span class="group-label dx-label">{group}</span>
-					{#each NAV.filter((n) => n.group === group) as n, i (n.label)}
-						{@const on = isOn(n.href)}
-						<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined} data-tip={n.label}>
-							<n.icon aria-hidden="true" />
-							<span class="label">{n.label}</span>
-						</a>
-						{#if group === 'Study' && i === 1}
-							<button type="button" class="place dx-dith" aria-pressed={dockOpen} data-tip="Tutor · /" title={dockOpen ? 'Close the tutor dock (/ opens it)' : 'Open the tutor dock (/)'} onclick={() => ui.dock.toggle(id)}>
-								<MessagesSquare aria-hidden="true" />
-								<span class="label">Tutor</span>
-								<kbd class="hint-key">/</kbd>
-							</button>
-						{/if}
-					{/each}
+					{@render links(group)}
 				</div>
 			{/each}
 		</nav>
 		<div class="foot">
-			<button type="button" class="place dx-dith" title={strip ? 'Keep the sidebar open ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Keep the sidebar open' : 'Collapse the sidebar'} aria-expanded={!strip} onclick={toggleRail}>
-				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">{strip ? 'Keep open' : 'Collapse'}</span><kbd class="hint-key">[</kbd>
+			<button type="button" class="place dx-dith" title={strip ? 'Expand the sidebar ([)' : 'Collapse the sidebar ([)'} aria-label={strip ? 'Expand the sidebar' : 'Collapse the sidebar'} aria-expanded={!strip} data-tip="Expand · [" onclick={toggleRail}>
+				{#if strip}<PanelLeftOpen aria-hidden="true" />{:else}<PanelLeftClose aria-hidden="true" />{/if}<span class="label">{strip ? 'Expand' : 'Collapse'}</span><kbd class="hint-key">[</kbd>
 			</button>
 		</div>
 	</aside>
@@ -668,6 +687,29 @@
 	.mini {
 		display: none;
 	}
+	/* its sections, in a panel beside the rail while the group's button is pointed at or focused */
+	.fly {
+		position: relative;
+	}
+	.flyout {
+		display: none;
+		position: absolute;
+		z-index: 45;
+		inset-block-start: -10px;
+		inset-inline-start: 100%;
+		/* a bridge, so the pointer can cross from the button into the panel */
+		padding-inline-start: 12px;
+	}
+	.fly:hover .flyout,
+	.fly:focus-within .flyout {
+		display: block;
+	}
+	.fly-panel {
+		display: grid;
+		gap: 1px;
+		min-inline-size: 196px;
+		padding: 10px 6px 6px;
+	}
 
 	/* ── the screen and the dock ── */
 	.area {
@@ -700,6 +742,27 @@
 		.shell.strip[data-dock='full'] .area {
 			padding-inline-start: 0;
 		}
+		/* the strip at the left edge that brings the sidebar back over a full-screen chat */
+		.edge-hot {
+			position: fixed;
+			z-index: 39;
+			inset-block: 0;
+			inset-inline-start: 0;
+			inline-size: 12px;
+		}
+		.shell[data-dock='full'].edge-peek .rail {
+			display: flex;
+			position: fixed;
+			z-index: 40;
+			inset-block: calc(var(--dx-gap) + 6px);
+			inset-inline-start: calc(var(--dx-gap) + 6px);
+			background: var(--dx-pane-2);
+			border-color: var(--dx-line-2);
+			box-shadow: 0 16px 40px -18px oklch(0 0 0 / 0.8);
+		}
+		.shell[data-dock='full'].edge-peek:not(.strip) .rail {
+			inline-size: var(--rail);
+		}
 	}
 	.main {
 		min-inline-size: 0;
@@ -725,9 +788,9 @@
 
 	/*
 	 * Folded (under 1140px unless picked, or by hand): the sidebar floats over the screen's left edge as a slim
-	 * rail read top to bottom: the logo, Continue, Study and Course, and at the foot search, share and your profile,
-	 * each named under its icon. Pointed at (or reached with the keyboard) the rail opens over the screen as the whole
-	 * sidebar. The screen takes the whole width, kept clear of the rail.
+	 * rail read top to bottom: the logo, Continue, Study and Course (named under their icons, their sections in a
+	 * panel beside them on hover), and at the foot search, share, your profile and Expand, icons only. Expand opens
+	 * the whole sidebar. The screen takes the whole width, kept clear of the rail.
 	 */
 	.shell.strip {
 		grid-template-columns: minmax(0, 1fr);
@@ -797,9 +860,29 @@
 		padding-block-start: 14px;
 		border-block-start: 1px solid var(--dx-line);
 	}
-	.folded .places,
-	.folded .foot {
+	.folded .places {
 		display: none;
+	}
+	/* Expand, under the tools at the foot: the only way to the whole sidebar */
+	.folded .foot {
+		order: 2;
+		margin-block-start: 0;
+		padding-block-start: 8px;
+	}
+	.folded .foot .label,
+	.folded .foot .hint-key {
+		display: none;
+	}
+	/* inside a group's panel the sections read as rows again, named, without the rail's tooltips */
+	.folded .fly-panel .place {
+		flex-direction: row;
+		justify-content: flex-start;
+		gap: 10px;
+		padding: 0 10px;
+		min-block-size: 34px;
+	}
+	.folded .fly-panel .group-label {
+		padding: 0 10px 4px;
 	}
 	.folded .place,
 	.folded .tool {
@@ -811,11 +894,10 @@
 		justify-content: center;
 		gap: 5px;
 		/* room under the name for the dither strip that marks hover and the current group */
-		padding: 7px 0 15px;
+		padding: 7px 0 11px;
 		min-block-size: 0;
 	}
 	.folded .place:hover .rail-label,
-	.folded .tool:hover .rail-label,
 	.folded .place.on .rail-label {
 		color: var(--dx-ink);
 	}

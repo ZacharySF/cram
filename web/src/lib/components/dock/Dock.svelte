@@ -7,7 +7,7 @@
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import { untrack } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
-	import Braille from '#lib/dx/Braille.svelte';
+	import Orbit from '#lib/dx/Orbit.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import ChatList from './ChatList.svelte';
 	import ChatView from './ChatView.svelte';
@@ -160,7 +160,7 @@
 					<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
 						{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
 						<span class="name">{title}</span>
-						{#if t.chat?.status === 'working'}<Braille label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
+						{#if t.chat?.status === 'working'}<Orbit size={14} label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
 					</button>
 					<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => ui.dock.closeTab(store.id, t.id)}><X /></button>
 				</div>

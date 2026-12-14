@@ -364,7 +364,6 @@
 	/** A unit the learner said they know (not proven yet), or one that only needs a refresher. */
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
 		!u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
-	const marks = $derived(new Set(g.units.map((u) => priorMark(u, stateOf.get(u.id)?.status)).filter(Boolean)));
 	/**
 	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
 	 * the accent, some of it in a3, new left plain, the one being asked marked; units outside it fade back.
@@ -533,22 +532,14 @@
 		<button type="button" class="dx-icon" aria-label="Fit all cards" title="Fit all cards (0)" onclick={() => ((touched = false), fitAll())}><Maximize /></button>
 	</div>
 
-	<p class="legend dx-label" aria-hidden="true">
-		{#if cells}
+	{#if cells}
+		<p class="legend dx-label" aria-hidden="true">
 			<span><i class="sw p-known"></i>known</span>
 			<span><i class="sw p-partial"></i>some of it</span>
 			<span><i class="sw p-new"></i>new</span>
 			<span><i class="sw p-asking"></i>asking now</span>
-		{:else}
-			<span><i class="sw mastered"></i>mastered</span>
-			<span><i class="sw learning"></i>learning</span>
-			<span><i class="sw fading"></i>fading</span>
-			<span><i class="sw ready"></i>ready</span>
-			{#if marks.has('knew')}<span><i class="sw knew"></i>knew it, prove it</span>{/if}
-			{#if marks.has('refresh')}<span><i class="sw refresh"></i>refresher</span>{/if}
-			<span class="keys"><kbd>shift</kbd> drag to link · drag to pin</span>
-		{/if}
-	</p>
+		</p>
+	{/if}
 
 	{#if linkError}
 		<div class="link-error dx-error" role="alert" transition:dissolve={{ duration: 160 }}>
@@ -834,28 +825,6 @@
 		block-size: 8px;
 		border: 1px solid var(--dx-line-3);
 	}
-	.sw.mastered {
-		background: var(--dx-accent);
-		border-color: var(--dx-accent);
-	}
-	.sw.learning {
-		background: var(--dx-a3);
-		border-color: var(--dx-a3);
-	}
-	.sw.fading {
-		background: var(--dx-a2);
-		border-color: var(--dx-a2);
-	}
-	.sw.ready {
-		border-color: var(--dx-accent);
-	}
-	.sw.knew {
-		border: 1px dashed var(--dx-accent);
-	}
-	.sw.refresh {
-		border-color: var(--dx-a3);
-		background: linear-gradient(to top, var(--dx-a3) 50%, transparent 50%);
-	}
 	.sw.p-known {
 		background: var(--dx-accent);
 	}
@@ -883,9 +852,6 @@
 		color: var(--dx-accent-ink);
 	}
 	@media (max-width: 760px) {
-		.keys {
-			display: none;
-		}
 		.legend {
 			inset-block-end: 58px;
 		}

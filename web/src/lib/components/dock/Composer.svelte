@@ -13,15 +13,9 @@
 	 * A chat's message box, pinned at the foot of the dock's ChatView and of the Cat tutor's stage: Enter sends, Shift
 	 * Enter breaks the line, Stop while the agent works, the effort chip under it. Pictures come in by pasting, by
 	 * dropping them on the chat (the view hands drops to the session) or with the picture button (the camera on a
-	 * phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus; `branching`: the
-	 * chat above lets a selection branch, so the hint says so.
+	 * phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus.
 	 */
-	let {
-		session,
-		el = $bindable(),
-		branching = true,
-		onsent
-	}: { session: ChatSession; el?: HTMLTextAreaElement; branching?: boolean; onsent?: () => void } = $props();
+	let { session, el = $bindable(), onsent }: { session: ChatSession; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
 	const chat = $derived(session.chat);
 	const full = $derived(session.pictures.length + session.preparing >= MAX_PICTURES);
@@ -109,7 +103,6 @@
 	</div>
 	<div class="under">
 		{#if !session.agentOff}<EffortChip {chat} store={session.store} />{/if}
-		<p class="dx-hint keys"><kbd>enter</kbd> send · <kbd>shift enter</kbd> new line{branching ? ' · select text to branch' : ''}</p>
 	</div>
 </form>
 
@@ -239,15 +232,7 @@
 		align-items: center;
 		gap: 6px 12px;
 	}
-	.keys {
-		margin: 0;
-		font-family: var(--dx-mono);
-		font-size: 11px;
-	}
 	@media (pointer: coarse) {
-		.keys {
-			display: none;
-		}
 		/* a 44px target for the × on a touch screen, the visible box staying small */
 		.drop::after {
 			content: '';
@@ -263,9 +248,6 @@
 	@media (max-width: 760px) {
 		.compose {
 			padding-block-end: 10px;
-		}
-		.keys {
-			display: none;
 		}
 	}
 </style>

@@ -33,6 +33,16 @@ import type {
 	CramSession,
 	CramSheet,
 	Depth,
+	DialId,
+	Dials,
+	LabPair,
+	LearningCatalog,
+	LearningProfile,
+	PairAnswer,
+	Promise as Vow,
+	Telling,
+	TuneQuestion,
+	TypeShare,
 	FriendRequest,
 	Friends,
 	AuthStart,
@@ -104,6 +114,52 @@ const wait = (ms: number) => {
 	setTimeout(resolve, ms);
 	return promise;
 };
+
+/** The learning-type catalog as the server serves it (`GET /api/learning/catalog`; crates/cram-core/src/learning.rs). */
+const LEARNING_CATALOG: LearningCatalog = {
+	dials: [
+		{ id: 'start', name: 'How a new idea starts', low: { label: 'Show me one solved', does: 'a worked example first, then steps fade as you take over' }, high: { label: 'Let me try first', does: 'a question first; you reason it out before anything is explained' }, evidence: 'Worked examples help most when an idea is new; questions first help once you have a foothold.' },
+		{ id: 'see', name: 'What leads', low: { label: 'Words and symbols', does: 'the formula and a precise sentence lead, the picture backs them up' }, high: { label: 'The picture', does: 'a diagram leads every idea, the formula is read off it' }, evidence: 'Everyone gets both (dual coding); this picks which one comes first.' },
+		{ id: 'hook', name: 'Why or how first', low: { label: 'Straight to how', does: 'the mechanics right away, the meaning once it works' }, high: { label: 'Why it matters', does: 'a story or analogy first, so the mechanics have somewhere to land' }, evidence: 'Concrete examples and analogies help ideas stick when they connect to something you know.' },
+		{ id: 'pace', name: 'Chunk size', low: { label: 'Bite-sized', does: 'one small step per message, a check after each' }, high: { label: 'Deep dive', does: 'the whole idea in one go, then a harder check at the end' }, evidence: 'Small steps keep working memory free; longer runs suit ideas you already half know.' },
+		{ id: 'push', name: 'How hard it pushes', low: { label: 'Build momentum', does: 'warm, quick wins first, hints offered early' }, high: { label: 'Earn every level', does: 'strict: no answer until you have tried twice, levels only on proof' }, evidence: 'Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.' },
+		{ id: 'prove', name: 'How you prove it', low: { label: 'Drill it', does: 'quick recall sprints and spaced cards' }, high: { label: 'Explain it back', does: 'you teach it back in your own words; the tutor finds the gaps' }, evidence: 'Retrieval practice and self-explanation both beat rereading; people lean to one.' }
+	],
+	types: [
+		{ id: 'sparring', name: 'The Sparring Partner', motto: 'Ask me. Don’t tell me.', dials: { start: 90, see: 35, hook: 30, pace: 35, push: 90, prove: 85 }, promises: ['One question at a time, and I wait for your answer.', 'Wrong? I ask a narrower question instead of giving it away.', 'A level goes up only after you show it twice.'], lineage: 'Socratic questioning, after Jane Street’s socratic-tutor' },
+		{ id: 'apprentice', name: 'The Apprentice', motto: 'Show me one, then let me do one.', dials: { start: 10, see: 45, hook: 40, pace: 20, push: 35, prove: 30 }, promises: ['Every new idea starts with one fully worked example.', 'Each next example leaves one more step for you.', 'Short checks after every step, so nothing slips.'], lineage: 'Worked examples with fading' },
+		{ id: 'cartographer', name: 'The Cartographer', motto: 'Show me the whole map first.', dials: { start: 40, see: 90, hook: 75, pace: 75, push: 50, prove: 60 }, promises: ['Every idea comes with a picture you can point at.', 'We start from where it sits in the big picture.', 'Formulas get read off the diagram, not memorised.'], lineage: 'Dual coding and concept maps' },
+		{ id: 'storyteller', name: 'The Storyteller', motto: 'Tell me why it matters.', dials: { start: 45, see: 40, hook: 95, pace: 60, push: 40, prove: 80 }, promises: ['A real situation or analogy before any symbols.', 'I connect each idea to one you already know.', 'You retell it in your own words to lock it in.'], lineage: 'Concrete examples and elaboration' },
+		{ id: 'tinkerer', name: 'The Tinkerer', motto: 'Let me break it first.', dials: { start: 95, see: 60, hook: 20, pace: 30, push: 70, prove: 40 }, promises: ['You get a problem before the lesson; the near-miss teaches.', 'Small, hands-on steps you can test right away.', 'Then the clean explanation, tied to what you tried.'], lineage: 'Productive failure' },
+		{ id: 'sprinter', name: 'The Sprinter', motto: 'Just the moves. Then drill me.', dials: { start: 30, see: 20, hook: 10, pace: 15, push: 75, prove: 10 }, promises: ['Straight to the method, no detours.', 'Fast recall rounds until it is automatic.', 'Spaced cards bring it back right before you forget.'], lineage: 'Retrieval practice and spacing' }
+	]
+};
+const DIAL_IDS: DialId[] = ['start', 'see', 'hook', 'pace', 'push', 'prove'];
+const clampDial = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+
+/** The server's scoring (cram-core learning::score): each pick pulls its dial toward its side, faster picks a bit more. */
+function scoreLab(answers: PairAnswer[]): Dials {
+	const d: Record<DialId, number> = { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 };
+	for (const a of answers) {
+		const target = a.side === 'low' ? 0 : a.side === 'high' ? 100 : 50;
+		const w = a.ms === 0 ? 1 : 1 + 0.5 * Math.max(0, Math.min(1, (8000 - a.ms) / 6500));
+		d[a.dial] += (target - d[a.dial]) * 0.45 * w;
+	}
+	return Object.fromEntries(DIAL_IDS.map((k) => [k, clampDial(d[k])])) as Dials;
+}
+
+/** The nearest two types with shares (cram-core learning::mix): the learner's dials projected onto the line between them. */
+function mixOf(d: Dials): TypeShare[] {
+	const dist = (t: Dials) => DIAL_IDS.reduce((s, k) => s + (t[k] - d[k]) ** 2, 0);
+	const [a, b] = [...LEARNING_CATALOG.types].sort((x, y) => dist(x.dials) - dist(y.dials));
+	const len = DIAL_IDS.reduce((s, k) => s + (b.dials[k] - a.dials[k]) ** 2, 0);
+	const t = len ? Math.max(0, Math.min(1, DIAL_IDS.reduce((s, k) => s + (d[k] - a.dials[k]) * (b.dials[k] - a.dials[k]), 0) / len)) : 0;
+	const share = Math.max(50, Math.min(100, Math.round((1 - t) * 100)));
+	return [
+		{ typeId: a.id, share },
+		{ typeId: b.id, share: 100 - share }
+	];
+}
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -1232,6 +1288,8 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
+		mode: null,
+		strictness: null,
 		status: 'idle',
 		error: '',
 		createdAt: t - 22 * DAY,
@@ -1247,6 +1305,8 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
+		mode: null,
+		strictness: null,
 		status: 'asking',
 		error: '',
 		createdAt: t - 2 * DAY,
@@ -1262,6 +1322,8 @@ function seed(): Db {
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
 		effort: 'extraHigh',
+		mode: null,
+		strictness: null,
 		status: 'idle',
 		error: '',
 		createdAt: t - 40 * MIN,
@@ -1277,6 +1339,8 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
+		mode: null,
+		strictness: null,
 		status: 'asking',
 		error: '',
 		createdAt: t - 12 * MIN,
@@ -3584,6 +3648,54 @@ export function createFixture(): Api {
 	};
 	const tick = async () => wait(120);
 
+	// the learning type (crates/cram-server/src/learning.rs): kept here only, like the server keeps it on this computer
+	let learning: LearningProfile | null = null;
+	const tunes = new Map<string, { q: TuneQuestion; answered: boolean }>();
+	const learningChanged = (p: LearningProfile) => {
+		p.updatedAt = now();
+		learning = p;
+		emit({ type: 'learningChanged' });
+		return clone(p);
+	};
+	/** A demo cut of the server's pairs: the course's weightiest units with cards, told both ways. */
+	const labPairs = (cid: string): LabPair[] => {
+		const units = unitsOf(cid)
+			.map((u) => ({ u, cards: db.cards.filter((c) => c.unitId === u.id && !c.suspended) }))
+			.sort((a, b) => Number(b.cards.length > 0) - Number(a.cards.length > 0) || b.u.weight - a.u.weight || a.u.title.localeCompare(b.u.title))
+			.slice(0, 4);
+		if (!units.length) throw new Error('This course has no units yet, so there is nothing to build the lab from.');
+		const said = (s: string) => s.replace(/\n+/g, ' ').trim();
+		const tell = (label: string, text: string, figure: string | null = null): Telling => ({ label, text, figure });
+		const plan: DialId[] = ['start', 'see', 'hook', 'pace', 'push', 'prove', 'start', 'push'];
+		return plan.map((dial, i) => {
+			const { u, cards } = units[i % units.length];
+			const card = cards[Math.floor(i / units.length) % Math.max(1, cards.length)];
+			const q = card ? said(card.front) : `What is ${u.title} for?`;
+			const a = card ? said(card.back) : u.summary;
+			const why = card?.explanation ? said(card.explanation) : u.summary;
+			const pair = (low: Telling, high: Telling, situation: string): LabPair => ({ id: `${dial}-${i + 1}`, dial, situation, low, high, unitId: u.id });
+			switch (dial) {
+				case 'start':
+					return i < 6
+						? pair(tell('Watch one solved', `**${q}**\n\n${a}\n\nNow you try the next one.`), tell('Try it first', `${q}\n\nHave a go before anything is explained.`), `Starting ${u.title}`)
+						: pair(tell('“Here’s how it’s done.”', `${a}\n\n${why}`), tell('“What do you think happens if…?”', `What do you think: ${q}`), `A new idea in ${u.title}`);
+				case 'see':
+					return pair(tell('Words and symbols', `${u.objectives[0] ?? u.title}: ${a}`), tell('The picture', `Where ${u.title} sits on your map.`, '```mermaid\nflowchart LR\n  u["' + u.title.replace(/"/g, "'") + '"]\n```'), `Seeing ${u.title}`);
+				case 'hook':
+					return pair(tell('Straight to how', a), tell('Why it matters', `${u.summary}\n\n${why}`), `Why ${u.title}?`);
+				case 'pace':
+					return pair(tell('Bite-sized', `One step: ${u.objectives[0] ?? u.title}.\n\nQuick check: ${q}`), tell('Deep dive', `${u.summary}\n\n${u.objectives.map((o) => `- ${o}`).join('\n')}\n\nThen one hard check at the end.`), `How much of ${u.title} at once`);
+				case 'push':
+					return i < 6
+						? pair(tell('Hints early', `${q}\n\n*Hint:* ${card?.hint ? said(card.hint) : why}`), tell('Earn it', `${q}\n\nNo hint until you’ve tried twice.`), `Stuck on ${u.title}`)
+						: pair(tell('“Nice, that’s it!”', `You answered: ${a}\n\nNice, that’s it! On to the next one.`), tell('“Not quite. Why would that be true?”', `You answered: ${a}\n\nNot quite. Why would that be true?`), `After an answer in ${u.title}`);
+				default:
+					return pair(tell('Drill it', cards.slice(0, 3).map((c, n) => `${n + 1}. ${said(c.front)}`).join('\n') || q), tell('Explain it back', `Explain ${u.title} to someone new, in your own words.`), `Proving ${u.title}`);
+			}
+		});
+	};
+	const newProfile = (): LearningProfile => ({ dials: { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 }, answers: [], mix: mixOf({ start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 }), promises: [], labAt: null, courseId: null, moves: [], skipped: false, updatedAt: now() });
+
 	// sharing (docs/sharing.md): the demo share service, imports and updates
 	/** Imported items the learner edited since; an update keeps their version. Starts with one KCL card. */
 	const localEdits = new Set(['c_ecen214_kcl_1']);
@@ -4045,6 +4157,8 @@ export function createFixture(): Api {
 				excerpt: '',
 				branchMessageId: null,
 				effort: choices?.effort ?? course(cid).settings.effort ?? 'normal',
+				mode: null,
+				strictness: null,
 				status: 'working',
 				error: '',
 				createdAt: now(),
@@ -4399,6 +4513,8 @@ export function createFixture(): Api {
 				excerpt: '',
 				branchMessageId: null,
 				effort: b.effort ?? db.courses.find((x) => x.id === b.courseId)?.settings.effort ?? 'normal',
+				mode: null,
+				strictness: null,
 				status: 'ready',
 				error: '',
 				createdAt: now(),
@@ -4421,6 +4537,15 @@ export function createFixture(): Api {
 			if (b.title != null) c.title = b.title;
 			if (b.unitIds != null) c.unitIds = b.unitIds;
 			if (b.effort != null) c.effort = b.effort;
+			if (b.clearTeaching) {
+				c.mode = null;
+				c.strictness = null;
+			}
+			if (b.mode != null) {
+				if (!LEARNING_CATALOG.types.some((t) => t.id === b.mode)) throw new Error('There is no such learning type.');
+				c.mode = b.mode;
+			}
+			if (b.strictness != null) c.strictness = Math.max(0, Math.min(100, Math.round(b.strictness)));
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
 		},
@@ -4459,6 +4584,13 @@ export function createFixture(): Api {
 				: '';
 			void (quiz ? quizTutor(c, quiz) : reply(c, seen + cannedReply(c, b.text)));
 		},
+		async justTellMe(cid) {
+			await tick();
+			const c = chat(cid);
+			learner(c, 'Just tell me');
+			// the server tells the tutor, for this turn only, to explain directly and then ask one check question
+			void reply(c, `${cannedReply(c, 'Just tell me')}\n\nOne check: can you say it back in a sentence?`);
+		},
 		async goOverQuiz(cid, qid) {
 			await tick();
 			const c = chat(cid);
@@ -4489,6 +4621,8 @@ export function createFixture(): Api {
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
 				effort: parent.effort,
+				mode: parent.mode,
+				strictness: parent.strictness,
 				status: b.message.trim() ? 'ready' : 'idle',
 				error: '',
 				createdAt: now(),
@@ -4980,6 +5114,88 @@ export function createFixture(): Api {
 			if (!p.name) throw new Error('Your name can’t be empty.');
 			local = p;
 			return clone(p);
+		},
+		async learningCatalog() {
+			await tick();
+			return clone(LEARNING_CATALOG);
+		},
+		async learning() {
+			await tick();
+			return clone(learning);
+		},
+		async labPairs(cid) {
+			await tick();
+			course(cid);
+			return labPairs(cid);
+		},
+		async finishLab(b) {
+			await tick();
+			const dials = scoreLab(b.answers);
+			const mix = mixOf(dials);
+			const titles = labPairs(b.courseId).map((p) => db.units.find((u) => u.id === p.unitId)?.title ?? '');
+			const strong = DIAL_IDS.filter((k) => Math.abs(dials[k] - 50) >= 10).sort((x, y) => Math.abs(dials[y] - 50) - Math.abs(dials[x] - 50)).slice(0, 3);
+			const promises: Vow[] = strong.map((k, i) => {
+				const dial = LEARNING_CATALOG.dials.find((x) => x.id === k)!;
+				const pole = dials[k] > 50 ? dial.high : dial.low;
+				return { id: `you-${k}`, text: `In ${titles[i] ?? 'every unit'}: ${pole.does}.`, dial: k, origin: 'you', struck: false };
+			});
+			const nearest = LEARNING_CATALOG.types.find((t) => t.id === mix[0].typeId)!;
+			nearest.promises.slice(0, 3 - promises.length).forEach((text, i) => promises.push({ id: `${nearest.id}-${i + 1}`, text, dial: null, origin: nearest.id, struck: false }));
+			const at = now();
+			return learningChanged({ dials, answers: b.answers, mix, promises, labAt: at, courseId: b.courseId, moves: learning?.moves ?? [], skipped: false, updatedAt: at });
+		},
+		async patchLearning(b) {
+			await tick();
+			const p = learning ? clone(learning) : newProfile();
+			if (b.dials) {
+				for (const k of DIAL_IDS) {
+					const to = clampDial(b.dials[k]);
+					if (to !== p.dials[k]) p.moves.push({ dial: k, from: p.dials[k], to, at: now(), why: b.why ?? '' });
+					p.dials[k] = to;
+				}
+				p.mix = mixOf(p.dials);
+			}
+			if (b.promises) p.promises = b.promises;
+			if (b.skipped != null) p.skipped = b.skipped;
+			return learningChanged(p);
+		},
+		async tuneQuestion(cid) {
+			await tick();
+			const c = chat(cid);
+			const known = tunes.get(cid);
+			if (known) return known.answered ? null : clone(known.q);
+			if (c.role !== 'tutor' || !db.messages.some((m) => m.chatId === cid && m.author === 'learner')) return null;
+			const q: TuneQuestion = {
+				id: `${cid}:pace`,
+				dial: 'pace',
+				question: 'Were the steps the right size?',
+				choices: [
+					{ label: 'Too big: smaller steps', delta: -14 },
+					{ label: 'About right', delta: 0 },
+					{ label: 'Too small: go deeper', delta: 12 }
+				]
+			};
+			tunes.set(cid, { q, answered: false });
+			return clone(q);
+		},
+		async answerTune(b) {
+			await tick();
+			const t = tunes.get(b.chatId);
+			if (!t || t.q.id !== b.id) throw new Error('That question is no longer open.');
+			if (t.answered) throw new Error('That question was already answered.');
+			const choice = t.q.choices[b.choice];
+			if (!choice) throw new Error('There is no such answer.');
+			t.answered = true;
+			const p = learning ? clone(learning) : newProfile();
+			const from = p.dials[t.q.dial];
+			const to = clampDial(from + choice.delta);
+			const moved = to === from ? null : { dial: t.q.dial, from, to, at: now(), why: `After “${chat(b.chatId).title}”: ${choice.label}` };
+			if (moved) {
+				p.dials[t.q.dial] = to;
+				p.moves.push(moved);
+				p.mix = mixOf(p.dials);
+			}
+			return { profile: learningChanged(p), moved };
 		},
 		// the demo keeps the photo as an object URL for this page's life, checked like the server does
 		async putLocalPhoto(photo, onProgress) {

@@ -48,6 +48,16 @@
 	);
 	const parent = $derived(chat.parentId ? store.chats.find((c) => c.id === chat.parentId) : undefined);
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
+	let excerptOpen = $state(false);
+	let excerptEl = $state<HTMLElement>();
+	let excerptClipped = $state(false);
+	$effect(() => {
+		const el = excerptEl;
+		if (!el) return;
+		const ro = new ResizeObserver(() => (excerptClipped = excerptOpen || el.scrollHeight > el.clientHeight + 1));
+		ro.observe(el);
+		return () => ro.disconnect();
+	});
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
 	const tutor = $derived(chat.role === 'tutor');
 	/** the tutor's latest message, when it waits on a question: a plain one ends in "?", an open widget card (lesson steps carry their own choices) */
@@ -160,7 +170,8 @@
 			</p>
 			{#if chat.excerpt}
 				<blockquote>
-					<Markdown text={chat.excerpt} />
+					<div class="excerpt" class:open={excerptOpen} class:clipped={excerptClipped && !excerptOpen} bind:this={excerptEl}><Markdown text={chat.excerpt} /></div>
+					{#if excerptClipped}<button type="button" class="more dx-link" onclick={() => (excerptOpen = !excerptOpen)} aria-expanded={excerptOpen}>{excerptOpen ? 'Show less' : 'Show all'}</button>{/if}
 					{#if parent}<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>{/if}
 				</blockquote>
 			{:else if parent}
@@ -305,13 +316,26 @@
 		display: grid;
 		gap: 4px;
 	}
-	blockquote :global(p) {
-		margin: 0;
-		display: -webkit-box;
-		-webkit-line-clamp: 4;
-		line-clamp: 4;
-		-webkit-box-orient: vertical;
+	/* a long passage stays a few lines tall until asked for, so the chat starts near its first message */
+	.excerpt {
+		max-block-size: 4.6lh;
 		overflow: hidden;
+	}
+	.excerpt.clipped {
+		mask-image: linear-gradient(to bottom, #000 55%, transparent);
+	}
+	.excerpt.open {
+		max-block-size: none;
+		mask-image: none;
+	}
+	.excerpt :global(:is(p, ul, ol, h1, h2, h3, h4, pre)) {
+		margin: 0 0 4px;
+		font-size: inherit;
+	}
+	.more {
+		justify-self: start;
+		font-size: 12px;
+		font-style: normal;
 	}
 	.pinned {
 		position: sticky;

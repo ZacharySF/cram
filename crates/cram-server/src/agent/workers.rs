@@ -90,7 +90,7 @@ impl Worker {
             .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?)))
             .await
             .map_err(|e| e.message)?;
-        let system = prompts::render(prompt, &snap.course, &[], &sources, clock());
+        let system = prompts::render(prompt, &snap.course, &[], &sources, None, clock());
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;

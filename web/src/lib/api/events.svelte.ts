@@ -7,6 +7,7 @@ import { api, type StreamState } from './client.ts';
 import { account } from '../account.svelte.ts';
 import { build } from '../build.svelte.ts';
 import { together } from '../components/together/room.svelte.ts';
+import { learning } from '../learning.svelte.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -397,6 +398,10 @@ class Live {
 		}
 		if (e.type === 'togetherChanged') {
 			together.apply(e.together);
+			return;
+		}
+		if (e.type === 'learningChanged') {
+			learning.changed();
 			return;
 		}
 		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;

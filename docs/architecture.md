@@ -143,6 +143,22 @@ pub mod plan {
 pub mod insights {
     pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clock) -> Insights;
 }
+
+pub mod learning {
+    pub fn catalog() -> LearningCatalog;
+    /// Every dial from 50, each pick pulling its dial toward its side; Same toward 50; quick picks a little more.
+    pub fn score(answers: &[PairAnswer]) -> Dials;
+    /// The nearest two named types, shares summing to 100.
+    pub fn mix(dials: &Dials) -> Vec<TypeShare>;
+    pub fn pairs(course: &CourseContent) -> Result<Vec<LabPair>, &'static str>;
+    pub fn from_lab(course_id: &str, answers: Vec<PairAnswer>, units: &[&str], at: Ms) -> LearningProfile;
+    pub fn turn(p: &mut LearningProfile, to: Dials, why: &str, at: Ms) -> Vec<DialMove>;
+    /// The `{{learner}}` prompt section: profile, or the chat's mode and strictness over it.
+    pub fn learner_block(l: &Learner) -> String;
+    pub fn tune_question(chat_id: &str, messages: &[ChatMessage]) -> Option<TuneQuestion>;
+    pub fn apply_tune(p: &mut LearningProfile, q: &TuneQuestion, choice: usize, chat: &str, at: Ms)
+        -> Result<Option<DialMove>, &'static str>;
+}
 ```
 
 ### Unit status rules
@@ -252,12 +268,13 @@ modified.
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
-| PATCH `/chats/:id` | `{ title?: string, unitIds?: Id[] }` → `Chat` |
+| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, mode?, strictness?, clearTeaching?}` → `Chat` (`mode`: a learning type id this chat teaches like; `strictness` 0–100 over the profile's push dial; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
 | POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
 | GET `/chats/:id/images/:name` | → the picture (only a name one of this chat's messages lists) |
 | POST `/chats/:id/stop` | → 204 |
+| POST `/chats/:id/tell` | → 204 ("Just tell me", Tutor or Guide: posts those words as the learner's and, for that turn only, CRAM tells the tutor to explain directly with `teach_step`, then ask one check question; an open question or lesson step is answered with it) |
 | POST `/chats/:id/branch` | `BranchChat` → `Chat` (new chat, parent = this; omp session forked at that message, or seeded with the transcript while the parent waits on the learner; with an empty message it waits for the learner's question) |
 | POST `/chats/:id/quiz/:quiz` | → 204 ("Learn with the tutor" after a quiz: CRAM tells the unit's open Tutor chat in its own voice, never as the learner) |
 | POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; a choice question is graded on the card at once with the key stored with the question, so it still grades after a restart; `stuck` instead of an answer climbs the stuck ladder) |
@@ -273,6 +290,13 @@ modified.
 | POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
 | POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
 | POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
+| GET `/learning/catalog` | → `LearningCatalog` (the six dials and six named learning types; the one copy, in `cram_core::learning`) |
+| GET `/learning` | → `LearningProfile \| null` (the learner's own learning type, `account.learning_json`; local only, never shared) |
+| POST `/learning/pairs` | `LabStart` → `LabPair[]` (the lab's 8 would-you-rather pairs, every dial once and start and push twice, told deterministically from the course's own units, cards, taught worked examples and figures, the picture side a figure from the course or a mermaid of the unit's place on the map; no agent; 409 without units) |
+| POST `/learning/finish` | `LabFinish` → `LearningProfile` (dials scored from the answers, the nearest two types with shares, promises worded with the course's units; `LearningChanged`) |
+| PATCH `/learning` | `LearningPatch` → `LearningProfile` (one `DialMove` per dial turned, with `why`; promises replaced; `skipped`; `LearningChanged`) |
+| GET `/learning/tune?chat=` | → `TuneQuestion \| null` (the one question after a Tutor chat, chosen from what happened in it and stored; null once answered or when there is nothing to ask) |
+| POST `/learning/tune` | `TuneAnswer` → `TuneResult` (turns the question's dial by the choice's delta, a `DialMove` with why; the question is done; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 | GET `/version` | → `BuildInfo` (`build`: a hash over every file of the embedded web build; `Cache-Control: no-store`). A tab remembers the build it booted with and asks again on focus, every minute while the event stream is up and when the stream reconnects; another build shows "CRAM was updated · Reload" at the top (`build.svelte.ts`). Never in the dev server or the demo |
 
@@ -385,6 +409,13 @@ encrypts it, which is why its address comes first.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **Learning type lab** (`routes/learn/+page.svelte`, parts in `components/learning/lab/`, arithmetic in
+  `lib/learning.ts`): full screen outside any course. `?course=` (default the course used last) tells eight
+  would-you-rather pairs (`POST /api/learning/pairs`) with the dials settling beside them by the server's own finish
+  rule; `finishLab` returns the profile, shown as a constellation (radar among the six types, the nearest two with
+  shares, which pair moved which dial), then a letter from the tutor whose promises the learner strikes or changes
+  (each edit is a `PATCH /api/learning` that moves its dial). `?back=` is where Sounds right returns;
+  `?step=reveal|letter` opens an existing type there.
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
@@ -483,6 +514,24 @@ Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`,
 `hearer`, which stands alone with today's date)
 and are rendered with the course title, exam date and days left, and the chat's units. A Tutor chat without a unit
 also gets `tutor_open.md`: ask what to learn (or take the first message as the topic), find its unit and `attach_unit`.
+Teaching roles (Tutor, Guide, and so quick crams) get `{{learner}}` in `common.md`, see "Learning type" below; the
+builder and the workers don't.
+
+### Learning type (`cram_core::learning`, `learning.rs`)
+
+Six dials, each a choice between two evidence-backed methods (not "visual / auditory" matching): how a new idea starts
+(worked example ↔ question first), what leads (words ↔ picture), why or how first, chunk size, how hard it pushes, how
+you prove it (drill ↔ explain back). Six named types sit on them. The learner's type is personal: the dials come from
+their own picks in the lab (each pick pulls its dial 45% of the way toward its side, Same toward 50, a quick pick up
+to 1.5× as much), the "type" is only the nearest two named types with shares (each share the other type's distance
+over the two distances; the nearest keeps at least half), and the promises are written from the dials leaning furthest, worded
+with the course's own units, topped up with the nearest type's. Turning a dial on You or after a session records a
+`DialMove`. `prompts::render` turns the profile into the `{{learner}}` section: one line per dial (the pole it leans to
+and its `does`, strongly from 25 off the middle, no lean within 10), the promises not struck, the mix. A chat's `mode`
+replaces the dials and promises with that type's, its `strictness` the push dial; no profile is a neutral line. The
+section is written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn
+resumes with it. Storage: migration 022 (`account.learning_json`, `chats.mode`, `chats.strictness`, `learning_tunes`
+for the one tuning question per chat).
 
 ### Teach first (`agent/lesson.rs`)
 

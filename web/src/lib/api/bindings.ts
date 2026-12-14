@@ -28,14 +28,6 @@ export type AddFriend = {
 	email?: string,
 };
 
-export type AddressKind = 
-/**  100.64.0.0/10: reachable from the same tailnet anywhere, and encrypted on the way. */
-"tailscale" | 
-/**  A private network address: the same Wi-Fi. */
-"lan" | 
-/**  This computer only (testing). */
-"loopback" | "other";
-
 /**  Agent runtime status for the header. */
 export type AgentInfo = {
 	/**  `omp` found on PATH and answered `ready`. */
@@ -249,6 +241,13 @@ export type Chat = {
 	branchMessageId: string | null,
 	/**  How much effort this chat's agent puts in; follow-ups keep it. */
 	effort: Effort,
+	/**
+	 *  The learning type this chat teaches like, for this chat only (a `LearningTypeDef.id`); `None` follows the
+	 *  learner's profile (`GET /api/learning`).
+	 */
+	mode?: string | null,
+	/**  How strict the tutor is in this chat only (0–100, overrides the profile's `push` dial); `None` follows the profile. */
+	strictness?: number | null,
 	status: ChatStatus,
 	error: string,
 	createdAt: number,
@@ -290,6 +289,12 @@ export type ChatPatch = {
 	unitIds?: string[] | null,
 	/**  Applies from the next omp start (the live one is restarted). */
 	effort?: Effort | null,
+	/**  Teach this chat like this learning type (applies from the next omp start, like `effort`). */
+	mode?: string | null,
+	/**  This chat's strictness, 0–100 (overrides the profile's `push` dial). */
+	strictness?: number | null,
+	/**  Drop this chat's `mode` and `strictness`: follow the learner's profile again. Applied before `mode`/`strictness`. */
+	clearTeaching?: boolean | null,
 };
 
 export type ChatRole = 
@@ -499,52 +504,61 @@ export type Depth =
 /**  The full lesson. */
 "full";
 
-export type Difficulty = "easier" | "mixed" | "harder" | 
-/**  Weighted toward the learner's weakest objectives and confident errors. */
-"adaptive";
-
-/**  `POST /api/together/duel/answer`. */
-export type DuelAnswer = {
-	round: number,
-	index: number,
-	choice: number,
-};
-
-export type DuelPlayer = {
-	member: string,
+export type DialDef = {
+	id: DialId,
 	name: string,
-	answered: number,
-	/**  Per question: this member's own picks as they go; everyone's once the duel is finished, else empty. */
-	picks: (number | null)[],
-	/**  Per question, once finished: right or not. */
-	marks: boolean[],
-	/**  Once finished: how many right. */
-	score: number | null,
-};
-
-export type DuelQuestion = {
-	kind: QuestionKind,
-	/**  Markdown + KaTeX. */
-	prompt: string,
-	choices: string[],
-	/**  The right choice, once everyone has finished. */
-	answer: number | null,
+	low: DialPole,
+	high: DialPole,
+	/**  Why the dial exists, in a line. */
+	evidence: string,
 };
 
 /**
- *  The same multiple-choice questions for everyone, graded on the host by choice index. Nobody sees an answer, or
- *  anyone else's picks, until everyone has finished.
+ *  One of the six dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
+ *  "visual / auditory" matching).
  */
-export type DuelView = {
-	/**  1 for the first duel in the room, one more each rematch. */
-	round: number,
-	/**  "Pointers" (the quiz), or "Five from Ann's cards". */
-	title: string,
-	questions: DuelQuestion[],
-	/**  Everyone playing, the host first. */
-	players: DuelPlayer[],
-	finished: boolean,
+export type DialId = 
+/**  How a new idea starts: worked example first (0) or a question first (100). */
+"start" | 
+/**  What leads: words and symbols (0) or the picture (100). */
+"see" | 
+/**  Why or how first: mechanics (0) or why it matters (100). */
+"hook" | 
+/**  Chunk size: bite-sized (0) or deep dive (100). */
+"pace" | 
+/**  How hard it pushes: build momentum (0) or earn every level (100). */
+"push" | 
+/**  How you prove it: drill (0) or explain it back (100). */
+"prove";
+
+/**  A dial turned: by hand on the profile, or by a tuning answer after a session. */
+export type DialMove = {
+	dial: DialId,
+	from: number,
+	to: number,
+	at: number,
+	why: string,
 };
+
+/**  One end of a dial: its short label and what the tutor then does. */
+export type DialPole = {
+	label: string,
+	does: string,
+};
+
+/**  Where a learner (or a type) sits on each dial, 0–100. */
+export type Dials = {
+	start: number,
+	see: number,
+	hook: number,
+	pace: number,
+	push: number,
+	prove: number,
+};
+
+export type Difficulty = "easier" | "mixed" | "harder" | 
+/**  Weighted toward the learner's weakest objectives and confident errors. */
+"adaptive";
 
 /**
  *  How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
@@ -582,11 +596,8 @@ export type Event =
  *  `/api/auth/status` while one waits).
  */
 { type: "accountChanged" } | 
-/**
- *  The study room changed (someone joined, said something, the timer or a duel moved on), or this computer
- *  left one: the whole state as `GET /api/together` answers it.
- */
-{ type: "togetherChanged"; together: TogetherState };
+/**  The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`. */
+{ type: "learningChanged" };
 
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
@@ -798,12 +809,6 @@ export type Heard = {
 	materialHints: string[],
 };
 
-/**  `POST /api/together/host`: open a room on these of this computer's addresses (`GET /api/together/addresses`). */
-export type HostRoom = {
-	courseId: string,
-	addresses: string[],
-};
-
 /**  `POST /import/:token` (optional body). */
 export type ImportChoice = {
 	/**  Let agents open the course's web links. */
@@ -884,9 +889,74 @@ export type Invite = {
 	expiresAt: number,
 };
 
-/**  `POST /api/together/join`: a `cram-room://ip:port/CODE` link, or `ip:port` and the code separated by a space. */
-export type JoinRoom = {
-	invite: string,
+/**  `POST /api/learning/finish`. */
+export type LabFinish = {
+	courseId: string,
+	answers: PairAnswer[],
+};
+
+/**  A would-you-rather pair in the lab: the same bit of the learner's own course told two ways, one per pole of `dial`. */
+export type LabPair = {
+	id: string,
+	dial: DialId,
+	/**  What the pair is about ("Learning Pointers and references"). */
+	situation: string,
+	low: Telling,
+	high: Telling,
+	/**  The unit both tellings come from. */
+	unitId: string | null,
+};
+
+/**  `POST /api/learning/pairs`. */
+export type LabStart = {
+	courseId: string,
+};
+
+/**  `GET /api/learning/catalog`: the dials and the named types (the one copy; the web never hard-codes them). */
+export type LearningCatalog = {
+	dials: DialDef[],
+	types: LearningTypeDef[],
+};
+
+/**  `PATCH /api/learning`: turn dials, strike or edit promises, or skip the lab. */
+export type LearningPatch = {
+	dials?: Dials | null,
+	promises?: Promise[] | null,
+	skipped?: boolean | null,
+	/**  Recorded on every `DialMove` this makes ("Dragged on You"). */
+	why?: string,
+};
+
+/**  `GET /api/learning`: the learner's own learning type, kept on this computer only. */
+export type LearningProfile = {
+	dials: Dials,
+	/**  The lab's raw picks: what makes the type theirs. */
+	answers: PairAnswer[],
+	/**  The nearest two named types, nearest first. */
+	mix: TypeShare[],
+	promises: Promise[],
+	/**  When the lab was finished; `None` when it never was (skipped, or tuned by hand only). */
+	labAt?: number | null,
+	/**  The course the lab drew its pairs from. */
+	courseId: string | null,
+	/**  Every dial turn since the lab, oldest first. */
+	moves: DialMove[],
+	/**  The learner skipped the lab: don't offer it again. */
+	skipped: boolean,
+	updatedAt: number,
+};
+
+/**  A named learning type: where it sits on each dial and what the tutor promises it. */
+export type LearningTypeDef = {
+	/**  "sparring" | "apprentice" | "cartographer" | "storyteller" | "tinkerer" | "sprinter". */
+	id: string,
+	name: string,
+	motto: string,
+	dials: Dials,
+	/**  Three things the tutor will do, in its voice. */
+	promises: string[],
+	/**  The teaching tradition it comes from. */
+	lineage: string,
 };
 
 /**  The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead). */
@@ -1086,6 +1156,18 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
+
+export type PairAnswer = {
+	pairId: string,
+	dial: DialId,
+	side: PairSide,
+	/**  How long the pick took. */
+	ms: number,
+};
+
+export type PairSide = "low" | "high" | 
+/**  Can't decide: pulls the dial toward the middle. */
+"same";
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
 export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
@@ -1427,6 +1509,18 @@ export type ProgressLine = {
 	at: number,
 };
 
+/**  Something the tutor promises this learner, fed to its system prompt word for word unless struck. */
+export type Promise = {
+	id: string,
+	text: string,
+	/**  The dial it comes from, if any. */
+	dial: DialId | null,
+	/**  A type id, or "you" for one written from the learner's own dials. */
+	origin: string,
+	/**  The learner struck it out: kept for the record, not told to the tutor. */
+	struck: boolean,
+};
+
 /**  Where in a source a card came from: the reader highlights `quote` on `page`. */
 export type Provenance = {
 	sourceId: string,
@@ -1611,101 +1705,6 @@ export type ReviewReason =
 /**  Optional extra practice the learner asked for (not due). */
 "extra";
 
-/**  An address of this computer a room can listen on (`GET /api/together/addresses`). */
-export type RoomAddress = {
-	ip: string,
-	kind: AddressKind,
-};
-
-/**  What a friend types into Join a friend: one of the links, or the address and the code. */
-export type RoomInvite = {
-	/**  The room's secret, 8 letters and digits; every request to the room carries it. */
-	code: string,
-	port: number,
-	links: RoomLink[],
-};
-
-export type RoomLink = {
-	kind: AddressKind,
-	/**  `ip:port`. */
-	addr: string,
-	/**  `cram-room://ip:port/CODE`. */
-	url: string,
-};
-
-export type RoomMember = {
-	id: string,
-	/**  From the account or the profile made on that computer, else "Friend". */
-	name: string,
-	/**  A photo URL anyone can load (the online account's); '' for initials. */
-	picture: string,
-	host: boolean,
-	/**  Connected right now. */
-	online: boolean,
-	/**  Cards reviewed so far in this sitting, of `total`. */
-	done: number,
-	total: number,
-	/**  The course they're reviewing on their own computer; '' before they start. */
-	course: string,
-};
-
-export type RoomMessage = {
-	id: string,
-	/**  The member who said it. */
-	from: string,
-	name: string,
-	text: string,
-	at: number,
-};
-
-/**  `POST /api/together/progress`: how far this member is in the review they're doing. */
-export type RoomProgress = {
-	done: number,
-	total: number,
-	course: string,
-};
-
-export type RoomRole = "none" | "host" | "guest";
-
-/**  `POST /api/together/chat`: at most 280 characters. */
-export type RoomSay = {
-	text: string,
-};
-
-/**  The shared timer, kept by the host. Time left now: `left_ms`, less the time since `running_since` while running. */
-export type RoomTimer = {
-	minutes: number,
-	/**  Left when it last started or paused. */
-	leftMs: number,
-	/**  Running since then; `None` while paused (or before it first starts, when a friend joins). */
-	runningSince: number | null,
-};
-
-/**  `POST /api/together/timer` (the host). */
-export type RoomTimerChange = {
-	action: TimerAction,
-	minutes?: number | null,
-};
-
-/**  One member's view of the room. Times are in this computer's clock (a guest's server shifts the host's). */
-export type RoomView = {
-	/**  The host's course (an id on the host's computer). */
-	courseId: string,
-	courseTitle: string,
-	/**  This member's id. */
-	me: string,
-	/**  The host first, then in joining order. */
-	members: RoomMember[],
-	timer: RoomTimer,
-	/**  The last 50 messages, oldest first. */
-	chat: RoomMessage[],
-	duel: DuelView | null,
-	/**  The host ended the room, or it closed after two hours without anything happening. */
-	ended: boolean,
-	/**  When this view was made. */
-	at: number,
-};
-
 /**  The spaced-repetition scheduler, shared by every course on this machine. */
 export type SchedulerInfo = {
 	/**  "FSRS-7". */
@@ -1861,15 +1860,6 @@ export type StartCram = {
 	minutes: number,
 };
 
-/**
- *  `POST /api/together/duel` (the host): five multiple-choice questions from one of the course's quizzes, or with no
- *  quiz, five of the host's cards turned into four-choice questions.
- */
-export type StartDuel = {
-	courseId: string,
-	quizId: string | null,
-};
-
 export type StartPriming = {
 	/**  Empty = the whole course. */
 	unitIds?: string[],
@@ -1896,22 +1886,14 @@ export type StuckRung =
 /**  The full worked solution, then a similar problem. */
 "solution";
 
-export type TimerAction = "start" | "pause" | 
-/**  From the top: `minutes` when given, else the same length. */
-"restart";
-
-/**
- *  `GET /api/together`: this computer's part in a study room (also sent whole as `Event::TogetherChanged`). The room
- *  lives on the host's computer; a guest's server relays it, so the browser only ever talks to its own server.
- */
-export type TogetherState = {
-	role: RoomRole,
-	/**  The room as this member sees it; `None` when not in one. */
-	room: RoomView | null,
-	/**  While hosting: what a friend types to join. */
-	invite: RoomInvite | null,
-	/**  Why the room went away, or that the host can't be reached right now; '' when all is well. */
-	notice: string,
+/**  One way of telling a bit of the learner's course. */
+export type Telling = {
+	/**  "Watch one solved". */
+	label: string,
+	/**  Markdown + KaTeX. */
+	text: string,
+	/**  A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture. */
+	figure: string | null,
 };
 
 export type ToolNote = {
@@ -1957,6 +1939,41 @@ export type Transcript = {
 /**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */
 export type TtsRequest = {
 	text?: string,
+};
+
+/**  `POST /api/learning/tune`. */
+export type TuneAnswer = {
+	id: string,
+	chatId: string,
+	/**  Index into `TuneQuestion.choices`. */
+	choice: number,
+};
+
+export type TuneChoice = {
+	/**  "Yes, show me sooner". */
+	label: string,
+	/**  How far it turns the question's dial (0 = leave it). */
+	delta: number,
+};
+
+/**  `GET /api/learning/tune?chat=<id>`: the one question asked after a tutor session. */
+export type TuneQuestion = {
+	id: string,
+	dial: DialId,
+	question: string,
+	choices: TuneChoice[],
+};
+
+export type TuneResult = {
+	profile: LearningProfile,
+	/**  The dial the answer turned; `None` when it left things as they were. */
+	moved: DialMove | null,
+};
+
+/**  One of the two types nearest the learner's dials; the two shares sum to 100. */
+export type TypeShare = {
+	typeId: string,
+	share: number,
 };
 
 export type Unit = {

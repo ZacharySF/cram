@@ -28,6 +28,7 @@ use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::guard::{self, Guard};
+use crate::learning;
 use crate::priming;
 use crate::share;
 use crate::{chat_images, cram, quick, scheduler, sheet};
@@ -108,6 +109,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         )
         .route("/chats/{id}/images/{name}", get(chat_image))
         .route("/chats/{id}/stop", post(stop))
+        .route("/chats/{id}/tell", post(tell))
         .route("/chats/{id}/branch", post(branch))
         .route("/chats/{id}/quiz/{quiz}", post(go_over_quiz))
         .route("/widgets/{id}/reply", post(widget_reply))
@@ -125,6 +127,11 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/account/skip", post(skip_account))
         .route("/account/profile-offer", post(profile_offer))
         .route("/profile/local", get(local_profile).put(put_local_profile))
+        .route("/learning", get(learning_profile).patch(patch_learning))
+        .route("/learning/catalog", get(learning_catalog))
+        .route("/learning/pairs", post(lab_pairs))
+        .route("/learning/finish", post(finish_lab))
+        .route("/learning/tune", get(tune_question).post(answer_tune))
         .route("/profile/local/photo", get(local_photo).put(put_local_photo).delete(delete_local_photo))
         .route("/profile/courses/{share_id}", axum::routing::delete(remove_from_profile))
         .route("/auth/start", post(auth_start).delete(auth_cancel))
@@ -831,6 +838,12 @@ async fn stop(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// "Just tell me": the tutor explains directly this turn, then asks one check question.
+async fn tell(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    chat::tell(&app, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn branch(State(app): S, Path(id): Path<String>, Json(b): Json<BranchChat>) -> J<Chat> {
     Ok(Json(chat::branch(&app, id, b).await?))
 }
@@ -1000,6 +1013,39 @@ async fn local_profile(State(app): S) -> J<Option<LocalProfile>> {
 
 async fn put_local_profile(State(app): S, Json(b): Json<LocalProfile>) -> J<LocalProfile> {
     Ok(Json(app.put_local_profile(b).await?))
+}
+
+async fn learning_catalog() -> Json<LearningCatalog> {
+    Json(cram_core::learning::catalog())
+}
+
+async fn learning_profile(State(app): S) -> J<Option<LearningProfile>> {
+    Ok(Json(learning::profile(&app).await?))
+}
+
+async fn patch_learning(State(app): S, Json(b): Json<LearningPatch>) -> J<LearningProfile> {
+    Ok(Json(learning::patch(&app, b).await?))
+}
+
+async fn lab_pairs(State(app): S, Json(b): Json<LabStart>) -> J<Vec<LabPair>> {
+    Ok(Json(learning::lab_pairs(&app, b.course_id).await?))
+}
+
+async fn finish_lab(State(app): S, Json(b): Json<LabFinish>) -> J<LearningProfile> {
+    Ok(Json(learning::finish(&app, b).await?))
+}
+
+#[derive(Deserialize)]
+struct TuneQuery {
+    chat: String,
+}
+
+async fn tune_question(State(app): S, Query(q): Query<TuneQuery>) -> J<Option<TuneQuestion>> {
+    Ok(Json(learning::tune_question(&app, q.chat).await?))
+}
+
+async fn answer_tune(State(app): S, Json(b): Json<TuneAnswer>) -> J<TuneResult> {
+    Ok(Json(learning::answer_tune(&app, b).await?))
 }
 
 /// `?v=<rev>` names one photo for good; the bare URL is whatever is there now.

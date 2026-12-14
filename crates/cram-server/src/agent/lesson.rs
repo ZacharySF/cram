@@ -218,6 +218,11 @@ pub fn wants_teaching(r: &LessonResponse) -> bool {
 const TEACH_IT: &str = "They don't know it or forgot: teach it with teach_step (a short explanation and a fully \
                         worked example) before any new question. Never ask the same thing again first.";
 
+/// What the tutor is told after "Just tell me" (`POST /api/chats/:id/tell`), for that turn only.
+pub const TELL_ME: &str = "For this turn only: explain it directly and fully now with teach_step (checkIn false): the \
+                           answer and every step with its reason, no question first and no hint ladder, whatever \
+                           their learning type says. Then ask exactly one check question with ask_learner.";
+
 /// A widget reply as stored: `sure` (1–10) checked and read as its level, which the client never sets itself.
 pub fn rated(mut reply: WidgetReply) -> Result<WidgetReply, &'static str> {
     reply.confidence = cram_core::priming::sure_level(reply.sure)?;
@@ -746,6 +751,8 @@ mod tests {
             excerpt: String::new(),
             branch_message_id: None,
             effort: contract::Effort::Normal,
+            mode: None,
+            strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: 1,
@@ -819,6 +826,8 @@ mod tests {
             excerpt: String::new(),
             branch_message_id: None,
             effort: contract::Effort::Normal,
+            mode: None,
+            strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: 1,

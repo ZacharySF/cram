@@ -152,6 +152,17 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/inbox/{id}", axum::routing::delete(dismiss_inbox))
         .route("/inbox/{id}/open", post(open_inbox))
         .route("/courses/{id}/send", post(send_course))
+        .route("/together", get(together))
+        .route("/together/addresses", get(together_addresses))
+        .route("/together/host", post(host_room))
+        .route("/together/join", post(join_room))
+        .route("/together/leave", post(leave_room))
+        .route("/together/progress", post(room_progress))
+        .route("/together/chat", post(room_say))
+        .route("/together/timer", post(room_timer))
+        .route("/together/duel", post(start_duel))
+        .route("/together/duel/rematch", post(rematch))
+        .route("/together/duel/answer", post(duel_answer))
         .route("/events", get(events))
         .route("/version", get(version))
         .fallback(|| async { ApiErr::not_found("API route") });
@@ -1120,6 +1131,55 @@ async fn dismiss_inbox(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
 
 async fn send_course(State(app): S, Path(id): Path<String>, Json(b): Json<SendCourse>) -> J<SentCourse> {
     Ok(Json(app.send_course(id, b).await?))
+}
+
+// ───────────────────────────── together ─────────────────────────────
+
+async fn together(State(app): S) -> Json<TogetherState> {
+    Json(app.together.state())
+}
+
+async fn together_addresses(State(app): S) -> Json<Vec<RoomAddress>> {
+    Json(app.together.addresses())
+}
+
+async fn host_room(State(app): S, Json(b): Json<HostRoom>) -> J<TogetherState> {
+    Ok(Json(app.together.host(&app, b).await?))
+}
+
+async fn join_room(State(app): S, Json(b): Json<JoinRoom>) -> J<TogetherState> {
+    Ok(Json(app.together.join(&app, b).await?))
+}
+
+async fn leave_room(State(app): S) -> J<TogetherState> {
+    Ok(Json(app.together.leave(&app).await?))
+}
+
+async fn room_progress(State(app): S, Json(b): Json<RoomProgress>) -> ApiResult<StatusCode> {
+    app.together.progress(b).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn room_say(State(app): S, Json(b): Json<RoomSay>) -> ApiResult<StatusCode> {
+    app.together.say(b).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn room_timer(State(app): S, Json(b): Json<RoomTimerChange>) -> J<TogetherState> {
+    Ok(Json(app.together.timer(b)?))
+}
+
+async fn start_duel(State(app): S, Json(b): Json<StartDuel>) -> J<TogetherState> {
+    Ok(Json(app.together.duel(&app, b).await?))
+}
+
+async fn rematch(State(app): S) -> J<TogetherState> {
+    Ok(Json(app.together.rematch()?))
+}
+
+async fn duel_answer(State(app): S, Json(b): Json<DuelAnswer>) -> ApiResult<StatusCode> {
+    app.together.answer(b).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ───────────────────────────── events ─────────────────────────────

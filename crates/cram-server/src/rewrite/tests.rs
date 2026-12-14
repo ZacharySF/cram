@@ -60,6 +60,7 @@ fn app(omp: Option<PathBuf>, data: PathBuf) -> Arc<App> {
         imports: Imports::default(),
         fitting: Default::default(),
         auth: Default::default(),
+        together: Default::default(),
     })
 }
 

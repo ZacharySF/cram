@@ -113,6 +113,7 @@
 			{ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) },
 			{ id: 'cmd-quick-cram', kind: 'command', label: 'Quick cram', hint: 'go over one thing with the tutor', keywords: 'quick fast tutor topic one thing', run: () => (ui.quickCram = true) },
 			{ id: 'cmd-import', kind: 'command', label: 'Import a course', hint: 'a .cram file or a share link', run: () => ui.openImport() },
+			{ id: 'cmd-together', kind: 'command', label: 'Join a friend', hint: 'study room or quiz duel, same Wi-Fi or Tailscale', keywords: 'together study room duel friend invite join tailscale', run: () => void goto('/together?join=1') },
 			{
 				id: 'cmd-colours',
 				kind: 'command',

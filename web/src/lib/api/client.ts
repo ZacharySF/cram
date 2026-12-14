@@ -33,6 +33,7 @@ import type {
 	CramSession,
 	CramSheet,
 	DayOverride,
+	DuelAnswer,
 	Event,
 	GradeInput,
 	GradeResult,
@@ -50,6 +51,8 @@ import type {
 	LearningProfile,
 	LessonResponse,
 	Friends,
+	HostRoom,
+	JoinRoom,
 	LocalProfile,
 	Me,
 	MePatch,
@@ -75,6 +78,10 @@ import type {
 	QuizConfig,
 	ReviewQuery,
 	ReviewQueue,
+	RoomAddress,
+	RoomProgress,
+	RoomSay,
+	RoomTimerChange,
 	SchedulerInfo,
 	SendMessage,
 	SendCourse,
@@ -85,6 +92,7 @@ import type {
 	Source,
 	SourceKind,
 	StartCram,
+	StartDuel,
 	StartPriming,
 	Unit,
 	UnitInput,
@@ -99,6 +107,7 @@ import type {
 	SourcePatch,
 	UnitStruggling,
 	UpdateCheck,
+	TogetherState,
 	WidgetReply
 } from './bindings.ts';
 
@@ -308,6 +317,25 @@ export interface Api {
 	dismissInbox(id: string): Promise<void>;
 	/** Publishes the course when needed, then sends it to each friend. */
 	sendCourse(courseId: string, body: SendCourse): Promise<SentCourse>;
+	/** This computer's part in a study room: none, hosting one, or in a friend's (live: `togetherChanged`). */
+	together(): Promise<TogetherState>;
+	/** The addresses a room could listen on: Tailscale first, then the local network. */
+	roomAddresses(): Promise<RoomAddress[]>;
+	/** Opens a room on the course: a second listener on the chosen addresses, serving only the room. */
+	hostRoom(body: HostRoom): Promise<TogetherState>;
+	/** Joins a friend's room from their invite (`cram-room://…`, or the address and the code). */
+	joinRoom(body: JoinRoom): Promise<TogetherState>;
+	/** The host ends the room; a guest leaves it. */
+	leaveRoom(): Promise<TogetherState>;
+	/** How far this member is in their own review. */
+	roomProgress(body: RoomProgress): Promise<void>;
+	roomSay(body: RoomSay): Promise<void>;
+	/** The host starts, pauses or restarts the shared timer. */
+	roomTimer(body: RoomTimerChange): Promise<TogetherState>;
+	/** The host starts a duel: five questions from a quiz, or from their cards. */
+	startDuel(body: StartDuel): Promise<TogetherState>;
+	rematch(): Promise<TogetherState>;
+	duelAnswer(body: DuelAnswer): Promise<void>;
 	/** Opens the live stream; returns a function that closes it. */
 	subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void;
 }
@@ -584,6 +612,17 @@ export const http: Api = {
 	openInbox: (id) => call('POST', `/inbox/${enc(id)}/open`),
 	dismissInbox: (id) => call('DELETE', `/inbox/${enc(id)}`),
 	sendCourse: (courseId, b) => call('POST', `/courses/${enc(courseId)}/send`, b),
+	together: () => call('GET', '/together'),
+	roomAddresses: () => call('GET', '/together/addresses'),
+	hostRoom: (b) => call('POST', '/together/host', b),
+	joinRoom: (b) => call('POST', '/together/join', b),
+	leaveRoom: () => call('POST', '/together/leave'),
+	roomProgress: (b) => call('POST', '/together/progress', b),
+	roomSay: (b) => call('POST', '/together/chat', b),
+	roomTimer: (b) => call('POST', '/together/timer', b),
+	startDuel: (b) => call('POST', '/together/duel', b),
+	rematch: () => call('POST', '/together/duel/rematch'),
+	duelAnswer: (b) => call('POST', '/together/duel/answer', b),
 	subscribe: sse
 };
 

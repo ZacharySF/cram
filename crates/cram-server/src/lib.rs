@@ -23,6 +23,7 @@ mod scheduler;
 mod share;
 mod share_client;
 mod sheet;
+mod together;
 mod transcribe;
 mod tts;
 
@@ -41,6 +42,7 @@ use crate::app::App;
 use crate::db::Db;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
+use crate::together::{Together, TogetherConfig};
 
 /// The port CRAM listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 7357;
@@ -139,6 +141,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         share: ShareClient::from_env(),
         imports: Imports::default(),
         fitting: Default::default(),
+        together: Together::new(TogetherConfig::from_env()),
         auth: Default::default(),
     });
 

@@ -279,6 +279,17 @@ modified.
 | POST `/chats/:id/quiz/:quiz` | → 204 ("Learn with the tutor" after a quiz: CRAM tells the unit's open Tutor chat in its own voice, never as the learner) |
 | POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; a choice question is graded on the card at once with the key stored with the question, so it still grades after a restart; `stuck` instead of an answer climbs the stuck ladder) |
 | POST `/lessons/:id/reply` | `LessonResponse` → 204 (a control under a `teach_step` lesson card; 409 once answered) |
+| GET `/together` | → `TogetherState` (role none/host/guest, the room as this member sees it, the invite while hosting, a notice); each change also arrives whole as `TogetherChanged`. See "Together" below |
+| GET `/together/addresses` | → `RoomAddress[]`: this computer's addresses a friend could reach, Tailscale (100.64.0.0/10) first, then the local network |
+| POST `/together/host` | `HostRoom { courseId, addresses }` → `TogetherState` (opens the room listener on those addresses; 409 while in a room or when the port is taken) |
+| POST `/together/join` | `JoinRoom { invite }` (`cram-room://ip:port/CODE`, or address and code) → `TogetherState`; the host's refusal comes back in its words (401 wrong code, 409 full, 429 too many tries, 410 ended, 502 unreachable) |
+| POST `/together/leave` | → `TogetherState` (the host ends the room for everyone; a guest leaves) |
+| POST `/together/progress` | `RoomProgress { done, total, course }` → 204 (this member's own review, counted on their computer) |
+| POST `/together/chat` | `RoomSay { text }` → 204 (at most 280 characters; the room keeps the last 50) |
+| POST `/together/timer` | `RoomTimerChange { action: start/pause/restart, minutes? }` → `TogetherState` (the host only) |
+| POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
+| POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
+| POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
 | GET `/learning/catalog` | → `LearningCatalog` (the six dials and six named learning types; the one copy, in `cram_core::learning`) |
 | GET `/learning` | → `LearningProfile \| null` (the learner's own learning type, `account.learning_json`; local only, never shared) |
 | POST `/learning/pairs` | `LabStart` → `LabPair[]` (the lab's 8 would-you-rather pairs, every dial once and start and push twice, told deterministically from the course's own units, cards, taught worked examples and figures, the picture side a figure from the course or a mermaid of the unit's place on the map; no agent; 409 without units) |
@@ -334,6 +345,37 @@ requests to `127.0.0.1`:
 - HTML responses carry `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
 - `CRAM_DEV_ORIGIN` (for example `http://127.0.0.1:5173`) adds one more trusted origin and its host, for the UI dev
   server, whose proxy forwards the browser's `Host` and `Origin` unchanged.
+
+### Together (`together.rs`)
+
+A study room and a quiz duel, directly between two (up to four) CRAM servers on the same Wi-Fi or tailnet; no cloud
+service, since the share worker can't do realtime. The room lives in the host's memory (`together/room.rs`: members,
+the timer, the chat strip, the duel; pure state, tested on its own); nothing is stored.
+
+- **Host**: Start a room opens a **second listener** only while hosting, on port `CRAM_ROOM_PORT` (default 7400), bound
+  only to the addresses the host ticks from `/together/addresses` (never `0.0.0.0`; loopback only with
+  `CRAM_ROOM_LOOPBACK=1`, for two servers on one computer). It serves `/room/*` and nothing else
+  (`together/wire.rs`): `join`, `events` (SSE: the member's whole view on every change), `progress`, `chat`,
+  `duel/answer`, `leave`. The main API keeps answering this computer alone (`guard.rs` is unchanged).
+- **Guest**: Join a friend sends the invite to the guest's own server, which joins over HTTP (reqwest, never through
+  a proxy), forwards its browser's actions, and reads the room's event stream, relaying each view to its browser as
+  `TogetherChanged`. Browsers only ever talk to their own server. A dropped stream is retried with backoff; after five
+  minutes unreachable, or when the host says the room is gone, the guest shows it as ended.
+- **Timer**: host-authoritative `leftMs` + `runningSince`, starting when the first friend joins (25 minutes); every view
+  carries the host's `at`, and a guest's server shifts the times into its own clock, so both screens read the same.
+- **Duel**: the same five multiple-choice questions for everyone in the room when it starts (quiz `mcq`/`trueFalse`
+  questions, or basic cards with short, distinct answers plus three other cards' answers, the same unit's first).
+  Answers and other players' picks stay hidden until everyone has finished; grading is by choice index on the host,
+  never by an agent. A rematch asks five the last round didn't, where the pool has them.
+
+Security: every room request carries the room code (`x-cram-room`, 8 characters from 32 letters and digits, 40 bits
+from the OS) and, after joining, the member's own 128-bit token (`x-cram-member`); both are compared in constant time.
+Five wrong codes from one address in a minute and it is refused unread; fifty in all and nobody new gets in. At most
+four members. Requests carrying `Origin` or `Sec-Fetch-Site` (any web page) are refused, so a site can't reach the
+room from a browser on the network. Bodies are capped at 16 KB, names at 40 characters, photos to `https://` URLs.
+The code is never logged. The listener closes when the host ends the room or after two hours with nothing happening.
+Over the same Wi-Fi the traffic is plain HTTP (anyone on that network could read the code and the chat); Tailscale
+encrypts it, which is why its address comes first.
 
 ## The web app's shell
 

@@ -6,6 +6,7 @@
 import { api, type StreamState } from './client.ts';
 import { account } from '../account.svelte.ts';
 import { build } from '../build.svelte.ts';
+import { together } from '../components/together/room.svelte.ts';
 import { learning } from '../learning.svelte.ts';
 import type {
 	AgentInfo,
@@ -395,6 +396,10 @@ class Live {
 			account.changed();
 			return;
 		}
+		if (e.type === 'togetherChanged') {
+			together.apply(e.together);
+			return;
+		}
 		if (e.type === 'learningChanged') {
 			learning.changed();
 			return;
@@ -406,6 +411,7 @@ class Live {
 	#refreshAll() {
 		void this.courses.load();
 		void this.agent.load();
+		together.refresh();
 		for (const s of this.#stores.values()) {
 			if (s.graph.value) void s.graph.load();
 			if (s.plan.value) void s.plan.load();

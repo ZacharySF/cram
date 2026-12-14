@@ -1625,6 +1625,11 @@ pub enum Event {
     /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
     /// `/api/auth/status` while one waits).
     AccountChanged,
+    /// The study room changed (someone joined, said something, the timer or a duel moved on), or this computer
+    /// left one: the whole state as `GET /api/together` answers it.
+    TogetherChanged {
+        together: TogetherState,
+    },
     /// The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`.
     LearningChanged,
 }
@@ -2717,6 +2722,243 @@ pub struct SentCourse {
     pub course: Course,
 }
 
+// ───────────────────────────── together: study room and quiz duel ─────────────────────────────
+
+/// `GET /api/together`: this computer's part in a study room (also sent whole as `Event::TogetherChanged`). The room
+/// lives on the host's computer; a guest's server relays it, so the browser only ever talks to its own server.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TogetherState {
+    pub role: RoomRole,
+    /// The room as this member sees it; `None` when not in one.
+    pub room: Option<RoomView>,
+    /// While hosting: what a friend types to join.
+    pub invite: Option<RoomInvite>,
+    /// Why the room went away, or that the host can't be reached right now; '' when all is well.
+    pub notice: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomRole {
+    None,
+    Host,
+    Guest,
+}
+
+/// One member's view of the room. Times are in this computer's clock (a guest's server shifts the host's).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomView {
+    /// The host's course (an id on the host's computer).
+    pub course_id: Id,
+    pub course_title: String,
+    /// This member's id.
+    pub me: Id,
+    /// The host first, then in joining order.
+    pub members: Vec<RoomMember>,
+    pub timer: RoomTimer,
+    /// The last 50 messages, oldest first.
+    pub chat: Vec<RoomMessage>,
+    pub duel: Option<DuelView>,
+    /// The host ended the room, or it closed after two hours without anything happening.
+    pub ended: bool,
+    /// When this view was made.
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMember {
+    pub id: Id,
+    /// From the account or the profile made on that computer, else "Friend".
+    pub name: String,
+    /// A photo URL anyone can load (the online account's); '' for initials.
+    pub picture: String,
+    pub host: bool,
+    /// Connected right now.
+    pub online: bool,
+    /// Cards reviewed so far in this sitting, of `total`.
+    pub done: u32,
+    pub total: u32,
+    /// The course they're reviewing on their own computer; '' before they start.
+    pub course: String,
+}
+
+/// The shared timer, kept by the host. Time left now: `left_ms`, less the time since `running_since` while running.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomTimer {
+    pub minutes: u16,
+    /// Left when it last started or paused.
+    #[specta(type = Num)]
+    pub left_ms: Ms,
+    /// Running since then; `None` while paused (or before it first starts, when a friend joins).
+    #[specta(type = Option<Num>)]
+    pub running_since: Option<Ms>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMessage {
+    pub id: Id,
+    /// The member who said it.
+    pub from: Id,
+    pub name: String,
+    pub text: String,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+/// The same multiple-choice questions for everyone, graded on the host by choice index. Nobody sees an answer, or
+/// anyone else's picks, until everyone has finished.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuelView {
+    /// 1 for the first duel in the room, one more each rematch.
+    pub round: u32,
+    /// "Pointers" (the quiz), or "Five from Ann's cards".
+    pub title: String,
+    pub questions: Vec<DuelQuestion>,
+    /// Everyone playing, the host first.
+    pub players: Vec<DuelPlayer>,
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuelQuestion {
+    pub kind: QuestionKind,
+    /// Markdown + KaTeX.
+    pub prompt: String,
+    pub choices: Vec<String>,
+    /// The right choice, once everyone has finished.
+    pub answer: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuelPlayer {
+    pub member: Id,
+    pub name: String,
+    pub answered: u8,
+    /// Per question: this member's own picks as they go; everyone's once the duel is finished, else empty.
+    pub picks: Vec<Option<u16>>,
+    /// Per question, once finished: right or not.
+    pub marks: Vec<bool>,
+    /// Once finished: how many right.
+    pub score: Option<u8>,
+}
+
+/// An address of this computer a room can listen on (`GET /api/together/addresses`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomAddress {
+    pub ip: String,
+    pub kind: AddressKind,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AddressKind {
+    /// 100.64.0.0/10: reachable from the same tailnet anywhere, and encrypted on the way.
+    Tailscale,
+    /// A private network address: the same Wi-Fi.
+    Lan,
+    /// This computer only (testing).
+    Loopback,
+    Other,
+}
+
+/// What a friend types into Join a friend: one of the links, or the address and the code.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomInvite {
+    /// The room's secret, 8 letters and digits; every request to the room carries it.
+    pub code: String,
+    pub port: u16,
+    pub links: Vec<RoomLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomLink {
+    pub kind: AddressKind,
+    /// `ip:port`.
+    pub addr: String,
+    /// `cram-room://ip:port/CODE`.
+    pub url: String,
+}
+
+/// `POST /api/together/host`: open a room on these of this computer's addresses (`GET /api/together/addresses`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostRoom {
+    pub course_id: Id,
+    pub addresses: Vec<String>,
+}
+
+/// `POST /api/together/join`: a `cram-room://ip:port/CODE` link, or `ip:port` and the code separated by a space.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinRoom {
+    pub invite: String,
+}
+
+/// `POST /api/together/progress`: how far this member is in the review they're doing.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomProgress {
+    pub done: u32,
+    pub total: u32,
+    pub course: String,
+}
+
+/// `POST /api/together/chat`: at most 280 characters.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSay {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TimerAction {
+    Start,
+    Pause,
+    /// From the top: `minutes` when given, else the same length.
+    Restart,
+}
+
+/// `POST /api/together/timer` (the host).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomTimerChange {
+    pub action: TimerAction,
+    #[serde(default)]
+    #[specta(optional)]
+    pub minutes: Option<u16>,
+}
+
+/// `POST /api/together/duel` (the host): five multiple-choice questions from one of the course's quizzes, or with no
+/// quiz, five of the host's cards turned into four-choice questions.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDuel {
+    pub course_id: Id,
+    pub quiz_id: Option<Id>,
+}
+
+/// `POST /api/together/duel/answer`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuelAnswer {
+    pub round: u32,
+    pub index: u8,
+    pub choice: u16,
+}
+
 macro_rules! register {
     ($($t:ty),* $(,)?) => {
         specta::Types::default()$(.register::<$t>())*
@@ -2928,6 +3170,27 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         SentCourse,
         PreviewLink,
         ImportChoice,
+        TogetherState,
+        RoomRole,
+        RoomView,
+        RoomMember,
+        RoomTimer,
+        RoomMessage,
+        DuelView,
+        DuelQuestion,
+        DuelPlayer,
+        RoomAddress,
+        AddressKind,
+        RoomInvite,
+        RoomLink,
+        HostRoom,
+        JoinRoom,
+        RoomProgress,
+        RoomSay,
+        TimerAction,
+        RoomTimerChange,
+        StartDuel,
+        DuelAnswer,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

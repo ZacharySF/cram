@@ -8,6 +8,7 @@
 	import { newQuiz } from '#lib/actions.ts';
 	import { date, pct } from '#lib/format.ts';
 	import { planning, quizKindLabel } from '#lib/model.ts';
+	import DuelButton from '#lib/components/together/DuelButton.svelte';
 
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -48,7 +49,10 @@
 			<h1 class="dx-title">Quizzes</h1>
 			<p class="dx-soft">Checkpoints unlock what comes next. Practice and mock exams show what an exam would.</p>
 		</div>
-		<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [])}>{#snippet icon()}<Plus />{/snippet}New quiz</Button>
+		<span class="acts">
+			<DuelButton courseId={store.id} />
+			<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [])}>{#snippet icon()}<Plus />{/snippet}New quiz</Button>
+		</span>
 	</header>
 
 	{#if store.quizzes.error && !store.quizzes.value}
@@ -100,6 +104,10 @@
 	}
 	.head p {
 		margin-block-start: 6px;
+	}
+	.acts {
+		display: flex;
+		gap: 8px;
 	}
 	.list {
 		list-style: none;

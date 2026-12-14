@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use contract::*;
 use cram_core::fsrs;
-use cram_core::share::{self, Bundle, CourseContent, LocalCourse, MergePlan, Origins, SharedUnit, UnitRef};
+use cram_core::share::{self, Bundle, CourseContent, LocalCourse, MergePlan, Origins, SharedCard, SharedUnit, UnitRef};
 use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, new_id, now_ms};
@@ -702,6 +702,15 @@ fn apply(
         x.suspended = true;
         db::update_card(tx, &x)?;
     }
+    // A passage in a source that didn't come along has nothing to point at.
+    let provenance = |k: &SharedCard| -> Option<Provenance> {
+        let p = k.provenance.as_ref()?;
+        Some(Provenance {
+            source_id: source_ids.get(&p.source_key)?.clone(),
+            page: p.page.filter(|&n| n > 0),
+            quote: p.quote.chars().take(crate::ops::QUOTE_MAX).collect(),
+        })
+    };
     for (unit, k) in &plan.cards_add {
         let id = new_id();
         let card = Card {
@@ -713,6 +722,7 @@ fn apply(
             explanation: k.explanation.clone(),
             hint: k.hint.clone(),
             source_locator: k.source_locator.clone(),
+            provenance: provenance(k),
             memory: fsrs::new_memory(now),
             suspended: k.suspended,
             leech: false,
@@ -730,6 +740,7 @@ fn apply(
         x.explanation = k.explanation.clone();
         x.hint = k.hint.clone();
         x.source_locator = k.source_locator.clone();
+        x.provenance = provenance(k);
         db::update_card(tx, &x)?;
         db::set_origin(tx, Shared::Cards, id, Some((&k.key, &share::card_hash(k))))?;
     }

@@ -79,6 +79,7 @@ pub fn new_card(id: &str, unit_id: &str) -> Card {
         explanation: String::new(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
         memory: fsrs::new_memory(NOW - 10 * DAY),
         suspended: false,
         leech: false,

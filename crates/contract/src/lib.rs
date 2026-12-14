@@ -322,6 +322,10 @@ pub struct Card {
     /// A concrete example or mnemonic, optional.
     pub hint: String,
     pub source_locator: String,
+    /// The passage this card was written from, when the agent said so. `None`: older cards and hand-made ones, which
+    /// fall back to their unit's `source_refs`.
+    #[serde(default)]
+    pub provenance: Option<Provenance>,
     pub memory: Memory,
     pub suspended: bool,
     /// Lapsed often (≥ 6): the tutor is asked to rewrite or split it.
@@ -329,6 +333,17 @@ pub struct Card {
     pub origin: Origin,
     #[specta(type = Num)]
     pub created_at: Ms,
+}
+
+/// Where in a source a card came from: the reader highlights `quote` on `page`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Provenance {
+    pub source_id: Id,
+    /// 1-based page of a PDF; `None` for sources without pages.
+    pub page: Option<u32>,
+    /// A short verbatim excerpt of the passage, as printed (may be empty).
+    pub quote: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -1713,6 +1728,9 @@ pub struct CardInput {
     pub explanation: String,
     pub hint: String,
     pub source_locator: String,
+    #[serde(default)]
+    #[specta(optional)]
+    pub provenance: Option<Provenance>,
 }
 
 /// Absent fields stay unchanged.
@@ -1731,6 +1749,9 @@ pub struct CardPatch {
     pub kind: Option<CardKind>,
     #[specta(optional)]
     pub suspended: Option<bool>,
+    /// Replaces the card's provenance.
+    #[specta(optional)]
+    pub provenance: Option<Provenance>,
 }
 
 /// Absent fields stay unchanged.

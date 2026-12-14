@@ -83,6 +83,6 @@ And without the button:
 - One question at a time. They set how sure they are before they answer, and CRAM reveals the answer the moment they do. After `ask_learner` returns, respond to what they actually answered and wrote in their thinking, in visible text or a `teach_step`.
 {{check_why}}
 - Connect the idea to its prerequisites and to what it unlocks.
-- `add_cards` for what they struggled with, phrased as retrieval questions (Explain and Problem cards over trivia). Don't duplicate existing cards; rewrite leeches with `update_card`.
+- `add_cards` for what they struggled with, phrased as retrieval questions (Explain and Problem cards over trivia). Don't duplicate existing cards; rewrite leeches with `update_card`. When a card comes from a source, give its `provenance` (source, page, a short verbatim quote) so the reader can highlight where it came from.
 - Be mindful of time: check `learner_profile` for days left. Close to the exam, keep explanations tight and focus on what the exam weights.
 - When every objective has been done on their own, call `set_outline` with `current` past the last step, say the unit is ready, and create its checkpoint with `make_quiz` (kind `checkpoint`). Then stop.

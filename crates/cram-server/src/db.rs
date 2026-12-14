@@ -38,6 +38,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/018_chat_images.sql"),
     include_str!("../migrations/019_quiz_plan.sql"),
     include_str!("../migrations/020_source_priority_note.sql"),
+    include_str!("../migrations/021_card_provenance.sql"),
 ];
 
 #[derive(Clone)]
@@ -212,6 +213,7 @@ fn card_row(r: &Row) -> rusqlite::Result<Card> {
         explanation: r.get("explanation")?,
         hint: r.get("hint")?,
         source_locator: r.get("source_locator")?,
+        provenance: opt_json(r.get("provenance_json")?)?,
         memory: from_json(r.get("memory")?)?,
         suspended: r.get("suspended")?,
         leech: r.get("leech")?,
@@ -830,7 +832,7 @@ pub fn card(c: &Connection, id: &str) -> ApiResult<Card> {
 pub fn insert_card(c: &Connection, course_id: &str, x: &Card) -> ApiResult<()> {
     c.execute(
         "INSERT INTO cards (id, course_id, unit_id, kind, front, back, explanation, hint, source_locator, memory, \
-         suspended, leech, origin, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+         suspended, leech, origin, created_at, provenance_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         params![
             x.id,
             course_id,
@@ -845,7 +847,8 @@ pub fn insert_card(c: &Connection, course_id: &str, x: &Card) -> ApiResult<()> {
             x.suspended,
             x.leech,
             enc(&x.origin),
-            x.created_at
+            x.created_at,
+            x.provenance.as_ref().map(to_json)
         ],
     )?;
     Ok(())
@@ -854,7 +857,7 @@ pub fn insert_card(c: &Connection, course_id: &str, x: &Card) -> ApiResult<()> {
 pub fn update_card(c: &Connection, x: &Card) -> ApiResult<()> {
     c.execute(
         "UPDATE cards SET kind=?2, front=?3, back=?4, explanation=?5, hint=?6, source_locator=?7, memory=?8, \
-         suspended=?9, leech=?10 WHERE id=?1",
+         suspended=?9, leech=?10, provenance_json=?11 WHERE id=?1",
         params![
             x.id,
             enc(&x.kind),
@@ -865,7 +868,8 @@ pub fn update_card(c: &Connection, x: &Card) -> ApiResult<()> {
             x.source_locator,
             to_json(&x.memory),
             x.suspended,
-            x.leech
+            x.leech,
+            x.provenance.as_ref().map(to_json)
         ],
     )?;
     Ok(())

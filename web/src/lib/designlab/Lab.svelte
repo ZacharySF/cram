@@ -24,9 +24,10 @@
 	import TogetherMock from './mock/together/Mock.svelte';
 	import MobileMock from './mock/mobile/Mock.svelte';
 	import LookMock from './mock/look/Mock.svelte';
+	import LearnMock from './mock/learn/Mock.svelte';
 
 	/** Round-3 sections: one `{ q, k }` mock component each, drawn through MockSection. */
-	const ROUTED = { study: StudyMock, insight: InsightMock, course: CourseMock, moments: MomentsMock, together: TogetherMock, mobile: MobileMock, look: LookMock } as const;
+	const ROUTED = { study: StudyMock, insight: InsightMock, course: CourseMock, moments: MomentsMock, together: TogetherMock, mobile: MobileMock, look: LookMock, learn: LearnMock } as const;
 	const routed = (id: string) => ROUTED[id as keyof typeof ROUTED];
 
 	let look = $state(lab.lookId);

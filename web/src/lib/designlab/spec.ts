@@ -639,5 +639,45 @@ export const SECTIONS: Section[] = [
 				]
 			}
 		]
+	},
+	{
+		id: 'learn',
+		title: 'Learning type lab',
+		questions: [
+			{
+				id: 'q46',
+				title: 'How the lab finds your learning type',
+				about: 'A short onboarding (about three minutes) before your first tutor chat, and from You any time. It tunes six dials the tutor follows: worked example or question first, picture or words leading, why or how first, chunk size, how strict, and explain-back or drill. Not “visual / auditory” matching, which has no evidence; every dial picks between methods that work, and the right pick depends on you.',
+				today: 'There is no learning profile: the tutor teaches everyone the same way, set only by the course’s question types and effort.',
+				options: [
+					{ k: 'A', fresh: true, text: 'Taste test: the chain rule taught four ways side by side (a question first, one worked example, a picture, an analogy). You pick what clicked, then one check question shows what actually stuck, since liking and learning differ.' },
+					{ k: 'B', fresh: true, text: 'Would you rather: eight quick pairs as two big cards (“Watch one solved” or “Get a problem first”), keys ← →, the six dials settling live beside them.' },
+					{ k: 'C', fresh: true, text: 'Tutor interview: the tutor teaches one tiny idea, changes its style mid-way, and asks “better or worse?” after each change, with reply chips.' },
+					{ k: 'D', fresh: true, text: 'Dials lab: the six dials as big sliders, and a tutor message beside them that rewrites itself as you drag.' }
+				]
+			},
+			{
+				id: 'q47',
+				title: 'Your learning type, revealed',
+				about: 'The last screen of the lab: your type, what the tutor will do differently, and how sure the lab is. One of six types (Sparring Partner, Apprentice, Cartographer, Storyteller, Tinkerer, Sprinter), usually with a second one mixed in.',
+				today: 'Nothing: there is no result to show.',
+				options: [
+					{ k: 'A', fresh: true, text: 'A type card: the name and motto big over a dithered emblem, the six dials as bars, “Your tutor will…” with three promises, and Start learning.' },
+					{ k: 'B', fresh: true, text: 'A constellation: the six dials as a radar in the theme’s dither, your point among the six types, the nearest two named, and what the taste test measured.' },
+					{ k: 'C', fresh: true, text: 'A letter from your tutor: “Here’s how I’ll teach you”, each promise a line you can strike out or change in place.' }
+				]
+			},
+			{
+				id: 'q48',
+				title: 'Living with your learning type',
+				about: 'After the lab: where your type shows, how you change it, and how it keeps itself right.',
+				today: 'The tutor dock with no sign of how it teaches you.',
+				options: [
+					{ k: 'A', fresh: true, text: 'On You: a “How you learn” section with your type card, the six dials to nudge, and Retake the lab.' },
+					{ k: 'B', fresh: true, text: 'In the dock: a tutor-mode chip in each chat’s header (“Sparring · strict”), switchable per chat, plus a “Just tell me” escape on any question.' },
+					{ k: 'C', fresh: true, text: 'Self-tuning: after a session the tutor asks one question (“Too many questions before the answer?”), and the dial it moves is shown, with Undo.' }
+				]
+			}
+		]
 	}
 ];

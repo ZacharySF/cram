@@ -883,6 +883,8 @@ pub struct DayOverride {
 pub struct Insights {
     /// Predicted course-wide recall for each day from today to the exam (or 30 days), without further study.
     pub forecast: Vec<ForecastPoint>,
+    /// Reviewed, unsuspended cards due within the next seven days (overdue included).
+    pub due_week: u32,
     /// Calibration: per confidence level, how often the learner was actually right.
     pub calibration: Vec<CalibrationBin>,
     /// Recent mistakes, confident errors first.
@@ -1357,7 +1359,11 @@ pub enum FigureShape {
         closed: Option<Vec<FigureExpr>>,
     },
     /// (x(t), y(t)) for t in `t`.
-    Parametric { x: String, y: String, t: FigurePoint },
+    Parametric {
+        x: String,
+        y: String,
+        t: FigurePoint,
+    },
     /// A filled dot, or a hollow one when `open`.
     Point {
         at: FigurePoint,
@@ -1366,9 +1372,13 @@ pub enum FigureShape {
         open: Option<bool>,
     },
     /// The vertical line x = `x` (an asymptote, a bound), across the window.
-    Vline { x: FigureExpr },
+    Vline {
+        x: FigureExpr,
+    },
     /// The horizontal line y = `y`, across the window.
-    Hline { y: FigureExpr },
+    Hline {
+        y: FigureExpr,
+    },
     /// An arrow from `from` (default the origin) to `to`.
     Vector {
         to: FigurePoint,
@@ -1376,11 +1386,21 @@ pub enum FigureShape {
         #[specta(optional)]
         from: Option<FigurePoint>,
     },
-    Segment { from: FigurePoint, to: FigurePoint },
+    Segment {
+        from: FigurePoint,
+        to: FigurePoint,
+    },
     /// The infinite line through two points.
-    Line { through: [FigurePoint; 2] },
-    Polygon { points: Vec<FigurePoint> },
-    Circle { center: FigurePoint, r: FigureExpr },
+    Line {
+        through: [FigurePoint; 2],
+    },
+    Polygon {
+        points: Vec<FigurePoint>,
+    },
+    Circle {
+        center: FigurePoint,
+        r: FigureExpr,
+    },
     /// The region under `under` (down to the x-axis), or `between` a top and a bottom curve, from `from` to `to`.
     Area {
         #[serde(default)]
@@ -1405,9 +1425,16 @@ pub enum FigureShape {
         at: FigurePoint,
     },
     /// Markdown + KaTeX placed at a point.
-    Text { at: FigurePoint, text: String },
+    Text {
+        at: FigurePoint,
+        text: String,
+    },
     /// The angle at `at` from the ray toward `from` to the ray toward `to` (a square when it is right).
-    Angle { at: FigurePoint, from: FigurePoint, to: FigurePoint },
+    Angle {
+        at: FigurePoint,
+        from: FigurePoint,
+        to: FigurePoint,
+    },
 }
 
 /// A number line point: a closed dot, or an open one.
@@ -1789,6 +1816,25 @@ pub struct CheckedLink {
 #[serde(rename_all = "camelCase", default)]
 pub struct HearRequest {
     pub text: String,
+}
+
+/// What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardRewriteRequest {
+    pub ask: String,
+}
+
+/// A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+/// this through `PATCH /cards/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDraft {
+    pub kind: CardKind,
+    pub front: String,
+    pub back: String,
+    pub explanation: String,
+    pub hint: String,
 }
 
 /// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
@@ -2431,6 +2477,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewLink,
         CheckedLink,
         HearRequest,
+        CardRewriteRequest,
+        CardDraft,
         Heard,
         TtsRequest,
         ApiError,

@@ -17,6 +17,7 @@ mod ops;
 mod photo;
 mod priming;
 mod quick;
+mod rewrite;
 mod scheduler;
 mod share;
 mod share_client;

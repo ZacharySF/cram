@@ -51,7 +51,10 @@ fn errors_point_at_the_column_with_a_hint() {
     assert_eq!(Expr::parse("x2", &["x"]).unwrap_err().hint.as_deref(), Some("did you mean x^2?"));
     assert_eq!(Expr::parse("Sin(x)", &["x"]).unwrap_err().hint.as_deref(), Some("did you mean sin?"));
     assert_eq!(Expr::parse("y", &["x", "h"]).unwrap_err().hint.as_deref(), Some("this expression can use x, h"));
-    assert_eq!(Expr::parse("sin x", &["x"]).unwrap_err().to_string(), "`sin` needs its argument in parentheses at column 1; write sin(…)");
+    assert_eq!(
+        Expr::parse("sin x", &["x"]).unwrap_err().to_string(),
+        "`sin` needs its argument in parentheses at column 1; write sin(…)"
+    );
     assert_eq!(Expr::parse("(x+1", &["x"]).unwrap_err().to_string(), "missing `)` for this `(` at column 1");
     assert_eq!(Expr::parse("x+1)", &["x"]).unwrap_err().col, 4);
     assert_eq!(Expr::parse("|x|", &["x"]).unwrap_err().hint.as_deref(), Some("write abs(…) for an absolute value"));
@@ -108,10 +111,15 @@ fn err(src: &str) -> String {
 #[test]
 fn bad_specs_say_what_and_where() {
     assert_eq!(
-        err(r#"{"items": [{"type": "function", "fn": "x"}, {"type": "point", "at": [0, 0]}, {"type": "function", "fn": "sinx"}]}"#),
+        err(
+            r#"{"items": [{"type": "function", "fn": "x"}, {"type": "point", "at": [0, 0]}, {"type": "function", "fn": "sinx"}]}"#
+        ),
         "item 3 `function`: `fn` = \"sinx\": unknown name `sinx` at column 1; did you mean sin(x)?"
     );
-    assert!(err(r#"{"items": [{"type": "fucntion", "fn": "x"}]}"#).starts_with("item 1 `fucntion`: unknown type `fucntion`; types are function,"));
+    assert!(
+        err(r#"{"items": [{"type": "fucntion", "fn": "x"}]}"#)
+            .starts_with("item 1 `fucntion`: unknown type `fucntion`; types are function,")
+    );
     assert_eq!(
         err(r#"{"items": [{"type": "function", "f": "x"}]}"#),
         "item 1 `function`: unknown field `f`; `function` takes fn, domain, open, closed, label, color, dashed"
@@ -121,7 +129,10 @@ fn bad_specs_say_what_and_where() {
     assert!(err(r#"{"itms": []}"#).contains("unknown field `itms`"));
     assert!(err("{\"items\": [}").starts_with("not valid JSON: "));
     assert_eq!(err(r#"{"items": []}"#), "a figure needs at least one item in `items`");
-    assert_eq!(err(r#"{"x": [3, 1], "items": [{"type": "function", "fn": "x"}]}"#), "`x` must be [min, max] with min < max, not [3, 1]");
+    assert_eq!(
+        err(r#"{"x": [3, 1], "items": [{"type": "function", "fn": "x"}]}"#),
+        "`x` must be [min, max] with min < max, not [3, 1]"
+    );
     assert_eq!(
         err(r#"{"x": [-5, -1], "items": [{"type": "function", "fn": "ln(x)"}]}"#),
         "item 1 `function`: `fn` = \"ln(x)\" is undefined everywhere on [-5, -1], so it draws nothing"
@@ -138,19 +149,27 @@ fn bad_specs_say_what_and_where() {
         err(r#"{"items": [{"type": "area", "from": 0, "to": 1}]}"#),
         "item 1 `area`: give exactly one of `under` (a function) or `between` ([top, bottom])"
     );
-    assert_eq!(err(r#"{"items": [{"type": "circle", "center": [0, 0], "r": -1}]}"#), "item 1 `circle`: `r` must be positive, not -1");
+    assert_eq!(
+        err(r#"{"items": [{"type": "circle", "center": [0, 0], "r": -1}]}"#),
+        "item 1 `circle`: `r` must be positive, not -1"
+    );
     assert_eq!(
         err(r#"{"items": [{"type": "tangent", "fn": "sqrt(x)", "at": -1}]}"#),
         "item 1 `tangent`: `fn` = \"sqrt(x)\" has no tangent at x = -1: it is undefined there"
     );
-    assert!(err(r#"{"items": [{"type": "point", "at": [0, 0]}], "sliders": [{"name": "sin", "min": 0, "max": 1}]}"#).contains("`sin` is taken"));
+    assert!(
+        err(r#"{"items": [{"type": "point", "at": [0, 0]}], "sliders": [{"name": "sin", "min": 0, "max": 1}]}"#)
+            .contains("`sin` is taken")
+    );
     assert!(err(r#"{"items": [{"type": "point", "at": [0, 0]}], "sliders": [{"name": "h", "min": 0, "max": 1, "value": 2}]}"#).contains("outside [0, 1]"));
     assert_eq!(
         err(r#"{"kind": "numberline", "items": [{"type": "point", "at": [0, 0]}]}"#),
         "a number line draws `points` and `intervals`, not `items`"
     );
     assert!(err(r#"{"kind": "numberline", "intervals": [{"from": 3, "to": 1}]}"#).contains("`from` 3 is past `to` 1"));
-    assert!(err(r#"{"kind": "numberline", "intervals": [{"from": 0, "ends": "[["}]}"#).contains("unknown variant `[[`"));
+    assert!(
+        err(r#"{"kind": "numberline", "intervals": [{"from": 0, "ends": "[["}]}"#).contains("unknown variant `[[`")
+    );
 }
 
 #[test]
@@ -162,7 +181,10 @@ fn finds_figures_in_markdown_and_tool_arguments() {
         check_markdown("```figure\n{\"items\": []}\n```\n\n~~~~figure\n{}\n~~~~").unwrap_err(),
         "figure 1: a figure needs at least one item in `items`"
     );
-    assert_eq!(check_markdown("```figure\n{\"items\": []}").unwrap_err(), "figure 1: the ```figure block is never closed with ```");
+    assert_eq!(
+        check_markdown("```figure\n{\"items\": []}").unwrap_err(),
+        "figure 1: the ```figure block is never closed with ```"
+    );
     let args = json!({
         "title": "Tangents",
         "picture": format!("```figure\n{TANGENT}\n```"),
@@ -203,7 +225,10 @@ fn piecewise_ends_holes_and_asymptotes() {
         err(r#"{"items": [{"type": "function", "fn": "1/x", "domain": [0, 2], "open": [0]}]}"#),
         "item 1 `function`: `open[0]` x = 0: `fn` = \"1/x\" has no value there, and no limit to put a dot at"
     );
-    assert_eq!(err(r#"{"items": [{"type": "vline", "y": 2}]}"#), "item 1 `vline`: unknown field `y`; `vline` takes x, label, color, dashed");
+    assert_eq!(
+        err(r#"{"items": [{"type": "vline", "y": 2}]}"#),
+        "item 1 `vline`: unknown field `y`; `vline` takes x, label, color, dashed"
+    );
     assert!(err(r#"{"items": [{"type": "point", "at": [0, 0], "open": 1}]}"#).contains("invalid type"));
 }
 
@@ -220,7 +245,9 @@ fn a_choice_holds_no_figure() {
          to it (\"the curve labelled $g$\", \"on $(-1, 1)$\")"
     );
     // the chat's ask_learner sends `choices` at the top
-    assert!(check_args(&json!({ "prompt": "p", "choices": [good] })).unwrap_err().starts_with("`choices[0]`: a choice"));
+    assert!(
+        check_args(&json!({ "prompt": "p", "choices": [good] })).unwrap_err().starts_with("`choices[0]`: a choice")
+    );
     // a choice that only says "figure" is fine
     check_args(&json!({ "prompt": "p", "choices": ["the figure on the left", "neither"] })).unwrap();
 }

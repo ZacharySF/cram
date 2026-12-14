@@ -53,16 +53,22 @@ test('each answer is shown with the dial it moved, from and to', () => {
 	);
 });
 
-test('the mix is the nearest two, the nearest keeping at least half', () => {
+test('the mix is the nearest two, shared by how near each is (the server’s rule)', () => {
 	const maya: Dials = { start: 82, see: 70, hook: 35, pace: 40, push: 80, prove: 75 };
 	assert.equal(nearest(maya, TYPES)[0].id, 'sparring');
-	const mix = mixOf(maya, TYPES);
-	assert.equal(mix.length, 2);
-	assert.equal(mix[0].typeId, 'sparring');
-	assert.equal(mix[0].share + mix[1].share, 100);
-	assert.ok(mix[0].share >= 50);
+	// √1539 ≈ 39.23 to the sparring partner, √1919 ≈ 43.81 to the tinkerer: 43.81 / 83.04 → 53
+	assert.deepEqual(mixOf(maya, TYPES), [
+		{ typeId: 'sparring', share: 53 },
+		{ typeId: 'tinkerer', share: 47 }
+	]);
 	// sitting exactly on a type: all of it
 	assert.deepEqual(mixOf(TYPES[1].dials, TYPES)[0], { typeId: 'apprentice', share: 100 });
+	// halfway between two types, off the line between them too: half each, never 100/0
+	const two = [t('a', { start: 0, see: 0, hook: 0, pace: 0, push: 0, prove: 0 }), t('b', { start: 100, see: 0, hook: 0, pace: 0, push: 0, prove: 0 })];
+	assert.deepEqual(
+		mixOf({ start: 50, see: 60, hook: 0, pace: 0, push: 0, prove: 0 }, two).map((m) => m.share),
+		[50, 50]
+	);
 });
 
 test('the ring seats your nearest two side by side at the top, every type beside the ones most like it', () => {

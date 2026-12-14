@@ -167,7 +167,7 @@
 	{:else if step === 'pairs'}
 		<LabPairs {catalog} {pairs} {unitTitles} {finishing} {error} onfinish={finish} />
 	{:else if profile && step === 'reveal'}
-		<Constellation {catalog} {profile} {pairs} {name} course={courseTitle} onretake={retake} onadjust={() => (adjusting = true)} onnext={() => (step = 'letter')} />
+		<Constellation {catalog} {profile} {pairs} {name} course={courseTitle} onretake={retake} onadjust={() => (adjusting = true)} onnext={() => ((adjusting = false), (step = 'letter'))} />
 	{:else if profile && step === 'letter'}
 		<LabLetter {catalog} {profile} {name} onpatch={(b) => learning.patch(b)} ondone={() => goto(back)} />
 	{/if}

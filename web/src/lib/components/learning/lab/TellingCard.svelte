@@ -71,7 +71,7 @@
 		<div class="body"><Markdown text={telling.text} /></div>
 		{#if telling.figure}<div class="fig"><Markdown text={figureBlock(telling.figure)} /></div>{/if}
 	</div>
-	<span class="pole">{pole}</span>
+	{#if pole.toLowerCase() !== telling.label.toLowerCase()}<span class="pole">{pole}</span>{:else}<span></span>{/if}
 </div>
 
 <style>
@@ -80,6 +80,7 @@
 		isolation: isolate;
 		overflow: hidden;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto auto 1fr auto;
 		gap: 20px;
 		min-block-size: 420px;
@@ -136,6 +137,7 @@
 		align-content: start;
 		gap: 10px;
 		min-block-size: 0;
+		min-inline-size: 0;
 		max-block-size: 340px;
 		overflow: auto;
 		padding: 14px 16px;
@@ -147,10 +149,18 @@
 		color: var(--dx-ink-3);
 		font: 400 11px / 1.3 var(--dx-mono);
 	}
+	.body,
+	.fig {
+		min-inline-size: 0;
+	}
 	.body {
 		color: var(--dx-ink-2);
 		font-size: 14.5px;
 		line-height: 1.55;
+	}
+	.body :global(pre) {
+		max-inline-size: 100%;
+		overflow-x: auto;
 	}
 	.body :global(p) {
 		margin: 0 0 0.5em;

@@ -106,7 +106,11 @@
 			<div>
 				<span class="eyebrow">{name ? `${name}’s constellation` : 'Your constellation'}</span>
 				{#if main}
-					<h1 class="title">Mostly {main.name}{#if touch && (mix[1]?.share ?? 0) > 0}, with a touch of {touch.name}{/if}</h1>
+					<h1 class="title">
+						{#if !touch || (mix[1]?.share ?? 0) === 0}{main.name}
+						{:else if mix[0].share >= 60}Mostly {main.name}, with a touch of {touch.name}
+						{:else}Between {main.name} and {touch.name}{/if}
+					</h1>
 				{/if}
 			</div>
 			<ul class="legend">

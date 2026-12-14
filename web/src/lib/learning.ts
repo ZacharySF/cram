@@ -43,22 +43,16 @@ export function nearest(dials: Dials, types: readonly LearningTypeDef[]): Learni
 }
 
 /**
- * The nearest two types with shares (the server's rule): the dials projected onto the line from the nearest to the
- * second nearest; the nearest keeps at least half.
+ * The nearest two types with shares (the server's rule): each type's share is the other's distance over the two
+ * distances summed, so a point on a type is all of it and one halfway between them is half each.
  */
 export function mixOf(dials: Dials, types: readonly LearningTypeDef[]): TypeShare[] {
 	const [a, b] = nearest(dials, types);
 	if (!a) return [];
 	if (!b) return [{ typeId: a.id, share: 100 }];
-	let dot = 0;
-	let len = 0;
-	for (const k of DIAL_IDS) {
-		const ab = b.dials[k] - a.dials[k];
-		dot += (dials[k] - a.dials[k]) * ab;
-		len += ab * ab;
-	}
-	const t = len ? Math.min(1, Math.max(0, dot / len)) : 0;
-	const share = Math.min(100, Math.max(50, Math.round((1 - t) * 100)));
+	const dA = Math.sqrt(distance(dials, a.dials));
+	const dB = Math.sqrt(distance(dials, b.dials));
+	const share = dA + dB > 0 ? Math.round((dB / (dA + dB)) * 100) : 100;
 	return [
 		{ typeId: a.id, share },
 		{ typeId: b.id, share: 100 - share }

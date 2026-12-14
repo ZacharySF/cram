@@ -28,6 +28,14 @@ export type AddFriend = {
 	email?: string,
 };
 
+export type AddressKind = 
+/**  100.64.0.0/10: reachable from the same tailnet anywhere, and encrypted on the way. */
+"tailscale" | 
+/**  A private network address: the same Wi-Fi. */
+"lan" | 
+/**  This computer only (testing). */
+"loopback" | "other";
+
 /**  Agent runtime status for the header. */
 export type AgentInfo = {
 	/**  `omp` found on PATH and answered `ready`. */
@@ -560,6 +568,49 @@ export type Difficulty = "easier" | "mixed" | "harder" |
 /**  Weighted toward the learner's weakest objectives and confident errors. */
 "adaptive";
 
+/**  `POST /api/together/duel/answer`. */
+export type DuelAnswer = {
+	round: number,
+	index: number,
+	choice: number,
+};
+
+export type DuelPlayer = {
+	member: string,
+	name: string,
+	answered: number,
+	/**  Per question: this member's own picks as they go; everyone's once the duel is finished, else empty. */
+	picks: (number | null)[],
+	/**  Per question, once finished: right or not. */
+	marks: boolean[],
+	/**  Once finished: how many right. */
+	score: number | null,
+};
+
+export type DuelQuestion = {
+	kind: QuestionKind,
+	/**  Markdown + KaTeX. */
+	prompt: string,
+	choices: string[],
+	/**  The right choice, once everyone has finished. */
+	answer: number | null,
+};
+
+/**
+ *  The same multiple-choice questions for everyone, graded on the host by choice index. Nobody sees an answer, or
+ *  anyone else's picks, until everyone has finished.
+ */
+export type DuelView = {
+	/**  1 for the first duel in the room, one more each rematch. */
+	round: number,
+	/**  "Pointers" (the quiz), or "Five from Ann's cards". */
+	title: string,
+	questions: DuelQuestion[],
+	/**  Everyone playing, the host first. */
+	players: DuelPlayer[],
+	finished: boolean,
+};
+
 /**
  *  How much effort an agent puts in: omp's `--thinking` level. Each step thinks longer than the one before, which
  *  is slower and uses more of the learner's plan.
@@ -596,6 +647,11 @@ export type Event =
  *  `/api/auth/status` while one waits).
  */
 { type: "accountChanged" } | 
+/**
+ *  The study room changed (someone joined, said something, the timer or a duel moved on), or this computer
+ *  left one: the whole state as `GET /api/together` answers it.
+ */
+{ type: "togetherChanged"; together: TogetherState } | 
 /**  The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`. */
 { type: "learningChanged" };
 
@@ -809,6 +865,12 @@ export type Heard = {
 	materialHints: string[],
 };
 
+/**  `POST /api/together/host`: open a room on these of this computer's addresses (`GET /api/together/addresses`). */
+export type HostRoom = {
+	courseId: string,
+	addresses: string[],
+};
+
 /**  `POST /import/:token` (optional body). */
 export type ImportChoice = {
 	/**  Let agents open the course's web links. */
@@ -887,6 +949,11 @@ export type Invite = {
 	/**  A page to send instead of the code (`<service>/f/<code>`). */
 	url: string,
 	expiresAt: number,
+};
+
+/**  `POST /api/together/join`: a `cram-room://ip:port/CODE` link, or `ip:port` and the code separated by a space. */
+export type JoinRoom = {
+	invite: string,
 };
 
 /**  `POST /api/learning/finish`. */
@@ -1705,6 +1772,101 @@ export type ReviewReason =
 /**  Optional extra practice the learner asked for (not due). */
 "extra";
 
+/**  An address of this computer a room can listen on (`GET /api/together/addresses`). */
+export type RoomAddress = {
+	ip: string,
+	kind: AddressKind,
+};
+
+/**  What a friend types into Join a friend: one of the links, or the address and the code. */
+export type RoomInvite = {
+	/**  The room's secret, 8 letters and digits; every request to the room carries it. */
+	code: string,
+	port: number,
+	links: RoomLink[],
+};
+
+export type RoomLink = {
+	kind: AddressKind,
+	/**  `ip:port`. */
+	addr: string,
+	/**  `cram-room://ip:port/CODE`. */
+	url: string,
+};
+
+export type RoomMember = {
+	id: string,
+	/**  From the account or the profile made on that computer, else "Friend". */
+	name: string,
+	/**  A photo URL anyone can load (the online account's); '' for initials. */
+	picture: string,
+	host: boolean,
+	/**  Connected right now. */
+	online: boolean,
+	/**  Cards reviewed so far in this sitting, of `total`. */
+	done: number,
+	total: number,
+	/**  The course they're reviewing on their own computer; '' before they start. */
+	course: string,
+};
+
+export type RoomMessage = {
+	id: string,
+	/**  The member who said it. */
+	from: string,
+	name: string,
+	text: string,
+	at: number,
+};
+
+/**  `POST /api/together/progress`: how far this member is in the review they're doing. */
+export type RoomProgress = {
+	done: number,
+	total: number,
+	course: string,
+};
+
+export type RoomRole = "none" | "host" | "guest";
+
+/**  `POST /api/together/chat`: at most 280 characters. */
+export type RoomSay = {
+	text: string,
+};
+
+/**  The shared timer, kept by the host. Time left now: `left_ms`, less the time since `running_since` while running. */
+export type RoomTimer = {
+	minutes: number,
+	/**  Left when it last started or paused. */
+	leftMs: number,
+	/**  Running since then; `None` while paused (or before it first starts, when a friend joins). */
+	runningSince: number | null,
+};
+
+/**  `POST /api/together/timer` (the host). */
+export type RoomTimerChange = {
+	action: TimerAction,
+	minutes?: number | null,
+};
+
+/**  One member's view of the room. Times are in this computer's clock (a guest's server shifts the host's). */
+export type RoomView = {
+	/**  The host's course (an id on the host's computer). */
+	courseId: string,
+	courseTitle: string,
+	/**  This member's id. */
+	me: string,
+	/**  The host first, then in joining order. */
+	members: RoomMember[],
+	timer: RoomTimer,
+	/**  The last 50 messages, oldest first. */
+	chat: RoomMessage[],
+	duel: DuelView | null,
+	/**  The host ended the room, or it closed after two hours without anything happening. */
+	ended: boolean,
+	/**  When this view was made. */
+	at: number,
+};
+
 /**  The spaced-repetition scheduler, shared by every course on this machine. */
 export type SchedulerInfo = {
 	/**  "FSRS-7". */
@@ -1860,6 +2022,15 @@ export type StartCram = {
 	minutes: number,
 };
 
+/**
+ *  `POST /api/together/duel` (the host): five multiple-choice questions from one of the course's quizzes, or with no
+ *  quiz, five of the host's cards turned into four-choice questions.
+ */
+export type StartDuel = {
+	courseId: string,
+	quizId: string | null,
+};
+
 export type StartPriming = {
 	/**  Empty = the whole course. */
 	unitIds?: string[],
@@ -1894,6 +2065,24 @@ export type Telling = {
 	text: string,
 	/**  A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture. */
 	figure: string | null,
+};
+
+export type TimerAction = "start" | "pause" | 
+/**  From the top: `minutes` when given, else the same length. */
+"restart";
+
+/**
+ *  `GET /api/together`: this computer's part in a study room (also sent whole as `Event::TogetherChanged`). The room
+ *  lives on the host's computer; a guest's server relays it, so the browser only ever talks to its own server.
+ */
+export type TogetherState = {
+	role: RoomRole,
+	/**  The room as this member sees it; `None` when not in one. */
+	room: RoomView | null,
+	/**  While hosting: what a friend types to join. */
+	invite: RoomInvite | null,
+	/**  Why the room went away, or that the host can't be reached right now; '' when all is well. */
+	notice: string,
 };
 
 export type ToolNote = {

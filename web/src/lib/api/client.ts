@@ -17,8 +17,10 @@ import type {
 	CheckedLink,
 	BuildRequest,
 	Card,
+	CardDraft,
 	CardInput,
 	CardPatch,
+	CardRewriteRequest,
 	Chat,
 	ChatImage,
 	ChatMessage,
@@ -143,6 +145,8 @@ export interface Api {
 	cards(courseId: string, unitId?: string): Promise<Card[]>;
 	createCard(body: CardInput): Promise<Card>;
 	patchCard(id: string, body: CardPatch): Promise<Card>;
+	/** The card as omp would change it, as `body.ask` says; not saved (`patchCard` applies it). 503 when omp is off. */
+	rewriteCard(id: string, body: CardRewriteRequest): Promise<CardDraft>;
 	deleteCard(id: string): Promise<void>;
 	reviewQueue(body: ReviewQuery): Promise<ReviewQueue>;
 	grade(body: GradeInput): Promise<GradeResult>;
@@ -450,6 +454,7 @@ export const http: Api = {
 	cards: (courseId, unitId) => call('GET', `/courses/${enc(courseId)}/cards${unitId ? `?unit=${enc(unitId)}` : ''}`),
 	createCard: (b) => call('POST', '/cards', b),
 	patchCard: (id, b) => call('PATCH', `/cards/${enc(id)}`, b),
+	rewriteCard: (id, b) => call('POST', `/cards/${enc(id)}/rewrite`, b),
 	deleteCard: (id) => call('DELETE', `/cards/${enc(id)}`),
 	reviewQueue: (b) => call('POST', '/review/queue', b),
 	grade: (b) => call('POST', '/review/grade', b),

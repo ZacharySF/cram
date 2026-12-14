@@ -1,14 +1,10 @@
-import { PALETTES } from '#lib/dx/theme.svelte.ts';
+import { PALETTES } from '#lib/dx/palettes.ts';
 
 /** A palette in theme.svelte.ts's shape (only what a mock needs). */
 export type Pal = { id: string; name: string; about: string; h: number; c: number; a1: string; a2: string; a3: string; accent: string; accentInk: string };
 
-/** Today's three plus two new ones (q44 B), same oklch shape. */
-export const ALL_PALETTES: Pal[] = [
-	...Object.entries(PALETTES).map(([id, p]) => ({ id, ...p })),
-	{ id: 'moss', name: 'Moss', about: 'pine to fern to lichen, on green-black', h: 150, c: 0.012, a1: 'oklch(0.6 0.11 155)', a2: 'oklch(0.78 0.12 130)', a3: 'oklch(0.92 0.08 105)', accent: 'oklch(0.78 0.12 130)', accentInk: 'oklch(0.87 0.09 130)' },
-	{ id: 'plum', name: 'Plum', about: 'plum to orchid to lilac, on violet-black', h: 310, c: 0.016, a1: 'oklch(0.58 0.15 345)', a2: 'oklch(0.72 0.13 315)', a3: 'oklch(0.86 0.07 285)', accent: 'oklch(0.72 0.13 315)', accentInk: 'oklch(0.85 0.08 315)' }
-];
+/** The app's palettes (Moss and Plum were new in q44 B). */
+export const ALL_PALETTES: Pal[] = Object.entries(PALETTES).map(([id, p]) => ({ id, ...p }));
 
 /** The palette as `--dx-*` inline variables (like cssVars) for one scoped `.dx` element. */
 export function palVars(p: Pal): string {

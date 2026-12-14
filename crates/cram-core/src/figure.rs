@@ -99,9 +99,8 @@ fn tokens(src: &str) -> Result<Vec<(Tok, usize)>, ExprError> {
                 }
             }
             let text: String = chars[start..i].iter().collect();
-            let n = text
-                .parse::<f64>()
-                .map_err(|_| ExprError { col, msg: format!("bad number `{text}`"), hint: None })?;
+            let n =
+                text.parse::<f64>().map_err(|_| ExprError { col, msg: format!("bad number `{text}`"), hint: None })?;
             out.push((Tok::Num(n), col));
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
@@ -173,7 +172,9 @@ fn suggest(name: &str, vars: &[&str]) -> Option<String> {
         "sec" => return Some("write 1/cos(…)".to_owned()),
         "csc" => return Some("write 1/sin(…)".to_owned()),
         "cot" => return Some("write 1/tan(…)".to_owned()),
-        "inf" | "infinity" => return Some("give a number; a window or interval end can be left out instead".to_owned()),
+        "inf" | "infinity" => {
+            return Some("give a number; a window or interval end can be left out instead".to_owned());
+        }
         _ => {}
     }
     // split into known names and digit runs, fewest parts first
@@ -333,7 +334,11 @@ impl Parser<'_> {
     fn name(&mut self, name: &str, col: usize) -> Result<Node, ExprError> {
         if let Some(f) = FUNCTIONS.iter().find(|f| **f == name) {
             if self.peek() != &Tok::Open {
-                return self.err(col, format!("`{f}` needs its argument in parentheses"), Some(format!("write {f}(…)")));
+                return self.err(
+                    col,
+                    format!("`{f}` needs its argument in parentheses"),
+                    Some(format!("write {f}(…)")),
+                );
             }
             let open = self.col();
             self.bump();
@@ -586,7 +591,9 @@ fn check_item(it: &FigureItem, base: &Scope, window: (f64, f64)) -> Result<(), S
                         return Err(format!("`{field}` x = {x} is outside the domain [{}, {}]", over.0, over.1));
                     }
                     if dot_y(|v| e.eval(&xs.at(v)), x, bounds).is_none() {
-                        return Err(format!("`{field}` x = {x}: `fn` = \"{f}\" has no value there, and no limit to put a dot at"));
+                        return Err(format!(
+                            "`{field}` x = {x}: `fn` = \"{f}\" has no value there, and no limit to put a dot at"
+                        ));
                     }
                 }
             }
@@ -700,10 +707,7 @@ fn parse_item(v: Value) -> Result<FigureItem, String> {
     };
     for k in obj.keys() {
         if !fields.contains(&k.as_str()) && !COMMON.contains(&k.as_str()) {
-            return Err(format!(
-                "unknown field `{k}`; `{ty}` takes {}, label, color, dashed",
-                fields.join(", ")
-            ));
+            return Err(format!("unknown field `{k}`; `{ty}` takes {}, label, color, dashed", fields.join(", ")));
         }
     }
     serde_json::from_value(v).map_err(|e| e.to_string())
@@ -723,7 +727,9 @@ fn check_sliders(sliders: &[FigureSlider]) -> Result<(), String> {
         if !ident(&s.name) {
             return Err(format!("{at}: a name is letters, digits and _ starting with a letter (like h, c, a1)"));
         }
-        if FUNCTIONS.contains(&s.name.as_str()) || CONSTANTS.contains(&s.name.as_str()) || ["x", "t"].contains(&s.name.as_str())
+        if FUNCTIONS.contains(&s.name.as_str())
+            || CONSTANTS.contains(&s.name.as_str())
+            || ["x", "t"].contains(&s.name.as_str())
         {
             return Err(format!("{at}: `{}` is taken (functions, pi, e, x and t); pick another name", s.name));
         }
@@ -751,7 +757,9 @@ fn check_sliders(sliders: &[FigureSlider]) -> Result<(), String> {
 pub fn check(src: &str) -> Result<Figure, String> {
     let v: Value = serde_json::from_str(src).map_err(|e| format!("not valid JSON: {e}"))?;
     let Value::Object(mut obj) = v else {
-        return Err("a figure is one JSON object, like {\"items\": [{\"type\": \"function\", \"fn\": \"x^2\"}]}".to_owned());
+        return Err(
+            "a figure is one JSON object, like {\"items\": [{\"type\": \"function\", \"fn\": \"x^2\"}]}".to_owned()
+        );
     };
     let items = obj.remove("items");
     let mut fig: Figure = serde_json::from_value(Value::Object(obj)).map_err(|e| e.to_string())?;
@@ -807,14 +815,18 @@ pub fn check(src: &str) -> Result<Figure, String> {
         }
         FigureKind::Plot => {
             if !points.is_empty() || !intervals.is_empty() {
-                return Err("`points` and `intervals` belong to a number line (\"kind\": \"numberline\"); a plot draws `items`".to_owned());
+                return Err(
+                    "`points` and `intervals` belong to a number line (\"kind\": \"numberline\"); a plot draws `items`"
+                        .to_owned(),
+                );
             }
             if list.is_empty() {
                 return Err("a figure needs at least one item in `items`".to_owned());
             }
             let window = x.unwrap_or((-10.0, 10.0));
             for (i, it) in list.iter().enumerate() {
-                check_item(it, &scope, window).map_err(|e| format!("item {} `{}`: {e}", i + 1, type_name(&it.shape)))?;
+                check_item(it, &scope, window)
+                    .map_err(|e| format!("item {} `{}`: {e}", i + 1, type_name(&it.shape)))?;
             }
         }
     }

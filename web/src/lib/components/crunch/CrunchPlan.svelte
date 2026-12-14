@@ -16,6 +16,7 @@
 	import { dayStart, minutes, pct, shortDate, time, weekday } from '#lib/format.ts';
 	import { DEPTH_ABOUT, DEPTH_LABEL, MODE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { KIND_ICON } from './kinds.ts';
 	import UnitFlags from './UnitFlags.svelte';
 
@@ -65,7 +66,7 @@
 
 {#snippet unitRow(u: UnitCoverage)}
 	<li class="unit">
-		<button type="button" class="name" onclick={() => goto(`/c/${store.id}?unit=${u.unitId}`)} title="Open it on the map">{title(u.unitId)}</button>
+		<a class="name" href={unitHref(store.id, u.unitId)} title="Open its page">{title(u.unitId)}</a>
 		<span class="meta">
 			{#if u.depth}<span class="dx-chip depth {u.depth}" title={DEPTH_ABOUT[u.depth]}>{DEPTH_LABEL[u.depth]}</span>{/if}
 			{#if u.minutes}<span class="dx-label num">{minutes(u.minutes)}</span>{/if}

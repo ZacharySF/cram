@@ -64,6 +64,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
         .route("/cards/{id}", patch(patch_card).delete(delete_card))
+        .route("/cards/{id}/rewrite", post(rewrite_card))
         .route("/review/queue", post(queue))
         .route("/review/grade", post(grade))
         .route("/review/check", post(check))
@@ -521,6 +522,11 @@ async fn create_card(State(app): S, Json(b): Json<CardInput>) -> J<Card> {
 
 async fn patch_card(State(app): S, Path(id): Path<String>, Json(b): Json<CardPatch>) -> J<Card> {
     Ok(Json(app.patch_card(id, b).await?))
+}
+
+/// `POST /cards/{id}/rewrite`: the card as omp would change it, not saved (503 when omp is off).
+async fn rewrite_card(State(app): S, Path(id): Path<String>, Json(b): Json<CardRewriteRequest>) -> J<CardDraft> {
+    Ok(Json(crate::rewrite::rewrite(&app, &id, &b.ask).await?))
 }
 
 async fn delete_card(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {

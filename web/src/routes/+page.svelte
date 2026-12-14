@@ -16,6 +16,7 @@
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
+	import CourseTint from '#lib/components/CourseTint.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import Ask from '#lib/components/home/Ask.svelte';
 	import Bell from '#lib/components/bell/Bell.svelte';
@@ -166,7 +167,7 @@
 			<h2 id="courses-title" class="dx-label">Your courses</h2>
 			<div class="widgets">
 				{#each courses as c (c.id)}
-					<CoursePane course={c} />
+					<CourseTint course={c}><CoursePane course={c} /></CourseTint>
 				{/each}
 			</div>
 		</section>

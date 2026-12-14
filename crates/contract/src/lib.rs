@@ -88,6 +88,33 @@ pub struct CourseSettings {
     /// When the learner wakes, `HH:MM` local.
     #[serde(default = "default_wake")]
     pub wake: String,
+    /// The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+    /// the app. A palette this build doesn't know (saved by a newer one) reads as none.
+    #[serde(default, deserialize_with = "lenient_look")]
+    #[specta(type = Option<PaletteId>)]
+    pub look: Option<PaletteId>,
+}
+
+/// The app's palettes (web/src/lib/dx/palettes.ts holds their colours).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PaletteId {
+    Dusk,
+    Ember,
+    Tide,
+    Moss,
+    Plum,
+}
+
+fn lenient_look<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaletteId>, D::Error> {
+    Ok(match Option::<String>::deserialize(d)?.as_deref() {
+        Some("dusk") => Some(PaletteId::Dusk),
+        Some("ember") => Some(PaletteId::Ember),
+        Some("tide") => Some(PaletteId::Tide),
+        Some("moss") => Some(PaletteId::Moss),
+        Some("plum") => Some(PaletteId::Plum),
+        _ => None,
+    })
 }
 
 fn default_bedtime() -> String {

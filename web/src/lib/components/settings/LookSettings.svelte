@@ -5,21 +5,22 @@
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { toggleCat } from '#lib/cat/cat.ts';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import LookPicker from './LookPicker.svelte';
 	import { oklchHex } from '#lib/dx/colour.ts';
-	import { PALETTES, PALETTE_IDS, SWATCHES, hueAccent, ink, theme, type AccentId, type ChatId, type PaletteId } from '#lib/dx/theme.svelte.ts';
+	import { PALETTES, PALETTE_IDS, SWATCHES, hueAccent } from '#lib/dx/palettes.ts';
+	import { ink, theme, type AccentId, type ChatId } from '#lib/dx/theme.svelte.ts';
+	import type { PaletteId } from '#lib/api/bindings.ts';
 
 	/**
-	 * Profile → Look: the world (Dusk, Ember or Tide: grounds, hairlines and the sweep), its accent (the world's own, a
-	 * swatch, or any colour picked by hand; it shows through the dither and the accent ink), and the chat colour (your
-	 * side of a chat; the accent unless chosen), beside a small live preview. Every pick applies everywhere at once and
-	 * is saved on this computer. `compact` (a course's settings): the palette and the accent only, with the way to
-	 * the rest in your profile.
+	 * Profile → Look: pick a look (the world: Dusk, Ember, Tide, Moss or Plum, each a live little CRAM in its palette),
+	 * then its accent (the world's own, a swatch, or any colour picked by hand; it shows through the dither and the
+	 * accent ink) and the chat colour (your side of a chat; the accent unless chosen), beside a small live preview.
+	 * Every pick applies everywhere at once and is saved on this computer; a course with a look of its own keeps it.
 	 */
 	/** a swatch: `name` under it, `label` (when longer) read out */
 	type Option = { id: string; name: string; label?: string; colors: string[] };
-	let { compact = false }: { compact?: boolean } = $props();
 
-	const worlds: Option[] = PALETTE_IDS.map((id) => ({ id, name: PALETTES[id].name, label: `${PALETTES[id].name}: ${PALETTES[id].about}`, colors: [PALETTES[id].a1, PALETTES[id].a2, PALETTES[id].a3] }));
+	const worlds = PALETTE_IDS.map((id) => ({ id, palette: PALETTES[id], name: PALETTES[id].name, about: PALETTES[id].about }));
 	const accents = $derived<Option[]>([
 		{ id: 'world', name: PALETTES[theme.world].name, label: `${PALETTES[theme.world].name}’s own accent`, colors: [PALETTES[theme.world].accent] },
 		...SWATCHES.map((s) => ({ id: s.id, name: s.name, colors: [hueAccent(s.hue)] }))
@@ -88,10 +89,10 @@
 	}
 </script>
 
-{#snippet row(label: string, options: Option[], value: string, set: (id: string) => void, which: 'accent' | 'chat' | null, wide = false)}
+{#snippet row(label: string, options: Option[], value: string, set: (id: string) => void, which: 'accent' | 'chat' | null)}
 	{@const ids = [...options.map((o) => o.id), ...(which ? ['custom'] : [])]}
 	{@const none = !ids.includes(value)}
-	<div class="swatches" class:wide role="radiogroup" aria-label={label}>
+	<div class="swatches" role="radiogroup" aria-label={label}>
 		{#each options as o, i (o.id)}
 			{@const on = value === o.id}
 			<div class="item">
@@ -106,7 +107,7 @@
 					onclick={() => set(o.id)}
 					onkeydown={(e) => key(e, ids, i, set)}
 				>
-					<span class="fill"><DitherFill ramp={wide ? 'right' : 'up'} from={wide ? 0.55 : 0.25} to={wide ? 1.1 : 1.15} cell={3} colors={o.colors} /></span>
+					<span class="fill"><DitherFill ramp="up" from={0.25} to={1.15} cell={3} colors={o.colors} /></span>
 				</button>
 				<span class="name" aria-hidden="true">{o.name}</span>
 			</div>
@@ -142,18 +143,14 @@
 
 <section class="look" id="look" aria-labelledby="look-title">
 	<div class="bar">
-		<h2 class="h2 dx-pixel" id="look-title">Look</h2>
-		<span class="dx-faint hint">Saved on this computer; applies everywhere right away.</span>
+		<h2 class="h2 dx-pixel" id="look-title">Pick a look</h2>
+		<span class="dx-faint hint">Each one recolours the whole app. Saved on this computer; change it any time.</span>
 	</div>
 
-	<div class="body" class:compact>
-		<div class="controls">
-			<fieldset>
-				<legend><span class="dx-label">Palette</span> <span class="now">{PALETTES[theme.world].name}</span></legend>
-				{@render row('Palette', worlds, theme.world, setWorld, null, true)}
-				<p class="dx-hint">The ground, the hairlines and the colours the map’s modules run through.</p>
-			</fieldset>
+	<LookPicker looks={worlds} value={theme.world} label="Look" onpick={setWorld} />
 
+	<div class="body">
+		<div class="controls">
 			<fieldset>
 				<legend><span class="dx-label">Accent</span> <span class="now">{accentName}</span></legend>
 				{@render row('Accent', accents, theme.accent, setAccent, 'accent')}
@@ -161,16 +158,12 @@
 				<p class="dx-hint">What you have chosen, links and the dither on what you point at.</p>
 			</fieldset>
 
-			{#if compact}
-				<p class="dx-hint">The chat colour and a preview are in <a href="/profile#look">your profile</a>.</p>
-			{:else}
-				<fieldset>
-					<legend><span class="dx-label">Chat colour</span> <span class="now">{chatName}</span></legend>
-					{@render row('Chat colour', chats, theme.chat, setChat, 'chat')}
-					{#if grey === 'chat'}<p class="dx-hint" role="status">That’s a grey, with no colour to follow. Pick one with a bit of colour in it.</p>{/if}
-					<p class="dx-hint">Your messages to the tutor and what you pick in its questions.</p>
-				</fieldset>
-			{/if}
+			<fieldset>
+				<legend><span class="dx-label">Chat colour</span> <span class="now">{chatName}</span></legend>
+				{@render row('Chat colour', chats, theme.chat, setChat, 'chat')}
+				{#if grey === 'chat'}<p class="dx-hint" role="status">That’s a grey, with no colour to follow. Pick one with a bit of colour in it.</p>{/if}
+				<p class="dx-hint">Your messages to the tutor and what you pick in its questions.</p>
+			</fieldset>
 
 			{#if theme.catFound}
 				<fieldset>
@@ -187,28 +180,26 @@
 			</div>
 		</div>
 
-		{#if !compact}
-			<div class="preview dx-pane" inert role="group" aria-label="Preview">
-				<span class="dx-label">Preview</span>
-				<div class="strip"><DitherFill ramp="up" from={0.2} to={1} cell={3} colors={ink.sweep} /></div>
-				<div class="line">
-					<Button variant="primary">Begin</Button>
-					<span class="dx-chip" style:--tone="var(--dx-accent-ink)"><span class="dx-dot"></span>ready</span>
-				</div>
-				<div class="rows">
-					<span class="r dx-dith on">Map</span>
-					<span class="r dx-dith">Plan</span>
-				</div>
-				<div class="chat">
-					<p class="agent">Want to try the first step together?</p>
-					<p class="you">Yes, show me how it starts.</p>
-				</div>
-				<div class="line">
-					<span class="dx-chip mark right">Right</span>
-					<span class="dx-chip mark wrong">Not quite</span>
-				</div>
+		<div class="preview dx-pane" inert role="group" aria-label="Preview">
+			<span class="dx-label">Preview</span>
+			<div class="strip"><DitherFill ramp="up" from={0.2} to={1} cell={3} colors={ink.sweep} /></div>
+			<div class="line">
+				<Button variant="primary">Begin</Button>
+				<span class="dx-chip" style:--tone="var(--dx-accent-ink)"><span class="dx-dot"></span>ready</span>
 			</div>
-		{/if}
+			<div class="rows">
+				<span class="r dx-dith on">Map</span>
+				<span class="r dx-dith">Plan</span>
+			</div>
+			<div class="chat">
+				<p class="agent">Want to try the first step together?</p>
+				<p class="you">Yes, show me how it starts.</p>
+			</div>
+			<div class="line">
+				<span class="dx-chip mark right">Right</span>
+				<span class="dx-chip mark wrong">Not quite</span>
+			</div>
+		</div>
 	</div>
 </section>
 
@@ -237,9 +228,6 @@
 		grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
 		gap: 24px;
 		align-items: start;
-	}
-	.body.compact {
-		grid-template-columns: minmax(0, 1fr);
 	}
 	.controls {
 		display: grid;
@@ -279,9 +267,6 @@
 		gap: 6px;
 		inline-size: 52px;
 	}
-	.wide .item {
-		inline-size: 96px;
-	}
 	.sw {
 		position: relative;
 		display: grid;
@@ -294,10 +279,6 @@
 		background: var(--dx-sunk);
 		color: var(--dx-ink);
 		cursor: pointer;
-	}
-	.wide .sw {
-		inline-size: 96px;
-		block-size: 32px;
 	}
 	.fill {
 		position: absolute;

@@ -385,6 +385,7 @@ fn card(id: &str, unit: &str, kind: CardKind, front: &str, back: &str) -> Card {
         explanation: String::new(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
         memory: Memory {
             phase: Phase::New,
             stability: 0.0,
@@ -563,6 +564,7 @@ async fn course_with_cards(app: &AppRef) -> Course {
             explanation: String::new(),
             hint: String::new(),
             source_locator: String::new(),
+            provenance: None,
         })
         .collect();
     app.create_cards(u.id, inputs, Origin::User).await.expect("cards");

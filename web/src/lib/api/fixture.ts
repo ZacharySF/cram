@@ -3097,6 +3097,7 @@ export function createFixture(): Api {
 		}
 		return {
 			forecast,
+			dueWeek: db.cards.filter((x) => unitsOf(cid).some((u) => u.id === x.unitId) && !x.suspended && x.memory.phase !== 'new' && x.memory.due <= t + 7 * DAY).length,
 			calibration,
 			mistakes: [
 				{

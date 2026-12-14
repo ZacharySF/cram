@@ -1,6 +1,8 @@
 <script lang="ts">
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import Keyboard from '@lucide/svelte/icons/keyboard';
+	import Mic from '@lucide/svelte/icons/mic';
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
@@ -39,6 +41,9 @@
 	const LAST = STEPS.length - 1;
 
 	let step = $state(0);
+	/** The Tell step is typed rather than talked (its foot button switches), and whether talking can work here. */
+	let tellTyping = $state(false);
+	let tellCanTalk = $state(true);
 	let heading = $state<HTMLElement>();
 	let busy = $state<'' | 'course' | 'material' | 'build'>('');
 	let error = $state<string | null>(null);
@@ -158,7 +163,7 @@
 
 	<div class="body">
 		{#if step === 0}
-			<TellStep {draft} />
+			<TellStep {draft} bind:typing={tellTyping} bind:canTalk={tellCanTalk} />
 		{:else if step === 1}
 			<NameStep {draft} />
 		{:else if step === 2}
@@ -186,11 +191,17 @@
 				{#snippet icon()}<ArrowLeft />{/snippet}
 				Back
 			</Button>
+		{:else if step === 0 && tellCanTalk}
+			<!-- q23 A: the way to type sits where Back would be; the sheet's own close cancels -->
+			<Button variant="quiet" size="lg" onclick={() => (tellTyping = !tellTyping)} aria-label={tellTyping ? 'Talk instead' : 'Type instead'}>
+				{#snippet icon()}{#if tellTyping}<Mic />{:else}<Keyboard />{/if}{/snippet}
+				<span class="say">{tellTyping ? 'Talk instead' : 'Type instead'}</span>
+			</Button>
 		{:else if onclose}
 			<Button variant="quiet" size="lg" onclick={onclose}>Cancel</Button>
 		{/if}
 		<span class="grow"></span>
-		{#if blocked}<span class="dx-faint note">{blocked}</span>{:else if s.next}<span class="dx-faint note">Next: {s.next}</span>{/if}
+		{#if blocked}<span class="dx-faint note">{blocked}</span>{:else if step === 0}<span class="dx-faint note">You can change all of it later</span>{:else if s.next}<span class="dx-faint note">Next: {s.next}</span>{/if}
 		{#if step === LAST}
 			<Button variant="primary" size="lg" onclick={build} disabled={!!blocked} busy={!!busy}>{busyLabel || (agentOff ? 'Make the course' : 'Build with omp')}</Button>
 		{:else}
@@ -310,7 +321,8 @@
 		.hint {
 			font-size: 15px;
 		}
-		.note {
+		.note,
+		.say {
 			display: none;
 		}
 		.foot {

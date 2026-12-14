@@ -108,6 +108,20 @@ fn unit_fields() -> serde_json::Map<String, Value> {
     }
 }
 
+/// Where a card came from, in `add_cards` and `update_card`: the reader highlights the quote on that page.
+fn provenance_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "The passage this card was written from, so the learner can find it in the source: give it whenever the card comes from a source.",
+        "properties": {
+            "sourceId": { "type": "string", "description": "One of this course's sources." },
+            "page": { "type": "integer", "minimum": 1, "description": "1-based page of a PDF, as the reader counts them (not the printed page number). Omit for sources without pages." },
+            "quote": { "type": "string", "description": "A short verbatim excerpt (one sentence, at most 300 characters) copied exactly from that page, so it can be found and highlighted. No paraphrase, no LaTeX you added." }
+        },
+        "required": ["sourceId", "quote"]
+    })
+}
+
 fn card_schema() -> Value {
     json!({
         "type": "object",
@@ -117,7 +131,8 @@ fn card_schema() -> Value {
             "back": { "type": "string" },
             "explanation": { "type": "string", "description": "Why the answer is right." },
             "hint": { "type": "string", "description": "A concrete example or mnemonic." },
-            "sourceLocator": { "type": "string" }
+            "sourceLocator": { "type": "string" },
+            "provenance": provenance_schema()
         },
         "required": ["kind", "front", "back"]
     })
@@ -248,7 +263,8 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                     "kind": { "type": "string", "enum": ["basic", "cloze", "explain", "problem"] },
                     "front": { "type": "string" }, "back": { "type": "string" },
                     "explanation": { "type": "string" }, "hint": { "type": "string" },
-                    "suspended": { "type": "boolean" }
+                    "suspended": { "type": "boolean" },
+                    "provenance": provenance_schema()
                 },
                 "required": ["cardId"]
             }),
@@ -451,6 +467,20 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                     "feedback": { "type": "string" }
                 },
                 "required": ["score", "verdict", "feedback"]
+            }),
+        ),
+        "submit_card" => (
+            "Deliver the rewritten card, whole: every field as it should read.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["basic", "cloze", "explain", "problem"] },
+                    "front": { "type": "string", "description": "Markdown + KaTeX (a ```figure block when the fact is a picture). Cloze: blanks written {{answer}}." },
+                    "back": { "type": "string" },
+                    "explanation": { "type": "string", "description": "Why the answer is right." },
+                    "hint": { "type": "string", "description": "A concrete example or mnemonic, or empty." }
+                },
+                "required": ["kind", "front", "back", "explanation", "hint"]
             }),
         ),
         "submit_heard" => {
@@ -1049,6 +1079,8 @@ struct CardArg {
     hint: String,
     #[serde(default)]
     source_locator: String,
+    #[serde(default)]
+    provenance: Option<Provenance>,
 }
 
 fn basic() -> CardKind {
@@ -1078,6 +1110,7 @@ async fn add_cards(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             explanation: c.explanation,
             hint: c.hint,
             source_locator: c.source_locator,
+            provenance: c.provenance,
         })
         .collect();
     if inputs.is_empty() {

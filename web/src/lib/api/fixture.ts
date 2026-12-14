@@ -21,6 +21,7 @@ import type {
 	AgentInfo,
 	Answer,
 	Card,
+	CardDraft,
 	CardKind,
 	Chat,
 	ChatMessage,
@@ -160,6 +161,24 @@ function mixOf(d: Dials): TypeShare[] {
 	];
 }
 
+/** The first sentence of `s` (or all of it). */
+const firstSentence = (s: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(s.trim())?.[0] ?? s.trim();
+
+/** The demo's stand-in for the card writer (an omp worker on the server): one canned change per chip. */
+function demoRewrite(c: Card, ask: string): CardDraft {
+	const d: CardDraft = { kind: c.kind, front: c.front, back: c.back, explanation: c.explanation, hint: c.hint };
+	const a = ask.toLowerCase();
+	if (a.includes('easier')) d.hint = `Start from what the answer begins with: ${firstSentence(c.back || c.front)}`;
+	else if (a.includes('worked example')) d.back = `${c.back}\n\n**Worked example.** Take the simplest case from the notes and apply it step by step: the answer above falls out at the last step.`;
+	else if (a.includes('shorter')) {
+		d.front = firstSentence(c.front);
+		d.explanation = firstSentence(c.explanation);
+	} else if (a.includes('another way')) d.front = `Spot the error: someone says the opposite of this. Why are they wrong?\n\n${c.front}`;
+	else d.explanation = `${c.explanation}${c.explanation ? '\n\n' : ''}(${ask.trim()})`;
+	if (d.front === c.front && d.back === c.back && d.explanation === c.explanation && d.hint === c.hint) d.hint = `${c.hint} Picture it before you answer.`.trim();
+	return d;
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
@@ -225,7 +244,8 @@ const SETTINGS: CourseSettings = {
 	typedAnswers: false,
 	model: '',
 	effort: 'normal',
-	questionTypes: 'multipleChoice'
+	questionTypes: 'multipleChoice',
+	look: null
 };
 
 type UnitSeed = {
@@ -241,6 +261,30 @@ type UnitSeed = {
 	mastered: number | null;
 	started: number | null;
 	cards: [CardKind, string, string, string][];
+};
+
+/** A notes source the demo can open as text, with the passages some cards came from. */
+const DEMO_NOTES_ID = 'src4';
+const DEMO_NOTES = `# Partial derivatives
+
+If f is a function of two variables, its partial derivatives are the functions f_x and f_y. To find f_x, regard y as a constant and differentiate f(x, y) with respect to x.
+
+Geometrically, f_x(a, b) is the slope of the curve cut from the surface by the plane y = b, at x = a.
+
+Clairaut's theorem: if f_xy and f_yx are both continuous near (a, b), then f_xy(a, b) = f_yx(a, b).
+
+The tangent plane to z = f(x, y) at (a, b) is z = f(a, b) + f_x(a, b)(x − a) + f_y(a, b)(y − b).
+
+## Limits
+
+If two paths into a point give different limits, the limit does not exist there.
+`;
+/** Seeded cards (`unitKey_index`) and where in the notes they came from. */
+const DEMO_QUOTES: Record<string, Card['provenance']> = {
+	partials_0: { sourceId: DEMO_NOTES_ID, page: null, quote: 'The tangent plane to z = f(x, y) at (a, b)' },
+	partials_1: { sourceId: DEMO_NOTES_ID, page: null, quote: 'if f_xy and f_yx are both continuous near (a, b), then f_xy(a, b) = f_yx(a, b)' },
+	partials_2: { sourceId: DEMO_NOTES_ID, page: null, quote: 'the slope of the curve cut from the surface by the plane y = b' },
+	multi_0: { sourceId: DEMO_NOTES_ID, page: null, quote: 'If two paths into a point give different limits' }
 };
 
 const UNITS: UnitSeed[] = [
@@ -860,6 +904,7 @@ function plant(courseId: string, seeds: SharedSeed[], edges: [string, string][],
 			explanation,
 			hint: '',
 			sourceLocator: '',
+			provenance: null,
 			memory: { phase: 'new', stability: 0, difficulty: 0, due: at, lastReview: null, reps: 0, lapses: 0 },
 			suspended: false,
 			leech: false,
@@ -1121,7 +1166,8 @@ function seed(): Db {
 		subject: 'Newtonian mechanics for engineers',
 		examAt: today + 17 * DAY + 13 * HOUR,
 		examLabel: 'Final exam',
-		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
+		// in its own colours, so Home and the course show a course's look
+		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60], look: 'tide' },
 		createdAt: t - 30 * DAY,
 		origin: null,
 		// published for a study group a while ago and kept to himself since
@@ -1207,7 +1253,8 @@ function seed(): Db {
 		['MATH251-Fall26-syllabus.pdf', 'syllabus', 182_000],
 		['Stewart-Calculus-9e-ch12-16.pdf', 'textbook', 24_800_000],
 		['Lecture slides 18–24.pdf', 'slides', 6_200_000],
-		['Final-2024.pdf', 'pastExam', 410_000]
+		['Final-2024.pdf', 'pastExam', 410_000],
+		['Lecture notes, partial derivatives.md', 'notes', DEMO_NOTES.length]
 	].map(([name, kind, bytes], i) => ({
 		id: `src${i}`,
 		courseId: course.id,
@@ -1268,6 +1315,7 @@ function seed(): Db {
 				explanation,
 				hint: '',
 				sourceLocator: s.locator,
+				provenance: DEMO_QUOTES[`${s.key}_${ci}`] ?? null,
 				memory: mem,
 				suspended: false,
 				leech: false,
@@ -2081,6 +2129,7 @@ function seed(): Db {
 		explanation: figDoneQs[0].explanation,
 		hint: '',
 		sourceLocator: '',
+		provenance: null,
 		memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t - MIN, lastReview: t - 2 * HOUR, reps: 1, lapses: 0 },
 		suspended: false,
 		leech: false,
@@ -3160,6 +3209,7 @@ export function createFixture(): Api {
 		}
 		return {
 			forecast,
+			dueWeek: db.cards.filter((x) => unitsOf(cid).some((u) => u.id === x.unitId) && !x.suspended && x.memory.phase !== 'new' && x.memory.due <= t + 7 * DAY).length,
 			calibration,
 			mistakes: [
 				{
@@ -3599,6 +3649,7 @@ export function createFixture(): Api {
 				explanation: question.explanation,
 				hint: '',
 				sourceLocator: '',
+				provenance: null,
 				memory: { phase: 'learning', stability: 0.2, difficulty: 7, due: t + 60_000, lastReview: t, reps: 1, lapses: 0 },
 				suspended: false,
 				leech: false,
@@ -4116,9 +4167,22 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('The demo has no Piper voice.');
 		},
+		async transcriber() {
+			await tick();
+			return { state: 'missing', message: 'The demo has no whisper.cpp, so it can’t hear recordings. Type instead.', model: '', done: 0, total: 0 };
+		},
+		async fetchTranscriber() {
+			return this.transcriber();
+		},
+		async transcribe() {
+			await tick();
+			throw new Error('The demo has no whisper.cpp, so it can’t hear recordings. Type instead.');
+		},
 		sourceUrl: (sid) => {
 			const s = db.sources.find((x) => x.id === sid);
-			return s?.kind === 'link' ? s.path : `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
+			if (s?.kind === 'link') return s.path;
+			if (s?.id === DEMO_NOTES_ID) return `data:text/markdown;charset=utf-8,${encodeURIComponent(DEMO_NOTES)}`;
+			return `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
 		},
 		chatImageUrl: (_cid, image) => pictureUrls.get(image.name) ?? DEMO_PICTURE,
 		async deleteSource(sid) {
@@ -4239,6 +4303,7 @@ export function createFixture(): Api {
 			const c: Card = {
 				id: id('card'),
 				...b,
+				provenance: b.provenance ?? null,
 				memory: { phase: 'new', stability: 0, difficulty: 0, due: now(), lastReview: null, reps: 0, lapses: 0 },
 				suspended: false,
 				leech: false,
@@ -4251,11 +4316,21 @@ export function createFixture(): Api {
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 			return clone(c);
 		},
+		async rewriteCard(cid, b) {
+			// omp takes a moment to rewrite it
+			await wait(1400);
+			const c = db.cards.find((x) => x.id === cid);
+			if (!c) throw new Error('That card no longer exists.');
+			const ask = (b.ask ?? '').trim();
+			if (!ask) throw new Error('Say what to change about the card.');
+			if (!db.agent.available) throw new Error('omp is off, so the card can’t be rewritten.');
+			return demoRewrite(c, ask);
+		},
 		async patchCard(cid, b) {
 			await tick();
 			const c = db.cards.find((x) => x.id === cid);
 			if (!c) throw new Error('That card no longer exists.');
-			for (const k of ['front', 'back', 'explanation', 'hint', 'kind', 'suspended'] as const) if (b[k] != null) Object.assign(c, { [k]: b[k] });
+			for (const k of ['front', 'back', 'explanation', 'hint', 'kind', 'suspended', 'provenance'] as const) if (b[k] != null) Object.assign(c, { [k]: b[k] });
 			const u = db.units.find((x) => x.id === c.unitId);
 			if (u) touched(u.courseId, c.id);
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });

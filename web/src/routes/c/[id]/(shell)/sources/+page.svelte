@@ -189,7 +189,10 @@
 			<li class:priority={s.priority}>
 				{#if s.kind === 'link'}<Globe size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
 				<span class="main">
-					<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="name">{s.name} <ExternalLink size={11} aria-hidden="true" /></a>
+					<span class="title">
+						<a href="/c/{store.id}/sources/{s.id}" class="name" title="Open it in the reader">{s.name}</a>
+						<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="raw" title={s.kind === 'link' ? 'Open the page in a new tab' : 'Open the file in a new tab'} aria-label={`Open ${s.name} in a new tab`}><ExternalLink size={11} aria-hidden="true" /></a>
+					</span>
 					<span class="dx-label">{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added {date(s.addedAt)}</span>
 					{#if s.note && commenting !== s.id}<span class="note">{s.note}</span>{/if}
 				</span>
@@ -384,10 +387,26 @@
 		white-space: nowrap;
 		color: var(--dx-ink);
 	}
-	a.name {
-		display: inline-flex;
+	.title {
+		display: flex;
 		align-items: center;
 		gap: 6px;
+		min-inline-size: 0;
+	}
+	a.name {
+		text-decoration: none;
+	}
+	a.name:hover {
+		text-decoration: underline;
+	}
+	.raw {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		color: var(--dx-ink-3);
+	}
+	.raw:hover {
+		color: var(--dx-ink);
 	}
 	.warn {
 		color: var(--dx-a2);

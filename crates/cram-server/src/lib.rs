@@ -18,10 +18,12 @@ mod ops;
 mod photo;
 mod priming;
 mod quick;
+mod rewrite;
 mod scheduler;
 mod share;
 mod share_client;
 mod sheet;
+mod transcribe;
 mod tts;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

@@ -70,6 +70,7 @@ async fn course(app: &Arc<App>, hours: i64) -> (Course, Vec<Unit>) {
                 explanation: String::new(),
                 hint: String::new(),
                 source_locator: String::new(),
+                provenance: None,
             })
             .collect();
         app.create_cards(u.id.clone(), cards, Origin::User).await.expect("cards");
@@ -160,6 +161,35 @@ async fn bedtime_and_wake_are_settings() {
     assert_eq!((saved.settings.bedtime.as_str(), saved.settings.wake.as_str()), ("01:15", "09:00"));
     let bad = CourseSettings { bedtime: "late".into(), ..course.settings };
     assert!(app.patch_course(course.id, settings_patch(bad)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_course_look_is_a_setting() {
+    let app = app("look");
+    let (course, _) = course(&app, 34).await;
+    assert_eq!(course.settings.look, None, "a new course follows the app's look");
+    let plum = CourseSettings { look: Some(PaletteId::Plum), ..course.settings.clone() };
+    let saved = app.patch_course(course.id.clone(), settings_patch(plum)).await.expect("patch");
+    assert_eq!(saved.settings.look, Some(PaletteId::Plum));
+    let id = course.id.clone();
+    let read = app.db.call(move |c| db::course(c, &id)).await.expect("read");
+    assert_eq!(read.settings.look, Some(PaletteId::Plum), "stored with the settings");
+    let back = CourseSettings { look: None, ..read.settings };
+    let saved = app.patch_course(course.id, settings_patch(back)).await.expect("clear");
+    assert_eq!(saved.settings.look, None);
+}
+
+#[test]
+fn settings_read_without_a_look_or_with_one_this_build_lacks() {
+    let mut v = serde_json::to_value(default_settings()).expect("json");
+    let o = v.as_object_mut().expect("object");
+    o.remove("look");
+    let s: CourseSettings = serde_json::from_value(v.clone()).expect("no look");
+    assert_eq!(s.look, None);
+    v["look"] = "moss".into();
+    assert_eq!(serde_json::from_value::<CourseSettings>(v.clone()).expect("moss").look, Some(PaletteId::Moss));
+    v["look"] = "neon".into();
+    assert_eq!(serde_json::from_value::<CourseSettings>(v).expect("unknown").look, None, "a newer palette reads as none");
 }
 
 #[tokio::test]

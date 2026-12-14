@@ -33,7 +33,7 @@
               ];
             };
             fetcherVersion = 4;
-            hash = "sha256-f+q2zRx2+56cSXGsRZrtKg3ozXPA9SRFgukh14tVLaY=";
+            hash = "sha256-baa18XGYuXFSc9zp6aZPjrhR2VYsSAD2VQvNefh56pM=";
           };
 
           src = fs.toSource {
@@ -67,6 +67,13 @@
               pnpm --dir web build
             '';
           };
+
+          # Heard speech (`POST /api/transcribe`, crates/cram-server/src/transcribe.rs): whisper.cpp and ffmpeg on the
+          # server's PATH, after the user's own, so voice works in Firefox and the desktop app out of the box.
+          speechPath = lib.makeBinPath [
+            pkgs.whisper-cpp
+            pkgs.ffmpeg-headless
+          ];
         in
         rec {
           cram = pkgs.rustPlatform.buildRustPackage (
@@ -78,11 +85,15 @@
                 pnpm
                 pkgs.pnpmConfigHook
                 pkgs.pkg-config
+                pkgs.makeWrapper
               ];
               # nixpkgs links libsqlite3-sys against its sqlite rather than rusqlite's bundled copy.
               buildInputs = [ pkgs.sqlite ];
               cargoBuildFlags = [ "-p" "cram-server" ];
               cargoTestFlags = [ "-p" "cram-server" "-p" "cram-core" ];
+              postInstall = ''
+                wrapProgram $out/bin/cram --suffix PATH : ${speechPath}
+              '';
               meta = {
                 description = "CRAM study app server with its web UI (http://127.0.0.1:7357)";
                 homepage = "https://github.com/nunera/cram";
@@ -110,7 +121,13 @@
                 pkgs.glib-networking
                 pkgs.openssl
                 pkgs.sqlite
+                # WebKitGTK records the mic through GStreamer (capture, opus, webm): New course's voice
+                pkgs.gst_all_1.gst-plugins-base
+                pkgs.gst_all_1.gst-plugins-good
               ];
+              preFixup = ''
+                gappsWrapperArgs+=(--suffix PATH : ${speechPath})
+              '';
               buildAndTestSubdir = "apps/desktop/src-tauri";
               # web/ is built in preBuild; the bundler only makes the .deb tree the hook installs from.
               tauriBuildFlags = [

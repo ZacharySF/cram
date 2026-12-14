@@ -88,6 +88,33 @@ pub struct CourseSettings {
     /// When the learner wakes, `HH:MM` local.
     #[serde(default = "default_wake")]
     pub wake: String,
+    /// The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+    /// the app. A palette this build doesn't know (saved by a newer one) reads as none.
+    #[serde(default, deserialize_with = "lenient_look")]
+    #[specta(type = Option<PaletteId>)]
+    pub look: Option<PaletteId>,
+}
+
+/// The app's palettes (web/src/lib/dx/palettes.ts holds their colours).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PaletteId {
+    Dusk,
+    Ember,
+    Tide,
+    Moss,
+    Plum,
+}
+
+fn lenient_look<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaletteId>, D::Error> {
+    Ok(match Option::<String>::deserialize(d)?.as_deref() {
+        Some("dusk") => Some(PaletteId::Dusk),
+        Some("ember") => Some(PaletteId::Ember),
+        Some("tide") => Some(PaletteId::Tide),
+        Some("moss") => Some(PaletteId::Moss),
+        Some("plum") => Some(PaletteId::Plum),
+        _ => None,
+    })
 }
 
 fn default_bedtime() -> String {
@@ -295,6 +322,10 @@ pub struct Card {
     /// A concrete example or mnemonic, optional.
     pub hint: String,
     pub source_locator: String,
+    /// The passage this card was written from, when the agent said so. `None`: older cards and hand-made ones, which
+    /// fall back to their unit's `source_refs`.
+    #[serde(default)]
+    pub provenance: Option<Provenance>,
     pub memory: Memory,
     pub suspended: bool,
     /// Lapsed often (≥ 6): the tutor is asked to rewrite or split it.
@@ -302,6 +333,17 @@ pub struct Card {
     pub origin: Origin,
     #[specta(type = Num)]
     pub created_at: Ms,
+}
+
+/// Where in a source a card came from: the reader highlights `quote` on `page`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Provenance {
+    pub source_id: Id,
+    /// 1-based page of a PDF; `None` for sources without pages.
+    pub page: Option<u32>,
+    /// A short verbatim excerpt of the passage, as printed (may be empty).
+    pub quote: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -883,6 +925,8 @@ pub struct DayOverride {
 pub struct Insights {
     /// Predicted course-wide recall for each day from today to the exam (or 30 days), without further study.
     pub forecast: Vec<ForecastPoint>,
+    /// Reviewed, unsuspended cards due within the next seven days (overdue included).
+    pub due_week: u32,
     /// Calibration: per confidence level, how often the learner was actually right.
     pub calibration: Vec<CalibrationBin>,
     /// Recent mistakes, confident errors first.
@@ -1364,7 +1408,11 @@ pub enum FigureShape {
         closed: Option<Vec<FigureExpr>>,
     },
     /// (x(t), y(t)) for t in `t`.
-    Parametric { x: String, y: String, t: FigurePoint },
+    Parametric {
+        x: String,
+        y: String,
+        t: FigurePoint,
+    },
     /// A filled dot, or a hollow one when `open`.
     Point {
         at: FigurePoint,
@@ -1373,9 +1421,13 @@ pub enum FigureShape {
         open: Option<bool>,
     },
     /// The vertical line x = `x` (an asymptote, a bound), across the window.
-    Vline { x: FigureExpr },
+    Vline {
+        x: FigureExpr,
+    },
     /// The horizontal line y = `y`, across the window.
-    Hline { y: FigureExpr },
+    Hline {
+        y: FigureExpr,
+    },
     /// An arrow from `from` (default the origin) to `to`.
     Vector {
         to: FigurePoint,
@@ -1383,11 +1435,21 @@ pub enum FigureShape {
         #[specta(optional)]
         from: Option<FigurePoint>,
     },
-    Segment { from: FigurePoint, to: FigurePoint },
+    Segment {
+        from: FigurePoint,
+        to: FigurePoint,
+    },
     /// The infinite line through two points.
-    Line { through: [FigurePoint; 2] },
-    Polygon { points: Vec<FigurePoint> },
-    Circle { center: FigurePoint, r: FigureExpr },
+    Line {
+        through: [FigurePoint; 2],
+    },
+    Polygon {
+        points: Vec<FigurePoint>,
+    },
+    Circle {
+        center: FigurePoint,
+        r: FigureExpr,
+    },
     /// The region under `under` (down to the x-axis), or `between` a top and a bottom curve, from `from` to `to`.
     Area {
         #[serde(default)]
@@ -1412,9 +1474,16 @@ pub enum FigureShape {
         at: FigurePoint,
     },
     /// Markdown + KaTeX placed at a point.
-    Text { at: FigurePoint, text: String },
+    Text {
+        at: FigurePoint,
+        text: String,
+    },
     /// The angle at `at` from the ray toward `from` to the ray toward `to` (a square when it is right).
-    Angle { at: FigurePoint, from: FigurePoint, to: FigurePoint },
+    Angle {
+        at: FigurePoint,
+        from: FigurePoint,
+        to: FigurePoint,
+    },
 }
 
 /// A number line point: a closed dot, or an open one.
@@ -1663,6 +1732,9 @@ pub struct CardInput {
     pub explanation: String,
     pub hint: String,
     pub source_locator: String,
+    #[serde(default)]
+    #[specta(optional)]
+    pub provenance: Option<Provenance>,
 }
 
 /// Absent fields stay unchanged.
@@ -1681,6 +1753,9 @@ pub struct CardPatch {
     pub kind: Option<CardKind>,
     #[specta(optional)]
     pub suspended: Option<bool>,
+    /// Replaces the card's provenance.
+    #[specta(optional)]
+    pub provenance: Option<Provenance>,
 }
 
 /// Absent fields stay unchanged.
@@ -1809,11 +1884,70 @@ pub struct HearRequest {
     pub text: String,
 }
 
+/// What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardRewriteRequest {
+    pub ask: String,
+}
+
+/// A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+/// this through `PATCH /cards/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDraft {
+    pub kind: CardKind,
+    pub front: String,
+    pub back: String,
+    pub explanation: String,
+    pub hint: String,
+}
+
 /// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TtsRequest {
     pub text: String,
+}
+
+/// Words heard in a stretch of recorded speech (`POST /transcribe`, the audio itself as the body): New course's voice
+/// where the browser has no speech recognition of its own. Empty when nothing was said.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcript {
+    pub text: String,
+}
+
+/// Whether this computer can turn speech into words (`GET /transcribe`; `POST /transcribe/model` fetches the model).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcriber {
+    pub state: TranscriberState,
+    /// What to tell the learner: how to install what's missing, or why the model didn't come. Empty when ready.
+    pub message: String,
+    /// The model's file name: "ggml-base.en.bin".
+    pub model: String,
+    /// Bytes of the model fetched so far, while downloading.
+    #[specta(type = Num)]
+    pub done: u64,
+    /// The model's size in bytes, once known (0 before).
+    #[specta(type = Num)]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriberState {
+    /// whisper.cpp, ffmpeg and the model are all here.
+    Ready,
+    /// whisper.cpp or ffmpeg isn't installed (`message` says how to install it).
+    Missing,
+    /// The tools are here but the model isn't downloaded yet.
+    NoModel,
+    /// The model is downloading (`done` of `total` bytes).
+    Downloading,
+    /// The last download failed (`message` says why); asking again retries.
+    Failed,
 }
 
 /// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
@@ -2697,8 +2831,13 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewLink,
         CheckedLink,
         HearRequest,
+        CardRewriteRequest,
+        CardDraft,
         Heard,
         TtsRequest,
+        Transcript,
+        Transcriber,
+        TranscriberState,
         ApiError,
         AgentInfo,
         BuildInfo,

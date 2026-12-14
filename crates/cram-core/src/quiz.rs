@@ -190,6 +190,7 @@ pub fn card_input(q: &Question) -> contract::CardInput {
         explanation: q.explanation.clone(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
     }
 }
 
@@ -991,7 +992,8 @@ mod tests {
         use QuestionKind::*;
         let units: HashMap<Id, usize> = HashMap::from([("a".into(), 3), ("b".into(), 3)]);
         let kinds = [Mcq, Numeric];
-        let good = vec![point("a", Mcq, "Product rule on x·sin x"), point("b", Numeric, "Quotient rule: value at a point")];
+        let good =
+            vec![point("a", Mcq, "Product rule on x·sin x"), point("b", Numeric, "Quotient rule: value at a point")];
         let plan = validate_plan(good.clone(), &units, &kinds, 2).expect("a good plan");
         assert_eq!(plan.len(), 2);
         assert_eq!((plan[0].difficulty, plan[0].objective.as_str()), (3, "Differentiate products and quotients"));

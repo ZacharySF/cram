@@ -112,7 +112,7 @@ Open a unit on the map and its panel keeps the essentials in view, status, maste
 
 ### Quick cram, for one thing
 
-Not everything needs a course. **Quick cram** on Home asks one thing, what you want to go over, and takes anything you want to go from: pasted text, files, links. Every link is checked as you add it, and if anything fails nothing is left half made. Then a tutor chat opens on it in the dock straight away. It's the same tutor as everywhere else, with step-by-step lessons, inline questions, cards and a quiz to check yourself, just aimed at that one topic for about twenty minutes. Behind it is a light course with no map, exam or plan to set up. It shows on Home marked *quick cram*, its cards come back for review like any others, and you delete it from its settings.
+Not everything needs a course. Type a topic into Home's *What are we studying today?* field and a quick cram starts on it (name a course or one of its units instead and that opens). **Quick cram** in Home's header asks the same one thing, what you want to go over, and takes anything you want to go from: pasted text, files, links. Every link is checked as you add it, and if anything fails nothing is left half made. Then a tutor chat opens on it in the dock straight away. It's the same tutor as everywhere else, with step-by-step lessons, inline questions, cards and a quiz to check yourself, just aimed at that one topic for about twenty minutes. Behind it is a light course with no map, exam or plan to set up. It shows on Home marked *quick cram*, its cards come back for review like any others, and you delete it from its settings.
 
 ### Reviews at the forgetting point
 
@@ -162,7 +162,7 @@ Whoever opens the link presses **Open in CRAM**, sees what's in it, and gets the
 
 ### Friends, if you want them
 
-You never need an account. CRAM offers one once, with *Use without an account* right beside it, and doesn't ask again. If you do sign in, it's a short code you type at `cram.songseeker.cc/link` on any device, so it works the same in the desktop app and on your phone. Then you get a profile with the courses you choose to show, friends, and courses sent straight to them with a note only they see. Nobody can find you by your email unless you turn that on; friends add each other with an invite code instead. You can block anyone, go offline any time, and delete the online account in one step, keeping everything on your computer. The service's privacy page lists what it keeps in plain words. Accounts aren't switched on at cram.songseeker.cc yet ([`share/DEPLOY.md`](share/DEPLOY.md)); until then CRAM says so and offers a profile kept on this computer.
+You never need an account. CRAM offers one once, with *Use without an account* right beside it, and doesn't ask again. If you do sign in, it's a short code you type at `cram.songseeker.cc/link` on any device, so it works the same in the desktop app and on your phone. Then you get a profile with the courses you choose to show, friends, and courses sent straight to them with a note only they see. What friends send lands in the bell's inbox on Home and in the course sidebar, beside cards due, friend requests and exams in the next three days. Nobody can find you by your email unless you turn that on; friends add each other with an invite code instead. You can block anyone, go offline any time, and delete the online account in one step, keeping everything on your computer. The service's privacy page lists what it keeps in plain words. Accounts aren't switched on at cram.songseeker.cc yet ([`share/DEPLOY.md`](share/DEPLOY.md)); until then CRAM says so and offers a profile kept on this computer.
 
 ### On your phone
 
@@ -262,6 +262,15 @@ cargo build --release -p cram-server
 | `--open` | off | Opens the browser once it's listening |
 
 `OMP_BIN` points at a different omp executable.
+
+### Talking to New course
+
+New course's first step, "Tell omp about this course", listens to you. Chrome and Safari hear you with their own speech recognition. Firefox, the desktop app and Chromium builds without Google's speech service record the mic instead, and the CRAM server turns it into words with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer, a few seconds at a time so the words show up as you talk.
+
+1. Install whisper.cpp and ffmpeg. CRAM's Nix packages (`cram` and `cram-desktop`) bring both. Elsewhere use `nixpkgs#whisper-cpp nixpkgs#ffmpeg`, `brew install whisper-cpp ffmpeg`, or your distribution's ffmpeg with a [whisper.cpp build](https://github.com/ggml-org/whisper.cpp). CRAM runs `whisper-cli` and `ffmpeg` from your `PATH`, or `WHISPER_BIN` and `FFMPEG_BIN`.
+2. The first time you tap the mic, CRAM downloads the speech model `ggml-base.en.bin` (148 MB, English) into `models/` in the data folder and shows its progress. `CRAM_WHISPER_MODEL` picks another: a model name such as `small` (any language) or `medium.en`, downloaded the same way, or the absolute path of a model you already have.
+
+Without them New course says what to install, and you type instead.
 
 ### Cat tutor voices
 

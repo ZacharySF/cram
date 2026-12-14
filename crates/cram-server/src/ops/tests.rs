@@ -241,3 +241,94 @@ async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
     assert_eq!(err.status, axum::http::StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&app.data).ok();
 }
+
+#[tokio::test]
+async fn a_card_keeps_the_passage_it_came_from() {
+    let app = app("provenance");
+    let c = course(&app).await;
+    let s = app.add_link(c.id.clone(), link("https://example.edu/ch14", "Textbook ch.14")).await.expect("link");
+    let other = course(&app).await;
+    let elsewhere = app.add_link(other.id.clone(), link("https://example.edu/x", "X")).await.expect("other link");
+    let unit = app
+        .create_unit(
+            c.id.clone(),
+            UnitInput {
+                title: "Chain rule".into(),
+                summary: String::new(),
+                objectives: vec![],
+                est_minutes: 0,
+                weight: 3,
+                module: String::new(),
+                source_refs: vec![],
+            },
+        )
+        .await
+        .expect("unit");
+    let input = |p: Option<Provenance>| CardInput {
+        unit_id: unit.id.clone(),
+        kind: CardKind::Basic,
+        front: "dz/dt?".into(),
+        back: "f_x x' + f_y y'".into(),
+        explanation: String::new(),
+        hint: String::new(),
+        source_locator: "p. 913".into(),
+        provenance: p,
+    };
+    let prov = |source_id: &str, page: Option<u32>, quote: &str| Provenance {
+        source_id: source_id.into(),
+        page,
+        quote: quote.into(),
+    };
+
+    let made = app
+        .create_cards(
+            unit.id.clone(),
+            vec![input(Some(prov(&s.id, Some(913), "  Suppose that\n  z = f(x, y)  ")))],
+            Origin::Agent,
+        )
+        .await
+        .expect("card");
+    let want = prov(&s.id, Some(913), "Suppose that z = f(x, y)");
+    assert_eq!(made[0].provenance.as_ref(), Some(&want), "the quote is trimmed and its spaces collapsed");
+    let stored = app.list_cards(c.id.clone(), Some(unit.id.clone())).await.expect("cards");
+    assert_eq!(stored[0].provenance.as_ref(), Some(&want), "stored as given");
+
+    // without one it stays empty
+    let plain = app.create_cards(unit.id.clone(), vec![input(None)], Origin::User).await.expect("plain");
+    assert_eq!(plain[0].provenance, None);
+
+    // a rewrite can move it; other edits keep it
+    let id = made[0].id.clone();
+    let moved = app
+        .patch_card(
+            id.clone(),
+            CardPatch { provenance: Some(prov(&s.id, Some(914), "Each term")), ..Default::default() },
+        )
+        .await
+        .expect("move");
+    assert_eq!(moved.provenance, Some(prov(&s.id, Some(914), "Each term")));
+    let kept =
+        app.patch_card(id.clone(), CardPatch { hint: Some("tree".into()), ..Default::default() }).await.expect("hint");
+    assert_eq!(kept.provenance, Some(prov(&s.id, Some(914), "Each term")));
+
+    // a long quote is cut, not refused
+    let long = "word ".repeat(200);
+    let cut = app
+        .patch_card(id.clone(), CardPatch { provenance: Some(prov(&s.id, None, &long)), ..Default::default() })
+        .await
+        .expect("long");
+    assert!(cut.provenance.expect("kept").quote.chars().count() <= QUOTE_MAX);
+
+    // it must point at one of this course's sources, on a real page
+    for bad in [prov("nope", Some(1), "x"), prov(&elsewhere.id, Some(1), "x"), prov(&s.id, Some(0), "x")] {
+        let e = app
+            .patch_card(id.clone(), CardPatch { provenance: Some(bad.clone()), ..Default::default() })
+            .await
+            .expect_err("bad provenance");
+        assert_eq!(e.status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
+        let e =
+            app.create_cards(unit.id.clone(), vec![input(Some(bad.clone()))], Origin::Agent).await.expect_err("bad");
+        assert_eq!(e.status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    std::fs::remove_dir_all(&app.data).ok();
+}

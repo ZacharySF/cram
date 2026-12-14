@@ -49,6 +49,11 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/links/check", post(check_link))
         .route("/hear", post(hear))
         .route("/tts", post(tts))
+        .route(
+            "/transcribe",
+            get(transcriber).post(transcribe).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BYTES)),
+        )
+        .route("/transcribe/model", post(fetch_transcriber))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", patch(patch_source).delete(delete_source))
         .route("/sources/{id}/accept", post(accept_source))
@@ -60,6 +65,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
         .route("/cards/{id}", patch(patch_card).delete(delete_card))
+        .route("/cards/{id}/rewrite", post(rewrite_card))
         .route("/review/queue", post(queue))
         .route("/review/grade", post(grade))
         .route("/review/check", post(check))
@@ -409,6 +415,22 @@ async fn tts(State(app): S, Json(b): Json<TtsRequest>) -> ApiResult<Response> {
     Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav).into_response())
 }
 
+/// Whether this computer can turn speech into words (`transcribe.rs`), with the model download's progress.
+async fn transcriber(State(app): S) -> Json<Transcriber> {
+    Json(crate::transcribe::status(&app.data, &crate::transcribe::Lookup::env()))
+}
+
+/// Starts fetching the speech model once; the state after.
+async fn fetch_transcriber(State(app): S) -> Json<Transcriber> {
+    Json(crate::transcribe::fetch(&app.data, &crate::transcribe::Lookup::env()))
+}
+
+/// A take of recorded speech (the body, any format ffmpeg reads) as words, by whisper.cpp: 503 with how to install it
+/// when whisper.cpp or ffmpeg is missing.
+async fn transcribe(State(app): S, audio: axum::body::Bytes) -> J<Transcript> {
+    Ok(Json(crate::transcribe::transcribe(&app.data, &crate::transcribe::Lookup::env(), audio).await?))
+}
+
 /// The one link check (`links::check`), asked before a course exists, so New course can say what's wrong as a link
 /// is added instead of at Build.
 async fn check_link(Json(b): Json<NewLink>) -> J<CheckedLink> {
@@ -507,6 +529,11 @@ async fn create_card(State(app): S, Json(b): Json<CardInput>) -> J<Card> {
 
 async fn patch_card(State(app): S, Path(id): Path<String>, Json(b): Json<CardPatch>) -> J<Card> {
     Ok(Json(app.patch_card(id, b).await?))
+}
+
+/// `POST /cards/{id}/rewrite`: the card as omp would change it, not saved (503 when omp is off).
+async fn rewrite_card(State(app): S, Path(id): Path<String>, Json(b): Json<CardRewriteRequest>) -> J<CardDraft> {
+    Ok(Json(crate::rewrite::rewrite(&app, &id, &b.ask).await?))
 }
 
 async fn delete_card(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {

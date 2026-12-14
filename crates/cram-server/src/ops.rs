@@ -15,6 +15,8 @@ pub const LOOP_MESSAGE: &str = "That would make a loop";
 /// Shown on the plan for a week after migration 006 moved a course from Strict to Auto gating.
 pub const GATING_NOTICE: &str = "Prerequisites now open up when time is short. Change it in Settings.";
 const GATING_NOTICE_MS: Ms = 7 * 24 * 60 * 60 * 1000;
+/// The longest quote a card's provenance keeps; a longer one is cut (its start still finds the passage).
+pub const QUOTE_MAX: usize = 300;
 
 pub fn default_settings() -> CourseSettings {
     CourseSettings {
@@ -32,6 +34,7 @@ pub fn default_settings() -> CourseSettings {
         question_types: contract::QuestionTypes::MultipleChoice,
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
+        look: None,
     }
 }
 
@@ -386,6 +389,7 @@ impl App {
                         explanation: i.explanation,
                         hint: i.hint,
                         source_locator: i.source_locator,
+                        provenance: i.provenance.map(|p| checked_provenance(&tx, &unit.course_id, p)).transpose()?,
                         memory: fsrs::new_memory(now),
                         suspended: false,
                         leech: false,
@@ -428,6 +432,9 @@ impl App {
                 }
                 if let Some(v) = p.suspended {
                     x.suspended = v;
+                }
+                if let Some(v) = p.provenance {
+                    x.provenance = Some(checked_provenance(c, &course_id, v)?);
                 }
                 db::update_card(c, &x)?;
                 Ok((course_id, x))
@@ -737,6 +744,7 @@ fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
             explanation: input.explanation,
             hint: input.hint,
             source_locator: input.source_locator,
+            provenance: input.provenance,
             suspended: false,
             leech: false,
             origin: Origin::Agent,
@@ -769,6 +777,27 @@ pub fn link_source(course_id: &str, input: &NewLink) -> ApiResult<Source> {
         priority: false,
         note: String::new(),
     })
+}
+
+/// A card's provenance as stored: on one of the course's sources and a real page, the quote on one line with its
+/// spaces collapsed and cut to [`QUOTE_MAX`]. The error tells an agent what to fix.
+fn checked_provenance(c: &Connection, course_id: &str, p: Provenance) -> ApiResult<Provenance> {
+    let ours = match db::source(c, &p.source_id) {
+        Ok(s) => s.course_id == course_id,
+        Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => false,
+        Err(e) => return Err(e),
+    };
+    if !ours {
+        return Err(ApiErr::bad(format!(
+            "No source {} in this course: a card's provenance names one of the course's sources by its id.",
+            p.source_id
+        )));
+    }
+    if p.page == Some(0) {
+        return Err(ApiErr::bad("Pages count from 1: the first page of a PDF is page 1."));
+    }
+    let quote: String = p.quote.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(QUOTE_MAX).collect();
+    Ok(Provenance { quote: quote.trim_end().to_owned(), ..p })
 }
 
 #[cfg(test)]

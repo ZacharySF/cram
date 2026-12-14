@@ -9,13 +9,15 @@
 	import { ui } from '#lib/ui.svelte.ts';
 	import { viewTab } from '#lib/dock.svelte.ts';
 	import { theme } from '#lib/dx/theme.svelte.ts';
+	import { lookOf } from '#lib/dx/palettes.ts';
 	import CatStage from '#lib/cat/CatStage.svelte';
 
 	/**
 	 * Every course screen: the course's live store is loaded here once; screens read it. Where the learner is (a chat
 	 * in the Tutor, a quiz, finding what you know, a cram session) is recorded for the play button's Continue; a
 	 * review records itself, with its count. While the Cat tutor easter egg is on, a tutor chat opened from anywhere in
-	 * the course shows on the cat's stage over it.
+	 * the course shows on the cat's stage over it. A course with a look of its own wears it (accent, sweep, field and
+	 * every canvas) until you leave.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -52,6 +54,13 @@
 		const id = store.id;
 		return () => {
 			if (ui.dock.stage?.courseId === id) ui.dock.stage = null;
+		};
+	});
+	// the course's look stands in for the app's while you're in it; leaving puts the app's back
+	$effect(() => {
+		theme.course = lookOf(store.graph.value?.course.settings);
+		return () => {
+			theme.course = null;
 		};
 	});
 </script>

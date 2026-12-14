@@ -160,6 +160,7 @@ export class CourseStore {
 		return this.graph.value?.chats ?? [];
 	}
 
+	/** One unit's cards; `''`: every card of the course. */
 	cardsOf(unitId: string): Resource<Card[]> {
 		let r = this.cards.get(unitId);
 		if (!r) {
@@ -269,7 +270,7 @@ export class CourseStore {
 				void this.graph.load();
 				break;
 			case 'cardsChanged': {
-				const targets = e.unitId ? [this.cards.get(e.unitId)] : [...this.cards.values()];
+				const targets = e.unitId ? [this.cards.get(e.unitId), this.cards.get('')] : [...this.cards.values()];
 				for (const r of targets) if (r) void r.load();
 				void this.graph.load();
 				if (this.insights.value) void this.insights.load();

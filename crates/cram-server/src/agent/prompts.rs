@@ -16,6 +16,7 @@ const QUIZ_WRITER: &str = include_str!("../../prompts/quiz_writer.md");
 const GRADER: &str = include_str!("../../prompts/grader.md");
 const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
+const CARD_WRITER: &str = include_str!("../../prompts/card_writer.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
 /// Added to the prompt of a Tutor chat without a unit: the learner picks the topic.
@@ -36,6 +37,7 @@ pub enum Prompt {
     Grader,
     PrimingWriter,
     SheetWriter,
+    CardWriter,
 }
 
 impl Prompt {
@@ -48,6 +50,7 @@ impl Prompt {
             Prompt::Grader => GRADER,
             Prompt::PrimingWriter => PRIMING_WRITER,
             Prompt::SheetWriter => SHEET_WRITER,
+            Prompt::CardWriter => CARD_WRITER,
         }
     }
 }
@@ -180,9 +183,19 @@ mod tests {
 
     #[test]
     fn the_figures_the_prompts_show_all_draw() {
-        for prompt in
-            [COMMON, BUILDER, TUTOR, GUIDE, QUIZ_WRITER, GRADER, PRIMING_WRITER, SHEET_WRITER, QUICK, TUTOR_OPEN]
-        {
+        for prompt in [
+            COMMON,
+            BUILDER,
+            TUTOR,
+            GUIDE,
+            QUIZ_WRITER,
+            GRADER,
+            PRIMING_WRITER,
+            SHEET_WRITER,
+            CARD_WRITER,
+            QUICK,
+            TUTOR_OPEN,
+        ] {
             cram_core::figure::check_markdown(prompt).unwrap();
         }
         assert_eq!(cram_core::figure::blocks(COMMON).len(), 6);

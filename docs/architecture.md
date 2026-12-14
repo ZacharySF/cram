@@ -229,7 +229,7 @@ modified.
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
 | POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
 | POST `/tts` | `TtsRequest` → `audio/wav`: the Cat tutor's words in Piper's voice (`tts.rs`: `PIPER_BIN` or `piper` on PATH, voice `CRAM_VOICE` or the first `.onnx` in `<data>/voices/`; at most 2000 characters; recent clips cached in memory); 503 without Piper or a voice, and the stage falls back to the browser's voice |
-| GET `/transcribe` | `Transcriber`: whether New course's voice can be heard on this computer (`transcribe.rs`): `ready`, `missing` (whisper.cpp or ffmpeg isn't installed, or `CRAM_WHISPER_MODEL` names nothing; `message` says how to fix it), `noModel`, `downloading` (`done` of `total` bytes) or `failed`; never starts a download |
+| GET `/transcribe` | `Transcriber`: whether voice (New course, the chat composer's mic) can be heard on this computer (`transcribe.rs`): `ready`, `missing` (whisper.cpp or ffmpeg isn't installed, or `CRAM_WHISPER_MODEL` names nothing; `message` says how to fix it), `noModel`, `downloading` (`done` of `total` bytes) or `failed`; never starts a download |
 | POST `/transcribe/model` | Starts fetching the speech model once (`CRAM_WHISPER_MODEL` as a name, else `ggml-base.en.bin`, from whisper.cpp's Hugging Face repo into `<data>/models/` via a `.part` file, kept only when it starts with ggml's magic) → `Transcriber` |
 | POST `/transcribe` | The audio itself as the body (webm/ogg/mp4, at most 16 MB) → `Transcript`: ffmpeg makes 16 kHz mono WAV, `whisper-cli -nt -np` hears it (`WHISPER_BIN` or `whisper-cli` on PATH, `FFMPEG_BIN` or `ffmpeg`; two at once; timeouts), non-speech marks dropped; under a third of a second is `""`. 503 with an install hint without the tools, or while the model is fetched (which this starts); 400 for empty or unreadable audio. The web sends the take so far every ~3 s while the learner talks, then the whole take at a pause, where the browser has no `SpeechRecognition` (Firefox, the desktop app) |
 | POST `/courses/:id/build` | `BuildRequest` (instructions, videos, card kinds, effort) → `Chat` (a Builder chat that reads all sources and builds the map) |
@@ -388,8 +388,12 @@ encrypts it, which is why its address comes first.
   a step away; it never repeats what Begin already offers and shows no counts.
 - **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
-  remembered per course on this computer. `/` opens it with the cursor in its box. Screens open things there with
-  `ui.dock.open(…)`; on phones every open size is a full-screen layer. Quick cram lands in it.
+  remembered per course on this computer. Its Full screen button also asks the browser for real fullscreen (the
+  Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
+  keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, which glows in the
+  accent as the pointer nears it. `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
+  into the box (`lib/speech/`, shared with New course). Screens open things there with `ui.dock.open(…)`; on phones
+  every open size is a full-screen layer. Quick cram lands in it.
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
   still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
   (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the

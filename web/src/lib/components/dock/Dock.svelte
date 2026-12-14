@@ -91,6 +91,41 @@
 		{ size: 'full', label: 'Full screen', icon: Maximize2 }
 	];
 
+	function sized(size: OpenSize) {
+		const next = d.size === size ? 'side' : size;
+		ui.dock.resize(store.id, next);
+		if (next === 'full') enterFullscreen();
+	}
+
+	// ── Full screen takes the browser's whole screen too (no tabs, no address bar; the desktop app's window, which
+	// WebKitGTK makes full screen for the page). Refused, the dock is full size in the page as before. Any other size
+	// (Half, the button again, closing, dragging) leaves it, and leaving it (Esc) puts the dock back beside the screen.
+	let fullscreen = $state(false);
+	function enterFullscreen() {
+		if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+		document.documentElement.requestFullscreen().then(
+			() => (fullscreen = true),
+			() => {}
+		);
+	}
+	$effect(() => {
+		if (d.size !== 'full' && fullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+	});
+	$effect(() => {
+		const id = store.id;
+		const change = () => {
+			if (document.fullscreenElement || !fullscreen) return;
+			fullscreen = false;
+			if (ui.dock.at(id).size === 'full') ui.dock.resize(id, 'side');
+		};
+		document.addEventListener('fullscreenchange', change);
+		return () => document.removeEventListener('fullscreenchange', change);
+	});
+	// leaving the course (or the dock going away) leaves full screen
+	$effect(() => () => {
+		if (untrack(() => fullscreen) && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+	});
+
 	// ── drag the edge: any width at the side; near the middle snaps to half, near the left to full, near the right closes
 	let drag = $state<{ left: number; right: number } | null>(null);
 	let preview = $state<DockSize | null>(null);
@@ -180,7 +215,7 @@
 					aria-pressed={d.size === s.size}
 					aria-label={s.label}
 					title={d.size === s.size ? `${s.label}: on (press to put it back beside the screen)` : s.label}
-					onclick={() => ui.dock.resize(store.id, d.size === s.size ? 'side' : s.size)}><s.icon /></button
+					onclick={() => sized(s.size)}><s.icon /></button
 				>
 			{/each}
 		</div>

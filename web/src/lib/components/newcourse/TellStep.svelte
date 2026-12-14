@@ -6,14 +6,14 @@
 	import MicButton from './MicButton.svelte';
 	import Wave from './Wave.svelte';
 	import { examWords, type Chip, type Draft } from './draft.svelte.ts';
-	import { Speech } from './speech.svelte.ts';
+	import { Speech } from '#lib/speech/speech.svelte.ts';
 
 	/**
 	 * The first step: "Tell omp about this course" (q23 A). Left, the talk pane: the big mic inside the dithered wave,
 	 * "Listening… 0:23" and the words arriving live, the newest still grey. Right, "What omp heard": the chips omp
 	 * picked out of them (course, subject, exam, minutes a day, topics, worries, material) to tick or fix. Where the
 	 * browser can't recognise speech, the mic is recorded and CRAM's server hears it with whisper.cpp
-	 * (`speech.svelte.ts`). Typing works the same (`typing`, switched from New course's foot) and is all there is when
+	 * (`#lib/speech/speech.svelte.ts`). Typing works the same (`typing`, switched from New course's foot) and is all there is when
 	 * this computer can't hear. On a phone the panes stack and the mic sits under the thumb. omp hears the words when
 	 * the learner pauses (a little longer while the mic is on, so a breath doesn't start it).
 	 */

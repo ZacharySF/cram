@@ -57,7 +57,8 @@ fn main() {
                     open_outside(&url);
                     NewWindowResponse::Deny
                 })
-                // New course's voice records the mic (`newcourse/speech.svelte.ts`): CRAM's own pages may, nothing else
+                // New course's voice and the composer's mic record it (`lib/speech/speech.svelte.ts`): CRAM's own
+                // pages may, nothing else
                 .on_permission_request(move |webview, kind| match kind {
                     PermissionKind::Microphone if webview.url().is_ok_and(|u| u.origin() == ours) => {
                         PermissionResponse::Allow

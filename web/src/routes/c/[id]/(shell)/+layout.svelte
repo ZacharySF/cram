@@ -187,6 +187,30 @@
 		addEventListener('pointermove', away);
 		return () => removeEventListener('pointermove', away);
 	});
+	// and a hint that it is there: the accent glows along the left edge as the pointer nears it (`glow`, 0 to 1 within
+	// GLOW_PX), level with the pointer, gone once the pointer moves away or the sidebar is out
+	const GLOW_PX = 80;
+	let glow = $state({ near: 0, y: 0 });
+	$effect(() => {
+		if (!dockOpen || dock.size !== 'full' || ui.dock.phone || edgePeek) {
+			glow = { near: 0, y: 0 };
+			return;
+		}
+		const near = (e: PointerEvent) => {
+			if (e.pointerType === 'touch') return;
+			const n = Math.round(Math.max(0, 1 - e.clientX / GLOW_PX) * 20) / 20;
+			if (n !== glow.near || (n && Math.abs(e.clientY - glow.y) > 4)) glow = { near: n, y: e.clientY };
+		};
+		const gone = (e: PointerEvent) => {
+			if (!e.relatedTarget) glow = { near: 0, y: glow.y };
+		};
+		addEventListener('pointermove', near);
+		addEventListener('pointerout', gone);
+		return () => {
+			removeEventListener('pointermove', near);
+			removeEventListener('pointerout', gone);
+		};
+	});
 
 	let area = $state<HTMLElement>();
 
@@ -274,7 +298,10 @@
 	{/each}
 {/snippet}
 
-{#if dockOpen && dock.size === 'full'}<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>{/if}
+{#if dockOpen && dock.size === 'full'}
+	<div class="edge-glow" aria-hidden="true" style:--near={glow.near} style:--y={`${glow.y}px`}></div>
+	<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>
+{/if}
 <div class="shell" class:strip class:folded class:edge-peek={edgePeek} class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
 	<header class="top dx-pane">
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
@@ -759,6 +786,26 @@
 			inset-block: 0;
 			inset-inline-start: 0;
 			inline-size: 12px;
+		}
+		/* the hint at the left edge: the accent, brighter as the pointer nears and level with it; never takes a click */
+		.edge-glow {
+			position: fixed;
+			z-index: 38;
+			inset-block: 0;
+			inset-inline-start: 0;
+			inline-size: 36px;
+			pointer-events: none;
+			opacity: calc(var(--near) * 0.8);
+			background:
+				linear-gradient(to right, var(--dx-accent) 0 2px, transparent 2px),
+				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 45%, transparent), transparent);
+			mask-image: radial-gradient(ellipse 100% 260px at 0 var(--y), black, transparent);
+			transition: opacity 0.15s var(--dx-ease);
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.edge-glow {
+				transition: none;
+			}
 		}
 		.shell[data-dock='full'].edge-peek .rail {
 			display: flex;

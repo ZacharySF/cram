@@ -2,10 +2,12 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Select from '#lib/dx/Select.svelte';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import CardAsk from '#lib/components/CardAsk.svelte';
 	import { api } from '#lib/api/client.ts';
-	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Card, CardKind } from '#lib/api/bindings.ts';
+	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
+	import type { Card, CardDraft, CardKind } from '#lib/api/bindings.ts';
 	import { CARD_KINDS, clozeShow, unitChoices } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -51,6 +53,13 @@
 	let hint = $state(card?.hint ?? '');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	// "Ask omp to change it": the rewrite sheet over the editor; its Edit by hand comes back here with the new card
+	let asking = $state(false);
+	const agentOff = $derived(live.agent.value?.available === false);
+
+	function startFrom(d: CardDraft) {
+		({ kind, front, back, explanation, hint } = d);
+	}
 
 	const valid = $derived(unit !== '' && front.trim() !== '' && (kind === 'cloze' ? /\{\{[^}]+\}\}/.test(front) : back.trim() !== ''));
 
@@ -122,10 +131,20 @@
 	</div>
 	{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	<div data-footer>
+		{#if card && !agentOff}
+			<Button variant="quiet" onclick={() => (asking = true)}>
+				{#snippet icon()}<Sparkles size={14} aria-hidden="true" />{/snippet}
+				Ask omp to change it
+			</Button>
+			<span class="grow"></span>
+		{/if}
 		{#if oncancel}<Button variant="quiet" onclick={oncancel}>Cancel</Button>{/if}
 		<Button variant="secondary" type="submit" disabled={!valid} {busy}>{card ? 'Save card' : 'Add card'}</Button>
 	</div>
 </form>
+{#if asking && card}
+	<CardAsk {store} {card} onclose={() => (asking = false)} onsaved={(c) => onsaved?.(c)} onedit={startFrom} />
+{/if}
 
 <style>
 	.editor {

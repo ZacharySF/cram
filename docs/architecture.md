@@ -327,6 +327,13 @@ requests to `127.0.0.1`:
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **Learning type lab** (`routes/learn/+page.svelte`, parts in `components/learning/lab/`, arithmetic in
+  `lib/learning.ts`): full screen outside any course. `?course=` (default the course used last) tells eight
+  would-you-rather pairs (`POST /api/learning/pairs`) with the dials settling beside them by the server's own finish
+  rule; `finishLab` returns the profile, shown as a constellation (radar among the six types, the nearest two with
+  shares, which pair moved which dial), then a letter from the tutor whose promises the learner strikes or changes
+  (each edit is a `PATCH /api/learning` that moves its dial). `?back=` is where Sounds right returns;
+  `?step=reveal|letter` opens an existing type there.
 - **Cat tutor** (an easter egg, `lib/cat/`): nine clicks on the CRAM mark within four seconds, or typing `meow`
   outside a text field, turns it on (confetti, a toast) or off; once found it has a switch in Look and the palette.
   While on, the accent turns round the hue wheel (`spinRainbow` in `dx/theme.svelte.ts`: a step 15 times a second,

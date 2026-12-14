@@ -223,6 +223,7 @@ modified.
 | GET `/courses/:id/cards?unit=` | → `Card[]` |
 | POST `/cards` | `CardInput` → `Card` |
 | PATCH `/cards/:id` | `CardPatch` → `Card` |
+| POST `/cards/:id/rewrite` | `CardRewriteRequest{ask}` → `CardDraft` (kind, front, back, explanation, hint) from the card writer, **not saved** ("Use the new one" is the PATCH above); 400 for an empty or overlong ask, 503 when omp is off or can't rewrite it |
 | DELETE `/cards/:id` | → 204 |
 | POST `/review/queue` | `ReviewQuery` → `ReviewQueue` |
 | POST `/review/grade` | `GradeInput` → `GradeResult` (may start an automatic scheduler fit in the background) |
@@ -243,7 +244,7 @@ modified.
 | PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
-| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" on the unit panel; see [priming.md](priming.md) "Struggling") |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
@@ -320,10 +321,15 @@ requests to `127.0.0.1`:
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. `/` opens it with the cursor in its box. Screens open things there with
   `ui.dock.open(…)`; on phones every open size is a full-screen layer. Quick cram lands in it.
-- **Unit panel** (`components/map/UnitDrawer.svelte`): a head with status, marks, mastery and recall that never
-  scrolls away, and three tabs: **About** (summary, objectives, **Needs first** / **Unlocks** with add and remove, why a
-  locked unit is locked), **Your level** (what you knew, how it's holding, the struggling switch) and **Study** (every
-  way to learn, check or prove it). The foot offers the one step that makes sense now.
+- **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
+  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
+  (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the
+  **Cards** (each with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); beside
+  them **Your recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the
+  level control), **Before the exam** (the plan's depth, Must cover / Not on my exam), **Sources** with locators and
+  **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
+  checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
+  the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Source reader** (`routes/c/[id]/(shell)/sources/[sid]`, `components/sources/`): every name on the Sources page
   opens it. A source picker and pager on top; the source on the left: a PDF as scrolling pages (pdf.js, drawn only
   near the view, dark paper, with its text layer), a text file as one sheet, a picture as itself, a link as an Open
@@ -334,6 +340,11 @@ requests to `127.0.0.1`:
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
+  palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
+  `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
+  the course is open, so CSS variables and every canvas reading `ink` follow it, and Home's `CourseTint.svelte` wears
+  it around the course's pane (scoped `--dx-*` variables, `provideLook` for the canvases inside).
 - **Cat tutor** (an easter egg, `lib/cat/`): nine clicks on the CRAM mark within four seconds, or typing `meow`
   outside a text field, turns it on (confetti, a toast) or off; once found it has a switch in Look and the palette.
   While on, the accent turns round the hue wheel (`spinRainbow` in `dx/theme.svelte.ts`: a step 15 times a second,
@@ -370,12 +381,16 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   is kept for `/review/check` latency (new_session between checks). The **hearer** (`hear.rs`, prompt `hearer.md`) reads
   what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
   so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
-  checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
+  checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them. The **card
+  writer** (`rewrite.rs`, prompt `card_writer.md`) behind "Change this card" gets one card, its unit, objectives and
+  cited sections, and the learner's ask, and answers with `submit_card` (`read` only, `--thinking low`, at most 2 at
+  once); the card is checked (a front, a back unless cloze, every cloze blank closed and filled, figures that draw, not
+  the card unchanged) with two chances to fix it, and nothing is saved.
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
   nobody can stop (priming questions, cram sheet, the multiple-choice rewrite) give up after `WRITE_TIMEOUT` (20 min),
-  so a stuck one frees its writer slot. Grading (90 s), checking (30 s) and the hearer (90 s), which someone waits on,
+  so a stuck one frees its writer slot. Grading (90 s), checking (30 s), the hearer (90 s) and the card writer (3 min), which someone waits on,
   keep one fixed deadline (`Within`).
 - **Quiz writing progress** (`agent/progress.rs`): the quiz writer's frames become `ProgressLine`s, a thinking
   paragraph each, each built-in tool call in the words of its intent (`Reading Stewart §2.3 p. 95`), a running count
@@ -417,8 +432,9 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
 | `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
+| `submit_card` `{kind, front, back, explanation, hint}` | card_writer | Delivers a rewritten card (shown before/after, not saved). |
 
-Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, and
+Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, `card_writer`, and
 `hearer`, which stands alone with today's date)
 and are rendered with the course title, exam date and days left, and the chat's units. A Tutor chat without a unit
 also gets `tutor_open.md`: ask what to learn (or take the first message as the topic), find its unit and `attach_unit`.

@@ -9,11 +9,12 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
-	import LookSettings from '#lib/components/settings/LookSettings.svelte';
+	import LookPicker from '#lib/components/settings/LookPicker.svelte';
 	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
 	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
+	import { PALETTES, PALETTE_IDS, isPalette } from '#lib/dx/palettes.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating, QuestionTypes } from '#lib/api/bindings.ts';
@@ -62,8 +63,8 @@
 	let error = $state<string | null>(null);
 	let saved = $state(false);
 
-	// what was last saved, to say when there are unsaved changes
-	const snap = () => JSON.stringify({ title, subject, noExam, examDay, examTime, examLabel, s });
+	// what was last saved, to say when there are unsaved changes; the look saves on its own, so it never counts
+	const snap = () => JSON.stringify({ title, subject, noExam, examDay, examTime, examLabel, s: { ...s, look: undefined } });
 	let baseline = $state(snap());
 	const dirty = $derived(snap() !== baseline);
 
@@ -120,6 +121,30 @@
 			error = message(err);
 		} finally {
 			saving = false;
+		}
+	}
+
+	/** the course's own look, or (`app`) the app's from your profile */
+	const looks = $derived([
+		{ id: 'app', palette: theme.app, name: 'Same as the app', about: `${PALETTES[theme.world].name}, as in your profile` },
+		...PALETTE_IDS.map((id) => ({ id, palette: PALETTES[id], name: PALETTES[id].name, about: PALETTES[id].about }))
+	]);
+	let lookError = $state<string | null>(null);
+	/** Saves the look at once: the course (and its pane on Home) recolours as soon as it's picked. */
+	async function setLook(id: string) {
+		const look = isPalette(id) ? id : null;
+		const before = g.course;
+		if ((before.settings.look ?? null) === look) return;
+		lookError = null;
+		g.course = { ...before, settings: { ...before.settings, look } };
+		s.look = look;
+		try {
+			g.course = await api.patchCourse(store.id, { settings: { ...$state.snapshot(before.settings), look } });
+			void live.courses.load();
+		} catch (err) {
+			g.course = before;
+			s.look = before.settings.look ?? null;
+			lookError = `Couldn’t change the look: ${message(err)}`;
 		}
 	}
 
@@ -198,7 +223,12 @@
 			<SharingSettings {store} />
 		</fieldset>
 
-		<LookSettings compact />
+		<fieldset>
+			<legend>Look</legend>
+			<LookPicker small {looks} value={g.course.settings.look ?? 'app'} label="This course’s look" onpick={setLook} />
+			{#if lookError}<p class="dx-hint" role="alert">{lookError}</p>{/if}
+			<p class="dx-hint">This course’s colours, inside it and on its pane on Home. Saved as soon as you pick. The app’s look is in <a href="/profile#look">your profile</a>.</p>
+		</fieldset>
 
 		<details class="more" bind:this={more}>
 			<summary>
@@ -437,14 +467,6 @@
 	.day input {
 		text-align: center;
 		padding: 0 4px;
-	}
-	/* Look is a section of its own (LookSettings); its heading matches the legends here */
-	.col > :global(.look) {
-		padding-block-start: 26px;
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.col > :global(.look .h2) {
-		font-size: 18px;
 	}
 	.more {
 		border-block-start: 1px solid var(--dx-line);

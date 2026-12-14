@@ -26,6 +26,7 @@
 	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
+	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
 
@@ -103,7 +104,7 @@
 				});
 			for (const u of g.units) {
 				const st = g.states.find((x) => x.unitId === u.id);
-				out.push({ id: `u-${u.id}`, kind: 'unit', label: u.title, hint: st ? STATUS_WORD[st.status] : u.module, run: () => void goto(`/c/${s.id}?unit=${u.id}`) });
+				out.push({ id: `u-${u.id}`, kind: 'unit', label: u.title, hint: st ? STATUS_WORD[st.status] : u.module, run: () => void goto(unitHref(s.id, u.id)) });
 				out.push({ id: `l-${u.id}`, kind: 'command', label: `Learn ${u.title} with the tutor`, run: () => void learnWithTutor(s, u.id) });
 			}
 		}

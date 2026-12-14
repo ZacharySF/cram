@@ -89,7 +89,7 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not given) and
 `priming_questions.flagged`; 010 adds `priming_answers.note` ('' when none); 015 renames `flagged` to `struggling`
 (the data is kept: a flag was the same learner signal); 017 adds `units.marked_struggling` for the mark made on the
-unit panel. Endpoints (`/api`):
+unit's page. Endpoints (`/api`):
 
 | Method & path | Body → Response |
 |---|---|
@@ -104,7 +104,7 @@ unit panel. Endpoints (`/api`):
 | POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
 | POST `/courses/:id/priming/skip` | → `Course` (priming Skipped) |
 | PATCH `/units/:id/prior` | `PriorPatch` → `Unit` (map override; Known by hand → source SelfRated, still needs Prove it) |
-| PUT `/units/:id/struggling` | `UnitStruggling` (`struggling`) → `Unit` (the unit panel's switch; off clears the unit's mark and every question's) |
+| PUT `/units/:id/struggling` | `UnitStruggling` (`struggling`) → `Unit` (the unit page's switch, in its Edit menu; off clears the unit's mark and every question's) |
 
 - **Question bank**: a `priming_writer` worker (prompt `prompts/priming_writer.md`, host tool
   `submit_priming_questions`) writes, per unit, one Recall, one Core and one Stretch question with distractors that are
@@ -184,11 +184,11 @@ unit panel. Endpoints (`/api`):
   dates when there's an exam), "You were sure about these and they were off" with answer + explanation, **Change a
   unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is on your plan for today/tomorrow".
   The map keeps showing the priors (knew it / refresher).
-- **Unit panel**: its head carries a "knew it" or "struggling" mark next to the status; Your level shows the prior in
-  words ("You knew most of this; the refresher covers: …") with a control to change it, and an **I'm struggling with
-  this** switch for the whole unit; a unit you knew offers **Prove it** as its next step; "Check what I still know"
-  (Study, or the foot of a mastered unit) on the unit or its branch starts a scoped session. Quick cram units have no
-  Prove it or Check what I still know.
+- **Unit page**: its head carries a "knew it" or "struggling" mark next to the status; What you knew before shows the
+  prior in words ("You knew most of this; the refresher covers: …") with a control to change it (or, never checked,
+  a Find what you know link); Edit has an **I'm struggling with this** switch for the whole unit; a unit you knew
+  offers **Prove it** as its main step beside Learn; "Check what I still know" (Study) on the unit or its branch
+  starts a scoped session beside the map. Quick cram units have no Prove it, Check what I still know or prior.
 - **Question types** (Settings › Questions, and the quiz sheet's type picker): Multiple choice (default) or Mixed.
   Find what you know, quizzes and the tutor's questions follow it.
 - Fixture: every screen works on `?fixture=1`.

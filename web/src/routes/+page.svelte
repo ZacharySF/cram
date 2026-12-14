@@ -4,6 +4,7 @@
 	import Command from '@lucide/svelte/icons/command';
 	import Import from '@lucide/svelte/icons/import';
 	import UsersRound from '@lucide/svelte/icons/users-round';
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import { page } from '$app/state';
 	import { dissolve } from '#lib/dx/dither.ts';
@@ -15,9 +16,10 @@
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
-	import HomeContinue from '#lib/components/HomeContinue.svelte';
+	import CourseTint from '#lib/components/CourseTint.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
-	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
+	import Ask from '#lib/components/home/Ask.svelte';
+	import Bell from '#lib/components/bell/Bell.svelte';
 	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
 	import SignIn from '#lib/components/account/SignIn.svelte';
 	import Face from '#lib/components/account/Face.svelte';
@@ -100,20 +102,27 @@
 		<h1 class="mark"><Logo size={30} /></h1>
 		<span class="grow"></span>
 		<button type="button" class="dx-icon cmd" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<Bell>
+			{#snippet trigger({ unread, open, toggle })}
+				<button type="button" class="dx-icon bell" aria-haspopup="dialog" aria-expanded={open} aria-pressed={open} title={unread ? `Inbox · ${unread} new` : 'Inbox'} aria-label={unread ? `Inbox, ${unread} new` : 'Inbox'} onclick={toggle}
+					><BellIcon />{#if unread}<span class="unread" aria-hidden="true"></span>{/if}</button
+				>
+			{/snippet}
+		</Bell>
 		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link" aria-label="Import a course">
 			{#snippet icon()}<Import />{/snippet}
 			<span class="wide">Import</span>
 		</Button>
 		<span class="qbtn">
-			<Button onclick={() => (ui.quickCram = true)} title="Go over one thing with the tutor, no course to set up">
+			<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => (ui.quickCram = true)} title="Go over one thing with the tutor, no course to set up; add notes or files if you like">
 				{#snippet icon()}<Zap />{/snippet}
 				Quick cram
 			</Button>
 		</span>
 		{#if courses.length}
-			<Button variant="primary" onclick={() => (ui.newCourse = true)}>
+			<Button variant="primary" onclick={() => (ui.newCourse = true)} title="New course" aria-label="New course">
 				{#snippet icon()}<Plus />{/snippet}
-				New course
+				<span class="wide">New course</span>
 			</Button>
 		{/if}
 		<!-- your face once there is a profile; otherwise a neutral Settings (look and account), never a sign-in prompt -->
@@ -129,7 +138,6 @@
 
 	<AgentBanner />
 	<ProfileOffer />
-	<SharedWithYou />
 
 	{#if live.courses.value === undefined && !live.courses.error}
 		<div class="wait"><Loader kind="breathe" size={20} label="Loading your courses" /><span class="dx-label">Loading your courses</span></div>
@@ -154,16 +162,14 @@
 			<div class="dx-pane form"><NewCourse embedded /></div>
 		</section>
 	{:else}
-		<HomeContinue {courses} />
-		<!-- on a phone the header has no room for Quick cram: it sits over the courses -->
-		<button type="button" class="quick dx-pane narrow" onclick={() => (ui.quickCram = true)}>
-			<span class="zap" aria-hidden="true"><Zap /></span>
-			<span class="qt"><span class="qh">Quick cram</span><span class="dx-faint">Go over one thing with the tutor, no course to set up.</span></span>
-		</button>
-		<section class="widgets" aria-label="Your courses">
-			{#each courses as c (c.id)}
-				<CoursePane course={c} />
-			{/each}
+		<Ask {courses} />
+		<section class="courses" aria-labelledby="courses-title">
+			<h2 id="courses-title" class="dx-label">Your courses</h2>
+			<div class="widgets">
+				{#each courses as c (c.id)}
+					<CourseTint course={c}><CoursePane course={c} /></CourseTint>
+				{/each}
+			</div>
 		</section>
 	{/if}
 </main>
@@ -248,6 +254,25 @@
 		gap: 10px;
 		padding: 40px 0;
 	}
+	.courses {
+		display: grid;
+		gap: 10px;
+		margin-block-start: 28px;
+	}
+	.courses h2 {
+		margin: 0;
+	}
+	/* the bell's unread mark: one small accent square */
+	.bell .unread {
+		position: absolute;
+		inset-block-start: 6px;
+		inset-inline-end: 6px;
+		inline-size: 6px;
+		block-size: 6px;
+		border-radius: 1px;
+		background: var(--dx-accent);
+		box-shadow: 0 0 0 2px var(--dx-ground);
+	}
 	.widgets {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -324,9 +349,6 @@
 	.qbtn {
 		display: contents;
 	}
-	.quick.narrow {
-		display: none;
-	}
 	.form {
 		padding: 22px;
 	}
@@ -356,16 +378,12 @@
 		.top {
 			gap: 6px;
 		}
-		/* no room on a phone: the palette (a keyboard thing) goes, Import keeps only its icon */
+		/* no room on a phone: the palette (a keyboard thing) goes, Import and New course keep only their icons, and
+		 * Quick cram goes (the field over the courses starts one) */
 		.wide,
 		.qbtn,
 		.cmd {
 			display: none;
-		}
-		.quick.narrow {
-			display: flex;
-			max-inline-size: none;
-			margin: 0;
 		}
 	}
 </style>

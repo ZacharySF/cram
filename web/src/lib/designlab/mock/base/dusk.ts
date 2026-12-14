@@ -1,4 +1,4 @@
-import { PALETTES } from '#lib/dx/theme.svelte.ts';
+import { PALETTES } from '#lib/dx/palettes.ts';
 
 /* q1 C: Rika's structure (flat opaque panels, 12px corners, a soft top-centre glow) in CRAM's Dusk hues. The
    neutrals follow lab.css's formulas at Dusk's hue and chroma; the glow is Dusk's evening-sky end, where today the

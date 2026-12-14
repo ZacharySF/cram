@@ -469,6 +469,20 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "required": ["score", "verdict", "feedback"]
             }),
         ),
+        "submit_card" => (
+            "Deliver the rewritten card, whole: every field as it should read.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["basic", "cloze", "explain", "problem"] },
+                    "front": { "type": "string", "description": "Markdown + KaTeX (a ```figure block when the fact is a picture). Cloze: blanks written {{answer}}." },
+                    "back": { "type": "string" },
+                    "explanation": { "type": "string", "description": "Why the answer is right." },
+                    "hint": { "type": "string", "description": "A concrete example or mnemonic, or empty." }
+                },
+                "required": ["kind", "front", "back", "explanation", "hint"]
+            }),
+        ),
         "submit_heard" => {
             let list = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
             (

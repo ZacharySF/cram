@@ -32,6 +32,7 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             question_types: contract::QuestionTypes::MultipleChoice,
             bedtime: "23:30".into(),
             wake: "07:30".into(),
+            look: None,
         },
         created_at: NOW - 30 * DAY,
         origin: None,

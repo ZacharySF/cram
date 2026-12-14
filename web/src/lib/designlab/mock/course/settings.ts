@@ -3,7 +3,8 @@
 import Lock from '@lucide/svelte/icons/lock';
 import Users from '@lucide/svelte/icons/users';
 import Globe from '@lucide/svelte/icons/globe';
-import { PALETTES, type PaletteId } from '#lib/dx/theme.svelte.ts';
+import type { PaletteId } from '#lib/api/bindings.ts';
+import { PALETTES } from '#lib/dx/palettes.ts';
 import { MY_COURSES, type Visibility } from '../people/people.ts';
 import { COURSE } from '../data.ts';
 

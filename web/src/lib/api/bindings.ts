@@ -176,6 +176,18 @@ export type Card = {
 	createdAt: number,
 };
 
+/**
+ *  A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+ *  this through `PATCH /cards/{id}`.
+ */
+export type CardDraft = {
+	kind: CardKind,
+	front: string,
+	back: string,
+	explanation: string,
+	hint: string,
+};
+
 export type CardInput = {
 	unitId: string,
 	kind: CardKind,
@@ -207,6 +219,11 @@ export type CardPatch = {
 	suspended?: boolean | null,
 	/**  Replaces the card's provenance. */
 	provenance?: Provenance | null,
+};
+
+/**  What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words. */
+export type CardRewriteRequest = {
+	ask?: string,
 };
 
 export type Chat = {
@@ -416,6 +433,11 @@ export type CourseSettings = {
 	bedtime?: string,
 	/**  When the learner wakes, `HH:MM` local. */
 	wake?: string,
+	/**
+	 *  The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+	 *  the app. A palette this build doesn't know (saved by a newer one) reads as none.
+	 */
+	look?: PaletteId | null,
 };
 
 export type CramBlock = {
@@ -778,6 +800,8 @@ export type InboxItem = {
 export type Insights = {
 	/**  Predicted course-wide recall for each day from today to the exam (or 30 days), without further study. */
 	forecast: ForecastPoint[],
+	/**  Reviewed, unsuspended cards due within the next seven days (overdue included). */
+	dueWeek: number,
 	/**  Calibration: per confidence level, how often the learner was actually right. */
 	calibration: CalibrationBin[],
 	/**  Recent mistakes, confident errors first. */
@@ -995,6 +1019,9 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
+
+/**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
+export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
 
 /**  Someone else, as friends lists and the inbox show them. */
 export type Person = {

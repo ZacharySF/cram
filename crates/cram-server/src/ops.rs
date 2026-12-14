@@ -34,6 +34,7 @@ pub fn default_settings() -> CourseSettings {
         question_types: contract::QuestionTypes::MultipleChoice,
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
+        look: None,
     }
 }
 

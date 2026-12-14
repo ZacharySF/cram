@@ -170,7 +170,8 @@ const SETTINGS: CourseSettings = {
 	typedAnswers: false,
 	model: '',
 	effort: 'normal',
-	questionTypes: 'multipleChoice'
+	questionTypes: 'multipleChoice',
+	look: null
 };
 
 type UnitSeed = {
@@ -1066,7 +1067,8 @@ function seed(): Db {
 		subject: 'Newtonian mechanics for engineers',
 		examAt: today + 17 * DAY + 13 * HOUR,
 		examLabel: 'Final exam',
-		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
+		// in its own colours, so Home and the course show a course's look
+		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60], look: 'tide' },
 		createdAt: t - 30 * DAY,
 		origin: null,
 		// published for a study group a while ago and kept to himself since

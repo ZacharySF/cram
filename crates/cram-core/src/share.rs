@@ -123,6 +123,7 @@ impl SharedSettings {
             question_types: contract::QuestionTypes::MultipleChoice,
             bedtime: "23:30".into(),
             wake: "07:30".into(),
+            look: None,
         }
     }
 }

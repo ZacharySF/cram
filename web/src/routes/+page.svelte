@@ -15,6 +15,7 @@
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
+	import CourseTint from '#lib/components/CourseTint.svelte';
 	import HomeContinue from '#lib/components/HomeContinue.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import SharedWithYou from '#lib/components/account/SharedWithYou.svelte';
@@ -162,7 +163,7 @@
 		</button>
 		<section class="widgets" aria-label="Your courses">
 			{#each courses as c (c.id)}
-				<CoursePane course={c} />
+				<CourseTint course={c}><CoursePane course={c} /></CourseTint>
 			{/each}
 		</section>
 	{/if}

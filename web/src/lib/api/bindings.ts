@@ -408,6 +408,11 @@ export type CourseSettings = {
 	bedtime?: string,
 	/**  When the learner wakes, `HH:MM` local. */
 	wake?: string,
+	/**
+	 *  The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+	 *  the app. A palette this build doesn't know (saved by a newer one) reads as none.
+	 */
+	look?: PaletteId | null,
 };
 
 export type CramBlock = {
@@ -987,6 +992,9 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
+
+/**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
+export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
 
 /**  Someone else, as friends lists and the inbox show them. */
 export type Person = {

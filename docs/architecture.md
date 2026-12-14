@@ -327,6 +327,11 @@ requests to `127.0.0.1`:
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
+  palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
+  `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
+  the course is open, so CSS variables and every canvas reading `ink` follow it, and Home's `CourseTint.svelte` wears
+  it around the course's pane (scoped `--dx-*` variables, `provideLook` for the canvases inside).
 - **Cat tutor** (an easter egg, `lib/cat/`): nine clicks on the CRAM mark within four seconds, or typing `meow`
   outside a text field, turns it on (confetti, a toast) or off; once found it has a switch in Look and the palette.
   While on, the accent turns round the hue wheel (`spinRainbow` in `dx/theme.svelte.ts`: a step 15 times a second,

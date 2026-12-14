@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { dpr, grain, reducedMotion, threshold } from './dither.ts';
-	import { ink, theme } from './theme.svelte.ts';
+	import { accentHere, theme } from './theme.svelte.ts';
 
 	/**
 	 * An ordered-dither field filling its positioned parent: dense where `ramp` points, thinning away from it.
@@ -31,6 +31,8 @@
 		opacity?: number;
 		round?: boolean;
 	} = $props();
+	/** with no `colors`: the accent here (a course pane's own look on Home, else the app's) */
+	const accent = accentHere();
 
 	let el = $state<HTMLCanvasElement>();
 	let w = $state(0);
@@ -95,7 +97,7 @@
 			const grad = g.createLinearGradient(0, 0, c.width, 0);
 			tints.forEach((col, i) => grad.addColorStop(i / (tints.length - 1), col));
 			g.fillStyle = grad;
-		} else g.fillStyle = tints[0] ?? ink.accent;
+		} else g.fillStyle = tints[0] ?? accent();
 		g.fillRect(0, 0, c.width, c.height);
 		g.globalCompositeOperation = 'source-over';
 	}
@@ -139,12 +141,12 @@
 					g.fill();
 				} else g.fillRect(px, py, dot, dot);
 			}
-		untrack(() => paint(c, colors ?? [ink.accent]));
+		untrack(() => paint(c, colors ?? [accent()]));
 	});
 
 	// a new colour only recolours the dots (the Cat tutor's rainbow does this 15 times a second)
 	$effect(() => {
-		const tints = colors ?? [ink.accent];
+		const tints = colors ?? [accent()];
 		const c = untrack(() => el);
 		if (c && c.width) paint(c, tints);
 	});

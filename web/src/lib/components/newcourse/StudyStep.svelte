@@ -1,18 +1,18 @@
 <script lang="ts">
-	import Play from '@lucide/svelte/icons/play';
-	import Button from '#lib/dx/Button.svelte';
-	import Segmented from '#lib/dx/Segmented.svelte';
+	import { untrack } from 'svelte';
 	import Slider from '#lib/dx/Slider.svelte';
+	import Toggle from '#lib/dx/Toggle.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import type { CardKind } from '#lib/api/bindings.ts';
 	import { WEEKDAYS, minutes } from '#lib/format.ts';
 	import { MAX_MINUTES, MIX, type Draft, type Week } from './draft.svelte.ts';
 
 	/**
-	 * Step 5: a short settings list, each a name, a one-line hint and its control. Videos start off (finding them
-	 * searches the web and makes the build longer); one tap asks the builder to add a few to each unit. Minutes a day
-	 * are one number, with a quiet "Different by weekday" that opens the seven days. The quiz mix is the kinds of
-	 * cards the builder writes.
+	 * Step 5 (q11 A): one pane of settings rows, each a name, a one-line hint and its control. Videos: a switch and
+	 * the length (picking a length turns them on); they start off, because finding them searches the web and makes
+	 * the build longer. Minutes a day: the dithered slider with the number large beside it, and a quiet "Different by
+	 * weekday" that opens the seven days. Quiz mix: the kinds of cards the builder writes. The exam date has its own
+	 * step before this one.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -21,6 +21,9 @@
 		{ value: 'any', label: 'Any length' }
 	] as const;
 
+	/** The length last picked, kept while videos are off so turning them on again brings it back. */
+	let length = $state<'short' | 'any'>(untrack(() => draft.videos) === 'any' ? 'any' : 'short');
+
 	function flip(kind: CardKind) {
 		// at least one kind stays on
 		if (draft.kinds.includes(kind)) {
@@ -28,6 +31,7 @@
 		} else draft.kinds = [...draft.kinds, kind];
 	}
 
+	const on = $derived(draft.videos !== 'off');
 	const perWeek = $derived(draft.week ? draft.week.reduce((a, b) => a + (b || 0), 0) : draft.minutes * 7);
 </script>
 
@@ -36,23 +40,22 @@
 		<span class="what">
 			<span class="h">Videos</span>
 			<span class="dx-faint">
-				{#if draft.videos === 'off'}
-					Off: omp builds from your material. Finding videos searches the web and adds a few minutes.
+				{#if !on}
+					Off. Finding videos searches the web and makes the build longer.
+				{:else if draft.videos === 'any'}
+					omp adds one to three YouTube videos of any length to each unit.
 				{:else}
-					omp finds one to three YouTube videos for each unit and adds them to it.
+					omp adds a few short videos from YouTube to each unit.
 				{/if}
 			</span>
 		</span>
 		<span class="ctl">
-			{#if draft.videos === 'off'}
-				<Button onclick={() => (draft.videos = 'short')}>
-					{#snippet icon()}<Play />{/snippet}
-					Find a few videos
-				</Button>
-			{:else}
-				<Segmented options={LENGTHS} value={draft.videos === 'any' ? 'any' : 'short'} onchange={(v) => (draft.videos = v)} label="Video length" />
-				<button type="button" class="dx-link" onclick={() => (draft.videos = 'off')}>Turn off</button>
-			{/if}
+			<span class="chips" class:off={!on} role="group" aria-label="Video length">
+				{#each LENGTHS as l (l.value)}
+					<button type="button" class="dx-chip" aria-pressed={on && draft.videos === l.value} onclick={() => ((length = l.value), (draft.videos = l.value))}>{l.label}</button>
+				{/each}
+			</span>
+			<Toggle checked={on} label="Videos" onchange={(v) => (draft.videos = v ? length : 'off')} />
 		</span>
 	</li>
 	<li class="minutes">
@@ -62,7 +65,7 @@
 				{#if draft.week}
 					0 is a rest day. {minutes(perWeek)} a week.
 				{:else}
-					Each day’s plan fits in this. You can change it any day.
+					Each day’s plan fits in this. Change it any day.
 				{/if}
 			</span>
 		</span>
@@ -79,7 +82,7 @@
 			</div>
 		{:else}
 			<span class="ctl slider">
-				<Slider bind:value={draft.minutes} min={10} max={MAX_MINUTES} step={5} label="Minutes a day" format={(v) => `${v} minutes`} />
+				<Slider bind:value={draft.minutes} min={10} max={MAX_MINUTES} step={5} label="Minutes a day" format={(v) => `${v} min`} />
 			</span>
 			<button type="button" class="dx-link more" onclick={() => (draft.week = Array.from({ length: 7 }, () => draft.minutes) as Week)}>Different by weekday</button>
 		{/if}
@@ -87,7 +90,7 @@
 	<li>
 		<span class="what">
 			<span class="h">Quiz mix</span>
-			<span class="dx-faint">The kinds of cards omp writes for you.</span>
+			<span class="dx-faint">The kinds of questions you’ll get.</span>
 		</span>
 		<span class="ctl chips">
 			{#each MIX as m (m.kind)}
@@ -101,14 +104,14 @@
 	.list {
 		list-style: none;
 		margin: 0;
-		padding: 0 20px;
+		padding: 0 24px;
 	}
 	li {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 		gap: 12px 24px;
-		padding: 18px 0;
+		padding: 20px 0;
 		border-block-start: 1px solid var(--dx-line);
 	}
 	li:first-child {
@@ -117,8 +120,8 @@
 	.what {
 		display: grid;
 		gap: 3px;
-		max-inline-size: 46ch;
-		font-size: 13.5px;
+		max-inline-size: 60ch;
+		font-size: 14px;
 	}
 	.h {
 		font-size: 16px;
@@ -129,6 +132,18 @@
 		align-items: center;
 		gap: 14px;
 		justify-self: end;
+	}
+	/* the switch's own words would repeat the row's name: only the switch shows */
+	.ctl :global(.toggle .text) {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.ctl :global(.toggle) {
+		align-items: center;
 	}
 	.chips {
 		display: flex;
@@ -141,11 +156,22 @@
 		padding: 0 12px;
 		font-size: 12px;
 	}
+	.chips.off .dx-chip {
+		opacity: 0.55;
+	}
 	.slider {
-		inline-size: 320px;
+		inline-size: 380px;
 	}
 	.slider :global(.slider) {
 		flex: 1;
+		gap: 18px;
+	}
+	/* the number large beside the rail */
+	.slider :global(output) {
+		min-inline-size: 4.2ch;
+		font: 300 22px / 1 var(--dx-sans);
+		color: var(--dx-ink);
+		font-variant-numeric: tabular-nums;
 	}
 	.more {
 		grid-column: 1 / -1;

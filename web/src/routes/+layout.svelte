@@ -171,7 +171,7 @@
 	<Notice />
 	<ReloadBar />
 	{#if ui.newCourse}
-		<Sheet title="New course" about="One question at a time." onclose={() => (ui.newCourse = false)} width={720}>
+		<Sheet title="New course" about="One question at a time." onclose={() => (ui.newCourse = false)} width={960}>
 			<NewCourse onclose={() => (ui.newCourse = false)} />
 		</Sheet>
 	{/if}

@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use cram_server::{CancellationToken, Config, DEFAULT_PORT, Server};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -44,9 +44,10 @@ fn main() {
             let start = launched_with.iter().find_map(|l| link::target(l, &backend.base));
             let start = start.unwrap_or_else(|| backend.base.clone());
             let origin = backend.base.origin();
+            let ours = origin.clone();
             app.manage(backend);
 
-            WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(start))
+            let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(start))
                 .title("CRAM")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 520.0)
@@ -56,7 +57,18 @@ fn main() {
                     open_outside(&url);
                     NewWindowResponse::Deny
                 })
+                // New course's voice records the mic (`newcourse/speech.svelte.ts`): CRAM's own pages may, nothing else
+                .on_permission_request(move |webview, kind| match kind {
+                    PermissionKind::Microphone if webview.url().is_ok_and(|u| u.origin() == ours) => {
+                        PermissionResponse::Allow
+                    }
+                    _ => PermissionResponse::Default,
+                })
                 .build()?;
+            #[cfg(target_os = "linux")]
+            allow_media_stream(&window)?;
+            #[cfg(not(target_os = "linux"))]
+            drop(window);
 
             // Installed packages (deb, Nix) ship the scheme handler in their .desktop file; an AppImage registers
             // its own path at runtime.
@@ -135,6 +147,22 @@ fn cram_answers(addr: SocketAddr) -> bool {
     let _ = stream.take(64 * 1024).read_to_end(&mut response);
     let response = String::from_utf8_lossy(&response);
     response.starts_with("HTTP/1.1 200") && response.contains("\"available\"")
+}
+
+/// WebKitGTK keeps `getUserMedia` behind a setting; New course's voice needs it. When it was off, the page reloads
+/// so its first document already has the mic.
+#[cfg(target_os = "linux")]
+fn allow_media_stream(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        let view = webview.inner();
+        if let Some(settings) = WebViewExt::settings(&view)
+            && !settings.enables_media_stream()
+        {
+            settings.set_enable_media_stream(true);
+            view.reload();
+        }
+    })
 }
 
 /// `OMP_BIN` or `omp` on PATH, else the omp bundled next to this executable.

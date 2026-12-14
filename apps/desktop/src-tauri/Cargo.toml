@@ -25,5 +25,9 @@ tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# The webview's own settings (the mic for New course's voice); the version Tauri's wry uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_4"] }
+
 [lints]
 workspace = true

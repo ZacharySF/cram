@@ -243,7 +243,7 @@ modified.
 | PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
-| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" on the unit panel; see [priming.md](priming.md) "Struggling") |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
@@ -320,10 +320,15 @@ requests to `127.0.0.1`:
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. `/` opens it with the cursor in its box. Screens open things there with
   `ui.dock.open(…)`; on phones every open size is a full-screen layer. Quick cram lands in it.
-- **Unit panel** (`components/map/UnitDrawer.svelte`): a head with status, marks, mastery and recall that never
-  scrolls away, and three tabs: **About** (summary, objectives, **Needs first** / **Unlocks** with add and remove, why a
-  locked unit is locked), **Your level** (what you knew, how it's holding, the struggling switch) and **Study** (every
-  way to learn, check or prove it). The foot offers the one step that makes sense now.
+- **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
+  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
+  (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the
+  **Cards** (each with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); beside
+  them **Your recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the
+  level control), **Before the exam** (the plan's depth, Must cover / Not on my exam), **Sources** with locators and
+  **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
+  checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
+  the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.

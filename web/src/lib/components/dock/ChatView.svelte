@@ -27,6 +27,7 @@
 	import { time } from '#lib/format.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { unitHref } from '#lib/components/unit/unit.ts';
 
 	/**
 	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
@@ -145,7 +146,7 @@
 		<header class="head">
 			<p class="meta">
 				<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
-				{#each units as u (u.id)}<a class="dx-label unit" href={`/c/${store.id}?unit=${u.id}`}>{u.title}</a>{/each}
+				{#each units as u (u.id)}<a class="dx-label unit" href={unitHref(store.id, u.id)}>{u.title}</a>{/each}
 			</p>
 			{#if chat.excerpt}
 				<blockquote>

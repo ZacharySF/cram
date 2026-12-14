@@ -9,7 +9,7 @@
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import MapView from '#lib/components/map/MapView.svelte';
-	import UnitDrawer from '#lib/components/map/UnitDrawer.svelte';
+	import { unitHref } from '#lib/components/unit/unit.ts';
 	import UpdateBanner from '#lib/components/share/UpdateBanner.svelte';
 	import PrimingOffer from '#lib/components/priming/PrimingOffer.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -20,7 +20,8 @@
 
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
-	const open = $derived(page.url.searchParams.get('unit'));
+	// the unit whose page you came back from (its Map link): the map starts at it and marks it
+	const from = $derived(page.url.searchParams.get('from'));
 	const building = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
 	const agentOff = $derived(live.agent.value?.available === false);
 
@@ -34,16 +35,6 @@
 			store.priming.value !== undefined &&
 			(g.course.priming === 'notStarted' || g.course.priming === 'inProgress')
 	);
-	// opening another unit (or closing) starts it on its first page: drops a linked `part`
-	function show(id: string | null) {
-		const u = new URL(page.url.href);
-		if (id) u.searchParams.set('unit', id);
-		else u.searchParams.delete('unit');
-		u.searchParams.delete('part');
-		void goto(`${u.pathname}${u.search}`, { replace: true, reset: false });
-	}
-	// how much of the map's right side the open unit's panel hides, so the map can bring the unit out from under it
-	let cover = $state(0);
 
 	// add a unit by hand
 	let adding = $state(false);
@@ -72,7 +63,7 @@
 			void store.graph.load();
 			adding = false;
 			nu = { title: '', module: nu.module, summary: '', objectives: '', estMinutes: 45, weight: '2' };
-			show(u.id);
+			void goto(unitHref(store.id, u.id));
 		} catch (err) {
 			addError = message(err);
 		} finally {
@@ -99,7 +90,7 @@
 <section class="stage dx-pane" aria-label="Map">
 	{#if g.units.length}
 		<div class="field">
-			<MapView {store} {open} {cover} onopen={(id) => show(id)} />
+			<MapView {store} {from} onopen={(id) => void goto(unitHref(store.id, id))} />
 		</div>
 	{:else}
 		<div class="empty">
@@ -141,10 +132,6 @@
 			<Button variant="quiet" disabled={agentOff} onclick={() => (ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: 'guide' })}>Chat about these</Button>
 			<button type="button" class="dx-icon" aria-label="Clear the selection" onclick={() => (ui.selected = [])}><X /></button>
 		</div>
-	{/if}
-
-	{#if open}
-		{#key open}<UnitDrawer {store} unitId={open} part={page.url.searchParams.get('part')} bind:cover onopen={(id) => show(id)} onclose={() => show(null)} />{/key}
 	{/if}
 </section>
 
@@ -189,8 +176,6 @@
 		inset: 0;
 		overflow: hidden;
 		background: oklch(0.1 var(--dx-c) var(--dx-h) / 0.88);
-		/* the unit panel fills a narrow map (the dock at half, a small window) */
-		container-type: inline-size;
 	}
 	.field {
 		position: absolute;

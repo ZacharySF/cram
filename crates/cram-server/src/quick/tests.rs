@@ -136,14 +136,14 @@ async fn its_tutor_chat_is_the_full_tutor_and_reads_the_sources() {
     assert_eq!(std::fs::read_to_string(&file.path).expect("moved in"), "eigen notes");
 
     // its system prompt: the tutor's own, the sources, and what a quick cram changes
-    let system = render(Prompt::Chat(ChatRole::Tutor), &q.course, &[&unit], &sources, clock());
+    let system = render(Prompt::Chat(ChatRole::Tutor), &q.course, &[&unit], &sources, None, clock());
     assert!(system.contains("You are the learner's tutor for: Eigenvalues for tomorrow's quiz."));
     assert!(system.contains("https://example.edu/eigen.pdf"));
     assert!(system.contains("## Quick cram"), "{system}");
     assert!(system.contains("`update_unit`"));
     // a course's tutor hears nothing about quick crams
     let plain = plain_course(&app).await;
-    assert!(!render(Prompt::Chat(ChatRole::Tutor), &plain, &[&unit], &sources, clock()).contains("Quick cram"));
+    assert!(!render(Prompt::Chat(ChatRole::Tutor), &plain, &[&unit], &sources, None, clock()).contains("Quick cram"));
     std::fs::remove_dir_all(&app.data).ok();
 }
 

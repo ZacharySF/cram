@@ -250,6 +250,8 @@ pub(crate) async fn sharer_course(app: &Arc<App>) -> Sharer {
             excerpt: String::new(),
             branch_message_id: None,
             effort: contract::Effort::Normal,
+            mode: None,
+            strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now_ms(),

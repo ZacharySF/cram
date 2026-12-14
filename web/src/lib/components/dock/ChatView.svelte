@@ -19,6 +19,10 @@
 	import Composer from './Composer.svelte';
 	import MessagePictures from './MessagePictures.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
+	import ModeChip from '#lib/components/learning/live/ModeChip.svelte';
+	import JustTellMe from '#lib/components/learning/live/JustTellMe.svelte';
+	import TuneCard from '#lib/components/learning/live/TuneCard.svelte';
+	import { lastQuestion } from '#lib/components/learning/live/mode.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
@@ -45,6 +49,11 @@
 	const parent = $derived(chat.parentId ? store.chats.find((c) => c.id === chat.parentId) : undefined);
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
+	const tutor = $derived(chat.role === 'tutor');
+	/** the tutor's latest message, when it waits on a question: a plain one ends in "?", an open widget card (lesson steps carry their own choices) */
+	const latest = $derived(tutor && !session.working ? session.log.findLast((m) => m.author !== 'system') : undefined);
+	const askText = $derived(latest && !latest.widget && !latest.lesson && lastQuestion(session.log) === latest.id ? latest.id : null);
+	const askWidget = $derived(latest?.author === 'agent' && latest.widget && !latest.widget.reply ? latest.widget.id : null);
 
 	let scroller = $state<HTMLElement>();
 	let composer = $state<HTMLTextAreaElement>();
@@ -147,6 +156,7 @@
 			<p class="meta">
 				<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
 				{#each units as u (u.id)}<a class="dx-label unit" href={unitHref(store.id, u.id)}>{u.title}</a>{/each}
+				{#if tutor}<span class="mode"><ModeChip {chat} {store} /></span>{/if}
 			</p>
 			{#if chat.excerpt}
 				<blockquote>
@@ -179,7 +189,8 @@
 					<div class="agent"><Markdown text={m.text} /></div>
 				{/if}
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
-				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} />{/if}
+				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} tellChat={m.widget.id === askWidget ? chat.id : undefined} />{/if}
+				{#if m.id === askText}<JustTellMe chatId={chat.id} />{/if}
 				{#each branchesAt(m) as b (b.id)}
 					<button type="button" class="branch-chip dx-chip" onclick={() => ui.dock.show(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
 				{/each}
@@ -206,6 +217,7 @@
 					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next && !next.chooser ? 'Something else' : 'Choose what’s next'}</button>
 				</div>
 			</section>
+			<TuneCard chatId={chat.id} />
 		{/if}
 	</div>
 
@@ -269,6 +281,11 @@
 	}
 	.unit {
 		color: var(--dx-ink-3);
+	}
+	.mode {
+		margin-inline-start: auto;
+		font-style: normal;
+		line-height: 1;
 	}
 	.src {
 		display: inline-flex;

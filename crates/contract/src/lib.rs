@@ -1033,6 +1033,13 @@ pub struct Chat {
     pub branch_message_id: Option<Id>,
     /// How much effort this chat's agent puts in; follow-ups keep it.
     pub effort: Effort,
+    /// The learning type this chat teaches like, for this chat only (a `LearningTypeDef.id`); `None` follows the
+    /// learner's profile (`GET /api/learning`).
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// How strict the tutor is in this chat only (0–100, overrides the profile's `push` dial); `None` follows the profile.
+    #[serde(default)]
+    pub strictness: Option<u8>,
     pub status: ChatStatus,
     pub error: String,
     #[specta(type = Num)]
@@ -1618,6 +1625,8 @@ pub enum Event {
     /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
     /// `/api/auth/status` while one waits).
     AccountChanged,
+    /// The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`.
+    LearningChanged,
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -1760,6 +1769,15 @@ pub struct ChatPatch {
     /// Applies from the next omp start (the live one is restarted).
     #[specta(optional)]
     pub effort: Option<Effort>,
+    /// Teach this chat like this learning type (applies from the next omp start, like `effort`).
+    #[specta(optional)]
+    pub mode: Option<String>,
+    /// This chat's strictness, 0–100 (overrides the profile's `push` dial).
+    #[specta(optional)]
+    pub strictness: Option<u8>,
+    /// Drop this chat's `mode` and `strictness`: follow the learner's profile again. Applied before `mode`/`strictness`.
+    #[specta(optional)]
+    pub clear_teaching: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -2223,6 +2241,254 @@ pub struct LocalProfile {
     pub picture: String,
 }
 
+// ───────────────────────────── learning type ─────────────────────────────
+
+/// One of the six dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
+/// "visual / auditory" matching).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum DialId {
+    /// How a new idea starts: worked example first (0) or a question first (100).
+    Start,
+    /// What leads: words and symbols (0) or the picture (100).
+    See,
+    /// Why or how first: mechanics (0) or why it matters (100).
+    Hook,
+    /// Chunk size: bite-sized (0) or deep dive (100).
+    Pace,
+    /// How hard it pushes: build momentum (0) or earn every level (100).
+    Push,
+    /// How you prove it: drill (0) or explain it back (100).
+    Prove,
+}
+
+/// Where a learner (or a type) sits on each dial, 0–100.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Dials {
+    pub start: u8,
+    pub see: u8,
+    pub hook: u8,
+    pub pace: u8,
+    pub push: u8,
+    pub prove: u8,
+}
+
+/// One end of a dial: its short label and what the tutor then does.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DialPole {
+    pub label: String,
+    pub does: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DialDef {
+    pub id: DialId,
+    pub name: String,
+    pub low: DialPole,
+    pub high: DialPole,
+    /// Why the dial exists, in a line.
+    pub evidence: String,
+}
+
+/// A named learning type: where it sits on each dial and what the tutor promises it.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningTypeDef {
+    /// "sparring" | "apprentice" | "cartographer" | "storyteller" | "tinkerer" | "sprinter".
+    pub id: String,
+    pub name: String,
+    pub motto: String,
+    pub dials: Dials,
+    /// Three things the tutor will do, in its voice.
+    pub promises: Vec<String>,
+    /// The teaching tradition it comes from.
+    pub lineage: String,
+}
+
+/// `GET /api/learning/catalog`: the dials and the named types (the one copy; the web never hard-codes them).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningCatalog {
+    pub dials: Vec<DialDef>,
+    pub types: Vec<LearningTypeDef>,
+}
+
+/// One way of telling a bit of the learner's course.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Telling {
+    /// "Watch one solved".
+    pub label: String,
+    /// Markdown + KaTeX.
+    pub text: String,
+    /// A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture.
+    pub figure: Option<String>,
+}
+
+/// A would-you-rather pair in the lab: the same bit of the learner's own course told two ways, one per pole of `dial`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabPair {
+    pub id: String,
+    pub dial: DialId,
+    /// What the pair is about ("Learning Pointers and references").
+    pub situation: String,
+    pub low: Telling,
+    pub high: Telling,
+    /// The unit both tellings come from.
+    pub unit_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PairSide {
+    Low,
+    High,
+    /// Can't decide: pulls the dial toward the middle.
+    Same,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairAnswer {
+    pub pair_id: String,
+    pub dial: DialId,
+    pub side: PairSide,
+    /// How long the pick took.
+    pub ms: u32,
+}
+
+/// One of the two types nearest the learner's dials; the two shares sum to 100.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeShare {
+    pub type_id: String,
+    pub share: u8,
+}
+
+/// Something the tutor promises this learner, fed to its system prompt word for word unless struck.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Promise {
+    pub id: String,
+    pub text: String,
+    /// The dial it comes from, if any.
+    pub dial: Option<DialId>,
+    /// A type id, or "you" for one written from the learner's own dials.
+    pub origin: String,
+    /// The learner struck it out: kept for the record, not told to the tutor.
+    pub struck: bool,
+}
+
+/// A dial turned: by hand on the profile, or by a tuning answer after a session.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DialMove {
+    pub dial: DialId,
+    pub from: u8,
+    pub to: u8,
+    #[specta(type = Num)]
+    pub at: Ms,
+    pub why: String,
+}
+
+/// `GET /api/learning`: the learner's own learning type, kept on this computer only.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningProfile {
+    pub dials: Dials,
+    /// The lab's raw picks: what makes the type theirs.
+    pub answers: Vec<PairAnswer>,
+    /// The nearest two named types, nearest first.
+    pub mix: Vec<TypeShare>,
+    pub promises: Vec<Promise>,
+    /// When the lab was finished; `None` when it never was (skipped, or tuned by hand only).
+    #[serde(default)]
+    #[specta(type = Option<Num>)]
+    pub lab_at: Option<Ms>,
+    /// The course the lab drew its pairs from.
+    pub course_id: Option<Id>,
+    /// Every dial turn since the lab, oldest first.
+    pub moves: Vec<DialMove>,
+    /// The learner skipped the lab: don't offer it again.
+    pub skipped: bool,
+    #[specta(type = Num)]
+    pub updated_at: Ms,
+}
+
+/// `POST /api/learning/pairs`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabStart {
+    pub course_id: Id,
+}
+
+/// `POST /api/learning/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabFinish {
+    pub course_id: Id,
+    pub answers: Vec<PairAnswer>,
+}
+
+/// `PATCH /api/learning`: turn dials, strike or edit promises, or skip the lab.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearningPatch {
+    #[serde(default)]
+    #[specta(optional)]
+    pub dials: Option<Dials>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub promises: Option<Vec<Promise>>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub skipped: Option<bool>,
+    /// Recorded on every `DialMove` this makes ("Dragged on You").
+    #[serde(default)]
+    pub why: String,
+}
+
+/// `GET /api/learning/tune?chat=<id>`: the one question asked after a tutor session.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TuneQuestion {
+    pub id: String,
+    pub dial: DialId,
+    pub question: String,
+    pub choices: Vec<TuneChoice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TuneChoice {
+    /// "Yes, show me sooner".
+    pub label: String,
+    /// How far it turns the question's dial (0 = leave it).
+    pub delta: i8,
+}
+
+/// `POST /api/learning/tune`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TuneAnswer {
+    pub id: String,
+    pub chat_id: Id,
+    /// Index into `TuneQuestion.choices`.
+    pub choice: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TuneResult {
+    pub profile: LearningProfile,
+    /// The dial the answer turned; `None` when it left things as they were.
+    pub moved: Option<DialMove>,
+}
+
 /// `POST /api/auth/start`: a sign-in waiting for the learner. They open `url` on any device (this computer, or their
 /// phone), type `code` and sign in with Google there; CRAM finishes on its own (`GET /api/auth/status`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -2620,6 +2886,27 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Me,
         Account,
         LocalProfile,
+        DialId,
+        Dials,
+        DialPole,
+        DialDef,
+        LearningTypeDef,
+        LearningCatalog,
+        Telling,
+        LabPair,
+        PairSide,
+        PairAnswer,
+        TypeShare,
+        Promise,
+        DialMove,
+        LearningProfile,
+        LabStart,
+        LabFinish,
+        LearningPatch,
+        TuneQuestion,
+        TuneChoice,
+        TuneAnswer,
+        TuneResult,
         ProfileOffer,
         AuthStart,
         SignInState,

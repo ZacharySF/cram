@@ -12,6 +12,7 @@ mod db;
 mod error;
 mod guard;
 mod hear;
+mod learning;
 mod links;
 mod ops;
 mod photo;

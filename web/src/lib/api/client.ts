@@ -43,6 +43,11 @@ import type {
 	ImportChoice,
 	Invite,
 	Insights,
+	LabFinish,
+	LabPair,
+	LearningCatalog,
+	LearningPatch,
+	LearningProfile,
 	LessonResponse,
 	Friends,
 	LocalProfile,
@@ -86,6 +91,9 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	TtsRequest,
+	TuneAnswer,
+	TuneQuestion,
+	TuneResult,
 	Transcriber,
 	Transcript,
 	SourcePatch,
@@ -175,6 +183,8 @@ export interface Api {
 	messages(chatId: string): Promise<ChatMessage[]>;
 	/** Sends a message with any pictures (prepared by `#lib/pictures.ts`; at most six). */
 	send(chatId: string, body: SendMessage, pictures?: Blob[]): Promise<void>;
+	/** "Just tell me": sends that as the learner and, for this turn only, has the tutor explain directly, then ask one check. */
+	justTellMe(chatId: string): Promise<void>;
 	/** Where a chat message's picture is served. */
 	chatImageUrl(chatId: string, image: ChatImage): string;
 	stop(chatId: string): Promise<void>;
@@ -256,6 +266,19 @@ export interface Api {
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
 	localProfile(): Promise<LocalProfile | null>;
 	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
+	/** The six dials and the named learning types (the one copy). */
+	learningCatalog(): Promise<LearningCatalog>;
+	/** The learner's learning type; `null` until the lab is finished, skipped or a dial is turned. */
+	learning(): Promise<LearningProfile | null>;
+	/** The lab's eight would-you-rather pairs, built from this course's own units and cards. */
+	labPairs(courseId: string): Promise<LabPair[]>;
+	/** Scores the lab's answers into dials, the nearest two types and personal promises; stores them. */
+	finishLab(body: LabFinish): Promise<LearningProfile>;
+	/** Turns dials (one `DialMove` each), edits or strikes promises, or skips the lab. */
+	patchLearning(body: LearningPatch): Promise<LearningProfile>;
+	/** The one tuning question after this tutor chat, or `null` (nothing to ask, or already asked). */
+	tuneQuestion(chatId: string): Promise<TuneQuestion | null>;
+	answerTune(body: TuneAnswer): Promise<TuneResult>;
 	/**
 	 * Uploads the profile photo (PNG, JPEG or WebP, at most 5 MB) in place of the last one; `onProgress` hears the
 	 * share sent so far (0–1). Signed in without a profile on this computer, one is made from the online account.
@@ -483,6 +506,7 @@ export const http: Api = {
 		pictures.forEach((p, i) => form.append('image', p, `picture-${i + 1}.${p.type.split('/')[1] ?? 'bin'}`));
 		return call('POST', `/chats/${enc(chatId)}/messages`, form);
 	},
+	justTellMe: (chatId) => call('POST', `/chats/${enc(chatId)}/tell`),
 	chatImageUrl: (chatId, image) => `${BASE}/chats/${enc(chatId)}/images/${enc(image.name)}`,
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),
 	branch: (chatId, b) => call('POST', `/chats/${enc(chatId)}/branch`, b),
@@ -535,6 +559,13 @@ export const http: Api = {
 	skipAccount: () => call('POST', '/account/skip'),
 	localProfile: () => call('GET', '/profile/local'),
 	putLocalProfile: (b) => call('PUT', '/profile/local', b),
+	learningCatalog: () => call('GET', '/learning/catalog'),
+	learning: () => call('GET', '/learning'),
+	labPairs: (courseId) => call('POST', '/learning/pairs', { courseId }),
+	finishLab: (b) => call('POST', '/learning/finish', b),
+	patchLearning: (b) => call('PATCH', '/learning', b),
+	tuneQuestion: (chatId) => call('GET', `/learning/tune?chat=${enc(chatId)}`),
+	answerTune: (b) => call('POST', '/learning/tune', b),
 	putLocalPhoto: (photo, onProgress) => upload('PUT', '/profile/local/photo', photo, onProgress),
 	deleteLocalPhoto: () => call('DELETE', '/profile/local/photo'),
 	patchMe: (b) => call('PATCH', '/account/me', b),

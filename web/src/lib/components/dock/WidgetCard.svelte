@@ -10,6 +10,7 @@
 	import Thinking from '#lib/components/study/Thinking.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
+	import JustTellMe from '#lib/components/learning/live/JustTellMe.svelte';
 	import type { StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**
@@ -18,9 +19,10 @@
 	 * explain-back questions (courses that ask mixed types) take a text box and Ctrl Enter. The server grades the
 	 * answer with the tutor's kept key and the card shows it at once: Right or Not quite, the right choice next to
 	 * the pick, and the tutor's why. "I'm stuck" sends no answer but the next rung of help (`rung`: hint, then the
-	 * next step, then the solution), with any work so far.
+	 * next step, then the solution), with any work so far. `tellChat` (the tutor's latest open question) adds "Just
+	 * tell me" under it: the tutor explains outright, then asks one check.
 	 */
-	let { widget, rung = 'hint' }: { widget: Widget; rung?: StuckRung } = $props();
+	let { widget, rung = 'hint', tellChat }: { widget: Widget; rung?: StuckRung; tellChat?: string } = $props();
 
 	const RUNG: Record<StuckRung, { button: string; asked: string }> = {
 		hint: { button: 'I’m stuck: hint', asked: 'You asked for a hint' },
@@ -170,6 +172,7 @@
 				<Button variant="secondary" type="submit" disabled={!ready || busy === 'stuck'} busy={busy === 'answer'}>Check</Button>
 			</span>
 		</div>
+		{#if tellChat}<JustTellMe chatId={tellChat} disabled={!!busy} />{/if}
 	</form>
 {/if}
 

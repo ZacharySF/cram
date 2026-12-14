@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use contract::*;
+use cram_core::learning::{self, JUST_TELL_ME, Learner};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -167,18 +168,17 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     }
 
     let id = chat_id.to_owned();
-    let (row, course, units, sources) = app
+    let (row, course, units, sources, profile) = app
         .db
         .call(move |c| {
             let row = db::chat(c, &id)?;
             let course = db::course(c, &row.chat.course_id)?;
             let units = db::units(c, &course.id)?;
             let sources = db::agent_sources(c, &course.id)?;
-            Ok((row, course, units, sources))
+            Ok((row, course, units, sources, db::learning(c)?))
         })
         .await?;
-    let chat_units: Vec<&Unit> = row.chat.unit_ids.iter().filter_map(|u| units.iter().find(|x| &x.id == u)).collect();
-    let system = prompts::render(Prompt::Chat(row.chat.role), &course, &chat_units, &sources, clock());
+    let system = system_prompt(&row, &course, &units, &sources, profile.as_ref());
     let dir = app.prompts_dir(&course.id);
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::create_dir_all(app.chats_dir(&course.id)).await?;
@@ -240,6 +240,21 @@ fn sees_images(state: &Value) -> bool {
         .pointer("/model/input")
         .and_then(Value::as_array)
         .is_none_or(|kinds| kinds.iter().any(|k| k.as_str() == Some("image")))
+}
+
+/// A chat's system prompt: its role's, and for the teaching roles (Tutor, Guide) how this learner learns, the chat's
+/// own mode and strictness over the learner's profile.
+pub(crate) fn system_prompt(
+    row: &ChatRow,
+    course: &Course,
+    units: &[Unit],
+    sources: &[Source],
+    profile: Option<&LearningProfile>,
+) -> String {
+    let chat_units: Vec<&Unit> = row.chat.unit_ids.iter().filter_map(|u| units.iter().find(|x| &x.id == u)).collect();
+    let learner = Learner { profile, mode: row.chat.mode.as_deref(), strictness: row.chat.strictness };
+    let teaches = matches!(row.chat.role, ChatRole::Tutor | ChatRole::Guide);
+    prompts::render(Prompt::Chat(row.chat.role), course, &chat_units, sources, teaches.then_some(&learner), clock())
 }
 
 /// Sends a prompt (a follow-up while the agent is working). `message_id`: the stored learner message it carries.
@@ -318,7 +333,7 @@ fn deliver_later_with(
         match ensure_live(&app, &chat_id, false).await {
             Ok(live) => {
                 if !lock(&live.st).asks.is_empty() {
-                    answer_asks(&app, &live, &text).await;
+                    answer_asks(&app, &live, &text, None).await;
                     if !images.is_empty() {
                         let with = "The picture I sent with my answer.".to_owned();
                         deliver(&app, &live, with, None, false, images).await;
@@ -332,8 +347,9 @@ fn deliver_later_with(
     });
 }
 
-/// The learner typed in the chat while a widget or lesson step was open: that text answers it.
-async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
+/// The learner typed in the chat while a widget or lesson step was open: that text answers it. `next` (CRAM's
+/// instruction, e.g. after "Just tell me") replaces what the tutor is told to do next, and teaching comes first.
+async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str, next: Option<&str>) {
     let open: Vec<(String, Pending)> = lock(&live.st).asks.drain().collect();
     for (id, pending) in open {
         let (result, call, owe) = match &pending {
@@ -380,6 +396,11 @@ async fn answer_asks(app: &AppRef, live: &Arc<Live>, text: &str) {
                 (lesson::lesson_result(&response), call, owe)
             }
         };
+        let mut result = result;
+        let owe = owe || next.is_some();
+        if let Some(n) = next {
+            result["next"] = json!(n);
+        }
         if owe {
             lock(&live.st).guard.owe();
         }
@@ -795,7 +816,7 @@ async fn insert_chat(app: &AppRef, row: ChatRow) -> ApiResult<Chat> {
     Ok(row.chat)
 }
 
-fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, effort: Effort) -> ChatRow {
+pub(crate) fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, effort: Effort) -> ChatRow {
     let now = now_ms();
     ChatRow {
         chat: Chat {
@@ -808,6 +829,8 @@ fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: Vec<Id>, ef
             excerpt: String::new(),
             branch_message_id: None,
             effort,
+            mode: None,
+            strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),
             created_at: now,
@@ -1123,6 +1146,14 @@ pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
 }
 
 pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Chat> {
+    if let Some(mode) = &p.mode
+        && learning::type_def_of(mode).is_none()
+    {
+        return Err(ApiErr::bad(format!("There is no learning type “{mode}”.")));
+    }
+    if p.strictness.is_some_and(|s| s > 100) {
+        return Err(ApiErr::bad("Strictness goes from 0 to 100."));
+    }
     let chat = app
         .db
         .call(move |c| {
@@ -1140,26 +1171,97 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 }
                 row.chat.unit_ids = ids;
             }
-            let restart = p.effort.is_some_and(|e| e != row.chat.effort);
+            let before = (row.chat.effort, row.chat.mode.clone(), row.chat.strictness);
             if let Some(e) = p.effort {
                 row.chat.effort = e;
             }
+            if p.clear_teaching == Some(true) {
+                row.chat.mode = None;
+                row.chat.strictness = None;
+            }
+            if let Some(m) = p.mode {
+                row.chat.mode = Some(m);
+            }
+            if let Some(s) = p.strictness {
+                row.chat.strictness = Some(s);
+            }
+            let restart = before != (row.chat.effort, row.chat.mode.clone(), row.chat.strictness);
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
             Ok((row.chat, restart))
         })
         .await?;
     let (chat, restart) = chat;
-    // omp takes its effort level at start: an idle live process is closed so the next turn resumes with the new one.
+    // omp takes its effort level and system prompt at start: an idle live process is closed so the next turn resumes
+    // with the new ones.
     if restart {
-        let mut pool = lock(&app.agents.pool);
-        let idle = pool.get(&chat.id).is_some_and(|l| !matches!(l.status(), ChatStatus::Working | ChatStatus::Asking));
-        if idle && let Some(live) = pool.remove(&chat.id) {
-            live.close();
-        }
+        close_if_idle(app, &chat.id);
     }
     app.emit(Event::GraphChanged { course_id: chat.course_id.clone() });
     Ok(chat)
+}
+
+/// Closes the chat's live process unless it is working or waiting on the learner; the next turn resumes it.
+fn close_if_idle(app: &AppRef, chat_id: &str) {
+    let mut pool = lock(&app.agents.pool);
+    let idle = pool.get(chat_id).is_some_and(|l| !matches!(l.status(), ChatStatus::Working | ChatStatus::Asking));
+    if idle && let Some(live) = pool.remove(chat_id) {
+        live.close();
+    }
+}
+
+/// The learner's profile changed: idle teaching chats (Tutor, Guide) close, so their next turn resumes with the new
+/// `{{learner}}` section.
+pub async fn learner_changed(app: &AppRef) {
+    let live: Vec<String> = lock(&app.agents.pool).keys().cloned().collect();
+    let teaching = app
+        .db
+        .call(move |c| {
+            Ok(live
+                .into_iter()
+                .filter(|id| db::chat(c, id).is_ok_and(|r| matches!(r.chat.role, ChatRole::Tutor | ChatRole::Guide)))
+                .collect::<Vec<_>>())
+        })
+        .await
+        .unwrap_or_default();
+    for id in teaching {
+        close_if_idle(app, &id);
+    }
+}
+
+/// "Just tell me": posted as the learner's words; for this turn only CRAM tells the tutor to explain directly and then
+/// ask one check question. An open question or lesson step is answered with it.
+pub async fn tell(app: &AppRef, chat_id: &str) -> ApiResult<()> {
+    let id = chat_id.to_owned();
+    let row = app.db.call(move |c| db::chat(c, &id)).await?;
+    if !matches!(row.chat.role, ChatRole::Tutor | ChatRole::Guide) {
+        return Err(ApiErr::bad("Only a tutor or guide chat can just tell you."));
+    }
+    require_agent(app).await?;
+    let m = store(app, message(chat_id, Author::Learner, JUST_TELL_ME.to_owned())).await?;
+    let live = lock(&app.agents.pool).get(chat_id).cloned();
+    if !live.as_ref().is_some_and(|l| !lock(&l.st).asks.is_empty()) {
+        set_status(app, chat_id, ChatStatus::Working, "").await;
+    }
+    let (app, chat_id) = (Arc::clone(app), chat_id.to_owned());
+    tokio::spawn(async move {
+        match ensure_live(&app, &chat_id, false).await {
+            Ok(live) => {
+                if lock(&live.st).asks.is_empty() {
+                    let prompt = format!(
+                        "{JUST_TELL_ME}\n\nCRAM: the learner pressed “Just tell me”. {} This note is from CRAM, not \
+                         typed by the learner.",
+                        lesson::TELL_ME
+                    );
+                    deliver(&app, &live, prompt, Some(m.id), true, Vec::new()).await;
+                } else {
+                    answer_asks(&app, &live, JUST_TELL_ME, Some(lesson::TELL_ME)).await;
+                }
+            }
+            Err(e) => set_status(&app, &chat_id, ChatStatus::Error, &e.message).await,
+        }
+    });
+    Ok(())
 }
 
 /// Deletes the chat with every branch under it, stopping their agents. Open cram blocks working in one of them
@@ -1555,7 +1657,7 @@ mod tests {
         assert_eq!(chat_title(ChatRole::Tutor, &["Limits".into()], "the chain rule"), "Learning Limits");
 
         // the open prompt: the tutor finds the unit itself; with a unit it is the usual one
-        let open = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[], &[], clock());
+        let open = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[], &[], None, clock());
         assert!(open.contains("tutor for: no unit yet") && open.contains("## Without a unit"), "{open}");
         assert!(open.contains("`attach_unit`"));
         let unit = app
@@ -1573,7 +1675,7 @@ mod tests {
             )
             .await
             .expect("unit");
-        let taught = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[&unit], &[], clock());
+        let taught = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[&unit], &[], None, clock());
         assert!(taught.contains("tutor for: The chain rule") && !taught.contains("## Without a unit"));
     }
 

@@ -12,6 +12,7 @@
 	import ProfileStep from '#lib/components/account/ProfileStep.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
 	import LookSettings from '#lib/components/settings/LookSettings.svelte';
+	import HowYouLearn from '#lib/components/learning/live/HowYouLearn.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -19,7 +20,8 @@
 
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
-	 * no profile, a line and "Make a profile"), then every course here with who can see it (changeable) beside
+	 * no profile, a line and "Make a profile"), then How you learn (the learning type and its six dials, or the lab's
+	 * invitation), then every course here with who can see it (changeable) beside
 	 * Settings › Account (sign in, or Go offline), then the Look. Signed in, "On your profile" shows what others see,
 	 * each with "Remove from profile", a line says when profile changes are still waiting to go out, and Delete my
 	 * online account sits at the end of the account side.
@@ -202,6 +204,8 @@
 	{/if}
 
 	<ProfileOffer />
+
+	<HowYouLearn />
 
 	<div class="split">
 		<div class="main">

@@ -4,7 +4,8 @@
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
-	import { DOT_STYLES, PALETTES, theme } from '#lib/dx/theme.svelte.ts';
+	import { DOT_STYLES, theme } from '#lib/dx/theme.svelte.ts';
+	import { PALETTES } from '#lib/dx/palettes.ts';
 	import { pct } from '#lib/format.ts';
 	import TodayShell from '../../TodayShell.svelte';
 

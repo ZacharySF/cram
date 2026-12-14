@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::quiz::shown;
 use crate::{
-    ActivityPoint, CalibrationBin, Card, Clock, Confidence, CourseView, ForecastPoint, HOUR, Insights, Mistake, Phase,
-    Question, Quiz, Rating, ReviewLog, WeakObjective, day_string, mean,
+    ActivityPoint, CalibrationBin, Card, Clock, Confidence, CourseView, DAY, ForecastPoint, HOUR, Insights, Mistake,
+    Phase, Question, Quiz, Rating, ReviewLog, WeakObjective, day_string, mean,
 };
 
 const FORECAST_DAYS_WITHOUT_EXAM: i64 = 30;
@@ -21,6 +21,11 @@ pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clo
     let quizzes: Vec<&Quiz> = quizzes.iter().filter(|q| q.course_id == view.course.id).collect();
     Insights {
         forecast: forecast(view, clock),
+        due_week: view
+            .cards
+            .iter()
+            .filter(|c| !c.suspended && c.memory.phase != Phase::New && c.memory.due <= clock.now + 7 * DAY)
+            .count() as u32,
         calibration: calibration(&logs),
         mistakes: mistakes(view.cards, &logs, &quizzes),
         weak_objectives: weak_objectives(&quizzes),
@@ -262,7 +267,10 @@ mod tests {
                 question("q4", QuestionKind::Short, "limits"),
             ],
             answers: vec![
-                Answer { note: "I picked the first one too fast".into(), ..answer("q1", "0", Some(0.0), Some(Confidence::Sure)) },
+                Answer {
+                    note: "I picked the first one too fast".into(),
+                    ..answer("q1", "0", Some(0.0), Some(Confidence::Sure))
+                },
                 answer("q2", "ok", Some(0.6), None),
                 answer("q3", "fine", Some(1.0), None),
                 answer("q4", "?", None, None),
@@ -335,5 +343,27 @@ mod tests {
         assert_eq!(ins.forecast.len(), 30);
         // Just reviewed: FSRS-7 keeps every prediction inside [1e-5, 1 − 1e-5].
         assert!((ins.forecast[0].recall - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn due_week_counts_reviewed_unsuspended_cards_due_within_seven_days() {
+        let course = course(None);
+        let cards = vec![
+            reviewed_card("overdue", "a", 1.0, 5.0),
+            reviewed_card("soon", "a", 3.0, 0.0),
+            reviewed_card("edge", "a", 7.0, 0.0),
+            reviewed_card("later", "a", 8.0, 0.0),
+            Card { suspended: true, ..reviewed_card("off", "a", 1.0, 0.0) },
+            new_card("new", "a"),
+        ];
+        let view = CourseView {
+            course: &course,
+            units: &[],
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
+        assert_eq!(build(&view, &[], &[], clock()).due_week, 3);
     }
 }

@@ -1,74 +1,19 @@
 /**
- * CRAM's palettes (ported from Puppy's dither lab): one source for both sides. CSS reads them as variables set on
- * the `.dx` root (`cssVars`); canvases read `ink`, whose getters follow the chosen palette, so every dithered thing
- * redraws when it changes. The world is one of Dusk, Ember and Tide (grounds, hairlines, the sweep); the accent is the
- * world's own or a colour the learner picks (a swatch or any hue), and it only ever shows through the dither and the
- * accent ink. The chat colour tints your side of a chat. All of it, the dot style, reduced motion and the Cat tutor
- * easter egg (whose rainbow turns the accent round the hue wheel) persist in localStorage.
+ * CRAM's look, chosen (the palettes themselves are data in palettes.ts): one source for both sides. CSS reads it as
+ * variables set on the `.dx` root (`cssVars`); canvases read `ink`, whose getters follow the palette in use, so every
+ * dithered thing redraws when it changes. The world is one of Dusk, Ember, Tide, Moss and Plum (grounds, hairlines,
+ * the sweep, the field); the accent is the world's own or a colour the learner picks (a swatch or any hue), and it only
+ * ever shows through the dither and the accent ink. Inside a course with a look of its own, that palette (accent and
+ * all) stands in for the app's until you leave (`theme.course`). The chat colour tints your side of a chat. All of it
+ * but the course's look, the dot style, reduced motion and the Cat tutor easter egg (whose rainbow turns the accent
+ * round the hue wheel) persist in localStorage.
  */
 
+import { getContext, setContext } from 'svelte';
+import type { PaletteId } from '../api/bindings.ts';
 import { hexHue } from './colour.ts';
 import { levelTile, rampTile } from './dither.ts';
-
-export type PaletteId = 'dusk' | 'ember' | 'tide';
-
-type Palette = {
-	name: string;
-	about: string;
-	/** neutral hue and chroma: grounds, panes, lines and ink lean this way */
-	h: number;
-	c: number;
-	/** the sweep, first to last; a2 also marks what is fading */
-	a1: string;
-	a2: string;
-	a3: string;
-	/** fills: the chosen row, checks, mastery */
-	accent: string;
-	/** accent as readable text: links, tags */
-	accentInk: string;
-	/** the backdrop field's hue */
-	field: number;
-};
-
-export const PALETTES: Record<PaletteId, Palette> = {
-	dusk: {
-		name: 'Dusk',
-		about: 'coral to apricot to evening sky, on ink-blue',
-		h: 255,
-		c: 0.014,
-		a1: 'oklch(0.72 0.15 32)',
-		a2: 'oklch(0.83 0.11 68)',
-		a3: 'oklch(0.78 0.09 228)',
-		accent: 'oklch(0.72 0.15 32)',
-		accentInk: 'oklch(0.85 0.09 45)',
-		field: 250
-	},
-	ember: {
-		name: 'Ember',
-		about: 'rust to amber to straw, on warm black',
-		h: 55,
-		c: 0.012,
-		a1: 'oklch(0.6 0.17 30)',
-		a2: 'oklch(0.77 0.15 62)',
-		a3: 'oklch(0.92 0.09 98)',
-		accent: 'oklch(0.77 0.15 62)',
-		accentInk: 'oklch(0.87 0.11 75)',
-		field: 40
-	},
-	tide: {
-		name: 'Tide',
-		about: 'deep teal to seafoam to pale, on blue-black',
-		h: 225,
-		c: 0.014,
-		a1: 'oklch(0.64 0.11 215)',
-		a2: 'oklch(0.8 0.1 178)',
-		a3: 'oklch(0.93 0.05 120)',
-		accent: 'oklch(0.8 0.1 178)',
-		accentInk: 'oklch(0.87 0.08 185)',
-		field: 210
-	}
-};
-export const PALETTE_IDS = Object.keys(PALETTES) as PaletteId[];
+import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
 
 /**
  * How a dithered fill draws its dots. `anchor`: every dot a fixed share of its cell (a visible mesh). `fine` (the
@@ -80,32 +25,12 @@ export const DOT_STYLES: readonly DotStyle[] = ['anchor', 'fine'];
 /** `system` follows the OS setting; `reduce` makes every dissolve instant regardless. */
 export type MotionPref = 'system' | 'reduce';
 
-/** The accent and chat colours on offer, by oklch hue. */
-export type SwatchId = 'orange' | 'coral' | 'pink' | 'purple' | 'violet' | 'blue' | 'teal' | 'green';
-export const SWATCHES: readonly { id: SwatchId; name: string; hue: number }[] = [
-	{ id: 'orange', name: 'Orange', hue: 58 },
-	{ id: 'coral', name: 'Coral', hue: 28 },
-	{ id: 'pink', name: 'Pink', hue: 355 },
-	{ id: 'purple', name: 'Purple', hue: 310 },
-	{ id: 'violet', name: 'Violet', hue: 285 },
-	{ id: 'blue', name: 'Blue', hue: 250 },
-	{ id: 'teal', name: 'Teal', hue: 190 },
-	{ id: 'green', name: 'Green', hue: 145 }
-];
-
 /** The accent: the world's own (`world`), a swatch, or `custom` (the hue in `theme.accentHue`). */
 export type AccentId = 'world' | SwatchId | 'custom';
 /** Your side of a chat: `match` (the accent), a swatch, or `custom` (the hue in `theme.chatHue`). */
 export type ChatId = 'match' | SwatchId | 'custom';
 
-const isPalette = (v: unknown): v is PaletteId => typeof v === 'string' && v in PALETTES;
 const isSwatch = (v: unknown): v is SwatchId => SWATCHES.some((s) => s.id === v);
-const wrap = (h: number) => Math.round((((h % 360) + 360) % 360) * 10) / 10;
-
-/** The colour at a hue as an accent fill and as readable text. */
-export const hueAccent = (h: number) => `oklch(0.72 0.15 ${wrap(h)})`;
-const hueInk = (h: number) => `oklch(0.85 0.09 ${wrap(h + 8)})`;
-const hueOf = (oklch: string) => +(/oklch\(\s*[\d.]+\s+[\d.]+\s+([\d.]+)/.exec(oklch)?.[1] ?? 0);
 
 /** Least distance between two hues, in degrees. */
 const apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
@@ -167,6 +92,8 @@ class Theme {
 	catFound = $state(false);
 	/** the rainbow's hue while the cat is on: turned by `spinRainbow`, still under reduced motion */
 	catHue = $state(0);
+	/** the open course's own look, standing in for the world and the accent while you're in it; never saved here */
+	course = $state<PaletteId | null>(null);
 
 	constructor() {
 		const s = load();
@@ -186,20 +113,26 @@ class Theme {
 		if (this.cat) this.catHue = this.hue;
 	}
 
-	/** the accent's hue: a swatch's, the hand-picked one, or the world's own */
-	hue = $derived.by(() => {
+	/** the app's accent hue: a swatch's, the hand-picked one, or the world's own */
+	appHue = $derived.by(() => {
 		const a = this.accent;
 		if (a === 'custom') return this.accentHue;
 		if (a === 'world') return hueOf(PALETTES[this.world].accent);
 		return SWATCHES.find((s) => s.id === a)?.hue ?? 0;
 	});
+	/** the accent's hue in use: the open course's look's own, or the app's */
+	hue = $derived(this.course ? hueOf(PALETTES[this.course].accent) : this.appHue);
+	/** a hand-picked accent is in use (not a palette's own) */
+	ownAccent = $derived(this.course === null && this.accent !== 'world');
 
-	/** the palette in use: the world, its accent swapped for the chosen one */
-	p = $derived.by((): Palette => {
-		const w = PALETTES[this.world];
-		if (this.accent === 'world') return w;
-		return { ...w, accent: hueAccent(this.hue), accentInk: hueInk(this.hue) };
-	});
+	/** what the world and accent choices say: no course's look, or the open one's */
+	#resolve = (course: PaletteId | null) => resolvePalette({ world: this.world, accentHue: this.accent === 'world' ? null : this.appHue, course });
+	/** the app's palette: the world with its accent swapped for the chosen one, whatever course is open */
+	app = $derived(this.#resolve(null));
+	/** the palette in use: the open course's look, or the app's */
+	p = $derived(this.#resolve(this.course));
+	/** its neutrals as colours, for canvases */
+	neutrals = $derived(tones(this.p));
 
 	/** your side of a chat: fill and readable text */
 	chatColour = $derived.by(() => {
@@ -301,10 +234,7 @@ export function spinRainbow(): () => void {
 	};
 }
 
-const n = (l: number, cScale = 1, a?: number) =>
-	`oklch(${l} ${(theme.p.c * cScale).toFixed(4)} ${theme.p.h}${a === undefined ? '' : ` / ${a}`})`;
-
-/** Canvas-side colours of the current palette; the accent turns through the rainbow while the Cat tutor is on. */
+/** Canvas-side colours of the palette in use; the accent turns through the rainbow while the Cat tutor is on. */
 export const ink = {
 	get accent() {
 		return theme.cat ? hueAccent(theme.catHue) : theme.p.accent;
@@ -325,42 +255,61 @@ export const ink = {
 		return [theme.p.a1, theme.p.a2, theme.p.a3];
 	},
 	get ink() {
-		return n(0.95, 0.6);
+		return theme.neutrals.ink;
 	},
 	get soft() {
-		return n(0.74);
+		return theme.neutrals.soft;
 	},
 	get faint() {
-		return n(0.5);
+		return theme.neutrals.faint;
 	},
 	get line() {
-		return n(0.9, 2, 0.18);
+		return theme.neutrals.line;
 	},
 	/** a pane's colour, opaque, for screen-door tiles */
 	get pane() {
-		return n(0.12);
+		return theme.neutrals.pane;
 	},
 	get ground() {
-		return n(0.07, 0.9);
+		return theme.neutrals.ground;
 	},
 	/** what overlays darken the window with */
 	get scrim() {
-		return n(0.05, 0.7);
+		return theme.neutrals.scrim;
 	},
 	get field() {
 		return theme.p.field;
 	}
 };
 
+const LOOK = Symbol('cram.look');
+
+/**
+ * Gives a component's insides a palette of their own (a course's pane on Home, in its course's look); null follows
+ * the app. The scoped `.dx` element's CSS comes from `lookVars`; canvases inside find the accent with `accentHere`.
+ */
+export function provideLook(look: () => PaletteId | null) {
+	setContext(LOOK, look);
+}
+
+/** The accent a canvas fills with: its `provideLook` palette's own, else `ink.accent`. Call while a component starts. */
+export function accentHere(): () => string {
+	const look = getContext<(() => PaletteId | null) | undefined>(LOOK);
+	return () => {
+		const id = look?.();
+		return id ? PALETTES[id].accent : ink.accent;
+	};
+}
+
 /**
  * The dither tiles behind `.dx-dith` and the controls' hover and selected states: a faint ink ramp for hover, a mask
  * for the current one (both rising from the foot; the accent shows through it as a plain colour, so a changing accent
  * never swaps an image and nothing flickers), and flat faint ink for small square controls.
  */
-function ditherVars(): string[] {
-	const hover = rampTile(36, 0.34, n(0.74, 1, 0.55));
+function ditherVars(p: Palette): string[] {
+	const hover = rampTile(36, 0.34, neutral(p, 0.74, 1, 0.55));
 	const on = rampTile(36, 0.5, '#fff');
-	const flat = levelTile(5, 2, n(0.74, 1, 0.5));
+	const flat = levelTile(5, 2, neutral(p, 0.74, 1, 0.5));
 	return [
 		`--dx-dot-hover: url(${hover.url})`,
 		`--dx-dot-hover-size: ${hover.w}px ${hover.h}px`,
@@ -371,21 +320,19 @@ function ditherVars(): string[] {
 	];
 }
 
-/** The palette as CSS variables for the `.dx` root. */
+/** The palette in use as CSS variables for the `.dx` root. */
 export function cssVars(): string {
-	const p = theme.p;
 	return [
-		`--dx-h: ${p.h}`,
-		`--dx-c: ${p.c}`,
-		`--dx-a1: ${p.a1}`,
-		`--dx-a2: ${p.a2}`,
-		`--dx-a3: ${p.a3}`,
-		`--dx-accent: ${ink.accent}`,
-		`--dx-accent-ink: ${ink.accentInk}`,
+		...paletteVars(theme.p, ink.accent, ink.accentInk),
 		`--dx-chat: ${theme.chatColour.fill}`,
 		`--dx-chat-ink: ${theme.chatColour.ink}`,
 		`--dx-right-h: ${theme.feedback.right}`,
 		`--dx-wrong-h: ${theme.feedback.wrong}`,
-		...ditherVars()
+		...ditherVars(theme.p)
 	].join('; ');
+}
+
+/** One palette as CSS variables for a scoped `.dx` element inside the root (a preview, a course's pane). */
+export function lookVars(p: Palette): string {
+	return [...paletteVars(p), ...ditherVars(p)].join('; ');
 }

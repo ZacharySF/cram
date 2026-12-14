@@ -13,6 +13,7 @@
 	import Timer from '@lucide/svelte/icons/timer';
 	import Search from '@lucide/svelte/icons/search';
 	import Share2 from '@lucide/svelte/icons/share-2';
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Play from '@lucide/svelte/icons/play';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -30,6 +31,7 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CourseSwitcher from '#lib/components/CourseSwitcher.svelte';
+	import Bell from '#lib/components/bell/Bell.svelte';
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
@@ -286,6 +288,13 @@
 			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!folded} /></a>
 			<div class="tools">
 				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
+				<Bell side>
+					{#snippet trigger({ unread, open, toggle })}
+						<button type="button" class="tool dx-dith" aria-haspopup="dialog" aria-expanded={open} title={unread ? `Inbox · ${unread} new` : 'Inbox'} aria-label={unread ? `Inbox, ${unread} new` : 'Inbox'} data-tip={unread ? `Inbox · ${unread} new` : 'Inbox'} onclick={toggle}
+							><BellIcon aria-hidden="true" />{#if unread}<span class="pending" aria-hidden="true"></span>{/if}</button
+						>
+					{/snippet}
+				</Bell>
 				<button
 					type="button"
 					class="tool dx-dith"

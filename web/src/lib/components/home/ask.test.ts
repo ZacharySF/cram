@@ -1,8 +1,8 @@
 // node --test: Home's "What are we studying today?" field (ask.ts): which course or unit the text names, else a
-// quick cram on it; and the prompt chips under it, built from the learner's courses
+// quick cram on it
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { promptChips, routeAsk, type AskCourse, type ChipCourse } from './ask.ts';
+import { routeAsk, type AskCourse } from './ask.ts';
 
 const COURSES: AskCourse[] = [
 	{
@@ -74,63 +74,4 @@ test('anything else is a quick cram on the text as typed', () => {
 	assert.deepEqual(routeAsk('Eigenvalues, for tomorrow’s quiz', COURSES), { kind: 'quick', topic: 'Eigenvalues, for tomorrow’s quiz' });
 	assert.deepEqual(routeAsk('  the french revolution ', COURSES), { kind: 'quick', topic: 'the french revolution' });
 	assert.deepEqual(routeAsk('anything', []), { kind: 'quick', topic: 'anything' });
-});
-
-const NOW = new Date(2026, 11, 13, 10).getTime();
-const DAY = 86_400_000;
-const chipCourse = (over: Partial<ChipCourse>): ChipCourse => ({
-	id: 'x',
-	title: 'X',
-	quick: false,
-	examAt: null,
-	examLabel: '',
-	units: [],
-	states: [],
-	...over
-});
-
-test('chips: continue first, then the most due, the weakest unit and the nearest exam', () => {
-	const courses = [
-		chipCourse({
-			id: 'cpp',
-			title: 'CSCE 121',
-			examAt: NOW + 9 * DAY,
-			examLabel: 'Final',
-			units: [
-				{ id: 'ptr', title: 'Pointers' },
-				{ id: 'rec', title: 'Recursion' }
-			],
-			states: [
-				{ unitId: 'ptr', recall: 0.62, cardsDue: 4 },
-				{ unitId: 'rec', recall: 0.91, cardsDue: 3 }
-			]
-		}),
-		chipCourse({
-			id: 'calc',
-			title: 'MATH 251',
-			examAt: NOW + 2 * DAY,
-			examLabel: 'Exam 2',
-			units: [{ id: 'chain', title: 'Chain rule' }],
-			states: [{ unitId: 'chain', recall: 0.8, cardsDue: 38 }]
-		})
-	];
-	assert.deepEqual(promptChips({ courses, resume: { courseId: 'cpp', label: 'Learn Recursion' }, now: NOW }), [
-		{ kind: 'continue', courseId: 'cpp', label: 'Continue · Learn Recursion' },
-		{ kind: 'review', courseId: 'calc', label: 'Review MATH 251 · 38 due' },
-		{ kind: 'quiz', courseId: 'cpp', unitId: 'ptr', label: 'Quiz me on Pointers' },
-		{ kind: 'plan', courseId: 'calc', label: 'Plan my week before MATH 251 Exam 2' }
-	]);
-});
-
-test('chips: nothing due, nothing measured and no exam ahead leave only what applies', () => {
-	const courses = [
-		chipCourse({ id: 'a', title: 'A', examAt: NOW - DAY, units: [{ id: 'u', title: 'U' }], states: [{ unitId: 'u', recall: null, cardsDue: 0 }] }),
-		chipCourse({ id: 'q', title: 'Quick thing', quick: true, examAt: NOW + DAY })
-	];
-	assert.deepEqual(promptChips({ courses, resume: null, now: NOW }), []);
-});
-
-test('chips: an exam without a label is “the … exam”; states still loading count as nothing', () => {
-	const courses = [chipCourse({ id: 'a', title: 'PHYS 218', examAt: NOW + 5 * DAY, states: null })];
-	assert.deepEqual(promptChips({ courses, resume: null, now: NOW }), [{ kind: 'plan', courseId: 'a', label: 'Plan my week before the PHYS 218 exam' }]);
 });

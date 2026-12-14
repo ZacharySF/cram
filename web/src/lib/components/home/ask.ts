@@ -1,8 +1,7 @@
 /**
  * Home's "What are we studying today?" field. `routeAsk` reads what was typed: a course named by its title or subject
  * opens that course, a unit named by its title is learnt with the tutor, and anything else becomes a quick cram on the
- * text as typed. `promptChips` builds the chips under the field from the learner's own courses: Continue what they
- * were on, review the course with the most due, a quiz on the weakest unit, and a week's plan before the nearest exam.
+ * text as typed.
  */
 
 export type AskCourse = { id: string; title: string; subject: string; units: { id: string; title: string }[] };
@@ -85,47 +84,4 @@ export function routeAsk(text: string, courses: readonly AskCourse[]): AskRoute 
 	if (unit && (!course || unit.score >= course.score)) return { kind: 'unit', courseId: unit.courseId, unitId: unit.unitId! };
 	if (course) return { kind: 'course', courseId: course.courseId };
 	return { kind: 'quick', topic };
-}
-
-export type ChipCourse = {
-	id: string;
-	title: string;
-	quick: boolean;
-	examAt: number | null;
-	examLabel: string;
-	units: { id: string; title: string }[];
-	/** The course's unit states; `null` while its graph loads. */
-	states: { unitId: string; recall: number | null; cardsDue: number }[] | null;
-};
-
-export type Chip =
-	| { kind: 'continue'; courseId: string; label: string }
-	| { kind: 'review'; courseId: string; label: string }
-	| { kind: 'quiz'; courseId: string; unitId: string; label: string }
-	| { kind: 'plan'; courseId: string; label: string };
-
-/** The chips under Home's field, at most one of each, in this order; any without data stay away. */
-export function promptChips({ courses, resume, now }: { courses: readonly ChipCourse[]; resume: { courseId: string; label: string } | null; now: number }): Chip[] {
-	const chips: Chip[] = [];
-	if (resume) chips.push({ kind: 'continue', courseId: resume.courseId, label: `Continue · ${resume.label}` });
-
-	const due = courses
-		.map((c) => ({ c, n: (c.states ?? []).reduce((s, x) => s + x.cardsDue, 0) }))
-		.filter((x) => x.n > 0)
-		.sort((a, b) => b.n - a.n)[0];
-	if (due) chips.push({ kind: 'review', courseId: due.c.id, label: `Review ${due.c.title} · ${due.n} due` });
-
-	let weak: { c: ChipCourse; unitId: string; title: string; recall: number } | null = null;
-	for (const c of courses)
-		for (const s of c.states ?? []) {
-			const title = c.units.find((u) => u.id === s.unitId)?.title;
-			if (s.recall !== null && title && (!weak || s.recall < weak.recall)) weak = { c, unitId: s.unitId, title, recall: s.recall };
-		}
-	if (weak) chips.push({ kind: 'quiz', courseId: weak.c.id, unitId: weak.unitId, label: `Quiz me on ${weak.title}` });
-
-	const exam = courses
-		.filter((c): c is ChipCourse & { examAt: number } => !c.quick && c.examAt !== null && c.examAt > now)
-		.sort((a, b) => a.examAt - b.examAt)[0];
-	if (exam) chips.push({ kind: 'plan', courseId: exam.id, label: `Plan my week before ${exam.examLabel ? `${exam.title} ${exam.examLabel}` : `the ${exam.title} exam`}` });
-	return chips;
 }

@@ -241,6 +241,13 @@ export type Chat = {
 	branchMessageId: string | null,
 	/**  How much effort this chat's agent puts in; follow-ups keep it. */
 	effort: Effort,
+	/**
+	 *  The learning type this chat teaches like, for this chat only (a `LearningTypeDef.id`); `None` follows the
+	 *  learner's profile (`GET /api/learning`).
+	 */
+	mode?: string | null,
+	/**  How strict the tutor is in this chat only (0–100, overrides the profile's `push` dial); `None` follows the profile. */
+	strictness?: number | null,
 	status: ChatStatus,
 	error: string,
 	createdAt: number,
@@ -282,6 +289,12 @@ export type ChatPatch = {
 	unitIds?: string[] | null,
 	/**  Applies from the next omp start (the live one is restarted). */
 	effort?: Effort | null,
+	/**  Teach this chat like this learning type (applies from the next omp start, like `effort`). */
+	mode?: string | null,
+	/**  This chat's strictness, 0–100 (overrides the profile's `push` dial). */
+	strictness?: number | null,
+	/**  Drop this chat's `mode` and `strictness`: follow the learner's profile again. Applied before `mode`/`strictness`. */
+	clearTeaching?: boolean | null,
 };
 
 export type ChatRole = 
@@ -491,6 +504,58 @@ export type Depth =
 /**  The full lesson. */
 "full";
 
+export type DialDef = {
+	id: DialId,
+	name: string,
+	low: DialPole,
+	high: DialPole,
+	/**  Why the dial exists, in a line. */
+	evidence: string,
+};
+
+/**
+ *  One of the six dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
+ *  "visual / auditory" matching).
+ */
+export type DialId = 
+/**  How a new idea starts: worked example first (0) or a question first (100). */
+"start" | 
+/**  What leads: words and symbols (0) or the picture (100). */
+"see" | 
+/**  Why or how first: mechanics (0) or why it matters (100). */
+"hook" | 
+/**  Chunk size: bite-sized (0) or deep dive (100). */
+"pace" | 
+/**  How hard it pushes: build momentum (0) or earn every level (100). */
+"push" | 
+/**  How you prove it: drill (0) or explain it back (100). */
+"prove";
+
+/**  A dial turned: by hand on the profile, or by a tuning answer after a session. */
+export type DialMove = {
+	dial: DialId,
+	from: number,
+	to: number,
+	at: number,
+	why: string,
+};
+
+/**  One end of a dial: its short label and what the tutor then does. */
+export type DialPole = {
+	label: string,
+	does: string,
+};
+
+/**  Where a learner (or a type) sits on each dial, 0–100. */
+export type Dials = {
+	start: number,
+	see: number,
+	hook: number,
+	pace: number,
+	push: number,
+	prove: number,
+};
+
 export type Difficulty = "easier" | "mixed" | "harder" | 
 /**  Weighted toward the learner's weakest objectives and confident errors. */
 "adaptive";
@@ -530,7 +595,9 @@ export type Event =
  *  Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
  *  `/api/auth/status` while one waits).
  */
-{ type: "accountChanged" };
+{ type: "accountChanged" } | 
+/**  The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`. */
+{ type: "learningChanged" };
 
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
@@ -822,6 +889,76 @@ export type Invite = {
 	expiresAt: number,
 };
 
+/**  `POST /api/learning/finish`. */
+export type LabFinish = {
+	courseId: string,
+	answers: PairAnswer[],
+};
+
+/**  A would-you-rather pair in the lab: the same bit of the learner's own course told two ways, one per pole of `dial`. */
+export type LabPair = {
+	id: string,
+	dial: DialId,
+	/**  What the pair is about ("Learning Pointers and references"). */
+	situation: string,
+	low: Telling,
+	high: Telling,
+	/**  The unit both tellings come from. */
+	unitId: string | null,
+};
+
+/**  `POST /api/learning/pairs`. */
+export type LabStart = {
+	courseId: string,
+};
+
+/**  `GET /api/learning/catalog`: the dials and the named types (the one copy; the web never hard-codes them). */
+export type LearningCatalog = {
+	dials: DialDef[],
+	types: LearningTypeDef[],
+};
+
+/**  `PATCH /api/learning`: turn dials, strike or edit promises, or skip the lab. */
+export type LearningPatch = {
+	dials?: Dials | null,
+	promises?: Promise[] | null,
+	skipped?: boolean | null,
+	/**  Recorded on every `DialMove` this makes ("Dragged on You"). */
+	why?: string,
+};
+
+/**  `GET /api/learning`: the learner's own learning type, kept on this computer only. */
+export type LearningProfile = {
+	dials: Dials,
+	/**  The lab's raw picks: what makes the type theirs. */
+	answers: PairAnswer[],
+	/**  The nearest two named types, nearest first. */
+	mix: TypeShare[],
+	promises: Promise[],
+	/**  When the lab was finished; `None` when it never was (skipped, or tuned by hand only). */
+	labAt?: number | null,
+	/**  The course the lab drew its pairs from. */
+	courseId: string | null,
+	/**  Every dial turn since the lab, oldest first. */
+	moves: DialMove[],
+	/**  The learner skipped the lab: don't offer it again. */
+	skipped: boolean,
+	updatedAt: number,
+};
+
+/**  A named learning type: where it sits on each dial and what the tutor promises it. */
+export type LearningTypeDef = {
+	/**  "sparring" | "apprentice" | "cartographer" | "storyteller" | "tinkerer" | "sprinter". */
+	id: string,
+	name: string,
+	motto: string,
+	dials: Dials,
+	/**  Three things the tutor will do, in its voice. */
+	promises: string[],
+	/**  The teaching tradition it comes from. */
+	lineage: string,
+};
+
 /**  The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead). */
 export type LessonChoice = "gotIt" | "anotherExample" | "differently" | "tryOne";
 
@@ -1019,6 +1156,18 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
+
+export type PairAnswer = {
+	pairId: string,
+	dial: DialId,
+	side: PairSide,
+	/**  How long the pick took. */
+	ms: number,
+};
+
+export type PairSide = "low" | "high" | 
+/**  Can't decide: pulls the dial toward the middle. */
+"same";
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
 export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
@@ -1358,6 +1507,18 @@ export type ProgressLine = {
 	/**  One human line. */
 	text: string,
 	at: number,
+};
+
+/**  Something the tutor promises this learner, fed to its system prompt word for word unless struck. */
+export type Promise = {
+	id: string,
+	text: string,
+	/**  The dial it comes from, if any. */
+	dial: DialId | null,
+	/**  A type id, or "you" for one written from the learner's own dials. */
+	origin: string,
+	/**  The learner struck it out: kept for the record, not told to the tutor. */
+	struck: boolean,
 };
 
 /**  Where in a source a card came from: the reader highlights `quote` on `page`. */
@@ -1725,6 +1886,16 @@ export type StuckRung =
 /**  The full worked solution, then a similar problem. */
 "solution";
 
+/**  One way of telling a bit of the learner's course. */
+export type Telling = {
+	/**  "Watch one solved". */
+	label: string,
+	/**  Markdown + KaTeX. */
+	text: string,
+	/**  A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture. */
+	figure: string | null,
+};
+
 export type ToolNote = {
 	name: string,
 	/**  One human line. */
@@ -1768,6 +1939,41 @@ export type Transcript = {
 /**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */
 export type TtsRequest = {
 	text?: string,
+};
+
+/**  `POST /api/learning/tune`. */
+export type TuneAnswer = {
+	id: string,
+	chatId: string,
+	/**  Index into `TuneQuestion.choices`. */
+	choice: number,
+};
+
+export type TuneChoice = {
+	/**  "Yes, show me sooner". */
+	label: string,
+	/**  How far it turns the question's dial (0 = leave it). */
+	delta: number,
+};
+
+/**  `GET /api/learning/tune?chat=<id>`: the one question asked after a tutor session. */
+export type TuneQuestion = {
+	id: string,
+	dial: DialId,
+	question: string,
+	choices: TuneChoice[],
+};
+
+export type TuneResult = {
+	profile: LearningProfile,
+	/**  The dial the answer turned; `None` when it left things as they were. */
+	moved: DialMove | null,
+};
+
+/**  One of the two types nearest the learner's dials; the two shares sum to 100. */
+export type TypeShare = {
+	typeId: string,
+	share: number,
 };
 
 export type Unit = {

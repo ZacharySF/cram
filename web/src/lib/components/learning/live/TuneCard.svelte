@@ -60,12 +60,11 @@
 
 	async function undo() {
 		const m = moved;
-		const p = learning.profile;
-		if (!m || !p || busy) return;
+		if (!m || busy) return;
 		busy = 'undo';
 		error = null;
 		try {
-			await learning.patch({ dials: { ...p.dials, [m.dial]: m.from }, why: 'Undid a quick check' });
+			await learning.patch({ undo: m.id });
 			undone = true;
 		} catch (e) {
 			error = `Couldn’t undo: ${message(e)}`;
@@ -108,7 +107,7 @@
 		{#if moved && !undone}
 			<footer class="foot">
 				<Button variant="secondary" onclick={undo} busy={busy === 'undo'}>{#snippet icon()}<Undo2 aria-hidden="true" />{/snippet}Undo</Button>
-				<span class="dx-hint">Every course follows. All six dials are on <a class="dx-link" href="/profile">You</a>.</span>
+				<span class="dx-hint">Every course follows. All your dials are on <a class="dx-link" href="/profile#learn">You</a>.</span>
 			</footer>
 		{/if}
 	</section>

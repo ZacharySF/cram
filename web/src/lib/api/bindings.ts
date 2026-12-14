@@ -521,8 +521,14 @@ export type DialDef = {
 	evidence: string,
 };
 
+/**  Dials shown together on You ("How it teaches"), in the catalog's order. */
+export type DialGroup = {
+	name: string,
+	dials: DialId[],
+};
+
 /**
- *  One of the six dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
+ *  One of the twelve dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
  *  "visual / auditory" matching).
  */
 export type DialId = 
@@ -534,18 +540,37 @@ export type DialId =
 "hook" | 
 /**  Chunk size: bite-sized (0) or deep dive (100). */
 "pace" | 
+/**  Before teaching: jump right in (0) or a short diagnostic to find their level first (100). */
+"place" | 
+/**  How you prove it: drill (0) or explain it back (100). */
+"prove" | 
+/**  When they're right: move on (0) or defend it under pressure, devil's advocate (100). */
+"defend" | 
+/**  Review: stay on this topic (0) or surprise questions on earlier ones (100). */
+"review" | 
 /**  How hard it pushes: build momentum (0) or earn every level (100). */
 "push" | 
-/**  How you prove it: drill (0) or explain it back (100). */
-"prove";
+/**  When they're stuck: explain after one try (0) or narrower questions, explain after three (100). */
+"stuck" | 
+/**  Feedback: encouraging (0) or blunt, no flattery (100). */
+"tone" | 
+/**  Show progress: keep it out of the way (0) or a 0–5 skill map after each level change (100). */
+"map";
 
-/**  A dial turned: by hand on the profile, or by a tuning answer after a session. */
+/**  A dial turned: by hand on the profile, from a type, by a tuning answer, or from a tutor session. */
 export type DialMove = {
+	/**  Unique within the profile: what Undo names. */
+	id: string,
 	dial: DialId,
 	from: number,
 	to: number,
 	at: number,
 	why: string,
+	source: MoveSource,
+	/**  The tutor chat a session or tuning move came from. */
+	chatId: string | null,
+	/**  The learner undid it. */
+	undone: boolean,
 };
 
 /**  One end of a dial: its short label and what the tutor then does. */
@@ -554,14 +579,23 @@ export type DialPole = {
 	does: string,
 };
 
-/**  Where a learner (or a type) sits on each dial, 0–100. */
+/**
+ *  Where a learner (or a type) sits on each dial, 0–100. Profiles stored before a dial existed are upgraded on read
+ *  (`cram_core::learning::read_profile`).
+ */
 export type Dials = {
 	start: number,
 	see: number,
 	hook: number,
 	pace: number,
-	push: number,
+	place: number,
 	prove: number,
+	defend: number,
+	review: number,
+	push: number,
+	stuck: number,
+	tone: number,
+	map: number,
 };
 
 export type Difficulty = "easier" | "mixed" | "harder" | 
@@ -652,7 +686,10 @@ export type Event =
  *  left one: the whole state as `GET /api/together` answers it.
  */
 { type: "togetherChanged"; together: TogetherState } | 
-/**  The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`. */
+/**
+ *  The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
+ *  learned from): refetch `/api/learning`.
+ */
 { type: "learningChanged" };
 
 /**  How much of a unit the learner already knows. */
@@ -956,60 +993,38 @@ export type JoinRoom = {
 	invite: string,
 };
 
-/**  `POST /api/learning/finish`. */
-export type LabFinish = {
-	courseId: string,
-	answers: PairAnswer[],
-};
-
-/**  A would-you-rather pair in the lab: the same bit of the learner's own course told two ways, one per pole of `dial`. */
-export type LabPair = {
-	id: string,
-	dial: DialId,
-	/**  What the pair is about ("Learning Pointers and references"). */
-	situation: string,
-	low: Telling,
-	high: Telling,
-	/**  The unit both tellings come from. */
-	unitId: string | null,
-};
-
-/**  `POST /api/learning/pairs`. */
-export type LabStart = {
-	courseId: string,
-};
-
-/**  `GET /api/learning/catalog`: the dials and the named types (the one copy; the web never hard-codes them). */
+/**
+ *  `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
+ *  them).
+ */
 export type LearningCatalog = {
 	dials: DialDef[],
+	groups: DialGroup[],
 	types: LearningTypeDef[],
 };
 
-/**  `PATCH /api/learning`: turn dials, strike or edit promises, or skip the lab. */
+/**  `PATCH /api/learning`: turn dials, start from a named type, or undo a move. */
 export type LearningPatch = {
 	dials?: Dials | null,
-	promises?: Promise[] | null,
-	skipped?: boolean | null,
-	/**  Recorded on every `DialMove` this makes ("Dragged on You"). */
+	/**  A `LearningTypeDef.id`: load that type's dials as a starting point (a `Preset` move each). */
+	preset?: string | null,
+	/**  A `DialMove.id` to undo: its dial goes back by what it moved. */
+	undo?: string | null,
+	/**  Recorded on every `DialMove` this makes ("You moved it"). */
 	why?: string,
 };
 
 /**  `GET /api/learning`: the learner's own learning type, kept on this computer only. */
 export type LearningProfile = {
 	dials: Dials,
-	/**  The lab's raw picks: what makes the type theirs. */
-	answers: PairAnswer[],
 	/**  The nearest two named types, nearest first. */
 	mix: TypeShare[],
+	/**  What the tutor will do, written from the current dials on every change. */
 	promises: Promise[],
-	/**  When the lab was finished; `None` when it never was (skipped, or tuned by hand only). */
-	labAt?: number | null,
-	/**  The course the lab drew its pairs from. */
-	courseId: string | null,
-	/**  Every dial turn since the lab, oldest first. */
+	/**  Every dial turn, oldest first (the last 100). */
 	moves: DialMove[],
-	/**  The learner skipped the lab: don't offer it again. */
-	skipped: boolean,
+	/**  Tutor sessions after this count toward the dials (when the profile was made). */
+	since: number,
 	updatedAt: number,
 };
 
@@ -1157,6 +1172,17 @@ export type Mistake = {
 	note: string,
 };
 
+/**  Who turned a dial. */
+export type MoveSource = 
+/**  The learner, on You (or undoing a move): their choice wins over sessions for a while. */
+"hand" | 
+/**  Loading a named type's dials as a starting point. */
+"preset" | 
+/**  The learner's answer to the tuning question after a session: their choice too. */
+"tune" | 
+/**  Worked out from what happened in a tutor session. */
+"session";
+
 export type NewChat = {
 	courseId: string,
 	role: ChatRole,
@@ -1223,18 +1249,6 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
-
-export type PairAnswer = {
-	pairId: string,
-	dial: DialId,
-	side: PairSide,
-	/**  How long the pick took. */
-	ms: number,
-};
-
-export type PairSide = "low" | "high" | 
-/**  Can't decide: pulls the dial toward the middle. */
-"same";
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
 export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
@@ -1576,7 +1590,10 @@ export type ProgressLine = {
 	at: number,
 };
 
-/**  Something the tutor promises this learner, fed to its system prompt word for word unless struck. */
+/**
+ *  Something the tutor promises this learner, written from their current dials and fed to its system prompt word for
+ *  word.
+ */
 export type Promise = {
 	id: string,
 	text: string,
@@ -1584,8 +1601,6 @@ export type Promise = {
 	dial: DialId | null,
 	/**  A type id, or "you" for one written from the learner's own dials. */
 	origin: string,
-	/**  The learner struck it out: kept for the record, not told to the tutor. */
-	struck: boolean,
 };
 
 /**  Where in a source a card came from: the reader highlights `quote` on `page`. */
@@ -2056,16 +2071,6 @@ export type StuckRung =
 "step" | 
 /**  The full worked solution, then a similar problem. */
 "solution";
-
-/**  One way of telling a bit of the learner's course. */
-export type Telling = {
-	/**  "Watch one solved". */
-	label: string,
-	/**  Markdown + KaTeX. */
-	text: string,
-	/**  A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture. */
-	figure: string | null,
-};
 
 export type TimerAction = "start" | "pause" | 
 /**  From the top: `minutes` when given, else the same length. */

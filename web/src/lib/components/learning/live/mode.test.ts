@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STRICT, shortName, strictLevel, labMinutes, lastQuestion } from './mode.ts';
+import { STRICT, shortName, strictLevel, lastQuestion } from './mode.ts';
 
 test('strictLevel buckets a push value into Gentle, Firm or Strict', () => {
 	assert.equal(strictLevel(0).label, 'Gentle');
@@ -18,12 +18,6 @@ test('each strictness level maps back to itself', () => {
 test('shortName drops a leading "The"', () => {
 	assert.equal(shortName('The Sparring Partner'), 'Sparring Partner');
 	assert.equal(shortName('Sprinter'), 'Sprinter');
-});
-
-test('labMinutes rounds the summed answer time up to whole minutes, at least 1', () => {
-	assert.equal(labMinutes([]), 0);
-	assert.equal(labMinutes([{ ms: 1000 }]), 1);
-	assert.equal(labMinutes([{ ms: 60_000 }, { ms: 61_000 }]), 3);
 });
 
 test('lastQuestion finds the latest tutor message only when it asks and nothing follows', () => {

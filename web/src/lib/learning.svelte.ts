@@ -1,8 +1,8 @@
 /**
- * The learner's learning type, shared by every screen that shows it (the lab at /learn, You, the tutor's mode chip):
- * the server's catalog of dials and types (read once) and the profile (null until the lab is taken or skipped).
+ * The learner's learning type, shared by every screen that shows it (You, the tutor's mode chip and tune card): the
+ * server's catalog of dials and types (read once) and the profile (null until a dial is set or a type is loaded).
  * Writes go through `patch` so every view follows; `changed` rereads the profile when the server says it changed
- * (the `learningChanged` event, after a finish, patch or tune elsewhere).
+ * (the `learningChanged` event, after a patch, a tune or a session the dials learned from).
  */
 import { api } from './api/client.ts';
 import type { LearningCatalog, LearningPatch, LearningProfile } from './api/bindings.ts';
@@ -10,7 +10,7 @@ import type { LearningCatalog, LearningPatch, LearningProfile } from './api/bind
 class LearningStore {
 	/** `null` until loaded. */
 	catalog = $state<LearningCatalog | null>(null);
-	/** The learner's profile; `null` before the lab (or until loaded: see `loaded`). */
+	/** The learner's profile; `null` before they set it (or until loaded: see `loaded`). */
 	profile = $state<LearningProfile | null>(null);
 	loaded = $state(false);
 	error = $state('');

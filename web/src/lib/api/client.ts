@@ -44,8 +44,6 @@ import type {
 	ImportChoice,
 	Invite,
 	Insights,
-	LabFinish,
-	LabPair,
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
@@ -275,15 +273,11 @@ export interface Api {
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
 	localProfile(): Promise<LocalProfile | null>;
 	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
-	/** The six dials and the named learning types (the one copy). */
+	/** The twelve dials, their groups and the named learning types (the one copy). */
 	learningCatalog(): Promise<LearningCatalog>;
-	/** The learner's learning type; `null` until the lab is finished, skipped or a dial is turned. */
+	/** The learner's learning type, after the dials learned from any finished tutor session; `null` until they set a dial or start from a type. */
 	learning(): Promise<LearningProfile | null>;
-	/** The lab's eight would-you-rather pairs, built from this course's own units and cards. */
-	labPairs(courseId: string): Promise<LabPair[]>;
-	/** Scores the lab's answers into dials, the nearest two types and personal promises; stores them. */
-	finishLab(body: LabFinish): Promise<LearningProfile>;
-	/** Turns dials (one `DialMove` each), edits or strikes promises, or skips the lab. */
+	/** Turns dials (one `DialMove` each), loads a named type's dials, or undoes a move; the promises follow the dials. */
 	patchLearning(body: LearningPatch): Promise<LearningProfile>;
 	/** The one tuning question after this tutor chat, or `null` (nothing to ask, or already asked). */
 	tuneQuestion(chatId: string): Promise<TuneQuestion | null>;
@@ -589,8 +583,6 @@ export const http: Api = {
 	putLocalProfile: (b) => call('PUT', '/profile/local', b),
 	learningCatalog: () => call('GET', '/learning/catalog'),
 	learning: () => call('GET', '/learning'),
-	labPairs: (courseId) => call('POST', '/learning/pairs', { courseId }),
-	finishLab: (b) => call('POST', '/learning/finish', b),
 	patchLearning: (b) => call('PATCH', '/learning', b),
 	tuneQuestion: (chatId) => call('GET', `/learning/tune?chat=${enc(chatId)}`),
 	answerTune: (b) => call('POST', '/learning/tune', b),

@@ -1630,7 +1630,8 @@ pub enum Event {
     TogetherChanged {
         together: TogetherState,
     },
-    /// The learning profile changed (lab finished, a dial turned, a tuning answer): refetch `/api/learning`.
+    /// The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
+    /// learned from): refetch `/api/learning`.
     LearningChanged,
 }
 
@@ -2248,7 +2249,7 @@ pub struct LocalProfile {
 
 // ───────────────────────────── learning type ─────────────────────────────
 
-/// One of the six dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
+/// One of the twelve dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
 /// "visual / auditory" matching).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -2261,13 +2262,26 @@ pub enum DialId {
     Hook,
     /// Chunk size: bite-sized (0) or deep dive (100).
     Pace,
-    /// How hard it pushes: build momentum (0) or earn every level (100).
-    Push,
+    /// Before teaching: jump right in (0) or a short diagnostic to find their level first (100).
+    Place,
     /// How you prove it: drill (0) or explain it back (100).
     Prove,
+    /// When they're right: move on (0) or defend it under pressure, devil's advocate (100).
+    Defend,
+    /// Review: stay on this topic (0) or surprise questions on earlier ones (100).
+    Review,
+    /// How hard it pushes: build momentum (0) or earn every level (100).
+    Push,
+    /// When they're stuck: explain after one try (0) or narrower questions, explain after three (100).
+    Stuck,
+    /// Feedback: encouraging (0) or blunt, no flattery (100).
+    Tone,
+    /// Show progress: keep it out of the way (0) or a 0–5 skill map after each level change (100).
+    Map,
 }
 
-/// Where a learner (or a type) sits on each dial, 0–100.
+/// Where a learner (or a type) sits on each dial, 0–100. Profiles stored before a dial existed are upgraded on read
+/// (`cram_core::learning::read_profile`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Dials {
@@ -2275,8 +2289,14 @@ pub struct Dials {
     pub see: u8,
     pub hook: u8,
     pub pace: u8,
-    pub push: u8,
+    pub place: u8,
     pub prove: u8,
+    pub defend: u8,
+    pub review: u8,
+    pub push: u8,
+    pub stuck: u8,
+    pub tone: u8,
+    pub map: u8,
 }
 
 /// One end of a dial: its short label and what the tutor then does.
@@ -2298,6 +2318,14 @@ pub struct DialDef {
     pub evidence: String,
 }
 
+/// Dials shown together on You ("How it teaches"), in the catalog's order.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DialGroup {
+    pub name: String,
+    pub dials: Vec<DialId>,
+}
+
 /// A named learning type: where it sits on each dial and what the tutor promises it.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -2313,57 +2341,14 @@ pub struct LearningTypeDef {
     pub lineage: String,
 }
 
-/// `GET /api/learning/catalog`: the dials and the named types (the one copy; the web never hard-codes them).
+/// `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
+/// them).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LearningCatalog {
     pub dials: Vec<DialDef>,
+    pub groups: Vec<DialGroup>,
     pub types: Vec<LearningTypeDef>,
-}
-
-/// One way of telling a bit of the learner's course.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Telling {
-    /// "Watch one solved".
-    pub label: String,
-    /// Markdown + KaTeX.
-    pub text: String,
-    /// A ```figure or ```mermaid block (Markdown renders it), when this telling leads with a picture.
-    pub figure: Option<String>,
-}
-
-/// A would-you-rather pair in the lab: the same bit of the learner's own course told two ways, one per pole of `dial`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabPair {
-    pub id: String,
-    pub dial: DialId,
-    /// What the pair is about ("Learning Pointers and references").
-    pub situation: String,
-    pub low: Telling,
-    pub high: Telling,
-    /// The unit both tellings come from.
-    pub unit_id: Option<Id>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum PairSide {
-    Low,
-    High,
-    /// Can't decide: pulls the dial toward the middle.
-    Same,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PairAnswer {
-    pub pair_id: String,
-    pub dial: DialId,
-    pub side: PairSide,
-    /// How long the pick took.
-    pub ms: u32,
 }
 
 /// One of the two types nearest the learner's dials; the two shares sum to 100.
@@ -2374,7 +2359,8 @@ pub struct TypeShare {
     pub share: u8,
 }
 
-/// Something the tutor promises this learner, fed to its system prompt word for word unless struck.
+/// Something the tutor promises this learner, written from their current dials and fed to its system prompt word for
+/// word.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Promise {
@@ -2384,20 +2370,39 @@ pub struct Promise {
     pub dial: Option<DialId>,
     /// A type id, or "you" for one written from the learner's own dials.
     pub origin: String,
-    /// The learner struck it out: kept for the record, not told to the tutor.
-    pub struck: bool,
 }
 
-/// A dial turned: by hand on the profile, or by a tuning answer after a session.
+/// Who turned a dial.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveSource {
+    /// The learner, on You (or undoing a move): their choice wins over sessions for a while.
+    Hand,
+    /// Loading a named type's dials as a starting point.
+    Preset,
+    /// The learner's answer to the tuning question after a session: their choice too.
+    Tune,
+    /// Worked out from what happened in a tutor session.
+    Session,
+}
+
+/// A dial turned: by hand on the profile, from a type, by a tuning answer, or from a tutor session.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DialMove {
+    /// Unique within the profile: what Undo names.
+    pub id: String,
     pub dial: DialId,
     pub from: u8,
     pub to: u8,
     #[specta(type = Num)]
     pub at: Ms,
     pub why: String,
+    pub source: MoveSource,
+    /// The tutor chat a session or tuning move came from.
+    pub chat_id: Option<Id>,
+    /// The learner undid it.
+    pub undone: bool,
 }
 
 /// `GET /api/learning`: the learner's own learning type, kept on this computer only.
@@ -2405,54 +2410,35 @@ pub struct DialMove {
 #[serde(rename_all = "camelCase")]
 pub struct LearningProfile {
     pub dials: Dials,
-    /// The lab's raw picks: what makes the type theirs.
-    pub answers: Vec<PairAnswer>,
     /// The nearest two named types, nearest first.
     pub mix: Vec<TypeShare>,
+    /// What the tutor will do, written from the current dials on every change.
     pub promises: Vec<Promise>,
-    /// When the lab was finished; `None` when it never was (skipped, or tuned by hand only).
-    #[serde(default)]
-    #[specta(type = Option<Num>)]
-    pub lab_at: Option<Ms>,
-    /// The course the lab drew its pairs from.
-    pub course_id: Option<Id>,
-    /// Every dial turn since the lab, oldest first.
+    /// Every dial turn, oldest first (the last 100).
     pub moves: Vec<DialMove>,
-    /// The learner skipped the lab: don't offer it again.
-    pub skipped: bool,
+    /// Tutor sessions after this count toward the dials (when the profile was made).
+    #[specta(type = Num)]
+    pub since: Ms,
     #[specta(type = Num)]
     pub updated_at: Ms,
 }
 
-/// `POST /api/learning/pairs`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabStart {
-    pub course_id: Id,
-}
-
-/// `POST /api/learning/finish`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabFinish {
-    pub course_id: Id,
-    pub answers: Vec<PairAnswer>,
-}
-
-/// `PATCH /api/learning`: turn dials, strike or edit promises, or skip the lab.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+/// `PATCH /api/learning`: turn dials, start from a named type, or undo a move.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LearningPatch {
     #[serde(default)]
     #[specta(optional)]
     pub dials: Option<Dials>,
+    /// A `LearningTypeDef.id`: load that type's dials as a starting point (a `Preset` move each).
     #[serde(default)]
     #[specta(optional)]
-    pub promises: Option<Vec<Promise>>,
+    pub preset: Option<String>,
+    /// A `DialMove.id` to undo: its dial goes back by what it moved.
     #[serde(default)]
     #[specta(optional)]
-    pub skipped: Option<bool>,
-    /// Recorded on every `DialMove` this makes ("Dragged on You").
+    pub undo: Option<String>,
+    /// Recorded on every `DialMove` this makes ("You moved it").
     #[serde(default)]
     pub why: String,
 }
@@ -3134,16 +3120,12 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         DialDef,
         LearningTypeDef,
         LearningCatalog,
-        Telling,
-        LabPair,
-        PairSide,
-        PairAnswer,
+        MoveSource,
         TypeShare,
         Promise,
         DialMove,
         LearningProfile,
-        LabStart,
-        LabFinish,
+        DialGroup,
         LearningPatch,
         TuneQuestion,
         TuneChoice,

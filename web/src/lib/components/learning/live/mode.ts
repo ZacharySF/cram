@@ -16,12 +16,6 @@ export function shortName(name: string): string {
 	return name.replace(/^The\s+/, '');
 }
 
-/** The lab's length in whole minutes from its answers' times (rounded up; 0 with no answers). */
-export function labMinutes(answers: readonly { ms: number }[]): number {
-	const ms = answers.reduce((s, a) => s + a.ms, 0);
-	return ms > 0 ? Math.max(1, Math.ceil(ms / 60_000)) : 0;
-}
-
 /**
  * The id of the tutor's latest message when it ends on a question the learner hasn't answered yet (tool lines in
  * between don't count), else null: where "Just tell me" goes.

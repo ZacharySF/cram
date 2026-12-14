@@ -35,13 +35,11 @@ import type {
 	CramSheet,
 	Depth,
 	DialId,
+	DialMove,
 	Dials,
-	LabPair,
 	LearningCatalog,
 	LearningProfile,
-	PairAnswer,
 	Promise as Vow,
-	Telling,
 	TuneQuestion,
 	TypeShare,
 	FriendRequest,
@@ -118,37 +116,39 @@ const wait = (ms: number) => {
 };
 
 /** The learning-type catalog as the server serves it (`GET /api/learning/catalog`; crates/cram-core/src/learning.rs). */
+const DIAL_IDS: DialId[] = ['start', 'see', 'hook', 'pace', 'place', 'prove', 'defend', 'review', 'push', 'stuck', 'tone', 'map'];
+/** Dials from values in `DIAL_IDS` order. */
+const dialsOf = (v: number[]) => Object.fromEntries(DIAL_IDS.map((k, i) => [k, v[i]])) as Dials;
 const LEARNING_CATALOG: LearningCatalog = {
 	dials: [
 		{ id: 'start', name: 'How a new idea starts', low: { label: 'Show me one solved', does: 'a worked example first, then steps fade as you take over' }, high: { label: 'Let me try first', does: 'a question first; you reason it out before anything is explained' }, evidence: 'Worked examples help most when an idea is new; questions first help once you have a foothold.' },
 		{ id: 'see', name: 'What leads', low: { label: 'Words and symbols', does: 'the formula and a precise sentence lead, the picture backs them up' }, high: { label: 'The picture', does: 'a diagram leads every idea, the formula is read off it' }, evidence: 'Everyone gets both (dual coding); this picks which one comes first.' },
 		{ id: 'hook', name: 'Why or how first', low: { label: 'Straight to how', does: 'the mechanics right away, the meaning once it works' }, high: { label: 'Why it matters', does: 'a story or analogy first, so the mechanics have somewhere to land' }, evidence: 'Concrete examples and analogies help ideas stick when they connect to something you know.' },
 		{ id: 'pace', name: 'Chunk size', low: { label: 'Bite-sized', does: 'one small step per message, a check after each' }, high: { label: 'Deep dive', does: 'the whole idea in one go, then a harder check at the end' }, evidence: 'Small steps keep working memory free; longer runs suit ideas you already half know.' },
-		{ id: 'push', name: 'How hard it pushes', low: { label: 'Build momentum', does: 'warm, quick wins first, hints offered early' }, high: { label: 'Earn every level', does: 'strict: no answer until you have tried twice, levels only on proof' }, evidence: 'Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.' },
-		{ id: 'prove', name: 'How you prove it', low: { label: 'Drill it', does: 'quick recall sprints and spaced cards' }, high: { label: 'Explain it back', does: 'you teach it back in your own words; the tutor finds the gaps' }, evidence: 'Retrieval practice and self-explanation both beat rereading; people lean to one.' }
+		{ id: 'place', name: 'Before teaching', low: { label: 'Jump right in', does: 'teaching starts right away, from the start of the topic' }, high: { label: 'Find my level first', does: 'three to five probing questions, easy to hard, place you before anything is taught' }, evidence: 'A short diagnostic skips what you already know and finds the real gaps first.' },
+		{ id: 'prove', name: 'How you prove it', low: { label: 'Drill it', does: 'quick recall sprints and spaced cards' }, high: { label: 'Explain it back', does: 'you teach it back in your own words; the tutor finds the gaps' }, evidence: 'Retrieval practice and self-explanation both beat rereading; people lean to one.' },
+		{ id: 'defend', name: 'When you’re right', low: { label: 'Move on', does: 'a right answer moves you straight to the next idea' }, high: { label: 'Defend it', does: 'a right answer sometimes gets pushed back on (“are you sure? what about…?”) so you defend it' }, evidence: 'Defending a right answer under pressure separates understanding from a lucky guess.' },
+		{ id: 'review', name: 'Review', low: { label: 'Stay on this topic', does: 'the session stays on the topic at hand; review is left to your cards' }, high: { label: 'Surprise me', does: 'earlier topics come back as surprise questions, without warning' }, evidence: 'Mixing in earlier topics (interleaved, spaced retrieval) keeps them better than blocked practice.' },
+		{ id: 'push', name: 'How hard it pushes', low: { label: 'Build momentum', does: 'warm, quick wins first, hints offered early' }, high: { label: 'Earn every level', does: 'strict: a level goes up only on two independent checks, one from memory' }, evidence: 'Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.' },
+		{ id: 'stuck', name: 'When you’re stuck', low: { label: 'Explain after one try', does: 'a wrong answer gets the explanation right away, then a fresh check' }, high: { label: 'Narrower questions', does: 'a wrong answer gets a narrower question that exposes the slip; the explanation only after three tries' }, evidence: 'A near miss you work through yourself sticks, but past a few tries frustration wins; this sets how many.' },
+		{ id: 'tone', name: 'Feedback', low: { label: 'Encouraging', does: 'warm feedback that names what went right before what to fix' }, high: { label: 'Blunt, no flattery', does: 'plain feedback, no praise: “Not quite: why would X happen if Y were true?”' }, evidence: 'Specific feedback on the work helps; praise of the person doesn’t. This sets how much warmth wraps it.' },
+		{ id: 'map', name: 'Show progress', low: { label: 'Out of the way', does: 'progress stays out of the chat unless you ask for it' }, high: { label: 'Skill map', does: 'a 0–5 skill map of the topic’s parts after every level change' }, evidence: 'Seeing where you stand helps plan the next step; for some it is only a distraction.' }
+	],
+	groups: [
+		{ name: 'How it teaches', dials: DIAL_IDS.slice(0, 4) },
+		{ name: 'How it checks', dials: DIAL_IDS.slice(4, 8) },
+		{ name: 'How it talks', dials: DIAL_IDS.slice(8) }
 	],
 	types: [
-		{ id: 'sparring', name: 'The Sparring Partner', motto: 'Ask me. Don’t tell me.', dials: { start: 90, see: 35, hook: 30, pace: 35, push: 90, prove: 85 }, promises: ['One question at a time, and I wait for your answer.', 'Wrong? I ask a narrower question instead of giving it away.', 'A level goes up only after you show it twice.'], lineage: 'Socratic questioning, after Jane Street’s socratic-tutor' },
-		{ id: 'apprentice', name: 'The Apprentice', motto: 'Show me one, then let me do one.', dials: { start: 10, see: 45, hook: 40, pace: 20, push: 35, prove: 30 }, promises: ['Every new idea starts with one fully worked example.', 'Each next example leaves one more step for you.', 'Short checks after every step, so nothing slips.'], lineage: 'Worked examples with fading' },
-		{ id: 'cartographer', name: 'The Cartographer', motto: 'Show me the whole map first.', dials: { start: 40, see: 90, hook: 75, pace: 75, push: 50, prove: 60 }, promises: ['Every idea comes with a picture you can point at.', 'We start from where it sits in the big picture.', 'Formulas get read off the diagram, not memorised.'], lineage: 'Dual coding and concept maps' },
-		{ id: 'storyteller', name: 'The Storyteller', motto: 'Tell me why it matters.', dials: { start: 45, see: 40, hook: 95, pace: 60, push: 40, prove: 80 }, promises: ['A real situation or analogy before any symbols.', 'I connect each idea to one you already know.', 'You retell it in your own words to lock it in.'], lineage: 'Concrete examples and elaboration' },
-		{ id: 'tinkerer', name: 'The Tinkerer', motto: 'Let me break it first.', dials: { start: 95, see: 60, hook: 20, pace: 30, push: 70, prove: 40 }, promises: ['You get a problem before the lesson; the near-miss teaches.', 'Small, hands-on steps you can test right away.', 'Then the clean explanation, tied to what you tried.'], lineage: 'Productive failure' },
-		{ id: 'sprinter', name: 'The Sprinter', motto: 'Just the moves. Then drill me.', dials: { start: 30, see: 20, hook: 10, pace: 15, push: 75, prove: 10 }, promises: ['Straight to the method, no detours.', 'Fast recall rounds until it is automatic.', 'Spaced cards bring it back right before you forget.'], lineage: 'Retrieval practice and spacing' }
+		{ id: 'sparring', name: 'The Sparring Partner', motto: 'Ask me. Don’t tell me.', dials: dialsOf([90, 35, 30, 35, 85, 85, 90, 70, 90, 90, 85, 80]), promises: ['One question at a time, and I wait for your answer.', 'Wrong? I ask a narrower question instead of giving it away.', 'A level goes up only after you show it twice.'], lineage: 'Socratic questioning, after Jane Street’s socratic-tutor' },
+		{ id: 'apprentice', name: 'The Apprentice', motto: 'Show me one, then let me do one.', dials: dialsOf([10, 45, 40, 20, 40, 30, 25, 40, 35, 20, 30, 50]), promises: ['Every new idea starts with one fully worked example.', 'Each next example leaves one more step for you.', 'Short checks after every step, so nothing slips.'], lineage: 'Worked examples with fading' },
+		{ id: 'cartographer', name: 'The Cartographer', motto: 'Show me the whole map first.', dials: dialsOf([40, 90, 75, 75, 70, 60, 45, 55, 50, 50, 45, 90]), promises: ['Every idea comes with a picture you can point at.', 'We start from where it sits in the big picture.', 'Formulas get read off the diagram, not memorised.'], lineage: 'Dual coding and concept maps' },
+		{ id: 'storyteller', name: 'The Storyteller', motto: 'Tell me why it matters.', dials: dialsOf([45, 40, 95, 60, 35, 80, 50, 45, 40, 55, 25, 30]), promises: ['A real situation or analogy before any symbols.', 'I connect each idea to one you already know.', 'You retell it in your own words to lock it in.'], lineage: 'Concrete examples and elaboration' },
+		{ id: 'tinkerer', name: 'The Tinkerer', motto: 'Let me break it first.', dials: dialsOf([95, 60, 20, 30, 20, 40, 65, 60, 70, 70, 70, 40]), promises: ['You get a problem before the lesson; the near-miss teaches.', 'Small, hands-on steps you can test right away.', 'Then the clean explanation, tied to what you tried.'], lineage: 'Productive failure' },
+		{ id: 'sprinter', name: 'The Sprinter', motto: 'Just the moves. Then drill me.', dials: dialsOf([30, 20, 10, 15, 30, 10, 30, 90, 75, 25, 75, 65]), promises: ['Straight to the method, no detours.', 'Fast recall rounds until it is automatic.', 'Spaced cards bring it back right before you forget.'], lineage: 'Retrieval practice and spacing' }
 	]
 };
-const DIAL_IDS: DialId[] = ['start', 'see', 'hook', 'pace', 'push', 'prove'];
 const clampDial = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
-
-/** The server's scoring (cram-core learning::score): each pick pulls its dial toward its side, faster picks a bit more. */
-function scoreLab(answers: PairAnswer[]): Dials {
-	const d: Record<DialId, number> = { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 };
-	for (const a of answers) {
-		const target = a.side === 'low' ? 0 : a.side === 'high' ? 100 : 50;
-		const w = a.ms === 0 ? 1 : 1 + 0.5 * Math.max(0, Math.min(1, (8000 - a.ms) / 6500));
-		d[a.dial] += (target - d[a.dial]) * 0.45 * w;
-	}
-	return Object.fromEntries(DIAL_IDS.map((k) => [k, clampDial(d[k])])) as Dials;
-}
 
 /** The nearest two types with shares (cram-core learning::mix): each share the other's distance over both distances. */
 function mixOf(d: Dials): TypeShare[] {
@@ -160,6 +160,21 @@ function mixOf(d: Dials): TypeShare[] {
 		{ typeId: a.id, share },
 		{ typeId: b.id, share: 100 - share }
 	];
+}
+
+/** A demo cut of cram-core learning::promises: the (up to three) dials leaning furthest in their pole's words, then the nearest type's. */
+function promisesOf(d: Dials): Vow[] {
+	const strong = DIAL_IDS.filter((k) => Math.abs(d[k] - 50) >= 10)
+		.sort((x, y) => Math.abs(d[y] - 50) - Math.abs(d[x] - 50))
+		.slice(0, 3);
+	const out: Vow[] = strong.map((k) => {
+		const dial = LEARNING_CATALOG.dials.find((x) => x.id === k)!;
+		const does = (d[k] > 50 ? dial.high : dial.low).does;
+		return { id: `you-${k}`, text: `${does[0].toUpperCase()}${does.slice(1)}.`, dial: k, origin: 'you' };
+	});
+	const nearest = LEARNING_CATALOG.types.find((t) => t.id === mixOf(d)[0].typeId)!;
+	nearest.promises.slice(0, 3 - out.length).forEach((text, i) => out.push({ id: `${nearest.id}-${i + 1}`, text, dial: null, origin: nearest.id }));
+	return out;
 }
 
 /** The first sentence of `s` (or all of it). */
@@ -3708,44 +3723,31 @@ export function createFixture(): Api {
 		emit({ type: 'learningChanged' });
 		return clone(p);
 	};
-	/** A demo cut of the server's pairs: the course's weightiest units with cards, told both ways. */
-	const labPairs = (cid: string): LabPair[] => {
-		const units = unitsOf(cid)
-			.map((u) => ({ u, cards: db.cards.filter((c) => c.unitId === u.id && !c.suspended) }))
-			.sort((a, b) => Number(b.cards.length > 0) - Number(a.cards.length > 0) || b.u.weight - a.u.weight || a.u.title.localeCompare(b.u.title))
-			.slice(0, 4);
-		if (!units.length) throw new Error('This course has no units yet, so there is nothing to build the lab from.');
-		const said = (s: string) => s.replace(/\n+/g, ' ').trim();
-		const tell = (label: string, text: string, figure: string | null = null): Telling => ({ label, text, figure });
-		const plan: DialId[] = ['start', 'see', 'hook', 'pace', 'push', 'prove', 'start', 'push'];
-		return plan.map((dial, i) => {
-			const { u, cards } = units[i % units.length];
-			const card = cards[Math.floor(i / units.length) % Math.max(1, cards.length)];
-			const q = card ? said(card.front) : `What is ${u.title} for?`;
-			const a = card ? said(card.back) : u.summary;
-			const why = card?.explanation ? said(card.explanation) : u.summary;
-			const pair = (low: Telling, high: Telling, situation: string): LabPair => ({ id: `${dial}-${i + 1}`, dial, situation, low, high, unitId: u.id });
-			switch (dial) {
-				case 'start':
-					return i < 6
-						? pair(tell('Watch one solved', `**${q}**\n\n${a}\n\nNow you try the next one.`), tell('Try it first', `${q}\n\nHave a go before anything is explained.`), `Starting ${u.title}`)
-						: pair(tell('“Here’s how it’s done.”', `${a}\n\n${why}`), tell('“What do you think happens if…?”', `What do you think: ${q}`), `A new idea in ${u.title}`);
-				case 'see':
-					return pair(tell('Words and symbols', `${u.objectives[0] ?? u.title}: ${a}`), tell('The picture', `Where ${u.title} sits on your map.`, '```mermaid\nflowchart LR\n  u["' + u.title.replace(/"/g, "'") + '"]\n```'), `Seeing ${u.title}`);
-				case 'hook':
-					return pair(tell('Straight to how', a), tell('Why it matters', `${u.summary}\n\n${why}`), `Why ${u.title}?`);
-				case 'pace':
-					return pair(tell('Bite-sized', `One step: ${u.objectives[0] ?? u.title}.\n\nQuick check: ${q}`), tell('Deep dive', `${u.summary}\n\n${u.objectives.map((o) => `- ${o}`).join('\n')}\n\nThen one hard check at the end.`), `How much of ${u.title} at once`);
-				case 'push':
-					return i < 6
-						? pair(tell('Hints early', `${q}\n\n*Hint:* ${card?.hint ? said(card.hint) : why}`), tell('Earn it', `${q}\n\nNo hint until you’ve tried twice.`), `Stuck on ${u.title}`)
-						: pair(tell('“Nice, that’s it!”', `You answered: ${a}\n\nNice, that’s it! On to the next one.`), tell('“Not quite. Why would that be true?”', `You answered: ${a}\n\nNot quite. Why would that be true?`), `After an answer in ${u.title}`);
-				default:
-					return pair(tell('Drill it', cards.slice(0, 3).map((c, n) => `${n + 1}. ${said(c.front)}`).join('\n') || q), tell('Explain it back', `Explain ${u.title} to someone new, in your own words.`), `Proving ${u.title}`);
-			}
-		});
+	const MID_DIALS = dialsOf(DIAL_IDS.map(() => 50));
+	const newProfile = (): LearningProfile => ({ dials: { ...MID_DIALS }, mix: mixOf(MID_DIALS), promises: promisesOf(MID_DIALS), moves: [], since: now(), updatedAt: now() });
+	/** Turns `p` to `to` (cram-core learning::turn): one move per changed dial, then the mix and promises again. */
+	const turnTo = (p: LearningProfile, to: Dials, why: string, source: DialMove['source'], chatId: string | null = null): DialMove[] => {
+		const at = now();
+		const moved: DialMove[] = [];
+		for (const k of DIAL_IDS) {
+			const v = clampDial(to[k]);
+			if (v === p.dials[k]) continue;
+			moved.push({ id: `${at}-${k}-${p.moves.length + moved.length}`, dial: k, from: p.dials[k], to: v, at, why, source, chatId, undone: false });
+			p.dials[k] = v;
+		}
+		p.moves.push(...moved);
+		p.mix = mixOf(p.dials);
+		p.promises = promisesOf(p.dials);
+		return moved;
 	};
-	const newProfile = (): LearningProfile => ({ dials: { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 }, answers: [], mix: mixOf({ start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 }), promises: [], labAt: null, courseId: null, moves: [], skipped: false, updatedAt: now() });
+	// `?learning=tuned`: started from the Cartographer, then a tutor session moved the picture dial
+	if (new URLSearchParams(location.search).get('learning') === 'tuned') {
+		const p = newProfile();
+		turnTo(p, LEARNING_CATALOG.types[2].dials, 'Started from The Cartographer', 'preset');
+		const tutor = db.chats.find((c) => c.role === 'tutor');
+		turnTo(p, { ...p.dials, see: p.dials.see + 6 }, `From ${tutor?.title ?? 'a tutor session'}: you answered 4 of 5 right after pictures vs 2 of 5 after text`, 'session', tutor?.id ?? null);
+		learning = p;
+	}
 
 	// sharing (docs/sharing.md): the demo share service, imports and updates
 	/** Imported items the learner edited since; an update keeps their version. Starts with one KCL card. */
@@ -5198,40 +5200,22 @@ export function createFixture(): Api {
 			await tick();
 			return clone(learning);
 		},
-		async labPairs(cid) {
-			await tick();
-			course(cid);
-			return labPairs(cid);
-		},
-		async finishLab(b) {
-			await tick();
-			const dials = scoreLab(b.answers);
-			const mix = mixOf(dials);
-			const titles = labPairs(b.courseId).map((p) => db.units.find((u) => u.id === p.unitId)?.title ?? '');
-			const strong = DIAL_IDS.filter((k) => Math.abs(dials[k] - 50) >= 10).sort((x, y) => Math.abs(dials[y] - 50) - Math.abs(dials[x] - 50)).slice(0, 3);
-			const promises: Vow[] = strong.map((k, i) => {
-				const dial = LEARNING_CATALOG.dials.find((x) => x.id === k)!;
-				const pole = dials[k] > 50 ? dial.high : dial.low;
-				return { id: `you-${k}`, text: `In ${titles[i] ?? 'every unit'}: ${pole.does}.`, dial: k, origin: 'you', struck: false };
-			});
-			const nearest = LEARNING_CATALOG.types.find((t) => t.id === mix[0].typeId)!;
-			nearest.promises.slice(0, 3 - promises.length).forEach((text, i) => promises.push({ id: `${nearest.id}-${i + 1}`, text, dial: null, origin: nearest.id, struck: false }));
-			const at = now();
-			return learningChanged({ dials, answers: b.answers, mix, promises, labAt: at, courseId: b.courseId, moves: learning?.moves ?? [], skipped: false, updatedAt: at });
-		},
 		async patchLearning(b) {
 			await tick();
 			const p = learning ? clone(learning) : newProfile();
-			if (b.dials) {
-				for (const k of DIAL_IDS) {
-					const to = clampDial(b.dials[k]);
-					if (to !== p.dials[k]) p.moves.push({ dial: k, from: p.dials[k], to, at: now(), why: b.why ?? '' });
-					p.dials[k] = to;
-				}
-				p.mix = mixOf(p.dials);
+			if (b.preset) {
+				const t = LEARNING_CATALOG.types.find((x) => x.id === b.preset);
+				if (!t) throw new Error('There is no such learning type.');
+				turnTo(p, t.dials, `Started from ${t.name}`, 'preset');
 			}
-			if (b.promises) p.promises = b.promises;
-			if (b.skipped != null) p.skipped = b.skipped;
+			if (b.dials) turnTo(p, b.dials, b.why || 'Turned by hand', 'hand');
+			if (b.undo) {
+				const m = p.moves.find((x) => x.id === b.undo);
+				if (!m) throw new Error('That change isn’t in your history any more.');
+				if (m.undone) throw new Error('That change was already undone.');
+				m.undone = true;
+				turnTo(p, { ...p.dials, [m.dial]: p.dials[m.dial] - (m.to - m.from) }, `Undid “${m.why}”`, 'hand');
+			}
 			return learningChanged(p);
 		},
 		async tuneQuestion(cid) {
@@ -5262,14 +5246,8 @@ export function createFixture(): Api {
 			if (!choice) throw new Error('There is no such answer.');
 			t.answered = true;
 			const p = learning ? clone(learning) : newProfile();
-			const from = p.dials[t.q.dial];
-			const to = clampDial(from + choice.delta);
-			const moved = to === from ? null : { dial: t.q.dial, from, to, at: now(), why: `After “${chat(b.chatId).title}”: ${choice.label}` };
-			if (moved) {
-				p.dials[t.q.dial] = to;
-				p.moves.push(moved);
-				p.mix = mixOf(p.dials);
-			}
+			const to = { ...p.dials, [t.q.dial]: p.dials[t.q.dial] + choice.delta };
+			const [moved = null] = turnTo(p, to, `After “${chat(b.chatId).title}”: ${choice.label}`, 'tune', b.chatId);
 			return { profile: learningChanged(p), moved };
 		},
 		// the demo keeps the photo as an object URL for this page's life, checked like the server does

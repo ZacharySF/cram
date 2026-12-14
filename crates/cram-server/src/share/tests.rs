@@ -181,6 +181,7 @@ fn card_input(unit_id: &str, front: &str) -> CardInput {
         explanation: String::new(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
     }
 }
 

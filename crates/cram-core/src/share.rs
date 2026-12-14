@@ -167,6 +167,20 @@ pub struct SharedCard {
     pub hint: String,
     pub source_locator: String,
     pub suspended: bool,
+    /// Absent in bundles from before provenance, and left out when empty so their hashes stay the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<SharedProvenance>,
+}
+
+/// `Provenance` with a source key instead of a source id.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedProvenance {
+    pub source_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub quote: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -294,9 +308,14 @@ pub fn unit_hash(u: &SharedUnit) -> String {
     hash_json(&(&u.title, &u.summary, &u.objectives, u.est_minutes, u.weight, &u.module, &u.source_refs))
 }
 
-/// A card's text (key, unit and suspension excluded: suspending is the learner's choice, not an edit).
+/// A card's text (key, unit and suspension excluded: suspending is the learner's choice, not an edit). Provenance
+/// counts only when there is one, so cards without it hash as they did before it existed.
 pub fn card_hash(c: &SharedCard) -> String {
-    hash_json(&(c.kind, &c.front, &c.back, &c.explanation, &c.hint, &c.source_locator))
+    let text = (c.kind, &c.front, &c.back, &c.explanation, &c.hint, &c.source_locator);
+    match &c.provenance {
+        None => hash_json(&text),
+        Some(p) => hash_json(&(text, p)),
+    }
 }
 
 pub fn quiz_hash(q: &SharedQuiz) -> String {
@@ -366,6 +385,11 @@ pub fn shared_card(c: &Card, origins: &Origins) -> SharedCard {
         hint: c.hint.clone(),
         source_locator: c.source_locator.clone(),
         suspended: c.suspended,
+        provenance: c.provenance.as_ref().map(|p| SharedProvenance {
+            source_key: key_of(origins, &p.source_id),
+            page: p.page,
+            quote: p.quote.clone(),
+        }),
     }
 }
 
@@ -439,8 +463,19 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
         .filter(|p| selected.contains(p.from.as_str()) && selected.contains(p.to.as_str()))
         .map(|p| SharedPrereq { from: key_of(o, &p.from), to: key_of(o, &p.to) })
         .collect();
-    let cards: Vec<SharedCard> =
-        content.cards.iter().filter(|c| selected.contains(c.unit_id.as_str())).map(|c| shared_card(c, o)).collect();
+    let cards: Vec<SharedCard> = content
+        .cards
+        .iter()
+        .filter(|c| selected.contains(c.unit_id.as_str()))
+        .map(|c| {
+            let mut s = shared_card(c, o);
+            // Like a unit's refs: a passage in a source that isn't shared has nothing to point at.
+            if c.provenance.as_ref().is_some_and(|p| !known_sources.contains(p.source_id.as_str())) {
+                s.provenance = None;
+            }
+            s
+        })
+        .collect();
 
     let quizzes: Vec<SharedQuiz> = if options.include_quizzes {
         content.quizzes.iter().filter_map(|q| export_quiz(q, &selected, whole, o)).collect()

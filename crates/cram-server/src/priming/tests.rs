@@ -69,6 +69,7 @@ async fn course(app: &Arc<App>) -> (Course, Vec<Unit>) {
                 explanation: String::new(),
                 hint: String::new(),
                 source_locator: String::new(),
+                provenance: None,
             })
             .collect();
         app.create_cards(u.id.clone(), cards, Origin::User).await.expect("cards");

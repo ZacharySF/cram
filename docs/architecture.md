@@ -333,6 +333,13 @@ requests to `127.0.0.1`:
   **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
   checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
   the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
+- **Source reader** (`routes/c/[id]/(shell)/sources/[sid]`, `components/sources/`): every name on the Sources page
+  opens it. A source picker and pager on top; the source on the left: a PDF as scrolling pages (pdf.js, drawn only
+  near the view, dark paper, with its text layer), a text file as one sheet, a picture as itself, a link as an Open
+  the page card. Passages cards came from (`Card.provenance`, migration 021) are highlighted in their unit's colour,
+  found by `quote.ts` (whitespace, hyphen, dash, case and ligature insensitive). The right column lists the units
+  the page in view feeds with those cards (a click goes to the passage), the pages cards came from, and the units
+  that cite the source with their cards that have no passage (older and hand-made cards). `?page=` and `?card=`.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
@@ -417,8 +424,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `add_link` `{url, title, unitId?, locator?}` | builder, guide | Adds a public web page or video as a source (the one link check), and with `unitId` cites it on that unit. |
 | `delete_unit` `{unitId}` | builder, guide | Removes it. |
 | `link_prereqs` / `unlink_prereqs` `{edges:[{from,to}]}` | builder, guide | Edits edges. |
-| `add_cards` `{unitId, cards:[{kind,front,back,explanation,hint,sourceLocator}]}` | all | Creates cards (Origin Agent). |
-| `update_card` `{cardId, ...CardPatch}` | all | Rewrites a card (leech repair). |
+| `add_cards` `{unitId, cards:[{kind,front,back,explanation,hint,sourceLocator,provenance?:{sourceId,page?,quote}}]}` | all | Creates cards (Origin Agent). `provenance` is where the card came from (a course source, its 1-based PDF page, a short verbatim quote, cut to 300 characters); the reader highlights it. |
+| `update_card` `{cardId, ...CardPatch}` | all | Rewrites a card (leech repair); `provenance` replaces the card's. |
 | `set_outline` `{steps:[{title,objective,minutes?}], current?}` | tutor, guide | The lesson plan, pinned over the chat (one per chat, replaced in place; `current` is 1-based). |
 | `teach_step` `{title, explanation, picture?, workedExample?:[{step,why}], objective, outlineStep?, checkIn?}` | tutor, guide | A lesson card (stored as `ChatMessage.lesson`; always visible because it is the tool's arguments). With `checkIn` (default) it blocks until the learner presses Got it / Show me another example / Explain it differently / Let me try one, or types; returns `{choice, text, next}`. "Why does that work?" opens a branch instead. `outlineStep` moves the plan's marker. |
 | `ask_learner` `{kind, prompt, choices?, answer?, askConfidence?, askThinking?}` | tutor, guide | Shows an inline widget; blocks until the learner replies; returns `{answer, confidence, thinking, stuck?, correct?, next?}` (`correct` when `answer` was given and matching can judge; `next` says how to teach). Refused with "Teach first: …" when the learner just said they don't know, was stuck or answered wrong and no `teach_step` or teaching text came since (see "Teach first" below). |

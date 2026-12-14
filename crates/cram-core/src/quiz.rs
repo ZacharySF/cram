@@ -190,6 +190,7 @@ pub fn card_input(q: &Question) -> contract::CardInput {
         explanation: q.explanation.clone(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
     }
 }
 

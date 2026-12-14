@@ -2,8 +2,8 @@ use super::*;
 use crate::testutil::{NOW, course, edge, new_card, reviewed_card, unit};
 use crate::{DAY, fsrs};
 use contract::{
-    Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, Prior, PriorSource, Question, QuizConfig,
-    SourceRef,
+    Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, Prior, PriorSource, Provenance, Question,
+    QuizConfig, SourceRef,
 };
 
 /// An in-memory course that applies plans the way the server does.
@@ -84,6 +84,12 @@ impl Local {
 
     fn id_of(&self, key: &str, ids: impl Iterator<Item = Id>) -> Option<Id> {
         ids.into_iter().find(|id| self.origins.get(id).is_some_and(|o| o.key == key))
+    }
+
+    fn provenance(&self, c: &SharedCard) -> Option<Provenance> {
+        let p = c.provenance.as_ref()?;
+        let source_id = self.id_of(&p.source_key, self.sources.iter().map(|s| s.id.clone()))?;
+        Some(Provenance { source_id, page: p.page, quote: p.quote.clone() })
     }
 
     fn unit_id(&self, key: &str) -> Id {
@@ -199,6 +205,7 @@ impl Local {
                 explanation: c.explanation.clone(),
                 hint: c.hint.clone(),
                 source_locator: c.source_locator.clone(),
+                provenance: self.provenance(c),
                 memory: fsrs::new_memory(NOW),
                 suspended: c.suspended,
                 leech: false,
@@ -208,6 +215,7 @@ impl Local {
             self.track(&id, &c.key, card_hash(c));
         }
         for (id, c) in &p.cards_update {
+            let provenance = self.provenance(c);
             let x = self.cards.iter_mut().find(|x| &x.id == id).expect("updated card");
             x.kind = c.kind;
             x.front = c.front.clone();
@@ -215,6 +223,7 @@ impl Local {
             x.explanation = c.explanation.clone();
             x.hint = c.hint.clone();
             x.source_locator = c.source_locator.clone();
+            x.provenance = provenance;
             self.track(id, &c.key, card_hash(c));
         }
         for q in &p.quizzes_add {
@@ -569,6 +578,41 @@ fn round_trip_keeps_content_hash() {
     let mut changed = b1.clone();
     changed.cards[0].back.push('!');
     assert_ne!(content_hash(&b1), content_hash(&changed));
+}
+
+#[test]
+fn a_card_without_provenance_hashes_and_serializes_as_before() {
+    let c = shared_card(&new_card("k", "a"), &Origins::new());
+    assert_eq!(c.provenance, None);
+    assert_eq!(card_hash(&c), hash_json(&(c.kind, &c.front, &c.back, &c.explanation, &c.hint, &c.source_locator)));
+    let json = serde_json::to_string(&c).expect("json");
+    assert!(!json.contains("provenance"), "{json}");
+    // bundles from before provenance still read
+    let back: SharedCard = serde_json::from_str(&json).expect("old card");
+    assert_eq!(back, c);
+}
+
+#[test]
+fn provenance_travels_with_its_source() {
+    let mut l = sharer();
+    let on_book = Provenance { source_id: "src".into(), page: Some(912), quote: "Suppose that z = f(x, y)".into() };
+    l.cards[0].provenance = Some(on_book.clone());
+    l.cards[1].provenance = Some(Provenance { source_id: "deleted".into(), page: None, quote: "gone".into() });
+    let b = export(&l.content(), &options(), 1, NOW);
+    let card = |key: &str| b.cards.iter().find(|c| c.key == key).expect("card");
+    let src_key = &b.sources[0].key;
+    assert_eq!(
+        card("ka").provenance,
+        Some(SharedProvenance { source_key: src_key.clone(), page: Some(912), quote: on_book.quote.clone() })
+    );
+    assert_eq!(card("kb1").provenance, None, "a source that isn't shared has nothing to point at");
+    assert_ne!(card_hash(card("ka")), card_hash(&SharedCard { provenance: None, ..card("ka").clone() }));
+
+    let imported = Local::imported(&b);
+    let src = &imported.sources[0].id;
+    let ka = imported.cards.iter().find(|c| c.provenance.is_some()).expect("ka");
+    assert_eq!(ka.provenance, Some(Provenance { source_id: src.clone(), ..on_book }));
+    assert_eq!(content_hash(&b), content_hash(&export(&imported.content(), &options(), 1, NOW)));
 }
 
 #[test]

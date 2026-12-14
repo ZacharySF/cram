@@ -122,6 +122,7 @@ async fn card(app: &Arc<App>) -> Card {
         explanation: "`*` dereferences.".into(),
         hint: String::new(),
         source_locator: String::new(),
+        provenance: None,
     };
     app.create_cards(unit.id, vec![input], Origin::User).await.expect("cards").remove(0)
 }

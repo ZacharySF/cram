@@ -148,13 +148,12 @@ function scoreLab(answers: PairAnswer[]): Dials {
 	return Object.fromEntries(DIAL_IDS.map((k) => [k, clampDial(d[k])])) as Dials;
 }
 
-/** The nearest two types with shares (cram-core learning::mix): the learner's dials projected onto the line between them. */
+/** The nearest two types with shares (cram-core learning::mix): each share the other's distance over both distances. */
 function mixOf(d: Dials): TypeShare[] {
-	const dist = (t: Dials) => DIAL_IDS.reduce((s, k) => s + (t[k] - d[k]) ** 2, 0);
+	const dist = (t: Dials) => Math.sqrt(DIAL_IDS.reduce((s, k) => s + (t[k] - d[k]) ** 2, 0));
 	const [a, b] = [...LEARNING_CATALOG.types].sort((x, y) => dist(x.dials) - dist(y.dials));
-	const len = DIAL_IDS.reduce((s, k) => s + (b.dials[k] - a.dials[k]) ** 2, 0);
-	const t = len ? Math.max(0, Math.min(1, DIAL_IDS.reduce((s, k) => s + (d[k] - a.dials[k]) * (b.dials[k] - a.dials[k]), 0) / len)) : 0;
-	const share = Math.max(50, Math.min(100, Math.round((1 - t) * 100)));
+	const [da, db] = [dist(a.dials), dist(b.dials)];
+	const share = da + db > 0 ? Math.round((db / (da + db)) * 100) : 100;
 	return [
 		{ typeId: a.id, share },
 		{ typeId: b.id, share: 100 - share }

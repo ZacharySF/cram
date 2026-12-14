@@ -248,22 +248,15 @@ fn sq_distance(a: &Dials, b: &Dials) -> i64 {
     DIALS.iter().map(|d| (i64::from(get(a, *d)) - i64::from(get(b, *d))).pow(2)).sum()
 }
 
-/// The nearest two named types with shares summing to 100: the learner's dials projected onto the line from the
-/// nearest type to the second nearest. The nearest always has at least half.
+/// The nearest two named types with shares summing to 100, each share the other's distance over the two distances
+/// together: dials on the line between two types split by where they sit on it, dials off it still give the second
+/// type its due. The nearest always has at least half; a type's own dials are that type alone.
 pub fn mix(dials: &Dials) -> Vec<TypeShare> {
     let mut types = type_defs();
     types.sort_by_key(|t| sq_distance(&t.dials, dials));
     let (a, b) = (&types[0], &types[1]);
-    let len = sq_distance(&a.dials, &b.dials) as f64;
-    let along: f64 = DIALS
-        .iter()
-        .map(|d| {
-            let (x, ta, tb) = (f64::from(get(dials, *d)), f64::from(get(&a.dials, *d)), f64::from(get(&b.dials, *d)));
-            (x - ta) * (tb - ta)
-        })
-        .sum();
-    let t = if len > 0.0 { (along / len).clamp(0.0, 1.0) } else { 0.0 };
-    let share = ((1.0 - t) * 100.0).round().clamp(50.0, 100.0) as u8;
+    let (da, db) = ((sq_distance(&a.dials, dials) as f64).sqrt(), (sq_distance(&b.dials, dials) as f64).sqrt());
+    let share = if da + db > 0.0 { (db / (da + db) * 100.0).round() as u8 } else { 100 };
     vec![TypeShare { type_id: a.id.clone(), share }, TypeShare { type_id: b.id.clone(), share: 100 - share }]
 }
 

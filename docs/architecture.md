@@ -455,8 +455,8 @@ Six dials, each a choice between two evidence-backed methods (not "visual / audi
 (worked example ↔ question first), what leads (words ↔ picture), why or how first, chunk size, how hard it pushes, how
 you prove it (drill ↔ explain back). Six named types sit on them. The learner's type is personal: the dials come from
 their own picks in the lab (each pick pulls its dial 45% of the way toward its side, Same toward 50, a quick pick up
-to 1.5× as much), the "type" is only the nearest two named types with shares (the dials projected onto the line
-between them; the nearest keeps at least half), and the promises are written from the dials leaning furthest, worded
+to 1.5× as much), the "type" is only the nearest two named types with shares (each share the other type's distance
+over the two distances; the nearest keeps at least half), and the promises are written from the dials leaning furthest, worded
 with the course's own units, topped up with the nearest type's. Turning a dial on You or after a session records a
 `DialMove`. `prompts::render` turns the profile into the `{{learner}}` section: one line per dial (the pole it leans to
 and its `does`, strongly from 25 off the middle, no lean within 10), the promises not struck, the mix. A chat's `mode`

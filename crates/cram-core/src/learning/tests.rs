@@ -127,6 +127,16 @@ fn the_nearest_type_always_has_at_least_half() {
     }
 }
 
+#[test]
+fn dials_off_the_line_between_two_types_still_give_the_second_a_real_share() {
+    // Tries first and wants the picture, small steps: nearest the Tinkerer, then the Sparring Partner, and the
+    // projection onto the line between them lands beyond the Tinkerer.
+    let d = Dials { start: 94, see: 83, hook: 50, pace: 17, push: 50, prove: 50 };
+    let m = mix(&d);
+    assert_eq!((m[0].type_id.as_str(), m[1].type_id.as_str()), ("tinkerer", "sparring"));
+    assert_eq!((m[0].share, m[1].share), (63, 37));
+}
+
 // ───────────────────────────── pairs from the course ─────────────────────────────
 
 struct Fixture {

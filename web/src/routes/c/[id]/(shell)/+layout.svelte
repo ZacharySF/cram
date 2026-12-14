@@ -263,7 +263,7 @@
 		<div class="head">
 			<a href="/" class="home" aria-label="CRAM, all courses" title="All courses" data-tip="All courses"><Logo size={22} word={!folded} /></a>
 			<div class="tools">
-				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /></button>
+				<button type="button" class="tool dx-dith" title="Go to or do (Ctrl K)" aria-label="Go to or do" data-tip="Go to or do · ctrl k" onclick={() => (ui.palette = true)}><Search aria-hidden="true" /><span class="rail-label" aria-hidden="true">Search</span></button>
 				<button
 					type="button"
 					class="tool dx-dith"
@@ -271,18 +271,21 @@
 					aria-label={g.course.share?.stale ? 'Share this course (changed since the last publish)' : 'Share this course'}
 					data-tip="Share"
 					onclick={() => (ui.share = id)}
-					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}</button
+					><Share2 aria-hidden="true" />{#if g.course.share?.stale}<span class="pending" aria-hidden="true"></span>{/if}<span class="rail-label" aria-hidden="true">Share</span></button
 				>
 				<a href={profile.href} class="tool me dx-dith" title={profile.name} aria-label={profile.name} data-tip={profile.name}
-					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<Settings2 aria-hidden="true" />{/if}</a
+					>{#if profile.picture}<img src={profile.picture} alt="" referrerpolicy="no-referrer" />{:else if profile.initials}<span class="ini">{profile.initials}</span>{:else}<Settings2 aria-hidden="true" />{/if}<span class="rail-label" aria-hidden="true">{profile.initials ? 'You' : 'Settings'}</span></a
 				>
 			</div>
 		</div>
-		<div class="go">{@render begin(folded, 'rail')}</div>
+		<div class="go">
+			{@render begin(folded, 'rail')}
+			<span class="rail-label" aria-hidden="true">Continue</span>
+		</div>
 		<!-- folded: one button per group; pointing at the rail opens the whole sidebar with every section -->
 		<div class="mini" aria-hidden={!folded}>
-			<a href={`/c/${id}`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Study' && isOn(n.href))} tabindex="-1" data-tip="Study"><BookOpen aria-hidden="true" /></a>
-			<a href={`/c/${id}/insights`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Course' && isOn(n.href))} tabindex="-1" data-tip="Course"><Library aria-hidden="true" /></a>
+			<a href={`/c/${id}`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Study' && isOn(n.href))} tabindex="-1"><BookOpen aria-hidden="true" /><span class="rail-label">Study</span></a>
+			<a href={`/c/${id}/insights`} class="place dx-dith" class:on={NAV.some((n) => n.group === 'Course' && isOn(n.href))} tabindex="-1"><Library aria-hidden="true" /><span class="rail-label">Course</span></a>
 		</div>
 		<nav class="places" aria-label="Course">
 			{#each GROUPS as group (group)}
@@ -722,16 +725,16 @@
 
 	/*
 	 * Folded (under 1140px unless picked, or by hand): the sidebar floats over the screen's left edge as a slim
-	 * square rail: the mark and the tools, the play button, and one button each for Study and Course, each named on
-	 * hover. Pointed at (or reached with the keyboard) the rail opens over the screen as the whole sidebar. The
-	 * screen takes the whole width, kept clear of the rail.
+	 * rail read top to bottom: the logo, Continue, Study and Course, and at the foot search, share and your profile,
+	 * each named under its icon. Pointed at (or reached with the keyboard) the rail opens over the screen as the whole
+	 * sidebar. The screen takes the whole width, kept clear of the rail.
 	 */
 	.shell.strip {
 		grid-template-columns: minmax(0, 1fr);
 		grid-template-areas: 'area';
 	}
 	.shell.strip .area {
-		padding-inline-start: 62px;
+		padding-inline-start: 74px;
 	}
 	.strip .rail {
 		position: fixed;
@@ -743,45 +746,94 @@
 		border-color: var(--dx-line-2);
 		box-shadow: 0 16px 40px -18px oklch(0 0 0 / 0.8);
 	}
+	/* names under the icons: only on the folded rail */
+	.rail-label {
+		display: none;
+	}
 	.folded .rail {
-		inline-size: 50px;
+		inline-size: 62px;
 		overflow: visible;
-		padding: 8px 5px;
-		gap: 6px;
+		padding: 14px 6px 10px;
+		gap: 20px;
 		align-items: stretch;
 	}
+	/* the logo and the tools become rows of the rail, so the tools can sit at its foot */
 	.folded .head {
-		flex-direction: column;
-		gap: 4px;
-		padding: 0 0 6px;
-		border-block-end: 1px solid var(--dx-line);
+		display: contents;
 	}
 	.folded .home {
 		justify-content: center;
 		min-block-size: 32px;
 	}
-	.folded .tools {
-		flex-direction: column;
-		gap: 2px;
+	.folded .go {
+		display: grid;
+		justify-items: center;
+		gap: 5px;
 	}
-	.folded .tool {
-		inline-size: 38px;
-		block-size: 34px;
+	.folded .rail-label {
+		display: block;
+		font-family: var(--dx-mono);
+		font-size: 9.5px;
+		line-height: 1;
+		letter-spacing: 0;
+		color: var(--dx-ink-3);
+		white-space: nowrap;
+	}
+	.folded .go .rail-label {
+		color: var(--dx-accent-ink);
+	}
+	.folded .mini {
+		display: grid;
+		gap: 10px;
+		padding-block-start: 18px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.folded .tools {
+		order: 1;
+		margin-block-start: auto;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		padding-block-start: 14px;
+		border-block-start: 1px solid var(--dx-line);
 	}
 	.folded .places,
 	.folded .foot {
 		display: none;
 	}
-	.folded .mini {
-		display: grid;
-		gap: 6px;
-		padding-block-start: 6px;
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.folded .place {
+	.folded .place,
+	.folded .tool {
+		inline-size: auto;
+		block-size: auto;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
 		justify-content: center;
-		padding: 0;
-		min-block-size: 36px;
+		gap: 5px;
+		/* room under the name for the dither strip that marks hover and the current group */
+		padding: 7px 0 15px;
+		min-block-size: 0;
+	}
+	.folded .place:hover .rail-label,
+	.folded .tool:hover .rail-label,
+	.folded .place.on .rail-label {
+		color: var(--dx-ink);
+	}
+	/* folded: the profile is a small square face over its name, not a box around both */
+	.folded .me {
+		border-color: transparent;
+		background: none;
+		overflow: visible;
+	}
+	.folded .me .ini,
+	.folded .me img {
+		display: grid;
+		place-items: center;
+		inline-size: 24px;
+		block-size: 24px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r-sm);
+		background: var(--dx-sunk);
 	}
 	/* a name on hover, to the right of the rail */
 	.folded [data-tip] {

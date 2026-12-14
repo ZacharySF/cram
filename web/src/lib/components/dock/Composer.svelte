@@ -19,7 +19,7 @@
 	 * dropping them on the chat (the view hands drops to the session) or with the picture button (the camera on a
 	 * phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus.
 	 *
-	 * Send and the mic share the box's right edge, one over the other. The mic dictates into the box (`Speech`, as
+	 * Send fills the box's right edge; the mic sits under it on the effort row. The mic dictates into the box (`Speech`, as
 	 * New course hears): the words arrive in the box as they are heard, after what was already typed, and the box
 	 * is the mic's while it listens; a second tap stops. Sending stops it too. Where this computer can't hear
 	 * (whisper.cpp or ffmpeg missing), the mic says what to install.
@@ -176,6 +176,16 @@
 		{/if}
 		<div class="keys">
 			<button type="submit" class="key send" aria-label="Send" title="Send (Enter)" disabled={!session.ready || session.sending || session.locked}><ArrowUp /></button>
+		</div>
+	</div>
+	<div class="under">
+		{#if !session.agentOff}<EffortChip {chat} store={session.store} />{/if}
+		<span class="end">
+			{#if heed && (speech.listening || speech.status)}
+				<span class="heard" aria-live="polite">
+					{#if speech.listening}<i class="dot" aria-hidden="true"></i>Listening <span class="time">{clock}</span>{:else}{speech.status}{/if}
+				</span>
+			{/if}
 			{#if speech.supported}
 				<button
 					type="button"
@@ -192,15 +202,7 @@
 					{#if speech.preparing}<Loader kind="pulse" size={12} label="Getting the mic ready" />{:else if speech.unavailable}<MicOff />{:else}<Mic />{/if}
 				</button>
 			{/if}
-		</div>
-	</div>
-	<div class="under">
-		{#if !session.agentOff}<EffortChip {chat} store={session.store} />{/if}
-		{#if heed && (speech.listening || speech.status)}
-			<span class="heard" aria-live="polite">
-				{#if speech.listening}<i class="dot" aria-hidden="true"></i>Listening <span class="time">{clock}</span>{:else}{speech.status}{/if}
-			</span>
-		{/if}
+		</span>
 	</div>
 </form>
 
@@ -304,7 +306,7 @@
 		inline-size: 12px;
 		block-size: 12px;
 	}
-	/* send over the mic, filling the box's right edge: quiet rounded keys, the box's corner less the inset */
+	/* send fills the box's right edge: a quiet rounded key, the box's corner less the inset */
 	.keys {
 		flex: none;
 		align-self: stretch;
@@ -352,8 +354,19 @@
 		background: color-mix(in oklch, var(--dx-chat) 85%, var(--dx-ink));
 		color: var(--dx-chat-ink);
 	}
+	/* the mic, on the effort row, under Send: same width, lined up with Send's right edge */
 	.mic {
+		--inset: 3px;
+		inline-size: 34px;
+		block-size: 28px;
+		margin-inline-end: 4px;
 		color: var(--dx-ink-3);
+	}
+	.end {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		margin-inline-start: auto;
 	}
 	.mic :global(svg) {
 		inline-size: 14px;
@@ -398,7 +411,6 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		margin-inline-start: auto;
 		font-size: 12.5px;
 		color: var(--dx-ink-3);
 	}

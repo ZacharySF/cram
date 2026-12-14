@@ -12,7 +12,7 @@
 	 * A course on Home as one of CRAM's panes, a little see-through so the field shows: the course in pixel type with
 	 * its subject, the exam and today's time, and recall as a dithered bar against the target. Marks where it came
 	 * from, whether it's shared, and whether its share has an update waiting. No count of cards due: Begin in the
-	 * course says what to do, and Home's one Continue (HomeContinue.svelte) takes you back to what you were last on.
+	 * course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is due and Continue.
 	 * The pane opens the course (a quick cram opens on its tutor chat). On a phone the exam line becomes the eyebrow
 	 * over the name.
 	 */

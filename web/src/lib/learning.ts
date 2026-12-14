@@ -218,6 +218,3 @@ export function letterDials(base: Dials, catalog: LearningCatalog, original: rea
 	}
 	return out as Dials;
 }
-
-/** The dials that differ between two sets. */
-export const changed = (a: Dials, b: Dials): DialId[] => DIAL_IDS.filter((k) => a[k] !== b[k]);

@@ -1688,6 +1688,39 @@ export type ToolNote = {
 	ok: boolean,
 };
 
+/**  Whether this computer can turn speech into words (`GET /transcribe`; `POST /transcribe/model` fetches the model). */
+export type Transcriber = {
+	state: TranscriberState,
+	/**  What to tell the learner: how to install what's missing, or why the model didn't come. Empty when ready. */
+	message: string,
+	/**  The model's file name: "ggml-base.en.bin". */
+	model: string,
+	/**  Bytes of the model fetched so far, while downloading. */
+	done: number,
+	/**  The model's size in bytes, once known (0 before). */
+	total: number,
+};
+
+export type TranscriberState = 
+/**  whisper.cpp, ffmpeg and the model are all here. */
+"ready" | 
+/**  whisper.cpp or ffmpeg isn't installed (`message` says how to install it). */
+"missing" | 
+/**  The tools are here but the model isn't downloaded yet. */
+"noModel" | 
+/**  The model is downloading (`done` of `total` bytes). */
+"downloading" | 
+/**  The last download failed (`message` says why); asking again retries. */
+"failed";
+
+/**
+ *  Words heard in a stretch of recorded speech (`POST /transcribe`, the audio itself as the body): New course's voice
+ *  where the browser has no speech recognition of its own. Empty when nothing was said.
+ */
+export type Transcript = {
+	text: string,
+};
+
 /**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */
 export type TtsRequest = {
 	text?: string,

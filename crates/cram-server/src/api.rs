@@ -48,6 +48,11 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/links/check", post(check_link))
         .route("/hear", post(hear))
         .route("/tts", post(tts))
+        .route(
+            "/transcribe",
+            get(transcriber).post(transcribe).layer(DefaultBodyLimit::max(crate::transcribe::MAX_BYTES)),
+        )
+        .route("/transcribe/model", post(fetch_transcriber))
         .route("/sources/{id}/file", get(source_file))
         .route("/sources/{id}", patch(patch_source).delete(delete_source))
         .route("/sources/{id}/accept", post(accept_source))
@@ -400,6 +405,22 @@ async fn hear(State(app): S, Json(b): Json<HearRequest>) -> J<Heard> {
 async fn tts(State(app): S, Json(b): Json<TtsRequest>) -> ApiResult<Response> {
     let wav = crate::tts::speak(&app.data, &crate::tts::Lookup::env(), &b.text).await?;
     Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], wav).into_response())
+}
+
+/// Whether this computer can turn speech into words (`transcribe.rs`), with the model download's progress.
+async fn transcriber(State(app): S) -> Json<Transcriber> {
+    Json(crate::transcribe::status(&app.data, &crate::transcribe::Lookup::env()))
+}
+
+/// Starts fetching the speech model once; the state after.
+async fn fetch_transcriber(State(app): S) -> Json<Transcriber> {
+    Json(crate::transcribe::fetch(&app.data, &crate::transcribe::Lookup::env()))
+}
+
+/// A take of recorded speech (the body, any format ffmpeg reads) as words, by whisper.cpp: 503 with how to install it
+/// when whisper.cpp or ffmpeg is missing.
+async fn transcribe(State(app): S, audio: axum::body::Bytes) -> J<Transcript> {
+    Ok(Json(crate::transcribe::transcribe(&app.data, &crate::transcribe::Lookup::env(), audio).await?))
 }
 
 /// The one link check (`links::check`), asked before a course exists, so New course can say what's wrong as a link

@@ -29,13 +29,15 @@
 	 * nav pane with the dithered current row, the screen, and the agent dock (dock/Dock.svelte: chat tree over the
 	 * open ChatView) at its default 420px, on the dithered field. `children` is the screen; the Map by default. `log`
 	 * replaces the open chat's messages (default: CHAT); `thread` replaces the chat tree and the open chat's head
-	 * (e.g. a working Builder chat). `code` replaces the course code in the switcher (default: COURSE.code).
+	 * (e.g. a working Builder chat); `headEnd` sits at the far end of the open chat's head (e.g. a mode chip). `code`
+	 * replaces the course code in the switcher (default: COURSE.code).
 	 */
 	let {
 		dock = true,
 		active = 'map',
 		children,
 		log,
+		headEnd,
 		thread,
 		code = COURSE.code
 	}: {
@@ -43,6 +45,7 @@
 		active?: string;
 		children?: Snippet;
 		log?: Snippet;
+		headEnd?: Snippet;
 		thread?: { chats: Chat[]; open: string; role: string; title: string; unit?: string | null; placeholder?: string };
 		code?: string;
 	} = $props();
@@ -129,6 +132,7 @@
 						<div class="meta">
 							<span class="dx-chip">{head.role}</span>
 							<h3 class="chat-title">{head.title}</h3>
+							{#if headEnd}<span class="head-end">{@render headEnd()}</span>{/if}
 						</div>
 						{#if head.unit}<p class="units dx-label"><a href="#map">{head.unit}</a></p>{/if}
 					</header>
@@ -336,6 +340,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.head-end {
+		position: relative;
+		z-index: 2;
+		flex: none;
+		margin-inline-start: auto;
 	}
 	.log {
 		overflow: hidden;

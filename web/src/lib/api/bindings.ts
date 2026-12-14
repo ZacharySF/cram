@@ -787,6 +787,8 @@ export type InboxItem = {
 export type Insights = {
 	/**  Predicted course-wide recall for each day from today to the exam (or 30 days), without further study. */
 	forecast: ForecastPoint[],
+	/**  Reviewed, unsuspended cards due within the next seven days (overdue included). */
+	dueWeek: number,
 	/**  Calibration: per confidence level, how often the learner was actually right. */
 	calibration: CalibrationBin[],
 	/**  Recent mistakes, confident errors first. */

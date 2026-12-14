@@ -196,7 +196,7 @@
 			<legend>How you learn</legend>
 			<p class="dx-hint">
 				Your learning type sets how every tutor teaches you, in this course and the rest.
-				<a class="dx-link" href={`/learn?course=${store.id}`}>Open how you learn</a>
+				<a class="dx-link" href={`/learn?course=${store.id}&back=/c/${store.id}/settings`}>Open how you learn</a>
 			</p>
 		</fieldset>
 

@@ -23,12 +23,16 @@
 	$effect(() => {
 		void learning.load();
 	});
+	/** the lab, coming back here when it's done */
+	const LAB = '/learn?back=/profile';
 
 	const catalog = $derived(learning.catalog);
 	const profile = $derived(learning.profile);
-	const primary = $derived(profile?.mix[0] ? catalog?.types.find((t) => t.id === profile.mix[0].typeId) : undefined);
-	const second = $derived(profile?.mix[1] ? catalog?.types.find((t) => t.id === profile.mix[1].typeId) : undefined);
 	const tookLab = $derived(!!profile && profile.answers.length > 0);
+	/** a type means something once the lab was taken or a dial was moved; a skipped lab sits at neutral */
+	const measured = $derived(tookLab || !!profile?.moves.length);
+	const primary = $derived(measured && profile?.mix[0] ? catalog?.types.find((t) => t.id === profile.mix[0].typeId) : undefined);
+	const second = $derived(measured && profile?.mix[1] ? catalog?.types.find((t) => t.id === profile.mix[1].typeId) : undefined);
 	const promises = $derived(profile?.promises.filter((p) => !p.struck) ?? []);
 
 	let skipping = $state(false);
@@ -58,10 +62,10 @@
 			<span class="from dx-label"
 				><FlaskConical aria-hidden="true" />From the lab{#if profile.labAt}&nbsp;· {shortDate(profile.labAt)}{/if}{#if labMinutes(profile.answers)}&nbsp;· {labMinutes(profile.answers)} min{/if}</span
 			>
-			<Button onclick={() => goto('/learn')}>{#snippet icon()}<RotateCcw aria-hidden="true" />{/snippet}Retake the lab</Button>
+			<Button onclick={() => goto(LAB)}>{#snippet icon()}<RotateCcw aria-hidden="true" />{/snippet}Retake the lab</Button>
 		{:else if profile?.skipped}
 			<span class="from dx-label"><FlaskConical aria-hidden="true" />You skipped the lab</span>
-			<Button onclick={() => goto('/learn')}>{#snippet icon()}<ArrowRight aria-hidden="true" />{/snippet}Find how you learn · 3 min</Button>
+			<Button onclick={() => goto(LAB)}>{#snippet icon()}<ArrowRight aria-hidden="true" />{/snippet}Find how you learn · 3 min</Button>
 		{/if}
 	</div>
 
@@ -81,7 +85,7 @@
 				<p class="dx-soft">Eight quick would-you-rathers built from your own course. Your tutor then teaches the way that sticks for you, and you can turn every dial after.</p>
 			</div>
 			<div class="go">
-				<Button variant="primary" onclick={() => goto('/learn')}>{#snippet icon()}<ArrowRight aria-hidden="true" />{/snippet}Find how you learn · 3 min</Button>
+				<Button variant="primary" onclick={() => goto(LAB)}>{#snippet icon()}<ArrowRight aria-hidden="true" />{/snippet}Find how you learn · 3 min</Button>
 				<Button variant="quiet" onclick={skip} busy={skipping}>Skip</Button>
 			</div>
 			{#if error}<p class="dx-error" role="alert">{error}</p>{/if}
@@ -101,7 +105,7 @@
 					<div class="named">
 						<span class="dx-label">Your learning type</span>
 						<h3 class="name">Not measured yet</h3>
-						<p class="dx-soft">You skipped the lab. <a class="dx-link" href="/learn">Find how you learn · 3 min</a></p>
+						<p class="dx-soft">You skipped the lab. <a class="dx-link" href={LAB}>Find how you learn · 3 min</a></p>
 					</div>
 				{/if}
 				{#if second && profile.mix[1]}

@@ -49,9 +49,9 @@
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
 	const tutor = $derived(chat.role === 'tutor');
-	/** the tutor's latest message, when it waits on a question: a plain one ends in "?", an open widget card */
+	/** the tutor's latest message, when it waits on a question: a plain one ends in "?", an open widget card (lesson steps carry their own choices) */
 	const latest = $derived(tutor && !session.working ? session.log.findLast((m) => m.author !== 'system') : undefined);
-	const askText = $derived(latest && !latest.widget && lastQuestion(session.log) === latest.id ? latest.id : null);
+	const askText = $derived(latest && !latest.widget && !latest.lesson && lastQuestion(session.log) === latest.id ? latest.id : null);
 	const askWidget = $derived(latest?.author === 'agent' && latest.widget && !latest.widget.reply ? latest.widget.id : null);
 
 	let scroller = $state<HTMLElement>();

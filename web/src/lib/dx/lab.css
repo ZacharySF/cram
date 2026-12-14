@@ -202,7 +202,7 @@ body {
 	content: '';
 	position: absolute;
 	inset: auto 0 0;
-	block-size: min(28%, 12px);
+	block-size: min(18%, 6px);
 	z-index: -1;
 	border-end-start-radius: inherit;
 	border-end-end-radius: inherit;
@@ -227,7 +227,7 @@ body {
 .dx-dith[aria-checked='true']::before {
 	background: var(--dx-accent);
 	mask: var(--dx-dot-on-mask) left bottom / var(--dx-dot-on-size) repeat-x;
-	opacity: 1;
+	opacity: 0.55;
 }
 
 /*

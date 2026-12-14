@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { tick } from 'svelte';
-	import Braille from '#lib/dx/Braille.svelte';
+	import Orbit from '#lib/dx/Orbit.svelte';
 	import Button from '#lib/dx/Button.svelte';
 	import type { Chat } from '#lib/api/bindings.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
@@ -113,7 +113,7 @@
 					<span class="role">{ROLE_LABEL[chat.role]}</span>
 					<span class="title">{chat.title}</span>
 					<span class="end">
-						{#if chat.status === 'working'}<Braille label="Working" />
+						{#if chat.status === 'working'}<Orbit size={14} label="Working" />
 						{:else if chat.status === 'asking'}<span class="ask">your turn</span>
 						{:else if chat.status === 'error'}<span class="when">stopped</span>
 						{:else}<span class="when">{ago(chat.updatedAt)}</span>{/if}

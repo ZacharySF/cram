@@ -193,7 +193,7 @@
 					{/if}
 				{/if}
 			</div>
-			<Composer {session} branching={false} />
+			<Composer {session} />
 		</section>
 	</div>
 </div>

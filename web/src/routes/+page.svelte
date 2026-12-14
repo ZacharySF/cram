@@ -273,11 +273,13 @@
 		background: var(--dx-accent);
 		box-shadow: 0 0 0 2px var(--dx-ground);
 	}
+	/* equal cells: every row as tall as the tallest pane, so all panes share one size */
 	.widgets {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		grid-auto-rows: 1fr;
 		gap: var(--dx-gap);
-		align-items: start;
+		align-items: stretch;
 	}
 	.first {
 		display: grid;

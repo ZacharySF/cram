@@ -2,6 +2,7 @@
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Zap from '@lucide/svelte/icons/zap';
 	import { untrack } from 'svelte';
+	import CourseDelete from '#lib/components/CourseDelete.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
@@ -13,8 +14,9 @@
 	 * its subject, the exam and today's time, and recall as a dithered bar against the target. Marks where it came
 	 * from, whether it's shared, and whether its share has an update waiting. No count of cards due: Begin in the
 	 * course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is due and Continue.
-	 * The pane opens the course (a quick cram opens on its tutor chat). On a phone the exam line becomes the eyebrow
-	 * over the name.
+	 * The pane opens the course (a quick cram opens on its tutor chat); a ⋯ in its corner, shown on hover, deletes it
+	 * after asking in place. Every pane is the same size: name and subject keep to one line (the whole in a tooltip)
+	 * and Recall sits at the bottom. On a phone the exam line becomes the eyebrow over the name.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -56,7 +58,7 @@
 	<a class="pane dx-pane" class:quick={course.quick} href={course.quick ? `/c/${course.id}?dock=1` : `/c/${course.id}`}>
 		<p class="eyebrow dx-label num">{examLabel} · {exam}</p>
 		<header>
-			<h2 class="title dx-pixel">{course.title}</h2>
+			<h2 class="title dx-pixel" title={course.title}>{course.title}</h2>
 			{#if course.quick || course.origin || course.share || update}
 				<span class="marks">
 					{#if update}<span class="dx-chip upd" title={`${course.origin?.author || 'The sharer'} published revision ${update.latest}. Open the course to apply it.`}><span class="dx-dot" aria-hidden="true"></span>update</span>{/if}
@@ -67,7 +69,7 @@
 			{/if}
 			<ArrowRight size={16} aria-hidden="true" />
 		</header>
-		<p class="subject dx-soft">{course.subject || (course.quick ? 'One thing with the tutor' : 'No subject yet')}</p>
+		<p class="subject dx-soft" title={course.subject || undefined}>{course.subject || (course.quick ? 'One thing with the tutor' : 'No subject yet')}</p>
 
 		<dl>
 			<div class="exam-cell">
@@ -92,19 +94,37 @@
 			<Meter value={recall ?? 0} mark={course.settings.targetRetention} label={`Recall ${recall === null ? 'not measured yet' : pct(recall)}; target ${pct(course.settings.targetRetention)}`} />
 		</div>
 	</a>
+	<CourseDelete {course} cover />
 </div>
 
 <style>
+	/* every pane on Home the same size whatever its words: one line each for name and subject, the pane filling its
+	 * grid cell, and Recall pinned to the bottom so the meters line up across a row */
 	.wrap {
+		position: relative;
 		display: grid;
-		align-content: start;
-		gap: 6px;
 		min-inline-size: 0;
+	}
+	/* the ⋯ stays out of the way until the pane is pointed at or focused; on touch it always shows */
+	.wrap > :global(.more) {
+		opacity: 0;
+		transition: opacity 140ms var(--dx-ease);
+	}
+	.wrap:hover > :global(.more),
+	.wrap:focus-within > :global(.more) {
+		opacity: 1;
+	}
+	@media (hover: none) {
+		.wrap > :global(.more) {
+			opacity: 1;
+		}
 	}
 	/* a pane, a little see-through so the dotted field shows */
 	.pane {
-		display: grid;
+		display: flex;
+		flex-direction: column;
 		gap: 12px;
+		min-inline-size: 0;
 		padding: 18px 18px 16px;
 		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
 		color: inherit;
@@ -127,6 +147,8 @@
 		align-items: center;
 		gap: 10px;
 		min-inline-size: 0;
+		/* room for the ⋯ in the corner */
+		padding-inline-end: 30px;
 	}
 	header > :global(svg) {
 		flex: none;
@@ -142,11 +164,6 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	/* a quick cram is named in the learner's own words: let them wrap */
-	.quick .title {
-		white-space: normal;
-		font-size: 20px;
 	}
 	.marks {
 		display: flex;
@@ -166,6 +183,9 @@
 	.subject {
 		font-size: 13.5px;
 		margin-block-start: -6px;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	dl {
 		margin: 4px 0 0;
@@ -181,10 +201,14 @@
 		margin: 0;
 		font-size: 13.5px;
 		color: var(--dx-ink);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.recall {
 		display: grid;
 		gap: 6px;
+		margin-block-start: auto;
 	}
 	.line {
 		display: flex;

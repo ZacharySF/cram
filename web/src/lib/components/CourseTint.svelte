@@ -28,7 +28,8 @@
 <style>
 	.tint {
 		display: grid;
-		align-content: start;
+		/* the band, then the pane filling the rest, so every card in a Home row is the same height */
+		grid-template-rows: auto 1fr;
 		min-inline-size: 0;
 	}
 	/* sits on the pane's top edge, so band and pane read as one card */

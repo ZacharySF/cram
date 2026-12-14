@@ -4,6 +4,7 @@
 use chrono::{Local, TimeZone};
 use contract::{ChatRole, Course, QuestionTypes, Source, SourceKind, Unit};
 use cram_core::Clock;
+use cram_core::learning::{Learner, learner_block};
 
 use crate::db::enc;
 
@@ -132,7 +133,16 @@ fn asking(types: QuestionTypes) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Source], clock: Clock) -> String {
+/// The role's system prompt. `learner` (teaching roles only: Tutor, Guide) renders `{{learner}}`, how this learner
+/// learns; without it the section is left out.
+pub fn render(
+    prompt: Prompt,
+    course: &Course,
+    units: &[&Unit],
+    sources: &[Source],
+    learner: Option<&Learner>,
+    clock: Clock,
+) -> String {
     let tutor = matches!(prompt, Prompt::Chat(ChatRole::Tutor));
     let open = tutor && units.is_empty();
     let unit_list = if open {
@@ -150,6 +160,10 @@ pub fn render(prompt: Prompt, course: &Course, units: &[&Unit], sources: &[Sourc
         text.push_str(&format!("\n\n{TUTOR_OPEN}"));
     }
     let (questions, ask, check_why) = asking(course.settings.question_types);
+    text = match learner {
+        Some(l) => text.replace("{{learner}}", &learner_block(l)),
+        None => text.replace("{{learner}}\n\n", ""),
+    };
     text.replace("{{course}}", &course.title)
         .replace("{{subject}}", &course.subject)
         .replace("{{exam}}", &exam_line(course, clock))

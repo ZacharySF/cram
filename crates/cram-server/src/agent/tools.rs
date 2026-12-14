@@ -1128,7 +1128,7 @@ pub async fn attach_unit(ctx: &Ctx, chat_id: &str, v: Value) -> Outcome {
             return Err("This chat belongs to another course.".to_owned());
         }
         let title = (row.chat.title == super::chat::OPEN_TUTOR_TITLE).then(|| format!("Learning {}", unit.title));
-        let patch = ChatPatch { title, unit_ids: Some(vec![unit.id.clone()]), effort: None };
+        let patch = ChatPatch { title, unit_ids: Some(vec![unit.id.clone()]), ..ChatPatch::default() };
         super::chat::patch(&ctx.app, chat_id.to_owned(), patch).await.map_err(api)?;
         Ok(Outcome::ok(
             json!({ "attached": unit.id, "title": unit.title }),

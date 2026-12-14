@@ -38,6 +38,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/018_chat_images.sql"),
     include_str!("../migrations/019_quiz_plan.sql"),
     include_str!("../migrations/020_source_priority_note.sql"),
+    include_str!("../migrations/022_learning.sql"),
 ];
 
 #[derive(Clone)]
@@ -275,6 +276,8 @@ fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
             excerpt: r.get("excerpt")?,
             branch_message_id: r.get("branch_message_id")?,
             effort: dec(r.get("effort")?)?,
+            mode: r.get("mode")?,
+            strictness: r.get("strictness")?,
             status: dec(r.get("status")?)?,
             error: r.get("error")?,
             created_at: r.get("created_at")?,
@@ -483,6 +486,37 @@ pub fn set_local(c: &Connection, local: &LocalProfile) -> ApiResult<()> {
 /// A new photo (`Some(ext)`) or none; either way a new revision.
 pub fn set_photo(c: &Connection, ext: Option<&str>) -> ApiResult<()> {
     c.execute("UPDATE account SET photo_ext = ?1, photo_rev = photo_rev + 1 WHERE id = 1", [ext])?;
+    Ok(())
+}
+
+/// The learner's learning type, `None` until the lab is finished or skipped or a dial is turned.
+pub fn learning(c: &Connection) -> ApiResult<Option<LearningProfile>> {
+    Ok(c.query_row("SELECT learning_json FROM account WHERE id = 1", [], |r| opt_json(r.get(0)?))?)
+}
+
+pub fn set_learning(c: &Connection, profile: &LearningProfile) -> ApiResult<()> {
+    c.execute("UPDATE account SET learning_json = ?1 WHERE id = 1", [to_json(profile)])?;
+    Ok(())
+}
+
+/// The tuning question asked after this chat, and whether it was answered.
+pub fn tune(c: &Connection, chat_id: &str) -> ApiResult<Option<(TuneQuestion, bool)>> {
+    Ok(c.query_row("SELECT question, answered_at IS NOT NULL FROM learning_tunes WHERE chat_id = ?1", [chat_id], |r| {
+        Ok((from_json(r.get(0)?)?, r.get(1)?))
+    })
+    .optional()?)
+}
+
+pub fn insert_tune(c: &Connection, chat_id: &str, question: &TuneQuestion, at: Ms) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO learning_tunes (chat_id, question, asked_at) VALUES (?1, ?2, ?3)",
+        params![chat_id, to_json(question), at],
+    )?;
+    Ok(())
+}
+
+pub fn answer_tune(c: &Connection, chat_id: &str, at: Ms) -> ApiResult<()> {
+    c.execute("UPDATE learning_tunes SET answered_at = ?2 WHERE chat_id = ?1", params![chat_id, at])?;
     Ok(())
 }
 
@@ -1054,7 +1088,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
     let x = &row.chat;
     c.execute(
         "INSERT INTO chats (id, course_id, title, role, unit_ids, parent_id, excerpt, branch_message_id, status, error, \
-         session_file, created_at, updated_at, effort) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+         session_file, created_at, updated_at, effort, mode, strictness) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
         params![
             x.id,
             x.course_id,
@@ -1069,7 +1104,9 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
             row.session_file,
             x.created_at,
             x.updated_at,
-            enc(&x.effort)
+            enc(&x.effort),
+            x.mode,
+            x.strictness
         ],
     )?;
     Ok(())
@@ -1077,8 +1114,19 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7 WHERE id=?1",
-        params![x.id, x.title, to_json(&x.unit_ids), enc(&x.status), x.error, x.updated_at, enc(&x.effort)],
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, mode=?8, strictness=?9 \
+         WHERE id=?1",
+        params![
+            x.id,
+            x.title,
+            to_json(&x.unit_ids),
+            enc(&x.status),
+            x.error,
+            x.updated_at,
+            enc(&x.effort),
+            x.mode,
+            x.strictness
+        ],
     )?;
     Ok(())
 }
@@ -1139,6 +1187,19 @@ pub fn reset_chat_statuses(c: &Connection) -> ApiResult<()> {
 
 pub fn messages(c: &Connection, chat_id: &str) -> ApiResult<Vec<ChatMessage>> {
     all(c, "SELECT * FROM chat_messages WHERE chat_id = ?1 ORDER BY seq", [chat_id], message_row)
+}
+
+/// Every lesson step the tutor taught in this course, oldest first, with the units of its chat: their pictures and
+/// worked examples feed the learning lab.
+pub fn course_lessons(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core::learning::Taught>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT ch.unit_ids, m.lesson FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND m.lesson IS NOT NULL ORDER BY m.at, m.seq",
+    )?;
+    let rows = stmt.query_map([course_id], |r| {
+        Ok(cram_core::learning::Taught { unit_ids: from_json(r.get(0)?)?, step: from_json(r.get(1)?)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub fn message(c: &Connection, id: &str) -> ApiResult<ChatMessage> {

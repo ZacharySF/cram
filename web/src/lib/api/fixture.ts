@@ -4027,6 +4027,17 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('The demo has no Piper voice.');
 		},
+		async transcriber() {
+			await tick();
+			return { state: 'missing', message: 'The demo has no whisper.cpp, so it can’t hear recordings. Type instead.', model: '', done: 0, total: 0 };
+		},
+		async fetchTranscriber() {
+			return this.transcriber();
+		},
+		async transcribe() {
+			await tick();
+			throw new Error('The demo has no whisper.cpp, so it can’t hear recordings. Type instead.');
+		},
 		sourceUrl: (sid) => {
 			const s = db.sources.find((x) => x.id === sid);
 			return s?.kind === 'link' ? s.path : `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;

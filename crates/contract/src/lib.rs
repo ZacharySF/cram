@@ -1871,6 +1871,46 @@ pub struct TtsRequest {
     pub text: String,
 }
 
+/// Words heard in a stretch of recorded speech (`POST /transcribe`, the audio itself as the body): New course's voice
+/// where the browser has no speech recognition of its own. Empty when nothing was said.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcript {
+    pub text: String,
+}
+
+/// Whether this computer can turn speech into words (`GET /transcribe`; `POST /transcribe/model` fetches the model).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcriber {
+    pub state: TranscriberState,
+    /// What to tell the learner: how to install what's missing, or why the model didn't come. Empty when ready.
+    pub message: String,
+    /// The model's file name: "ggml-base.en.bin".
+    pub model: String,
+    /// Bytes of the model fetched so far, while downloading.
+    #[specta(type = Num)]
+    pub done: u64,
+    /// The model's size in bytes, once known (0 before).
+    #[specta(type = Num)]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriberState {
+    /// whisper.cpp, ffmpeg and the model are all here.
+    Ready,
+    /// whisper.cpp or ffmpeg isn't installed (`message` says how to install it).
+    Missing,
+    /// The tools are here but the model isn't downloaded yet.
+    NoModel,
+    /// The model is downloading (`done` of `total` bytes).
+    Downloading,
+    /// The last download failed (`message` says why); asking again retries.
+    Failed,
+}
+
 /// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
 /// about it. Each field is one of New course's chips.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -2508,6 +2548,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CardDraft,
         Heard,
         TtsRequest,
+        Transcript,
+        Transcriber,
+        TranscriberState,
         ApiError,
         AgentInfo,
         BuildInfo,

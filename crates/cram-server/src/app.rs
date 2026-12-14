@@ -18,6 +18,7 @@ use crate::error::ApiResult;
 use crate::scheduler::Fitting;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
+use crate::together::Together;
 
 pub struct App {
     pub db: Db,
@@ -33,6 +34,8 @@ pub struct App {
     pub fitting: Fitting,
     /// Google sign-ins started here and not back yet.
     pub auth: Auth,
+    /// The study room this computer hosts or is in (`crate::together`).
+    pub together: Together,
 }
 
 pub type AppRef = Arc<App>;

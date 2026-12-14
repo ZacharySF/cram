@@ -1590,6 +1590,7 @@ mod tests {
             share: crate::share_client::ShareClient::new("http://127.0.0.1:9"),
             imports: crate::share::Imports::default(),
             fitting: Default::default(),
+            together: Default::default(),
             auth: Default::default(),
         })
     }

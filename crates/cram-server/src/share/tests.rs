@@ -144,6 +144,7 @@ pub(crate) fn app(base: &str, tag: &str) -> Arc<App> {
         share: ShareClient::new(base),
         imports: Imports::default(),
         fitting: Default::default(),
+        together: Default::default(),
         auth: Default::default(),
     })
 }

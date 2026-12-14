@@ -18,6 +18,9 @@
 	import { chooseNext, learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import RoomBar from '#lib/components/together/RoomBar.svelte';
+	import RoomChat from '#lib/components/together/RoomChat.svelte';
+	import StudyTogether from '#lib/components/together/StudyTogether.svelte';
 
 	/**
 	 * Review in focus: the card fills the page, a full-width row of keys runs under it, no chrome but a thin dithered
@@ -255,7 +258,9 @@
 	<header class="top">
 		<a class="dx-icon" href={leave} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
 		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
+		<StudyTogether courseId={id} />
 	</header>
+	<RoomBar mode="Review" course={course.title} done={at} total={items.length} />
 
 	<main class="stage">
 		{#if loadError}
@@ -391,13 +396,14 @@
 			{/key}
 		{/if}
 	</main>
+	<RoomChat />
 </div>
 
 <style>
 	.focus {
 		min-block-size: 100dvh;
-		display: grid;
-		grid-template-rows: auto auto 1fr;
+		display: flex;
+		flex-direction: column;
 	}
 	.progress {
 		position: relative;
@@ -424,6 +430,7 @@
 	}
 	/* the session fills the page: the card spans it up to a reading limit, the keys run its width */
 	.stage {
+		flex: 1;
 		--pad: clamp(12px, 5vw, 96px);
 		display: flex;
 		flex-direction: column;

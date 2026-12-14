@@ -403,6 +403,7 @@ fn app_at(base: &str, app: &Arc<App>) -> Arc<App> {
         share: crate::share_client::ShareClient::new(base),
         imports: Default::default(),
         fitting: Default::default(),
+        together: Default::default(),
         auth: Default::default(),
     })
 }

@@ -6,6 +6,7 @@
 import { api, type StreamState } from './client.ts';
 import { account } from '../account.svelte.ts';
 import { build } from '../build.svelte.ts';
+import { together } from '../components/together/room.svelte.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -393,6 +394,10 @@ class Live {
 			account.changed();
 			return;
 		}
+		if (e.type === 'togetherChanged') {
+			together.apply(e.together);
+			return;
+		}
 		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;
 		for (const s of this.#stores.values()) if (s.hasChat(chatId)) s.apply(e);
 	}
@@ -400,6 +405,7 @@ class Live {
 	#refreshAll() {
 		void this.courses.load();
 		void this.agent.load();
+		together.refresh();
 		for (const s of this.#stores.values()) {
 			if (s.graph.value) void s.graph.load();
 			if (s.plan.value) void s.plan.load();

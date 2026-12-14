@@ -326,6 +326,7 @@ mod tests {
             share: ShareClient::new("http://127.0.0.1:9"),
             imports: Imports::default(),
             fitting: Default::default(),
+            together: Default::default(),
             auth: Default::default(),
         });
         (app, record)

@@ -92,6 +92,7 @@ import type {
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday, weekdayIndex } from '../format.ts';
 import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
+import { createTogether } from './fixture-together.ts';
 
 const now = () => Date.now();
 let seq = 0;
@@ -5170,6 +5171,13 @@ export function createFixture(): Api {
 			const sent: SentCourse = { sent: to.length, course: clone(c) };
 			return sent;
 		},
+		...createTogether(
+			emit,
+			course,
+			() => db.quizzes,
+			(cid) => db.cards.filter((c) => db.units.some((u) => u.id === c.unitId && u.courseId === cid)),
+			() => db.courses[0]
+		),
 		subscribe(onEvent: (e: Event) => void, onState: (s: StreamState) => void) {
 			listeners.add(onEvent);
 			queueMicrotask(() => onState('open'));

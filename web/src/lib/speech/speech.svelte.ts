@@ -1,6 +1,7 @@
 /**
- * Speech for "Tell omp about this course", as reactive state: each finished stretch of speech is handed on as a
- * sentence, with the words still arriving, how long it has listened and how loud the mic is. Two ways to hear:
+ * Speech as reactive state, for New course's "Tell omp about this course" and the chat composer's mic: each finished
+ * stretch of speech is handed on as a sentence, with the words still arriving, how long it has listened and how loud
+ * the mic is. Two ways to hear:
  *
  * - The browser's own recognition (Web Speech API: `SpeechRecognition`, `webkitSpeechRecognition` in Chrome and
  *   Safari). Browsers stop listening after a pause; while the learner hasn't stopped, it starts again so one long
@@ -8,9 +9,10 @@
  * - Where there is none (Firefox, the desktop app's WebKitGTK) or it can't reach its service (Chromium without
  *   Google's keys), the mic records in takes (`takes.ts`) that CRAM's server turns into words with whisper.cpp
  *   (`POST /api/transcribe`). The first time, the server fetches its speech model; `status` says how far along it
- *   is. When whisper.cpp or ffmpeg isn't installed, `error` says how to install them and `unavailable` turns on.
+ *   is. When whisper.cpp or ffmpeg isn't installed, `error` says how to install them and `unavailable` turns on
+ *   (`probe` finds that out before the first tap).
  *
- * Without a mic API at all, `supported` is false and the step falls back to typing.
+ * Without a mic API at all, `supported` is false and typing is the way.
  */
 
 import { api } from '#lib/api/client.ts';
@@ -140,6 +142,19 @@ export class Speech {
 		this.#rec?.abort();
 		this.#endRecording();
 		this.#done();
+	}
+
+	/** Asks the server, before any tap, whether it could hear (where the browser can't): sets `unavailable` and `error` when not. */
+	async probe() {
+		if (!this.supported || !this.local || this.unavailable) return;
+		try {
+			const t = await api.transcriber();
+			if (t.state !== 'missing') return;
+			this.error = t.message;
+			this.unavailable = true;
+		} catch {
+			// the tap asks again and says what went wrong
+		}
 	}
 
 	#clock() {

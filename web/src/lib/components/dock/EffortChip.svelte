@@ -37,13 +37,13 @@
 <div class="effort-chip">
 	<button
 		type="button"
-		class="dx-btn dx-dith chip"
+		class="chip"
 		aria-expanded={open}
 		aria-pressed={open}
 		aria-label={`Effort: ${able ? EFFORT_LABEL[chat.effort] : 'Normal'}. Change how much effort the agent puts in`}
 		onclick={() => (open = !open)}
 	>
-		<Gauge size={13} aria-hidden="true" />
+		<Gauge size={12} aria-hidden="true" />
 		Effort: {able ? EFFORT_LABEL[chat.effort] : 'Normal'}
 	</button>
 	{#if open}
@@ -59,16 +59,34 @@
 		position: relative;
 		justify-self: start;
 	}
+	/* quiet under the box: faint words with no frame, a hairline and the ink once pointed at or open */
 	.chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
+		gap: 5px;
 		cursor: pointer;
-		min-block-size: 28px;
-		padding-inline: 8px;
-		font-family: var(--dx-mono);
-		font-size: 11px;
+		min-block-size: 24px;
+		padding: 0 6px;
+		margin-inline-start: -6px;
+		border: 1px solid transparent;
 		border-radius: var(--dx-r);
+		background: none;
+		font: inherit;
+		font-size: 12.5px;
+		color: var(--dx-ink-3);
+		transition:
+			color 0.15s var(--dx-ease),
+			border-color 0.15s var(--dx-ease);
+	}
+	.chip:hover,
+	.chip:focus-visible,
+	.chip[aria-expanded='true'] {
+		color: var(--dx-ink);
+		border-color: var(--dx-line-2);
+	}
+	.chip:focus-visible {
+		outline: none;
+		border-color: var(--dx-chat);
 	}
 	.pop {
 		position: absolute;

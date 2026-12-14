@@ -17,8 +17,10 @@ import type {
 	CheckedLink,
 	BuildRequest,
 	Card,
+	CardDraft,
 	CardInput,
 	CardPatch,
+	CardRewriteRequest,
 	Chat,
 	ChatImage,
 	ChatMessage,
@@ -92,6 +94,8 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	TtsRequest,
+	Transcriber,
+	Transcript,
 	SourcePatch,
 	UnitStruggling,
 	UpdateCheck,
@@ -135,6 +139,12 @@ export interface Api {
 	hear(body: HearRequest): Promise<Heard>;
 	/** The Cat tutor's words as a WAV in Piper's voice (503 without Piper or a voice: the cat uses the browser's). */
 	tts(body: TtsRequest): Promise<Blob>;
+	/** Whether this computer can turn recorded speech into words (whisper.cpp), with the model download's progress. */
+	transcriber(): Promise<Transcriber>;
+	/** Starts fetching the speech model once; the state after. */
+	fetchTranscriber(): Promise<Transcriber>;
+	/** A take of recorded speech as words, heard by whisper.cpp on the server (503 with how to install it when missing). */
+	transcribe(audio: Blob): Promise<Transcript>;
 	createUnit(courseId: string, body: UnitInput): Promise<Unit>;
 	patchUnit(id: string, body: UnitPatch): Promise<Unit>;
 	deleteUnit(id: string): Promise<void>;
@@ -144,6 +154,8 @@ export interface Api {
 	cards(courseId: string, unitId?: string): Promise<Card[]>;
 	createCard(body: CardInput): Promise<Card>;
 	patchCard(id: string, body: CardPatch): Promise<Card>;
+	/** The card as omp would change it, as `body.ask` says; not saved (`patchCard` applies it). 503 when omp is off. */
+	rewriteCard(id: string, body: CardRewriteRequest): Promise<CardDraft>;
 	deleteCard(id: string): Promise<void>;
 	reviewQueue(body: ReviewQuery): Promise<ReviewQueue>;
 	grade(body: GradeInput): Promise<GradeResult>;
@@ -458,6 +470,9 @@ export const http: Api = {
 	build: (courseId, instructions, choices) => call('POST', `/courses/${enc(courseId)}/build`, { ...choices, instructions }),
 	hear: (b) => call('POST', '/hear', b),
 	tts: async (b) => (await request('POST', '/tts', b)).blob(),
+	transcriber: () => call('GET', '/transcribe'),
+	fetchTranscriber: () => call('POST', '/transcribe/model'),
+	transcribe: (audio) => upload('POST', '/transcribe', audio),
 	createUnit: (courseId, b) => call('POST', `/courses/${enc(courseId)}/units`, b),
 	patchUnit: (id, b) => call('PATCH', `/units/${enc(id)}`, b),
 	deleteUnit: (id) => call('DELETE', `/units/${enc(id)}`),
@@ -467,6 +482,7 @@ export const http: Api = {
 	cards: (courseId, unitId) => call('GET', `/courses/${enc(courseId)}/cards${unitId ? `?unit=${enc(unitId)}` : ''}`),
 	createCard: (b) => call('POST', '/cards', b),
 	patchCard: (id, b) => call('PATCH', `/cards/${enc(id)}`, b),
+	rewriteCard: (id, b) => call('POST', `/cards/${enc(id)}/rewrite`, b),
 	deleteCard: (id) => call('DELETE', `/cards/${enc(id)}`),
 	reviewQueue: (b) => call('POST', '/review/queue', b),
 	grade: (b) => call('POST', '/review/grade', b),

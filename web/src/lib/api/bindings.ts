@@ -179,6 +179,18 @@ export type Card = {
 	createdAt: number,
 };
 
+/**
+ *  A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+ *  this through `PATCH /cards/{id}`.
+ */
+export type CardDraft = {
+	kind: CardKind,
+	front: string,
+	back: string,
+	explanation: string,
+	hint: string,
+};
+
 export type CardInput = {
 	unitId: string,
 	kind: CardKind,
@@ -207,6 +219,11 @@ export type CardPatch = {
 	hint?: string | null,
 	kind?: CardKind | null,
 	suspended?: boolean | null,
+};
+
+/**  What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words. */
+export type CardRewriteRequest = {
+	ask?: string,
 };
 
 export type Chat = {
@@ -416,6 +433,11 @@ export type CourseSettings = {
 	bedtime?: string,
 	/**  When the learner wakes, `HH:MM` local. */
 	wake?: string,
+	/**
+	 *  The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+	 *  the app. A palette this build doesn't know (saved by a newer one) reads as none.
+	 */
+	look?: PaletteId | null,
 };
 
 export type CramBlock = {
@@ -1056,6 +1078,9 @@ export type OutlineStep = {
 	/**  The tutor's estimate. */
 	minutes: number,
 };
+
+/**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
+export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
 
 /**  Someone else, as friends lists and the inbox show them. */
 export type Person = {
@@ -1877,6 +1902,39 @@ export type ToolNote = {
 	/**  One human line. */
 	summary: string,
 	ok: boolean,
+};
+
+/**  Whether this computer can turn speech into words (`GET /transcribe`; `POST /transcribe/model` fetches the model). */
+export type Transcriber = {
+	state: TranscriberState,
+	/**  What to tell the learner: how to install what's missing, or why the model didn't come. Empty when ready. */
+	message: string,
+	/**  The model's file name: "ggml-base.en.bin". */
+	model: string,
+	/**  Bytes of the model fetched so far, while downloading. */
+	done: number,
+	/**  The model's size in bytes, once known (0 before). */
+	total: number,
+};
+
+export type TranscriberState = 
+/**  whisper.cpp, ffmpeg and the model are all here. */
+"ready" | 
+/**  whisper.cpp or ffmpeg isn't installed (`message` says how to install it). */
+"missing" | 
+/**  The tools are here but the model isn't downloaded yet. */
+"noModel" | 
+/**  The model is downloading (`done` of `total` bytes). */
+"downloading" | 
+/**  The last download failed (`message` says why); asking again retries. */
+"failed";
+
+/**
+ *  Words heard in a stretch of recorded speech (`POST /transcribe`, the audio itself as the body): New course's voice
+ *  where the browser has no speech recognition of its own. Empty when nothing was said.
+ */
+export type Transcript = {
+	text: string,
 };
 
 /**  Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper). */

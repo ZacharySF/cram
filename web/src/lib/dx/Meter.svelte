@@ -1,6 +1,6 @@
 <script lang="ts">
 	import DitherFill from './DitherFill.svelte';
-	import { ink } from './theme.svelte.ts';
+	import { accentHere } from './theme.svelte.ts';
 
 	/**
 	 * A dithered level bar: dense up to `value`, a sparse tail past it. `mark` draws a hairline (the target). The
@@ -15,11 +15,13 @@
 	}: { value: number; mark?: number; color?: string; height?: number; label: string } = $props();
 
 	const v = $derived(Math.max(0, Math.min(1, value)));
+	/** the accent here: a course pane's own look on Home, else the app's */
+	const accent = accentHere();
 </script>
 
 <div class="meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} style:height={`${height}px`}>
 	<div class="fill" style:inline-size={`${v * 100}%`}>
-		<DitherFill ramp="left" from={0.55} to={1} cell={2} colors={[color ?? ink.accent]} />
+		<DitherFill ramp="left" from={0.55} to={1} cell={2} colors={[color ?? accent()]} />
 	</div>
 	{#if mark !== undefined}<span class="mark" style:inset-inline-start={`${Math.max(0, Math.min(1, mark)) * 100}%`}></span>{/if}
 </div>

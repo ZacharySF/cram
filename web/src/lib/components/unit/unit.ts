@@ -1,0 +1,46 @@
+// The unit page's words: where a unit lives, the line under its title, each card's state and the note under recall.
+import type { Card, Unit, UnitState } from '../../api/bindings.ts';
+import { minutes, pct, until } from '../../format.ts';
+
+/** A unit's own page. */
+export function unitHref(courseId: string, unitId: string): string {
+	return `/c/${encodeURIComponent(courseId)}/unit/${encodeURIComponent(unitId)}`;
+}
+
+const WEIGHT = ['', 'minor', 'important', 'central'];
+
+/** "Differentiation · 50 min · central on the exam"; a quick cram has no modules or exam weight. */
+export function aboutLine(u: Unit, quick: boolean): string {
+	return [u.module || (quick ? '' : 'No module'), minutes(u.estMinutes), quick || !WEIGHT[u.weight] ? '' : `${WEIGHT[u.weight]} on the exam`].filter(Boolean).join(' · ');
+}
+
+/** Where a card stands: paused, keeps slipping, new, due now, or when it comes back ("back in 2 days"). */
+export function cardState(c: Card, now = Date.now()): string {
+	if (c.suspended) return 'paused';
+	if (c.leech) return 'keeps slipping';
+	if (c.memory.phase === 'new') return 'new';
+	if (c.memory.due <= now) return 'due now';
+	return `back ${until(c.memory.due, now)}`;
+}
+
+/** Under the recall figure: recall on exam day without review (with an exam), then mastery and the best checkpoint. */
+export function recallNote(st: UnitState | undefined, exam: boolean): string {
+	const atExam = exam && st?.recallAtExam != null ? `On exam day without review: ${pct(st.recallAtExam)}. ` : '';
+	const checkpoint = st?.bestCheckpoint != null ? `best checkpoint ${pct(st.bestCheckpoint)}` : 'no checkpoint yet';
+	return `${atExam}Mastery ${pct(st?.mastery ?? 0)}, ${checkpoint}.`;
+}
+
+/**
+ * A card front for a one-line row: each fenced code block turns into inline code (its language dropped; a longer fence
+ * when the code holds a backtick), and every line break into a space.
+ */
+export function oneLine(front: string): string {
+	return front
+		.replace(/```[^\n`]*\n([\s\S]*?)\n?```/g, (_, code: string) => {
+			const flat = code.replace(/\s+/g, ' ').trim();
+			if (!flat) return '';
+			return flat.includes('`') ? `\`\` ${flat} \`\`` : `\`${flat}\``;
+		})
+		.replace(/\s+/g, ' ')
+		.trim();
+}

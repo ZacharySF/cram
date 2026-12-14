@@ -88,6 +88,33 @@ pub struct CourseSettings {
     /// When the learner wakes, `HH:MM` local.
     #[serde(default = "default_wake")]
     pub wake: String,
+    /// The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
+    /// the app. A palette this build doesn't know (saved by a newer one) reads as none.
+    #[serde(default, deserialize_with = "lenient_look")]
+    #[specta(type = Option<PaletteId>)]
+    pub look: Option<PaletteId>,
+}
+
+/// The app's palettes (web/src/lib/dx/palettes.ts holds their colours).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PaletteId {
+    Dusk,
+    Ember,
+    Tide,
+    Moss,
+    Plum,
+}
+
+fn lenient_look<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaletteId>, D::Error> {
+    Ok(match Option::<String>::deserialize(d)?.as_deref() {
+        Some("dusk") => Some(PaletteId::Dusk),
+        Some("ember") => Some(PaletteId::Ember),
+        Some("tide") => Some(PaletteId::Tide),
+        Some("moss") => Some(PaletteId::Moss),
+        Some("plum") => Some(PaletteId::Plum),
+        _ => None,
+    })
 }
 
 fn default_bedtime() -> String {
@@ -1823,11 +1850,70 @@ pub struct HearRequest {
     pub text: String,
 }
 
+/// What to change about a card (`POST /cards/{id}/rewrite`): "Make this easier", or the learner's own words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CardRewriteRequest {
+    pub ask: String,
+}
+
+/// A card omp proposes in place of one (`POST /cards/{id}/rewrite`). Not saved: the learner keeps theirs or applies
+/// this through `PATCH /cards/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardDraft {
+    pub kind: CardKind,
+    pub front: String,
+    pub back: String,
+    pub explanation: String,
+    pub hint: String,
+}
+
 /// Words for the Cat tutor to say in a real voice (`POST /tts`, answered with `audio/wav` from Piper).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TtsRequest {
     pub text: String,
+}
+
+/// Words heard in a stretch of recorded speech (`POST /transcribe`, the audio itself as the body): New course's voice
+/// where the browser has no speech recognition of its own. Empty when nothing was said.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcript {
+    pub text: String,
+}
+
+/// Whether this computer can turn speech into words (`GET /transcribe`; `POST /transcribe/model` fetches the model).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcriber {
+    pub state: TranscriberState,
+    /// What to tell the learner: how to install what's missing, or why the model didn't come. Empty when ready.
+    pub message: String,
+    /// The model's file name: "ggml-base.en.bin".
+    pub model: String,
+    /// Bytes of the model fetched so far, while downloading.
+    #[specta(type = Num)]
+    pub done: u64,
+    /// The model's size in bytes, once known (0 before).
+    #[specta(type = Num)]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriberState {
+    /// whisper.cpp, ffmpeg and the model are all here.
+    Ready,
+    /// whisper.cpp or ffmpeg isn't installed (`message` says how to install it).
+    Missing,
+    /// The tools are here but the model isn't downloaded yet.
+    NoModel,
+    /// The model is downloading (`done` of `total` bytes).
+    Downloading,
+    /// The last download failed (`message` says why); asking again retries.
+    Failed,
 }
 
 /// What the hearer (an omp worker behind `POST /hear`) picked out of the words; empty / `None` where nothing was said
@@ -2700,8 +2786,13 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewLink,
         CheckedLink,
         HearRequest,
+        CardRewriteRequest,
+        CardDraft,
         Heard,
         TtsRequest,
+        Transcript,
+        Transcriber,
+        TranscriberState,
         ApiError,
         AgentInfo,
         BuildInfo,

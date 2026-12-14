@@ -21,6 +21,7 @@ import type {
 	AgentInfo,
 	Answer,
 	Card,
+	CardDraft,
 	CardKind,
 	Chat,
 	ChatMessage,
@@ -106,6 +107,24 @@ const wait = (ms: number) => {
 	return promise;
 };
 
+/** The first sentence of `s` (or all of it). */
+const firstSentence = (s: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(s.trim())?.[0] ?? s.trim();
+
+/** The demo's stand-in for the card writer (an omp worker on the server): one canned change per chip. */
+function demoRewrite(c: Card, ask: string): CardDraft {
+	const d: CardDraft = { kind: c.kind, front: c.front, back: c.back, explanation: c.explanation, hint: c.hint };
+	const a = ask.toLowerCase();
+	if (a.includes('easier')) d.hint = `Start from what the answer begins with: ${firstSentence(c.back || c.front)}`;
+	else if (a.includes('worked example')) d.back = `${c.back}\n\n**Worked example.** Take the simplest case from the notes and apply it step by step: the answer above falls out at the last step.`;
+	else if (a.includes('shorter')) {
+		d.front = firstSentence(c.front);
+		d.explanation = firstSentence(c.explanation);
+	} else if (a.includes('another way')) d.front = `Spot the error: someone says the opposite of this. Why are they wrong?\n\n${c.front}`;
+	else d.explanation = `${c.explanation}${c.explanation ? '\n\n' : ''}(${ask.trim()})`;
+	if (d.front === c.front && d.back === c.back && d.explanation === c.explanation && d.hint === c.hint) d.hint = `${c.hint} Picture it before you answer.`.trim();
+	return d;
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 /**
@@ -171,7 +190,8 @@ const SETTINGS: CourseSettings = {
 	typedAnswers: false,
 	model: '',
 	effort: 'normal',
-	questionTypes: 'multipleChoice'
+	questionTypes: 'multipleChoice',
+	look: null
 };
 
 type UnitSeed = {
@@ -1067,7 +1087,8 @@ function seed(): Db {
 		subject: 'Newtonian mechanics for engineers',
 		examAt: today + 17 * DAY + 13 * HOUR,
 		examLabel: 'Final exam',
-		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60] },
+		// in its own colours, so Home and the course show a course's look
+		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60], look: 'tide' },
 		createdAt: t - 30 * DAY,
 		origin: null,
 		// published for a study group a while ago and kept to himself since
@@ -4007,6 +4028,17 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('The demo has no Piper voice.');
 		},
+		async transcriber() {
+			await tick();
+			return { state: 'missing', message: 'The demo has no whisper.cpp, so it can’t hear recordings. Type instead.', model: '', done: 0, total: 0 };
+		},
+		async fetchTranscriber() {
+			return this.transcriber();
+		},
+		async transcribe() {
+			await tick();
+			throw new Error('The demo has no whisper.cpp, so it can’t hear recordings. Type instead.');
+		},
 		sourceUrl: (sid) => {
 			const s = db.sources.find((x) => x.id === sid);
 			return s?.kind === 'link' ? s.path : `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
@@ -4139,6 +4171,16 @@ export function createFixture(): Api {
 			if (u) touched(u.courseId);
 			if (u) emit({ type: 'cardsChanged', courseId: u.courseId, unitId: u.id });
 			return clone(c);
+		},
+		async rewriteCard(cid, b) {
+			// omp takes a moment to rewrite it
+			await wait(1400);
+			const c = db.cards.find((x) => x.id === cid);
+			if (!c) throw new Error('That card no longer exists.');
+			const ask = (b.ask ?? '').trim();
+			if (!ask) throw new Error('Say what to change about the card.');
+			if (!db.agent.available) throw new Error('omp is off, so the card can’t be rewritten.');
+			return demoRewrite(c, ask);
 		},
 		async patchCard(cid, b) {
 			await tick();

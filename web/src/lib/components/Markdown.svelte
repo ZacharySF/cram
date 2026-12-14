@@ -66,9 +66,9 @@
 	$effect(() => {
 		void html;
 		const el = box;
-		// the chosen accent, not the Cat tutor's rainbow: a diagram renders once per palette
+		// the chosen accent, not the Cat tutor's rainbow: a diagram renders once per palette and accent
 		const accent = theme.p.accent;
-		const key = theme.p.name;
+		const key = `${theme.p.name} ${accent}`;
 		if (!el) return;
 		const blocks = [...el.querySelectorAll<HTMLElement>('.mermaid[data-src]')].filter((b) => b.dataset.theme !== key);
 		if (!blocks.length) return;

@@ -8,6 +8,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
+	import CardAsk from '#lib/components/CardAsk.svelte';
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import SureRail, { nudge, sureLevel } from '#lib/components/study/SureRail.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -66,6 +67,8 @@
 	let comeBack = $state(0);
 	let confidentErrors = $state<ReviewItem[]>([]);
 	let answer = $state<HTMLTextAreaElement>();
+	// "Change this card" open over the revealed card
+	let changing = $state(false);
 
 	async function load(more: boolean) {
 		loading = true;
@@ -163,7 +166,7 @@
 
 	function key(e: KeyboardEvent) {
 		// already handled where it was typed (the palette's Enter, Esc and Ctrl digits)
-		if (e.defaultPrevented) return;
+		if (e.defaultPrevented || changing) return;
 		const t = e.target as HTMLElement;
 		const typing = /^(TEXTAREA|INPUT)$/.test(t.tagName);
 		if (e.key === 'Escape') {
@@ -371,6 +374,18 @@
 							{/each}
 						</div>
 						{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
+						<button type="button" class="dx-link change" onclick={() => (changing = true)}>Change this card</button>
+						{#if changing}
+							<CardAsk
+								{store}
+								{card}
+								unitTitle={item.unitTitle}
+								onclose={() => (changing = false)}
+								onsaved={(c) => {
+									items[at] = { ...item, card: c };
+								}}
+							/>
+						{/if}
 					{:else if typed}
 						<div class="keys two">
 							<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
@@ -448,6 +463,9 @@
 		display: grid;
 		grid-template-rows: 1fr auto;
 		gap: 10px;
+	}
+	.change {
+		justify-self: center;
 	}
 	.card {
 		display: grid;

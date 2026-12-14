@@ -11,6 +11,7 @@
 	import ProfileOffer from '#lib/components/account/ProfileOffer.svelte';
 	import ProfileStep from '#lib/components/account/ProfileStep.svelte';
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
+	import CourseDelete from '#lib/components/CourseDelete.svelte';
 	import LookSettings from '#lib/components/settings/LookSettings.svelte';
 	import HowYouLearn from '#lib/components/learning/live/HowYouLearn.svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -21,10 +22,10 @@
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
 	 * no profile, a line and "Make a profile"), then How you learn (the learning type and its six dials, or the lab's
-	 * invitation), then every course here with who can see it (changeable) beside
-	 * Settings › Account (sign in, or Go offline), then the Look. Signed in, "On your profile" shows what others see,
-	 * each with "Remove from profile", a line says when profile changes are still waiting to go out, and Delete my
-	 * online account sits at the end of the account side.
+	 * invitation), then every course here with who can see it (changeable) and a ⋯ to delete it, beside
+	 * Settings › Account (sign in, or Go offline) in a pane exactly as tall as the list, then the Look. Signed in, "On
+	 * your profile" shows what others see, each with "Remove from profile", a line says when profile changes are still
+	 * waiting to go out, and Delete my online account sits under the account pane.
 	 */
 	const me = $derived(account.current?.signedIn ? (account.me ?? null) : null);
 	const meId = $derived(me?.id);
@@ -207,17 +208,19 @@
 
 	<HowYouLearn />
 
+	<!-- one grid: the courses' heading over the list, the account pane beside the list on the same row (so both share
+	     its top and bottom edges), then On your profile beside Delete online account -->
 	<div class="split">
-		<div class="main">
-			<section class="block" aria-labelledby="courses-title">
-				<div class="bar">
-					<h2 class="h2" id="courses-title">Your courses</h2>
-					<span class="dx-hint">
-						{me
-							? 'Who can see each one. Friends and Everyone show a course on your profile once it’s shared.'
-							: 'Who can see each one. Friends and Everyone show a course on your profile once you share it and sign in; until then only you see it.'}
-					</span>
-				</div>
+		<section class="courses" aria-labelledby="courses-title">
+			<div class="bar head">
+				<h2 class="h2" id="courses-title">Your courses</h2>
+				<span class="dx-hint">
+					{me
+						? 'Who can see each one. Friends and Everyone show a course on your profile once it’s shared.'
+						: 'Who can see each one. Friends and Everyone show a course on your profile once you share it and sign in; until then only you see it.'}
+				</span>
+			</div>
+			<div class="list">
 				{#if live.courses.error && !live.courses.value}
 					<p class="dx-error" role="alert">
 						Couldn’t load your courses: {live.courses.error}
@@ -238,51 +241,51 @@
 									{#if subject}<span class="dx-soft sub">{subject}</span>{/if}
 								</a>
 								<PrivacyChoice bare label={`Who can see ${c.title}`} value={p?.want ?? c.visibility ?? 'private'} disabled={!!p?.want} shared={!!c.share} onchange={(v) => setVisibility(c.id, v)} />
+								<CourseDelete course={c} />
 								{#if p?.error}<p class="dx-error" role="alert">Couldn’t change who can see it, so it stays as it was. {p.error}</p>{/if}
 							</li>
 						{/each}
 					</ul>
 				{/if}
+			</div>
+		</section>
+
+		<div class="dx-pane pane account"><AccountSettings /></div>
+
+		{#if me}
+			<section class="block rest" aria-labelledby="listed-title">
+				<div class="bar">
+					<h2 class="h2" id="listed-title">On your profile</h2>
+					<span class="dx-hint">What friends{courses.some((c) => c.visibility === 'public') ? ' and everyone' : ''} see when they open your profile.</span>
+				</div>
+				{#if account.current?.pendingListings}
+					<p class="dx-hint pending" role="status">
+						{account.current.pendingListings === 1 ? 'One change is' : `${account.current.pendingListings} changes are`} still on the way to your profile. CRAM keeps trying in the background.
+					</p>
+				{/if}
+				{#if error}
+					<p class="dx-error" role="alert">
+						{error}
+						<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
+					</p>
+				{:else if !profile}
+					<div class="wait"><Loader kind="breathe" size={16} label="Loading your profile" /></div>
+				{:else if !courses.length}
+					<p class="dx-soft empty">Nothing yet. Share a course and pick Friends or Everyone above to show it here.</p>
+				{:else}
+					<div class="grid">
+						{#each courses as c (c.shareId)}
+							{@const r = removing[c.shareId]}
+							<ProfileCourseTile course={c}>
+								<button type="button" class="dx-link" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
+								{#if r?.error}<p class="dx-error" role="alert">Couldn’t remove it, so it stays. {r.error}</p>{/if}
+							</ProfileCourseTile>
+						{/each}
+					</div>
+				{/if}
 			</section>
 
-			{#if me}
-				<section class="block" aria-labelledby="listed-title">
-					<div class="bar">
-						<h2 class="h2" id="listed-title">On your profile</h2>
-						<span class="dx-hint">What friends{courses.some((c) => c.visibility === 'public') ? ' and everyone' : ''} see when they open your profile.</span>
-					</div>
-					{#if account.current?.pendingListings}
-						<p class="dx-hint pending" role="status">
-							{account.current.pendingListings === 1 ? 'One change is' : `${account.current.pendingListings} changes are`} still on the way to your profile. CRAM keeps trying in the background.
-						</p>
-					{/if}
-					{#if error}
-						<p class="dx-error" role="alert">
-							{error}
-							<button type="button" class="dx-link" onclick={() => attempt++}>Try again</button>
-						</p>
-					{:else if !profile}
-						<div class="wait"><Loader kind="breathe" size={16} label="Loading your profile" /></div>
-					{:else if !courses.length}
-						<p class="dx-soft empty">Nothing yet. Share a course and pick Friends or Everyone above to show it here.</p>
-					{:else}
-						<div class="grid">
-							{#each courses as c (c.shareId)}
-								{@const r = removing[c.shareId]}
-								<ProfileCourseTile course={c}>
-									<button type="button" class="dx-link" disabled={r?.busy} onclick={() => removeListing(c.shareId)}>{r?.busy ? 'Removing…' : 'Remove from profile'}</button>
-									{#if r?.error}<p class="dx-error" role="alert">Couldn’t remove it, so it stays. {r.error}</p>{/if}
-								</ProfileCourseTile>
-							{/each}
-						</div>
-					{/if}
-				</section>
-			{/if}
-		</div>
-
-		<aside class="side">
-			<div class="dx-pane pane"><AccountSettings /></div>
-			{#if me}
+			<aside class="side">
 				<div class="dx-pane pane danger">
 					<h2 class="dx-label">Delete online account</h2>
 					{#if deleting}
@@ -299,8 +302,8 @@
 						<div class="row"><Button variant="quiet" onclick={() => (deleting = 'ask')}>Delete my online account…</Button></div>
 					{/if}
 				</div>
-			{/if}
-		</aside>
+			</aside>
+		{/if}
 	</div>
 
 	<div class="look"><LookSettings /></div>
@@ -347,16 +350,35 @@
 	.dx-error {
 		margin: 0;
 	}
+	/* the courses' heading, then the list and the account pane on one row (stretched to the taller of the two, so
+	 * their edges line up), then On your profile beside Delete online account */
 	.split {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
-		gap: 28px;
-		align-items: start;
+		grid-template-areas:
+			'head .'
+			'list account'
+			'rest side';
+		column-gap: 28px;
 	}
-	.main {
+	.courses {
+		display: contents;
+	}
+	.head {
+		grid-area: head;
+		margin-block-end: 14px;
+	}
+	.list {
+		grid-area: list;
 		display: grid;
-		gap: 36px;
 		min-inline-size: 0;
+	}
+	.account {
+		grid-area: account;
+	}
+	.rest {
+		grid-area: rest;
+		margin-block-start: 36px;
 	}
 	.block {
 		display: grid;
@@ -378,6 +400,7 @@
 	}
 	.rows {
 		display: grid;
+		align-content: start;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -398,6 +421,7 @@
 		flex-basis: 100%;
 	}
 	.what {
+		flex: 1 1 auto;
 		display: grid;
 		gap: 3px;
 		min-inline-size: 0;
@@ -428,10 +452,9 @@
 		line-height: 1.5;
 	}
 	.side {
-		display: grid;
-		gap: var(--dx-gap);
-		position: sticky;
-		inset-block-start: 16px;
+		grid-area: side;
+		align-self: start;
+		margin-block-start: var(--dx-gap);
 	}
 	.pane {
 		padding: 18px 18px 16px;
@@ -456,10 +479,10 @@
 	@media (max-width: 900px) {
 		.split {
 			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'account' 'side' 'head' 'list' 'rest';
 		}
-		.side {
-			position: static;
-			order: -1;
+		.head {
+			margin-block-start: 36px;
 		}
 	}
 	@media (max-width: 600px) {

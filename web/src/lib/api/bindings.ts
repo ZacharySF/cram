@@ -163,6 +163,11 @@ export type Card = {
 	/**  A concrete example or mnemonic, optional. */
 	hint: string,
 	sourceLocator: string,
+	/**
+	 *  The passage this card was written from, when the agent said so. `None`: older cards and hand-made ones, which
+	 *  fall back to their unit's `source_refs`.
+	 */
+	provenance?: Provenance | null,
 	memory: Memory,
 	suspended: boolean,
 	/**  Lapsed often (≥ 6): the tutor is asked to rewrite or split it. */
@@ -179,6 +184,7 @@ export type CardInput = {
 	explanation: string,
 	hint: string,
 	sourceLocator: string,
+	provenance?: Provenance | null,
 };
 
 export type CardKind = 
@@ -199,6 +205,8 @@ export type CardPatch = {
 	hint?: string | null,
 	kind?: CardKind | null,
 	suspended?: boolean | null,
+	/**  Replaces the card's provenance. */
+	provenance?: Provenance | null,
 };
 
 export type Chat = {
@@ -1323,6 +1331,15 @@ export type ProgressLine = {
 	/**  One human line. */
 	text: string,
 	at: number,
+};
+
+/**  Where in a source a card came from: the reader highlights `quote` on `page`. */
+export type Provenance = {
+	sourceId: string,
+	/**  1-based page of a PDF; `None` for sources without pages. */
+	page: number | null,
+	/**  A short verbatim excerpt of the passage, as printed (may be empty). */
+	quote: string,
 };
 
 /**  Success of a publish: the link to send. */

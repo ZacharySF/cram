@@ -71,6 +71,7 @@ async fn course(app: &Arc<App>, title: &str, n: usize) -> (Course, Vec<Card>) {
             explanation: String::new(),
             hint: String::new(),
             source_locator: String::new(),
+            provenance: None,
         })
         .collect();
     let cards = app.create_cards(unit.id, inputs, Origin::User).await.expect("cards");

@@ -18,7 +18,7 @@ A ZIP (deflate) with:
 | `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`) |
 | `units.json` | `[{ key, title, summary, objectives, estMinutes, weight, module, sourceRefs: [{ sourceKey, locator }] }]` |
 | `prereqs.json` | `[{ from: key, to: key }]` (both ends in the shared set) |
-| `cards.json` | `[{ key, unitKey, kind, front, back, explanation, hint, sourceLocator, suspended }]` |
+| `cards.json` | `[{ key, unitKey, kind, front, back, explanation, hint, sourceLocator, suspended, provenance? }]`; `provenance` = `{ sourceKey, page?, quote }`, only when the card has one and its source is shared (left out otherwise, so older readers and older hashes are unchanged) |
 | `quizzes.json` | optional: `[{ key, title, config: QuizConfig with unitKeys instead of unitIds, questions: [Question with unitKey] }]` |
 | `sources.json` | `[{ key, name, kind, bytes, included }]`, files only (always present: page refs point at these) |
 | `links.json` | version 2 only: `[{ key, name, kind: "link", bytes: 0, included: false, url }]`, the course's web links |

@@ -9,9 +9,44 @@
 	import Forecast from '#lib/components/insights/Forecast.svelte';
 	import Activity from '#lib/components/insights/Activity.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import type { CalibrationBin, Mistake } from '#lib/api/bindings.ts';
+	import type { CalibrationBin, Insights, Mistake } from '#lib/api/bindings.ts';
 	import { startChat } from '#lib/actions.ts';
-	import { date, pct } from '#lib/format.ts';
+	import { capital, date, daysUntil, pct, recallWords, shortDate } from '#lib/format.ts';
+
+	/** The three headline numbers: recall now, the week's reviews, and whether "sure" can be trusted. */
+	function tiles(v: Insights, target: number) {
+		const now = v.forecast[0]?.recall ?? null;
+		const sure = v.calibration.find((b) => b.confidence === 'sure');
+		const right = sure && sure.total ? sure.correct / sure.total : null;
+		return [
+			{
+				label: 'Recall now',
+				figure: now === null ? '—' : pct(now),
+				words: now === null ? 'Shows up after your first reviews.' : `${capital(recallWords(now))}. Your target is ${pct(target)}.`
+			},
+			{
+				label: 'Cards due this week',
+				figure: String(v.dueWeek),
+				words: v.dueWeek ? `About ${Math.ceil(v.dueWeek / 7)} a day.` : 'Nothing due. Learn something new.'
+			},
+			{
+				label: 'Calibration',
+				figure: right === null ? '—' : pct(right),
+				words:
+					right === null
+						? 'Say how sure you are during reviews and this fills in.'
+						: right >= 0.85
+							? 'Right when you’re sure. Trust it.'
+							: 'Right when you’re sure. A little less than it feels.'
+			}
+		];
+	}
+	const examLine = (at: number | null, label: string) => {
+		if (at === null) return 'No exam date';
+		const d = daysUntil(at);
+		if (d < 0) return `${label} was ${shortDate(at)}`;
+		return `${label} on ${shortDate(at)}, ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}`;
+	};
 
 	/** How memory is holding, how well confidence matches reality, and what keeps going wrong. */
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -49,24 +84,38 @@
 </script>
 
 <section class="page dx-pane">
-	<h1 class="dx-title">Insights</h1>
+	<header class="head">
+		<h1 class="dx-title">Insights</h1>
+		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam')}</span>
+	</header>
 	{#if ins.error && !ins.value}
 		<div class="dx-error" role="alert"><span>Couldn’t load insights: {ins.error}</span><button type="button" class="dx-link" onclick={() => ins.load()}>Try again</button></div>
 	{:else if !ins.value}
 		<Loader kind="breathe" size={18} label="Loading insights" />
 	{:else}
 		{@const v = ins.value}
+		{@const target = g.course.settings.targetRetention}
+		{@const exam = g.course.examAt !== null && daysUntil(g.course.examAt) >= 0}
+		<div class="tiles">
+			{#each tiles(v, target) as t (t.label)}
+				<section class="tile">
+					<h2 class="dx-label">{t.label}</h2>
+					<span class="dx-figure">{t.figure}</span>
+					<p class="dx-soft">{t.words}</p>
+				</section>
+			{/each}
+		</div>
+		<section class="tile graph">
+			<h2 class="h3">Recall to the {exam ? 'exam' : 'next 30 days'}, if you stopped reviewing today</h2>
+			{#if v.forecast.length > 1}
+				<Forecast points={v.forecast} {target} {exam} />
+				<p class="dx-faint">Your plan brings each unit back before it drops under the target.</p>
+			{:else}
+				<p class="dx-hint">Shows up after your first reviews.</p>
+			{/if}
+		</section>
+		<h2 class="dx-label more">The detail</h2>
 		<div class="grid">
-			<section class="block wide">
-				<h2 class="dx-label">Recall, if you stopped reviewing today</h2>
-				{#if v.forecast.length > 1}
-					<Forecast points={v.forecast} target={g.course.settings.targetRetention} exam={g.course.examAt !== null} />
-					<p class="dx-hint">Reviews lift this line back above the target right before it would cross. That’s what the plan schedules.</p>
-				{:else}
-					<p class="dx-hint">Shows up after your first reviews.</p>
-				{/if}
-			</section>
-
 			<section class="block">
 				<h2 class="dx-label">How sure vs how right</h2>
 				{#each v.calibration.filter((b) => b.total > 0) as b (b.confidence)}
@@ -151,6 +200,48 @@
 		align-content: start;
 		gap: 18px;
 	}
+	.head {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 6px 18px;
+	}
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: var(--dx-gap);
+	}
+	.tile {
+		display: grid;
+		align-content: start;
+		gap: 12px;
+		padding: 22px 24px 24px;
+		border: 1px solid var(--dx-line);
+		background: var(--dx-pane-solid);
+	}
+	.tile p {
+		margin: 0;
+		font-size: 14px;
+	}
+	.tile .dx-figure {
+		font-size: 64px;
+	}
+	.graph {
+		gap: 16px;
+	}
+	.h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 500;
+		color: var(--dx-ink);
+	}
+	/* the forecast grown to a headline chart */
+	.graph :global(.chart .plot) {
+		block-size: clamp(240px, 42vh, 460px);
+	}
+	.more {
+		margin: 14px 0 0;
+	}
 	.grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -226,6 +317,9 @@
 		flex: 1;
 	}
 	@media (max-width: 900px) {
+		.tiles {
+			grid-template-columns: 1fr;
+		}
 		.grid {
 			grid-template-columns: 1fr;
 		}

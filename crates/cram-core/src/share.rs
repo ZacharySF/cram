@@ -401,7 +401,8 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
         units.iter().flat_map(|u| u.source_refs.iter().map(|r| r.source_id.as_str())).collect()
     };
     // Web addresses are part of the sources: shared only when the learner ticks sources (off by default).
-    let shared = |s: &&Source| source_ids.contains(s.id.as_str()) && (s.kind != SourceKind::Link || options.include_sources);
+    let shared =
+        |s: &&Source| source_ids.contains(s.id.as_str()) && (s.kind != SourceKind::Link || options.include_sources);
     let sources: Vec<SharedSource> = content
         .sources
         .iter()

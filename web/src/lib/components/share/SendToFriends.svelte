@@ -89,7 +89,7 @@
 			if (published) onpublished(published);
 			ticked = [];
 			note = '';
-			sentTo = `Sent to ${names(to)}. It’s in their Shared with you.`;
+			sentTo = `Sent to ${names(to)}. It’s in their inbox, under the bell.`;
 			void live.courses.load();
 		} catch (e) {
 			error = `Couldn’t send it: ${message(e)}`;

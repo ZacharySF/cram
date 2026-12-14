@@ -1,13 +1,13 @@
 <script lang="ts">
 	import DialBar from '#lib/components/learning/DialBar.svelte';
-	import { pole } from '#lib/learning.ts';
+	import { LEANS, MID, pole } from '#lib/learning.ts';
 	import type { DialDef } from '#lib/api/bindings.ts';
 
 	/**
 	 * One dial of the learner's type: the shared DialBar and, while it moves (`from`), a mono "from → to" readout and the
-	 * dashed trail it travelled. `does` adds what the tutor does on the side the marker sits on. With `oninput` /
-	 * `oncommit` it takes a drag (a transparent range over the bar, so arrows and Home/End work too); `oncommit` fires on
-	 * release.
+	 * dashed trail it travelled. `does` adds what the tutor does on the side the marker sits on (both poles near the
+	 * middle). With `oninput` / `oncommit` it takes a drag (a transparent range over the bar, so arrows and Home/End
+	 * work too); `oncommit` fires on release.
 	 */
 	let {
 		dial,
@@ -60,7 +60,7 @@
 			/>
 		{/if}
 	</div>
-	{#if does}<p class="does"><span class="who">Tutor</span>{side.does}</p>{/if}
+	{#if does}<p class="does"><span class="who">Tutor</span>{Math.abs(value - MID) < LEANS ? `mixes “${dial.low.label}” and “${dial.high.label}” as each idea needs` : side.does}</p>{/if}
 </div>
 
 <style>

@@ -40,6 +40,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/020_source_priority_note.sql"),
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
+    include_str!("../migrations/023_learning_sessions.sql"),
 ];
 
 #[derive(Clone)]
@@ -491,9 +492,11 @@ pub fn set_photo(c: &Connection, ext: Option<&str>) -> ApiResult<()> {
     Ok(())
 }
 
-/// The learner's learning type, `None` until the lab is finished or skipped or a dial is turned.
+/// The learner's learning type, `None` until they set a dial or start from a type. Stored profiles of any version are
+/// upgraded as they are read (`cram_core::learning::read_profile`).
 pub fn learning(c: &Connection) -> ApiResult<Option<LearningProfile>> {
-    Ok(c.query_row("SELECT learning_json FROM account WHERE id = 1", [], |r| opt_json(r.get(0)?))?)
+    let json: Option<String> = c.query_row("SELECT learning_json FROM account WHERE id = 1", [], |r| r.get(0))?;
+    Ok(json.map(|s| cram_core::learning::read_profile(&s).map_err(conv)).transpose()?)
 }
 
 pub fn set_learning(c: &Connection, profile: &LearningProfile) -> ApiResult<()> {
@@ -521,6 +524,48 @@ pub fn answer_tune(c: &Connection, chat_id: &str, at: Ms) -> ApiResult<()> {
     c.execute("UPDATE learning_tunes SET answered_at = ?2 WHERE chat_id = ?1", params![chat_id, at])?;
     Ok(())
 }
+
+/// How far the dials have learned from this chat: `(through_at, checked_at)`.
+pub fn learning_session(c: &Connection, chat_id: &str) -> ApiResult<Option<(Ms, Ms)>> {
+    Ok(c.query_row("SELECT through_at, checked_at FROM learning_sessions WHERE chat_id = ?1", [chat_id], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .optional()?)
+}
+
+pub fn set_learning_session(c: &Connection, chat_id: &str, through_at: Ms, checked_at: Ms) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO learning_sessions (chat_id, through_at, checked_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(chat_id) DO UPDATE SET through_at = excluded.through_at, checked_at = excluded.checked_at",
+        params![chat_id, through_at, checked_at],
+    )?;
+    Ok(())
+}
+
+/// Tutor chats with anything new since `after` and not looked at since: the ones a session pass reads.
+pub fn tutor_chats_to_learn(c: &Connection, after: Ms) -> ApiResult<Vec<ChatRow>> {
+    all(
+        c,
+        "SELECT ch.* FROM chats ch LEFT JOIN learning_sessions s ON s.chat_id = ch.id \
+         WHERE ch.role = ?1 AND ch.updated_at > ?2 AND (s.checked_at IS NULL OR ch.updated_at > s.checked_at) \
+         ORDER BY ch.updated_at",
+        params![enc(&ChatRole::Tutor), after],
+        chat_row,
+    )
+}
+
+/// "Why does that work?" side threads opened from this chat after `after`.
+pub fn why_branches(c: &Connection, chat_id: &str, after: Ms) -> ApiResult<u32> {
+    Ok(c.query_row(
+        "SELECT COUNT(*) FROM chats b WHERE b.parent_id = ?1 AND b.created_at > ?2 AND EXISTS \
+         (SELECT 1 FROM chat_messages m WHERE m.chat_id = b.id AND m.author = ?3 AND m.text = ?4)",
+        params![chat_id, after, enc(&Author::Learner), WHY_DOES_THAT_WORK],
+        |r| r.get(0),
+    )?)
+}
+
+/// What "Why does that work?" under a lesson step asks in its side thread.
+pub const WHY_DOES_THAT_WORK: &str = "Why does that work?";
 
 /// Signed in as `me` with `token` (skipping no longer applies). The first sign-in here with a profile made on this
 /// computer asks what to do with it.
@@ -1191,19 +1236,6 @@ pub fn reset_chat_statuses(c: &Connection) -> ApiResult<()> {
 
 pub fn messages(c: &Connection, chat_id: &str) -> ApiResult<Vec<ChatMessage>> {
     all(c, "SELECT * FROM chat_messages WHERE chat_id = ?1 ORDER BY seq", [chat_id], message_row)
-}
-
-/// Every lesson step the tutor taught in this course, oldest first, with the units of its chat: their pictures and
-/// worked examples feed the learning lab.
-pub fn course_lessons(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core::learning::Taught>> {
-    let mut stmt = c.prepare_cached(
-        "SELECT ch.unit_ids, m.lesson FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
-         WHERE ch.course_id = ?1 AND m.lesson IS NOT NULL ORDER BY m.at, m.seq",
-    )?;
-    let rows = stmt.query_map([course_id], |r| {
-        Ok(cram_core::learning::Taught { unit_ids: from_json(r.get(0)?)?, step: from_json(r.get(1)?)? })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 pub fn message(c: &Connection, id: &str) -> ApiResult<ChatMessage> {

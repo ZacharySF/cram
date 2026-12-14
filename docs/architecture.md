@@ -145,19 +145,29 @@ pub mod insights {
 }
 
 pub mod learning {
+    /// The twelve dials, their three groups and the six named types.
     pub fn catalog() -> LearningCatalog;
-    /// Every dial from 50, each pick pulling its dial toward its side; Same toward 50; quick picks a little more.
-    pub fn score(answers: &[PairAnswer]) -> Dials;
     /// The nearest two named types, shares summing to 100.
     pub fn mix(dials: &Dials) -> Vec<TypeShare>;
-    pub fn pairs(course: &CourseContent) -> Result<Vec<LabPair>, &'static str>;
-    pub fn from_lab(course_id: &str, answers: Vec<PairAnswer>, units: &[&str], at: Ms) -> LearningProfile;
-    pub fn turn(p: &mut LearningProfile, to: Dials, why: &str, at: Ms) -> Vec<DialMove>;
+    /// One short general line for each of the (up to three) dials leaning furthest, topped up with the nearest type's.
+    pub fn promises(dials: &Dials) -> Vec<Promise>;
+    pub fn neutral(at: Ms) -> LearningProfile;
+    /// A stored profile of any version: new dials at 50, ids on old moves, mix and promises again from the dials.
+    pub fn read_profile(json: &str) -> serde_json::Result<LearningProfile>;
+    pub fn turn(p: &mut LearningProfile, to: Dials, by: By, at: Ms) -> Vec<DialMove>;
+    pub fn preset(p: &mut LearningProfile, type_id: &str, at: Ms) -> Result<Vec<DialMove>, &'static str>;
+    pub fn undo(p: &mut LearningProfile, move_id: &str, at: Ms) -> Result<Option<DialMove>, &'static str>;
     /// The `{{learner}}` prompt section: profile, or the chat's mode and strictness over it.
     pub fn learner_block(l: &Learner) -> String;
     pub fn tune_question(chat_id: &str, messages: &[ChatMessage]) -> Option<TuneQuestion>;
-    pub fn apply_tune(p: &mut LearningProfile, q: &TuneQuestion, choice: usize, chat: &str, at: Ms)
+    pub fn apply_tune(p: &mut LearningProfile, q: &TuneQuestion, choice: usize, chat: (&str, &str), at: Ms)
         -> Result<Option<DialMove>, &'static str>;
+    pub mod sessions {
+        /// What one finished tutor chat says per dial (target 0–100 and why); thin evidence says nothing.
+        pub fn signals(s: &Session) -> Vec<Signal>;
+        /// RATE of the way toward each target, at most CAP, nothing under MIN_STEP or on a dial the learner holds.
+        pub fn learn(p: &mut LearningProfile, s: &Session, at: Ms) -> Vec<DialMove>;
+    }
 }
 ```
 
@@ -290,13 +300,11 @@ modified.
 | POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
 | POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
 | POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
-| GET `/learning/catalog` | → `LearningCatalog` (the six dials and six named learning types; the one copy, in `cram_core::learning`) |
-| GET `/learning` | → `LearningProfile \| null` (the learner's own learning type, `account.learning_json`; local only, never shared) |
-| POST `/learning/pairs` | `LabStart` → `LabPair[]` (the lab's 8 would-you-rather pairs, every dial once and start and push twice, told deterministically from the course's own units, cards, taught worked examples and figures, the picture side a figure from the course or a mermaid of the unit's place on the map; no agent; 409 without units) |
-| POST `/learning/finish` | `LabFinish` → `LearningProfile` (dials scored from the answers, the nearest two types with shares, promises worded with the course's units; `LearningChanged`) |
-| PATCH `/learning` | `LearningPatch` → `LearningProfile` (one `DialMove` per dial turned, with `why`; promises replaced; `skipped`; `LearningChanged`) |
-| GET `/learning/tune?chat=` | → `TuneQuestion \| null` (the one question after a Tutor chat, chosen from what happened in it and stored; null once answered or when there is nothing to ask) |
-| POST `/learning/tune` | `TuneAnswer` → `TuneResult` (turns the question's dial by the choice's delta, a `DialMove` with why; the question is done; `LearningChanged`) |
+| GET `/learning/catalog` | → `LearningCatalog` (the twelve dials, their three groups and the six named learning types; the one copy, in `cram_core::learning`) |
+| GET `/learning` | → `LearningProfile \| null` (the learner's own learning type, `account.learning_json`; local only, never shared. First the dials learn from tutor sessions finished since the last look, see "Learning type"; `LearningChanged` when one moved) |
+| PATCH `/learning` | `LearningPatch` → `LearningProfile` (`preset`: a type's dials, `Preset` moves; `dials`: one `Hand` move per dial turned, with `why`; `undo`: a move's dial back by what it moved, marked undone; the first change makes the profile; promises written again from the dials; `LearningChanged`) |
+| GET `/learning/tune?chat=` | → `TuneQuestion \| null` (the one question after a Tutor chat, chosen from what happened in it and stored; null once answered or when there is nothing to ask. Asked when the lesson finishes on screen, so the dials learn from that session first) |
+| POST `/learning/tune` | `TuneAnswer` → `TuneResult` (turns the question's dial by the choice's delta, a `Tune` move with why; the question is done; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 | GET `/version` | → `BuildInfo` (`build`: a hash over every file of the embedded web build; `Cache-Control: no-store`). A tab remembers the build it booted with and asks again on focus, every minute while the event stream is up and when the stream reconnects; another build shows "CRAM was updated · Reload" at the top (`build.svelte.ts`). Never in the dev server or the demo |
 
@@ -413,13 +421,14 @@ encrypts it, which is why its address comes first.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
-- **Learning type lab** (`routes/learn/+page.svelte`, parts in `components/learning/lab/`, arithmetic in
-  `lib/learning.ts`): full screen outside any course. `?course=` (default the course used last) tells eight
-  would-you-rather pairs (`POST /api/learning/pairs`) with the dials settling beside them by the server's own finish
-  rule; `finishLab` returns the profile, shown as a constellation (radar among the six types, the nearest two with
-  shares, which pair moved which dial), then a letter from the tutor whose promises the learner strikes or changes
-  (each edit is a `PATCH /api/learning` that moves its dial). `?back=` is where Sounds right returns;
-  `?step=reveal|letter` opens an existing type there.
+- **How you learn** (`components/learning/live/HowYouLearn.svelte` on You, `#learn`; arithmetic in `lib/learning.ts`):
+  the one place to see and set the learning type. The type card (nearest type with its share, a streak of the second,
+  "Your tutor will" as the server wrote it from the current dials, the lineage) beside the twelve dials in the
+  catalog's three groups (`LearningDials.svelte`: drag or arrow one, from → to while it moves, "Why <dial>" for the one
+  last touched). "Start from a type" loads a type's dials (`PATCH { preset }`); "Learned from your sessions" lists the
+  last five `Session` moves with their why and Undo (`PATCH { undo }`). With no profile the card invites and the dials
+  sit at 50; the first nudge or type makes the profile. A course's Settings links here; the tune card's Undo is a
+  `PATCH { undo }` too.
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
@@ -523,19 +532,45 @@ builder and the workers don't.
 
 ### Learning type (`cram_core::learning`, `learning.rs`)
 
-Six dials, each a choice between two evidence-backed methods (not "visual / auditory" matching): how a new idea starts
-(worked example ↔ question first), what leads (words ↔ picture), why or how first, chunk size, how hard it pushes, how
-you prove it (drill ↔ explain back). Six named types sit on them. The learner's type is personal: the dials come from
-their own picks in the lab (each pick pulls its dial 45% of the way toward its side, Same toward 50, a quick pick up
-to 1.5× as much), the "type" is only the nearest two named types with shares (each share the other type's distance
-over the two distances; the nearest keeps at least half), and the promises are written from the dials leaning furthest, worded
-with the course's own units, topped up with the nearest type's. Turning a dial on You or after a session records a
-`DialMove`. `prompts::render` turns the profile into the `{{learner}}` section: one line per dial (the pole it leans to
-and its `does`, strongly from 25 off the middle, no lean within 10), the promises not struck, the mix. A chat's `mode`
-replaces the dials and promises with that type's, its `strictness` the push dial; no profile is a neutral line. The
-section is written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn
-resumes with it. Storage: migration 022 (`account.learning_json`, `chats.mode`, `chats.strictness`, `learning_tunes`
-for the one tuning question per chat).
+Twelve dials, each a choice between two evidence-backed methods (not "visual / auditory" matching), in three groups.
+**How it teaches**: how a new idea starts (worked example ↔ question first), what leads (words ↔ picture), why or how
+first, chunk size. **How it checks**: before teaching (jump right in ↔ find my level first), how you prove it (drill
+↔ explain back), when you're right (move on ↔ defend it), review (stay on this topic ↔ surprise me with earlier
+ones). **How it talks**: how hard it pushes, when you're stuck (explain after one try ↔ narrower questions, explain
+after three), feedback (encouraging ↔ blunt, no flattery), show progress (out of the way ↔ a 0–5 skill map after each
+level change). The socratic ones follow Jane Street's socratic-tutor skill. Six named types sit on all twelve. The
+"type" is only the nearest two with shares (each share the other type's distance over the two distances; the nearest
+keeps at least half). The learner sets the dials on You by hand or loads a type to nudge from (`Preset`); with no
+profile they sit at 50 and the tutor gets a neutral line. The promises are written from the current dials on every
+change: one short, general line for each of the (up to three) dials leaning furthest, topped up with the nearest
+type's, never a course's or unit's name. Every turn is a `DialMove` (id, source `Hand` / `Preset` / `Tune` /
+`Session`, why, the chat, undone); the profile keeps the last 100. `prompts::render` turns the profile into the
+`{{learner}}` section: one line per dial (the pole it leans to and its `does`, strongly from 25 off the middle, no
+lean within 10), "How to do those" for the socratic dials leaning high (the diagnostic before teaching, narrower
+questions and explaining only after 2–3 tries, devil's advocate, unannounced review, levels on 2+ independent checks,
+no flattery, the 0–5 skill map with its legend), the promises, the mix, and "Just tell me" / "harder" / "easier". A
+chat's `mode` replaces the dials and promises with that type's, its `strictness` the push dial. The section is
+written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn resumes
+with it.
+
+**Learning from sessions** (`learning::sessions`, run by `learning.rs`): for a learner with a profile, every tutor
+chat touched since the profile was made (`since`) counts once finished: its lesson plan done, or quiet for 20
+minutes; `GET /learning` runs a pass, and `GET /learning/tune` (the lesson finishing on screen) runs one for that
+chat at once. Only its messages after the last pass that had something to say are read (`learning_sessions`,
+migration 023). From them: checks answered right after a step with a picture vs after a text-only step (3+ each) →
+what leads, target 50 + 50 × the gap in the two rates; Let me try one vs Show me another example + Just tell me (3+)
+→ how a new idea starts; Got it vs Explain it differently (3+) → chunk size; "Why does that work?" side threads per
+lesson step (4+ steps) → why first; right among all checks and stuck presses (6+) → how hard it pushes; the average
+length of explain-back answers (2+; 300 characters reads as 100) → how you prove it; wrong answers fixed on the next
+check vs asking for the next step or the solution (3+) → when you're stuck; right answers held when the tutor's next
+question pushed back ("are you sure", "what about"…; 2+) → when you're right. Each dial with a target moves 25% of
+the way toward it (rounded), at most 8 a session, not at all under 2, only toward the side the evidence points to (a
+dial already past the target on that side stays), and never when the learner turned it by hand, by undoing, or with
+the tuning question in the last 14 days. Each move's why names the session and the numbers
+("From Processes, system calls & context switches: you answered 4 of 5 right after pictures vs 2 of 5 after text").
+Storage: migration 022 (`account.learning_json`, `chats.mode`, `chats.strictness`, `learning_tunes` for the one
+tuning question per chat); 023 (`learning_sessions`, and a profile that had only skipped the old lab is cleared).
+Profiles stored before are upgraded as they are read (`learning::read_profile`).
 
 ### Teach first (`agent/lesson.rs`)
 

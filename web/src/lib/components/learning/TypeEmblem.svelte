@@ -9,18 +9,16 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 
 	/**
-	 * A learning type's mark: a square of the theme's dither rising from a corner that differs per type, the type's
-	 * glyph in ink over it. `size` in px. Unknown ids get the compass.
+	 * A learning type's mark: a square of the theme's dither, dense at the top and thinning downward (the same for
+	 * every type), the type's glyph in ink over it. `size` in px. Unknown ids get the compass.
 	 */
 	let { id, size = 64 }: { id: string; size?: number } = $props();
 	const GLYPH = { sparring: Swords, apprentice: Footprints, cartographer: Compass, storyteller: BookOpenText, tinkerer: Wrench, sprinter: Zap };
-	const RAMP = { sparring: 'up', apprentice: 'right', cartographer: 'center', storyteller: 'left', tinkerer: 'down', sprinter: 'right' } as const;
 	const Glyph = $derived(GLYPH[id as keyof typeof GLYPH] ?? Compass);
-	const ramp = $derived(RAMP[id as keyof typeof RAMP] ?? 'up');
 </script>
 
 <span class="emblem" style:--s={`${size}px`}>
-	<DitherFill {ramp} from={-0.2} to={0.95} cell={Math.max(2, Math.round(size / 24))} colors={ink.sweep} />
+	<DitherFill ramp="up" from={-0.2} to={0.95} cell={Math.max(2, Math.round(size / 24))} colors={ink.sweep} />
 	<span class="glyph"><Glyph size={Math.round(size * 0.42)} strokeWidth={1.75} aria-hidden="true" /></span>
 </span>
 

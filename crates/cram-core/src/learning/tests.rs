@@ -1,88 +1,57 @@
 use super::*;
 use crate::testutil::*;
-use contract::{
-    Author, ChatMessage, LessonChoice, LessonResponse, PairSide, Widget, WidgetKind, WidgetReply, WorkedStep,
-};
+use contract::{Author, ChatMessage, LessonChoice, LessonResponse, LessonStep, Widget, WidgetKind, WidgetReply};
 
-fn answer(id: &str, dial: DialId, side: PairSide, ms: u32) -> PairAnswer {
-    PairAnswer { pair_id: id.into(), dial, side, ms }
-}
-
-fn all(side: PairSide, ms: u32) -> Vec<PairAnswer> {
-    let plan = [
-        DialId::Start,
-        DialId::See,
-        DialId::Hook,
-        DialId::Pace,
-        DialId::Push,
-        DialId::Prove,
-        DialId::Start,
-        DialId::Push,
-    ];
-    plan.iter().enumerate().map(|(i, d)| answer(&format!("p{i}"), *d, side, ms)).collect()
-}
-
-const MID: Dials = Dials { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 };
+const MID: Dials = MIDDLE;
 
 // ───────────────────────────── catalog ─────────────────────────────
 
 #[test]
-fn the_catalog_has_six_dials_and_six_types_with_three_promises_each() {
+fn the_catalog_has_twelve_dials_in_three_groups_and_six_types_with_three_promises_each() {
     let c = catalog();
     let ids: Vec<DialId> = c.dials.iter().map(|d| d.id).collect();
     assert_eq!(ids, DIALS.to_vec());
+    assert_eq!(c.dials.len(), 12);
+    assert!(c.dials.iter().all(|d| !d.low.does.is_empty() && !d.high.does.is_empty() && !d.evidence.is_empty()));
+    let names: Vec<&str> = c.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["How it teaches", "How it checks", "How it talks"]);
+    let grouped: Vec<DialId> = c.groups.iter().flat_map(|g| g.dials.clone()).collect();
+    assert_eq!(grouped, DIALS.to_vec());
     let types: Vec<&str> = c.types.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(types, ["sparring", "apprentice", "cartographer", "storyteller", "tinkerer", "sprinter"]);
     assert!(c.types.iter().all(|t| t.promises.len() == 3 && !t.lineage.is_empty()));
-    assert_eq!(c.types[0].dials, Dials { start: 90, see: 35, hook: 30, pace: 35, push: 90, prove: 85 });
+    assert_eq!(c.types[0].dials, dials([90, 35, 30, 35, 85, 85, 90, 70, 90, 90, 85, 80]));
     assert_eq!(c.dials[1].high.label, "The picture");
 }
 
-// ───────────────────────────── scoring ─────────────────────────────
-
 #[test]
-fn no_answers_leave_every_dial_in_the_middle() {
-    assert_eq!(score(&[]), MID);
-}
-
-#[test]
-fn all_high_answers_push_every_dial_high_and_all_low_ones_low() {
-    let high = score(&all(PairSide::High, 5000));
-    for d in DIALS {
-        assert!(get(&high, d) >= 70, "{d:?} = {}", get(&high, d));
+fn every_type_takes_a_side_on_the_new_socratic_dials() {
+    let sparring = type_def_of("sparring").unwrap().dials;
+    for d in [DialId::Place, DialId::Defend, DialId::Stuck, DialId::Tone, DialId::Map] {
+        assert!(get(&sparring, d) >= 80, "{d:?}");
     }
-    let low = score(&all(PairSide::Low, 5000));
-    for d in DIALS {
-        assert!(get(&low, d) <= 30, "{d:?} = {}", get(&low, d));
-    }
+    let apprentice = type_def_of("apprentice").unwrap().dials;
+    assert!(apprentice.stuck <= 25 && apprentice.defend <= 25);
+    assert!(type_def_of("sprinter").unwrap().dials.review >= 90);
 }
 
 #[test]
-fn same_keeps_a_dial_at_fifty_and_pulls_a_leaning_one_back() {
-    let same = score(&all(PairSide::Same, 3000));
-    assert_eq!(same, MID);
-    let back = score(&[answer("a", DialId::See, PairSide::High, 6000), answer("b", DialId::See, PairSide::Same, 6000)]);
-    let once = score(&[answer("a", DialId::See, PairSide::High, 6000)]);
-    assert!(back.see > 50 && back.see < once.see);
-}
-
-#[test]
-fn two_picks_on_one_dial_move_it_further_than_one() {
-    let one = score(&[answer("a", DialId::Start, PairSide::High, 6000)]);
-    let two =
-        score(&[answer("a", DialId::Start, PairSide::High, 6000), answer("b", DialId::Start, PairSide::High, 6000)]);
-    assert!(two.start > one.start);
-    assert_eq!(one.see, 50);
-}
-
-#[test]
-fn a_fast_pick_counts_a_little_more_than_a_slow_one() {
-    let fast = score(&[answer("a", DialId::Pace, PairSide::High, 900)]);
-    let slow = score(&[answer("a", DialId::Pace, PairSide::High, 12_000)]);
-    assert!(fast.pace > slow.pace);
-    assert!(fast.pace - slow.pace <= 15);
-    assert_eq!(slow.pace, 73);
-    assert_eq!(fast.pace, 84);
+fn a_profile_stored_before_the_new_dials_reads_them_as_the_middle_and_drops_the_lab() {
+    let old = r#"{"dials":{"start":90,"see":20,"hook":50,"pace":50,"push":80,"prove":60},"answers":[],"mix":[],
+        "promises":[{"id":"x","text":"Pointers comes with a picture","dial":null,"origin":"you","struck":true}],
+        "labAt":5,"courseId":"c","moves":[{"dial":"see","from":50,"to":20,"at":4,"why":"From the lab"}],
+        "skipped":false,"updatedAt":9}"#;
+    let p = read_profile(old).unwrap();
+    assert_eq!((p.dials.start, p.dials.see, p.dials.place, p.dials.map), (90, 20, 50, 50));
+    let m = &p.moves[0];
+    assert_eq!((m.id.as_str(), m.source, m.undone, m.chat_id.as_deref()), ("4-see-0", MoveSource::Hand, false, None));
+    assert_eq!(p.since, 9);
+    assert_eq!(p.mix, mix(&p.dials));
+    assert_eq!(p.promises, promises(&p.dials), "older wordings go");
+    // today's shape reads back as written
+    let mut now = neutral(NOW);
+    preset(&mut now, "tinkerer", NOW + 1).unwrap();
+    assert_eq!(read_profile(&serde_json::to_string(&now).unwrap()).unwrap(), now);
 }
 
 // ───────────────────────────── mix ─────────────────────────────
@@ -100,18 +69,12 @@ fn a_types_own_dials_mix_to_that_type_alone() {
 
 #[test]
 fn dials_between_two_types_mix_the_nearest_two_with_shares() {
-    // 70% of the way from the Tinkerer to the Sparring Partner, the two nearest each other.
-    let s = Dials { start: 90, see: 35, hook: 30, pace: 35, push: 90, prove: 85 };
-    let c = Dials { start: 95, see: 60, hook: 20, pace: 30, push: 70, prove: 40 };
-    let lerp = |a: u8, b: u8| (f64::from(a) * 0.7 + f64::from(b) * 0.3).round() as u8;
-    let d = Dials {
-        start: lerp(s.start, c.start),
-        see: lerp(s.see, c.see),
-        hook: lerp(s.hook, c.hook),
-        pace: lerp(s.pace, c.pace),
-        push: lerp(s.push, c.push),
-        prove: lerp(s.prove, c.prove),
-    };
+    // 70% of the way from the Tinkerer to the Sparring Partner.
+    let (s, c) = (type_def_of("sparring").unwrap().dials, type_def_of("tinkerer").unwrap().dials);
+    let mut d = MID;
+    for id in DIALS {
+        set(&mut d, id, (f64::from(get(&s, id)) * 0.7 + f64::from(get(&c, id)) * 0.3).round() as u8);
+    }
     let m = mix(&d);
     assert_eq!(m[0].type_id, "sparring");
     assert_eq!(m[1].type_id, "tinkerer");
@@ -121,227 +84,125 @@ fn dials_between_two_types_mix_the_nearest_two_with_shares() {
 
 #[test]
 fn the_nearest_type_always_has_at_least_half() {
-    for d in [MID, score(&all(PairSide::High, 2000)), score(&all(PairSide::Low, 2000))] {
+    for d in [MID, dials([100; 12]), dials([0; 12]), dials([0, 100, 0, 100, 0, 100, 0, 100, 0, 100, 0, 100])] {
         let m = mix(&d);
         assert!(m[0].share >= 50 && m[0].share + m[1].share == 100);
     }
 }
 
-#[test]
-fn dials_off_the_line_between_two_types_still_give_the_second_a_real_share() {
-    // Tries first and wants the picture, small steps: nearest the Tinkerer, then the Sparring Partner, and the
-    // projection onto the line between them lands beyond the Tinkerer.
-    let d = Dials { start: 94, see: 83, hook: 50, pace: 17, push: 50, prove: 50 };
-    let m = mix(&d);
-    assert_eq!((m[0].type_id.as_str(), m[1].type_id.as_str()), ("tinkerer", "sparring"));
-    assert_eq!((m[0].share, m[1].share), (63, 37));
-}
-
-// ───────────────────────────── pairs from the course ─────────────────────────────
-
-struct Fixture {
-    units: Vec<Unit>,
-    prereqs: Vec<Prereq>,
-    cards: Vec<Card>,
-    lessons: Vec<Taught>,
-}
-
-fn cpp() -> Fixture {
-    let mut ptr = unit("ptr", "Memory", 3, NOW);
-    ptr.title = "Pointers and references".into();
-    ptr.summary = "A pointer holds an address; a reference is another name for an object.".into();
-    ptr.objectives = vec!["Dereference a pointer".into(), "Tell a reference from a pointer".into()];
-    let mut raii = unit("raii", "Memory", 3, NOW);
-    raii.title = "RAII and destructors".into();
-    raii.summary = "Resources are owned by objects and freed when they go out of scope.".into();
-    let mut tmpl = unit("tmpl", "Generics", 2, NOW);
-    tmpl.title = "Function templates".into();
-    tmpl.summary = "One definition, instantiated per type.".into();
-    let mut vars = unit("vars", "Basics", 1, NOW);
-    vars.title = "Variables and types".into();
-    let mut empty = unit("lambda", "Generics", 1, NOW);
-    empty.title = "Lambdas".into();
-    let mut problem = new_card("k1", "ptr");
-    problem.kind = CardKind::Problem;
-    problem.front = "What does `*p` evaluate to after `int x = 4; int* p = &x;`?".into();
-    problem.back = "`4`: `*p` reads the int that `p` points at.".into();
-    problem.hint = "`&x` is the address of `x`.".into();
-    problem.explanation = "Dereferencing follows the address back to the object.".into();
-    let mut basic = new_card("k2", "ptr");
-    basic.front = "Can a reference be reseated?".into();
-    basic.back = "No: it names one object for its whole life.".into();
-    let mut explain = new_card("k3", "raii");
-    explain.kind = CardKind::Explain;
-    explain.front = "Explain why RAII makes exceptions safe.".into();
-    explain.back = "Destructors run during unwinding, so owned resources are released.".into();
-    let mut cloze = new_card("k4", "tmpl");
-    cloze.kind = CardKind::Cloze;
-    cloze.front = "A template is instantiated {{per type}} it is used with.".into();
-    cloze.back = String::new();
-    let mut vcard = new_card("k6", "vars");
-    vcard.front = "What is the type of `3.0f`?".into();
-    vcard.back = "`float`".into();
-    let mut fig = new_card("k5", "raii");
-    fig.back = "Scope ends:\n\n```mermaid\nflowchart LR\n  a[\"open\"] --> b[\"close\"]\n```".into();
-    let lessons = vec![Taught {
-        unit_ids: vec!["ptr".into()],
-        step: LessonStep {
-            id: "l1".into(),
-            title: "Dereferencing".into(),
-            explanation: "Follow the arrow.".into(),
-            picture: String::new(),
-            worked_example: vec![
-                WorkedStep { step: "`p` holds `&x`".into(), why: "it was initialised with x's address".into() },
-                WorkedStep { step: "`*p` is `x`, which is `4`".into(), why: "`*` follows the address".into() },
-            ],
-            objective: "Dereference a pointer".into(),
-            outline_step: None,
-            awaits: false,
-            response: None,
-        },
-    }];
-    Fixture {
-        units: vec![ptr, raii, tmpl, vars, empty],
-        prereqs: vec![edge("vars", "ptr"), edge("ptr", "raii")],
-        cards: vec![problem, basic, explain, cloze, fig, vcard],
-        lessons,
-    }
-}
-
-fn content(f: &Fixture) -> CourseContent<'_> {
-    CourseContent { units: &f.units, prereqs: &f.prereqs, cards: &f.cards, lessons: &f.lessons }
-}
-
-#[test]
-fn eight_pairs_cover_every_dial_with_start_and_push_twice() {
-    let f = cpp();
-    let ps = pairs(&content(&f)).unwrap();
-    assert_eq!(ps.len(), 8);
-    for d in DIALS {
-        let n = ps.iter().filter(|p| p.dial == d).count();
-        let want = if matches!(d, DialId::Start | DialId::Push) { 2 } else { 1 };
-        assert_eq!(n, want, "{d:?}");
-    }
-    let ids: std::collections::HashSet<&str> = ps.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids.len(), 8);
-}
-
-#[test]
-fn pairs_are_built_from_the_courses_own_units_and_cards() {
-    let f = cpp();
-    let ps = pairs(&content(&f)).unwrap();
-    // Weightiest units with cards first; the card-less unit is never drawn.
-    let units: Vec<&str> = ps.iter().filter_map(|p| p.unit_id.as_deref()).collect();
-    assert_eq!(&units[..4], ["ptr", "raii", "tmpl", "vars"]);
-    assert!(!units.contains(&"lambda"));
-    let all = serde_json::to_string(&ps).unwrap();
-    assert!(all.contains("Pointers and references"));
-    assert!(all.contains("int* p = &x"));
-    assert!(!all.contains("chain rule"));
-    let start = &ps[0];
-    assert_eq!(start.dial, DialId::Start);
-    assert!(start.low.text.contains("`p` holds `&x`"), "worked example from the lesson: {}", start.low.text);
-    assert!(start.high.text.contains("int* p = &x"));
-    assert!(start.high.text.contains("Have a go"));
-}
-
-#[test]
-fn a_cloze_card_is_asked_with_its_blank_hidden() {
-    let f = cpp();
-    let ps = pairs(&content(&f)).unwrap();
-    let all = serde_json::to_string(&ps).unwrap();
-    assert!(!all.contains("{{per type}}"));
-}
-
-#[test]
-fn the_picture_side_uses_a_figure_from_the_course_when_there_is_one() {
-    let f = cpp();
-    let ps = pairs(&content(&f)).unwrap();
-    let see = ps.iter().find(|p| p.dial == DialId::See).unwrap();
-    assert_eq!(see.unit_id.as_deref(), Some("raii"));
-    let fig = see.high.figure.as_deref().unwrap();
-    assert!(fig.starts_with("```mermaid") && fig.contains("open") && fig.trim_end().ends_with("```"), "{fig}");
-    assert!(see.low.figure.is_none());
-}
-
-#[test]
-fn without_a_figure_the_picture_is_the_units_place_on_the_map() {
-    let mut f = cpp();
-    f.cards.retain(|c| c.id != "k5");
-    let ps = pairs(&content(&f)).unwrap();
-    let see = ps.iter().find(|p| p.dial == DialId::See).unwrap();
-    let fig = see.high.figure.as_deref().unwrap();
-    assert!(fig.starts_with("```mermaid\nflowchart LR"), "{fig}");
-    assert!(fig.contains("Pointers and references") && fig.contains("RAII and destructors"), "{fig}");
-    crate::figure::check_markdown(fig).unwrap();
-}
-
-#[test]
-fn pairs_are_deterministic() {
-    let f = cpp();
-    assert_eq!(pairs(&content(&f)).unwrap(), pairs(&content(&f)).unwrap());
-}
-
-#[test]
-fn a_course_without_units_has_no_pairs() {
-    let f = Fixture { units: vec![], prereqs: vec![], cards: vec![], lessons: vec![] };
-    assert!(pairs(&content(&f)).is_err());
-}
-
-#[test]
-fn a_course_without_cards_still_gets_pairs_from_its_units() {
-    let mut f = cpp();
-    f.cards.clear();
-    f.lessons.clear();
-    let ps = pairs(&content(&f)).unwrap();
-    assert_eq!(ps.len(), 8);
-    assert!(ps.iter().all(|p| !p.low.text.trim().is_empty() && !p.high.text.trim().is_empty()));
-}
-
 // ───────────────────────────── the profile ─────────────────────────────
 
 #[test]
-fn finishing_the_lab_makes_a_personal_profile_worded_with_the_courses_units() {
-    let f = cpp();
-    let mut answers = all(PairSide::High, 2500);
-    answers[3].side = PairSide::Low; // pace: bite-sized
-    let p = from_lab("c1", answers.clone(), &["Pointers and references", "RAII and destructors"], NOW);
-    assert_eq!(p.answers, answers);
-    assert_eq!(p.course_id.as_deref(), Some("c1"));
-    assert_eq!(p.lab_at, Some(NOW));
-    assert_eq!(p.dials, score(&answers));
-    assert_eq!(p.mix, mix(&p.dials));
-    assert_eq!(p.promises.len(), 3);
-    let you: Vec<&Promise> = p.promises.iter().filter(|x| x.origin == "you").collect();
-    assert!(!you.is_empty());
-    assert!(you.iter().all(|x| x.dial.is_some() && !x.struck));
-    assert!(you[0].text.contains("Pointers and references"), "{}", you[0].text);
-    let ids: std::collections::HashSet<&str> = p.promises.iter().map(|x| x.id.as_str()).collect();
-    assert_eq!(ids.len(), 3);
-    drop(f);
+fn promises_come_from_the_dials_leaning_furthest_in_general_words() {
+    let mut d = MID;
+    d.see = 95;
+    d.stuck = 10;
+    d.map = 75;
+    d.pace = 60;
+    let ps = promises(&d);
+    let texts: Vec<&str> = ps.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Every new idea comes with a picture you can point at before any formula.",
+            "Wrong once? I explain it, then check again from a new angle.",
+            "A 0–5 skill map after every level change.",
+        ]
+    );
+    assert!(ps.iter().all(|p| p.origin == "you" && p.dial.is_some()));
+    assert!(texts.iter().all(|t| t.len() < 100 && !t.contains('\n')));
 }
 
 #[test]
-fn a_lab_with_no_leanings_promises_what_the_nearest_type_promises() {
-    let p = from_lab("c1", all(PairSide::Same, 3000), &["Pointers and references"], NOW);
+fn every_dial_has_a_short_promise_either_way() {
+    for id in DIALS {
+        for v in [0, 100] {
+            let mut d = MID;
+            set(&mut d, id, v);
+            let p = &promises(&d)[0];
+            assert_eq!(p.dial, Some(id));
+            assert!(p.text.len() < 100, "{}", p.text);
+        }
+    }
+}
+
+#[test]
+fn dials_with_no_lean_promise_what_the_nearest_type_promises() {
+    let p = neutral(NOW);
     let nearest = &p.mix[0].type_id;
     assert_eq!(p.promises.len(), 3);
     assert!(p.promises.iter().all(|x| &x.origin == nearest && x.dial.is_none()));
+    assert_eq!(p.since, NOW);
 }
 
 #[test]
-fn turning_dials_records_one_move_each_and_remixes() {
+fn turning_dials_records_one_move_each_remixes_and_rewrites_the_promises() {
     let mut p = neutral(NOW);
     let mut to = MID;
     to.see = 90;
     to.hook = 80;
-    let moves = turn(&mut p, to, "Dragged on You", NOW + 5);
+    let moves = turn(&mut p, to, By::hand("Dragged on You"), NOW + 5);
     assert_eq!(moves.len(), 2);
     assert_eq!(p.moves.len(), 2);
-    assert_eq!(p.moves[0], DialMove { dial: DialId::See, from: 50, to: 90, at: NOW + 5, why: "Dragged on You".into() });
+    assert_eq!(
+        p.moves[0],
+        DialMove {
+            id: format!("{}-see", NOW + 5),
+            dial: DialId::See,
+            from: 50,
+            to: 90,
+            at: NOW + 5,
+            why: "Dragged on You".into(),
+            source: MoveSource::Hand,
+            chat_id: None,
+            undone: false,
+        }
+    );
     assert_eq!(p.dials.see, 90);
     assert_eq!(p.mix, mix(&p.dials));
-    assert!(turn(&mut p, to, "again", NOW + 6).is_empty());
+    assert_eq!(p.promises, promises(&p.dials));
+    assert_eq!(p.promises[0].dial, Some(DialId::See));
+    assert!(turn(&mut p, to, By::hand("again"), NOW + 6).is_empty());
+}
+
+#[test]
+fn starting_from_a_type_loads_its_dials_as_preset_moves() {
+    let mut p = neutral(NOW);
+    let moved = preset(&mut p, "cartographer", NOW + 1).unwrap();
+    assert_eq!(p.dials, type_def_of("cartographer").unwrap().dials);
+    assert_eq!(p.mix[0].type_id, "cartographer");
+    assert!(moved.iter().all(|m| m.source == MoveSource::Preset && m.why == "Started from The Cartographer"));
+    assert!(preset(&mut p, "nobody", NOW + 2).is_err());
+}
+
+#[test]
+fn undo_moves_the_dial_back_by_what_it_moved_and_marks_it() {
+    let mut p = neutral(NOW);
+    let mut to = MID;
+    to.see = 58;
+    let m = turn(&mut p, to, By { source: MoveSource::Session, why: "From X: pictures", chat_id: Some("c") }, NOW + 1)
+        .remove(0);
+    to.see = 70;
+    turn(&mut p, to, By::hand("You moved it"), NOW + 2);
+    let back = undo(&mut p, &m.id, NOW + 3).unwrap().unwrap();
+    assert_eq!((back.from, back.to), (70, 62));
+    assert_eq!(back.source, MoveSource::Hand);
+    assert_eq!(back.why, "Undid “From X: pictures”");
+    assert!(p.moves.iter().find(|x| x.id == m.id).unwrap().undone);
+    assert!(undo(&mut p, &m.id, NOW + 4).is_err());
+    assert!(undo(&mut p, "gone", NOW + 4).is_err());
+}
+
+#[test]
+fn a_profile_keeps_its_newest_hundred_moves() {
+    let mut p = neutral(NOW);
+    for i in 0..120u8 {
+        let mut to = p.dials;
+        to.see = if i % 2 == 0 { 60 } else { 40 };
+        turn(&mut p, to, By::hand("You moved it"), NOW + Ms::from(i));
+    }
+    assert_eq!(p.moves.len(), 100);
+    assert_eq!(p.moves.last().unwrap().at, NOW + 119);
 }
 
 // ───────────────────────────── the tutor's prompt ─────────────────────────────
@@ -354,30 +215,74 @@ fn no_profile_renders_a_neutral_line() {
 
 #[test]
 fn the_learner_block_says_what_the_tutor_does_on_each_dial_with_the_promises_and_mix() {
-    let mut p = from_lab("c1", all(PairSide::High, 2500), &["Pointers and references"], NOW);
-    p.dials.pace = 52;
-    p.promises[1].struck = true;
-    let struck = p.promises[1].text.clone();
+    let mut p = neutral(NOW);
+    preset(&mut p, "sparring", NOW).unwrap();
+    let mut to = p.dials;
+    to.pace = 52;
+    turn(&mut p, to, By::hand("You moved it"), NOW + 1);
     let text = learner_block(&Learner { profile: Some(&p), mode: None, strictness: None });
     assert!(text.starts_with("## How this learner learns"), "{text}");
     assert!(text.contains("strongly toward “Let me try first”"), "{text}");
     assert!(text.contains("a question first; they reason it out before anything is explained"), "{text}");
     assert!(text.contains("Chunk size: no strong lean"), "{text}");
-    assert!(text.contains(&p.promises[0].text));
-    assert!(!text.contains(&struck));
+    for pr in &p.promises {
+        assert!(text.contains(&pr.text), "{text}");
+    }
     let first = catalog().types.into_iter().find(|t| t.id == p.mix[0].type_id).unwrap();
     assert!(text.contains(&format!("{} {}%", first.name, p.mix[0].share)), "{text}");
 }
 
 #[test]
+fn the_new_dials_reach_the_tutor_with_how_to_do_them() {
+    let mut p = neutral(NOW);
+    let mut to = MID;
+    to.place = 90;
+    to.defend = 85;
+    to.review = 80;
+    to.stuck = 90;
+    to.tone = 90;
+    to.map = 95;
+    turn(&mut p, to, By::hand("You moved it"), NOW + 1);
+    let text = learner_block(&Learner { profile: Some(&p), mode: None, strictness: None });
+    for want in [
+        "Before teaching: strongly toward “Find my level first”",
+        "When you’re right: strongly toward “Defend it”",
+        "Review: strongly toward “Surprise me”",
+        "When you’re stuck: strongly toward “Narrower questions”",
+        "Feedback: strongly toward “Blunt, no flattery”",
+        "Show progress: strongly toward “Skill map”",
+        "ask 3–5 probing ones, easy to hard, one at a time, and teach nothing until they're answered",
+        "Explain directly only after 2–3 failed tries",
+        "play devil's advocate",
+        "re-test an earlier part of the topic without warning",
+        "No flattery",
+        "0 unaware · 1 heard of it",
+    ] {
+        assert!(text.contains(want), "missing {want}: {text}");
+    }
+    // leaning low: the low pole's line and no how-to
+    let mut low = neutral(NOW);
+    let mut to = MID;
+    to.map = 10;
+    to.stuck = 10;
+    turn(&mut low, to, By::hand("You moved it"), NOW + 1);
+    let text = learner_block(&Learner { profile: Some(&low), mode: None, strictness: None });
+    assert!(text.contains("Show progress: strongly toward “Out of the way”"), "{text}");
+    assert!(text.contains("a wrong answer gets the explanation right away"), "{text}");
+    assert!(!text.contains("How to do those"), "{text}");
+}
+
+#[test]
 fn a_chats_mode_and_strictness_override_the_profile() {
-    let p = from_lab("c1", all(PairSide::High, 2500), &["Pointers and references"], NOW);
+    let mut p = neutral(NOW);
+    preset(&mut p, "sparring", NOW).unwrap();
     let text = learner_block(&Learner { profile: Some(&p), mode: Some("apprentice"), strictness: Some(10) });
     assert!(text.contains("The Apprentice"), "{text}");
     assert!(text.contains("strongly toward “Show me one solved”"), "{text}");
     assert!(text.contains("Every new idea starts with one fully worked example."), "{text}");
     assert!(!text.contains(&p.promises[0].text));
     assert!(text.contains("strongly toward “Build momentum” (10/100, set for this chat)"), "{text}");
+    assert!(!text.contains("A level goes up only on 2+ independent checks"), "{text}");
 }
 
 // ───────────────────────────── tuning ─────────────────────────────
@@ -480,20 +385,21 @@ fn a_chat_the_learner_never_spoke_in_asks_nothing() {
 }
 
 #[test]
-fn a_tuning_answer_turns_its_dial_and_records_why() {
+fn a_tuning_answer_turns_its_dial_and_records_why_as_the_learners_choice() {
     let msgs = [msg(Author::Learner, "Just tell me")];
     let q = tune_question("ch", &msgs).unwrap();
     let mut p = neutral(NOW);
     p.dials.start = 80;
     let i = q.choices.iter().position(|c| c.delta < 0).unwrap();
-    let moved = apply_tune(&mut p, &q, i, "Pointers", NOW + 1).unwrap().unwrap();
+    let moved = apply_tune(&mut p, &q, i, ("ch", "Pointers"), NOW + 1).unwrap().unwrap();
     assert_eq!(moved.dial, DialId::Start);
     assert_eq!(moved.from, 80);
     assert_eq!(i32::from(moved.to), 80 + i32::from(q.choices[i].delta));
     assert!(moved.why.contains("Pointers") && moved.why.contains(&q.choices[i].label));
+    assert_eq!((moved.source, moved.chat_id.as_deref()), (MoveSource::Tune, Some("ch")));
     assert_eq!(p.dials.start, moved.to);
     assert_eq!(p.moves.last(), Some(&moved));
     let same = q.choices.iter().position(|c| c.delta == 0).unwrap();
-    assert_eq!(apply_tune(&mut p, &q, same, "Pointers", NOW + 2).unwrap(), None);
-    assert!(apply_tune(&mut p, &q, 9, "Pointers", NOW + 3).is_err());
+    assert_eq!(apply_tune(&mut p, &q, same, ("ch", "Pointers"), NOW + 2).unwrap(), None);
+    assert!(apply_tune(&mut p, &q, 9, ("ch", "Pointers"), NOW + 3).is_err());
 }

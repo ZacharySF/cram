@@ -129,8 +129,6 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/profile/local", get(local_profile).put(put_local_profile))
         .route("/learning", get(learning_profile).patch(patch_learning))
         .route("/learning/catalog", get(learning_catalog))
-        .route("/learning/pairs", post(lab_pairs))
-        .route("/learning/finish", post(finish_lab))
         .route("/learning/tune", get(tune_question).post(answer_tune))
         .route("/profile/local/photo", get(local_photo).put(put_local_photo).delete(delete_local_photo))
         .route("/profile/courses/{share_id}", axum::routing::delete(remove_from_profile))
@@ -1025,14 +1023,6 @@ async fn learning_profile(State(app): S) -> J<Option<LearningProfile>> {
 
 async fn patch_learning(State(app): S, Json(b): Json<LearningPatch>) -> J<LearningProfile> {
     Ok(Json(learning::patch(&app, b).await?))
-}
-
-async fn lab_pairs(State(app): S, Json(b): Json<LabStart>) -> J<Vec<LabPair>> {
-    Ok(Json(learning::lab_pairs(&app, b.course_id).await?))
-}
-
-async fn finish_lab(State(app): S, Json(b): Json<LabFinish>) -> J<LearningProfile> {
-    Ok(Json(learning::finish(&app, b).await?))
 }
 
 #[derive(Deserialize)]

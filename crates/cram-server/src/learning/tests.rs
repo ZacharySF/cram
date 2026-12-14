@@ -1,5 +1,6 @@
-//! The learning type against a real database, without agents: the lab's pairs from a course, finishing, turning
-//! dials, the one tuning question after a chat, a chat's own mode, and the tutor's system prompt.
+//! The learning type against a real database, without agents: turning dials, starting from a type, undoing, the
+//! dials learning from finished tutor sessions, the one tuning question after a chat, a chat's own mode, and the
+//! tutor's system prompt.
 
 use std::sync::Arc;
 
@@ -81,8 +82,81 @@ async fn cpp(app: &Arc<App>) -> (Course, Vec<Unit>) {
     (course, units)
 }
 
-fn answers(pairs: &[LabPair], side: PairSide) -> Vec<PairAnswer> {
-    pairs.iter().map(|p| PairAnswer { pair_id: p.id.clone(), dial: p.dial, side, ms: 2500 }).collect()
+/// Stores a message in the chat at `at` (the chat's `updated_at` follows).
+async fn put(app: &Arc<App>, chat_id: &str, at: Ms, f: impl FnOnce(&mut ChatMessage)) {
+    let mut m = ChatMessage {
+        id: new_id(),
+        chat_id: chat_id.to_owned(),
+        author: Author::Agent,
+        text: String::new(),
+        tool: None,
+        widget: None,
+        at,
+        entry_id: String::new(),
+        lesson: None,
+        outline: None,
+        images: vec![],
+    };
+    f(&mut m);
+    app.db.call(move |c| db::insert_message(c, &m)).await.expect("message");
+}
+
+fn step(m: &mut ChatMessage, picture: bool) {
+    m.lesson = Some(Box::new(LessonStep {
+        id: new_id(),
+        title: "A step".into(),
+        explanation: "How it works.".into(),
+        picture: if picture { "```mermaid\nflowchart LR\n  a --> b\n```".into() } else { String::new() },
+        worked_example: vec![],
+        objective: String::new(),
+        outline_step: None,
+        awaits: false,
+        response: None,
+    }));
+}
+
+fn check(m: &mut ChatMessage, correct: bool) {
+    m.widget = Some(Widget {
+        id: new_id(),
+        kind: WidgetKind::Choice,
+        prompt: "Which?".into(),
+        choices: vec!["a".into(), "b".into()],
+        ask_confidence: false,
+        ask_thinking: false,
+        reply: Some(WidgetReply {
+            answer: "a".into(),
+            confidence: None,
+            sure: None,
+            thinking: String::new(),
+            stuck: None,
+            correct: Some(correct),
+        }),
+        answer: Some(0),
+        explanation: None,
+    });
+}
+
+/// A session: five checks after a picture (4 right), five after words (2 right), from `at` on.
+async fn pictures_beat_words(app: &Arc<App>, chat_id: &str, at: Ms) {
+    let mut t = at;
+    for (picture, results) in [(true, [true, true, false, true, true]), (false, [true, false, false, true, false])] {
+        put(app, chat_id, t, |m| step(m, picture)).await;
+        for ok in results {
+            t += 1000;
+            put(app, chat_id, t, |m| check(m, ok)).await;
+        }
+        t += 1000;
+    }
+}
+
+const MIN: Ms = 60 * 1000;
+
+/// A profile made `ago` ms before now.
+async fn profile_made(app: &Arc<App>, ago: Ms) -> LearningProfile {
+    let p = cram_core::learning::neutral(now_ms() - ago);
+    let copy = p.clone();
+    app.db.call(move |c| db::set_learning(c, &copy)).await.expect("profile");
+    p
 }
 
 async fn tutor_chat(app: &Arc<App>, course: &Course, unit: &Unit) -> ChatRow {
@@ -117,69 +191,82 @@ async fn say(app: &Arc<App>, chat_id: &str, author: Author, text: &str) {
 }
 
 #[tokio::test]
-async fn the_labs_pairs_tell_the_courses_own_units() {
-    let app = app("pairs");
-    let (course, units) = cpp(&app).await;
-    let pairs = lab_pairs(&app, course.id.clone()).await.expect("pairs");
-    assert_eq!(pairs.len(), 8);
-    let all = serde_json::to_string(&pairs).expect("json");
-    for u in &units {
-        assert!(all.contains(&u.title), "{} missing", u.title);
-    }
-    assert!(all.contains("int* p = &x"));
-    assert!(pairs.iter().all(|p| p.unit_id.as_ref().is_some_and(|id| units.iter().any(|u| &u.id == id))));
-    let see = pairs.iter().find(|p| p.dial == DialId::See).expect("see");
-    assert!(see.high.figure.as_deref().is_some_and(|f| f.starts_with("```mermaid")));
-    assert!(lab_pairs(&app, "nope".into()).await.is_err());
-    std::fs::remove_dir_all(&app.data).ok();
-}
-
-#[tokio::test]
-async fn finishing_the_lab_stores_a_personal_profile_and_says_so() {
-    let app = app("finish");
-    let (course, units) = cpp(&app).await;
-    assert_eq!(profile(&app).await.expect("none yet"), None);
-    let mut events = app.events.subscribe();
-    let pairs = lab_pairs(&app, course.id.clone()).await.expect("pairs");
-    let p = finish(&app, LabFinish { course_id: course.id.clone(), answers: answers(&pairs, PairSide::High) })
-        .await
-        .expect("finish");
-    assert!(p.dials.start > 70 && p.dials.push > 70);
-    assert_eq!(p.course_id.as_deref(), Some(course.id.as_str()));
-    assert!(p.lab_at.is_some());
-    assert_eq!(p.mix.iter().map(|s| u32::from(s.share)).sum::<u32>(), 100);
-    assert!(p.promises.iter().any(|x| x.origin == "you" && x.text.contains(&units[0].title)), "{:?}", p.promises);
-    assert_eq!(profile(&app).await.expect("stored"), Some(p));
-    assert!(matches!(events.recv().await, Ok(Event::LearningChanged)));
-    let bad = LabFinish { course_id: course.id.clone(), answers: vec![] };
-    assert!(finish(&app, bad).await.is_err(), "no answers, no type");
-    std::fs::remove_dir_all(&app.data).ok();
-}
-
-#[tokio::test]
-async fn patching_turns_dials_with_one_move_each_and_can_skip() {
+async fn patching_turns_dials_starts_from_a_type_and_undoes() {
     let app = app("patch");
-    let skipped = patch(&app, LearningPatch { dials: None, promises: None, skipped: Some(true), why: String::new() })
+    assert_eq!(profile(&app).await.expect("none yet"), None);
+    let p = patch(&app, LearningPatch { preset: Some("cartographer".into()), ..LearningPatch::default() })
         .await
-        .expect("skip");
-    assert!(skipped.skipped);
-    assert_eq!(skipped.dials, cram_core::learning::MIDDLE);
-    let mut to = skipped.dials;
-    to.see = 85;
-    let p = patch(&app, LearningPatch { dials: Some(to), promises: None, skipped: None, why: "More pictures".into() })
+        .expect("preset");
+    assert_eq!(p.dials, cram_core::learning::type_def_of("cartographer").unwrap().dials);
+    assert!(p.moves.iter().all(|m| m.source == MoveSource::Preset));
+    assert!(p.since > 0);
+    let mut to = p.dials;
+    to.see = 40;
+    let p = patch(&app, LearningPatch { dials: Some(to), why: "Words first".into(), ..LearningPatch::default() })
         .await
         .expect("turn");
-    assert_eq!(p.moves.len(), 1);
-    assert_eq!((p.moves[0].dial, p.moves[0].from, p.moves[0].to), (DialId::See, 50, 85));
-    assert_eq!(p.moves[0].why, "More pictures");
+    let last = p.moves.last().unwrap().clone();
+    assert_eq!((last.dial, last.from, last.to, last.why.as_str()), (DialId::See, 90, 40, "Words first"));
     assert_eq!(p.mix, cram_core::learning::mix(&p.dials));
+    assert_eq!(p.promises, cram_core::learning::promises(&p.dials), "written from the dials on every change");
+    let p = patch(&app, LearningPatch { undo: Some(last.id.clone()), ..LearningPatch::default() }).await.expect("undo");
+    assert_eq!(p.dials.see, 90);
+    assert!(p.moves.iter().find(|m| m.id == last.id).unwrap().undone);
+    assert!(patch(&app, LearningPatch { undo: Some(last.id), ..LearningPatch::default() }).await.is_err());
     let mut too_far = to;
     too_far.hook = 101;
-    assert!(
-        patch(&app, LearningPatch { dials: Some(too_far), promises: None, skipped: None, why: String::new() })
-            .await
-            .is_err()
+    assert!(patch(&app, LearningPatch { dials: Some(too_far), ..LearningPatch::default() }).await.is_err());
+    assert!(patch(&app, LearningPatch { preset: Some("wizard".into()), ..LearningPatch::default() }).await.is_err());
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
+async fn a_finished_tutor_session_moves_the_dials_once_with_a_why_and_undo_puts_it_back() {
+    let app = app("sessions");
+    let (course, units) = cpp(&app).await;
+    profile_made(&app, 3 * 60 * MIN).await;
+    let row = tutor_chat(&app, &course, &units[0]).await;
+    pictures_beat_words(&app, &row.chat.id, now_ms() - 60 * MIN).await;
+    let mut events = app.events.subscribe();
+    let p = profile(&app).await.expect("learned").expect("profile");
+    let see = p.moves.iter().find(|m| m.dial == DialId::See).expect("See moved").clone();
+    assert_eq!((see.from, see.to, see.source), (50, 55, MoveSource::Session));
+    assert_eq!(see.chat_id.as_deref(), Some(row.chat.id.as_str()));
+    assert_eq!(
+        see.why,
+        "From Learning Pointers and references: you answered 4 of 5 right after pictures vs 2 of 5 after text"
     );
+    assert!(matches!(events.recv().await, Ok(Event::LearningChanged)));
+    // the same session counts once
+    assert_eq!(profile(&app).await.expect("again").expect("profile"), p);
+    let back = patch(&app, LearningPatch { undo: Some(see.id.clone()), ..LearningPatch::default() }).await.expect("undo");
+    assert_eq!(back.dials.see, 50);
+    // a new session on that chat leaves See alone now that the learner chose it
+    pictures_beat_words(&app, &row.chat.id, now_ms() - 30 * MIN).await;
+    let after = profile(&app).await.expect("learned").expect("profile");
+    assert_eq!(after.dials.see, 50);
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
+async fn sessions_wait_until_finished_and_count_only_after_the_profile_was_made() {
+    let app = app("waits");
+    let (course, units) = cpp(&app).await;
+    // no profile: nothing is learned and none is made
+    let early = tutor_chat(&app, &course, &units[0]).await;
+    pictures_beat_words(&app, &early.chat.id, now_ms() - 5 * 60 * MIN).await;
+    assert_eq!(profile(&app).await.expect("none"), None);
+    // made after that session: it doesn't count
+    profile_made(&app, 2 * 60 * MIN).await;
+    assert!(profile(&app).await.expect("p").expect("profile").moves.is_empty());
+    // a session still going (quiet for minutes, not 20) waits
+    let live = tutor_chat(&app, &course, &units[1]).await;
+    pictures_beat_words(&app, &live.chat.id, now_ms() - 2 * MIN).await;
+    assert!(profile(&app).await.expect("p").expect("profile").moves.is_empty());
+    // until its lesson finishes on screen: the tuning question learns from it first
+    tune_question(&app, live.chat.id.clone()).await.expect("tune");
+    let p = profile(&app).await.expect("p").expect("profile");
+    assert!(p.moves.iter().any(|m| m.dial == DialId::See && m.chat_id.as_deref() == Some(live.chat.id.as_str())));
     std::fs::remove_dir_all(&app.data).ok();
 }
 
@@ -199,7 +286,7 @@ async fn one_tuning_question_per_chat_and_its_answer_turns_the_dial() {
     let r =
         answer_tune(&app, TuneAnswer { id: q.id.clone(), chat_id: id.clone(), choice: down }).await.expect("answer");
     let moved = r.moved.expect("moved");
-    assert_eq!((moved.dial, moved.from), (DialId::Start, 50));
+    assert_eq!((moved.dial, moved.from, moved.source), (DialId::Start, 50, MoveSource::Tune));
     assert!(moved.to < 50 && moved.why.contains(&row.chat.title));
     assert_eq!(r.profile.dials.start, moved.to);
     assert_eq!(profile(&app).await.expect("stored").expect("profile").dials.start, moved.to);
@@ -228,16 +315,29 @@ async fn the_tutors_system_prompt_carries_the_learner_and_the_chats_mode() {
     let before = system(Arc::clone(&app), row.chat.id.clone()).await;
     assert!(before.contains("## How this learner learns\nNo learning type yet"), "{before}");
 
-    let pairs = lab_pairs(&app, course.id.clone()).await.expect("pairs");
-    let p = finish(&app, LabFinish { course_id: course.id.clone(), answers: answers(&pairs, PairSide::High) })
+    let p = patch(&app, LearningPatch { preset: Some("sparring".into()), ..LearningPatch::default() })
         .await
-        .expect("finish");
+        .expect("preset");
     let text = system(Arc::clone(&app), row.chat.id.clone()).await;
     let section = text.split("## How this learner learns").nth(1).expect("the section").split("\n\nFigures:").next();
     println!("## How this learner learns{}", section.unwrap_or_default());
     assert!(text.contains("strongly toward “Let me try first”"), "{text}");
-    assert!(text.contains(&p.promises[0].text));
-    assert!(text.contains("from their own answers in CRAM’s lab"));
+    for pr in &p.promises {
+        assert!(text.contains(&pr.text), "{text}");
+    }
+    assert!(text.contains("set by the learner and tuned by their sessions"));
+    for want in [
+        "Before teaching: strongly toward “Find my level first”",
+        "When you’re right: strongly toward “Defend it”",
+        "When you’re stuck: strongly toward “Narrower questions”",
+        "Feedback: strongly toward “Blunt, no flattery”",
+        "Show progress: strongly toward “Skill map”",
+        "teach nothing until they're answered",
+        "0 unaware · 1 heard of it",
+    ] {
+        assert!(text.contains(want), "missing {want}: {text}");
+    }
+    assert!(!text.contains("Pointers and references comes with"), "promises name no units");
 
     let patch = ChatPatch {
         title: None,

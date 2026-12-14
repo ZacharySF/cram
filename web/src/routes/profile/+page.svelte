@@ -21,8 +21,8 @@
 
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
-	 * no profile, a line and "Make a profile"), then How you learn (the learning type and its six dials, or the lab's
-	 * invitation), then every course here with who can see it (changeable) and a ⋯ to delete it, beside
+	 * no profile, a line and "Make a profile"), then How you learn (the learning type and its twelve dials, the one place
+	 * to see and set them), then every course here with who can see it (changeable) and a ⋯ to delete it, beside
 	 * Settings › Account (sign in, or Go offline) in a pane exactly as tall as the list, then the Look. Signed in, "On
 	 * your profile" shows what others see, each with "Remove from profile", a line says when profile changes are still
 	 * waiting to go out, and Delete my online account sits under the account pane.

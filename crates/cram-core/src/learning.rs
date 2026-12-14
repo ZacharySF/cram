@@ -1,22 +1,49 @@
-//! The learning type: six dials that each pick between two evidence-backed teaching methods (not "visual /
-//! auditory" matching, which has no evidence behind it), the named types that sit on them, the lab's
-//! would-you-rather pairs built from the learner's own course, scoring the picks into dials, the mix of the nearest
-//! two types, personal promises, the tutor's `{{learner}}` prompt section and the one tuning question after a
-//! session. See docs/architecture.md § "Learning type".
+//! The learning type: twelve dials that each pick between two evidence-backed teaching methods (not "visual /
+//! auditory" matching, which has no evidence behind it), the named types that sit on them, the mix of the nearest
+//! two types, promises written from the dials, the tutor's `{{learner}}` prompt section, the one tuning question
+//! after a session, and (`sessions`) the dials learning from what happened in tutor sessions. See
+//! docs/architecture.md § "Learning type".
+
+pub mod sessions;
 
 use contract::{
-    Author, Card, CardKind, ChatMessage, DialDef, DialId, DialMove, DialPole, Dials, LabPair, LearningCatalog,
-    LearningProfile, LearningTypeDef, LessonChoice, LessonStep, PairAnswer, PairSide, Prereq, Promise, Telling,
-    TuneChoice, TuneQuestion, TypeShare, Unit,
+    Author, ChatMessage, DialDef, DialGroup, DialId, DialMove, DialPole, Dials, LearningCatalog, LearningProfile,
+    LearningTypeDef, LessonChoice, MoveSource, Promise, TuneChoice, TuneQuestion, TypeShare,
 };
 
 use crate::Ms;
 
-/// The dials in their fixed order.
-pub const DIALS: [DialId; 6] = [DialId::Start, DialId::See, DialId::Hook, DialId::Pace, DialId::Push, DialId::Prove];
+/// The dials in their fixed order: the catalog's, the panel's and the tutor prompt's.
+pub const DIALS: [DialId; 12] = [
+    DialId::Start,
+    DialId::See,
+    DialId::Hook,
+    DialId::Pace,
+    DialId::Place,
+    DialId::Prove,
+    DialId::Defend,
+    DialId::Review,
+    DialId::Push,
+    DialId::Stuck,
+    DialId::Tone,
+    DialId::Map,
+];
 
 /// Every dial in the middle: no lean either way.
-pub const MIDDLE: Dials = Dials { start: 50, see: 50, hook: 50, pace: 50, push: 50, prove: 50 };
+pub const MIDDLE: Dials = Dials {
+    start: 50,
+    see: 50,
+    hook: 50,
+    pace: 50,
+    place: 50,
+    prove: 50,
+    defend: 50,
+    review: 50,
+    push: 50,
+    stuck: 50,
+    tone: 50,
+    map: 50,
+};
 
 pub fn get(d: &Dials, id: DialId) -> u8 {
     match id {
@@ -24,8 +51,14 @@ pub fn get(d: &Dials, id: DialId) -> u8 {
         DialId::See => d.see,
         DialId::Hook => d.hook,
         DialId::Pace => d.pace,
-        DialId::Push => d.push,
+        DialId::Place => d.place,
         DialId::Prove => d.prove,
+        DialId::Defend => d.defend,
+        DialId::Review => d.review,
+        DialId::Push => d.push,
+        DialId::Stuck => d.stuck,
+        DialId::Tone => d.tone,
+        DialId::Map => d.map,
     }
 }
 
@@ -36,21 +69,42 @@ pub fn set(d: &mut Dials, id: DialId, v: u8) {
         DialId::See => d.see = v,
         DialId::Hook => d.hook = v,
         DialId::Pace => d.pace = v,
-        DialId::Push => d.push = v,
+        DialId::Place => d.place = v,
         DialId::Prove => d.prove = v,
+        DialId::Defend => d.defend = v,
+        DialId::Review => d.review = v,
+        DialId::Push => d.push = v,
+        DialId::Stuck => d.stuck = v,
+        DialId::Tone => d.tone = v,
+        DialId::Map => d.map = v,
     }
 }
 
-/// "start" … "prove", as on the wire.
+/// "start" … "map", as on the wire.
 pub fn dial_key(id: DialId) -> &'static str {
     match id {
         DialId::Start => "start",
         DialId::See => "see",
         DialId::Hook => "hook",
         DialId::Pace => "pace",
-        DialId::Push => "push",
+        DialId::Place => "place",
         DialId::Prove => "prove",
+        DialId::Defend => "defend",
+        DialId::Review => "review",
+        DialId::Push => "push",
+        DialId::Stuck => "stuck",
+        DialId::Tone => "tone",
+        DialId::Map => "map",
     }
+}
+
+/// Dials from values in `DIALS` order.
+pub fn dials(v: [u8; 12]) -> Dials {
+    let mut d = MIDDLE;
+    for (id, x) in DIALS.iter().zip(v) {
+        set(&mut d, *id, x);
+    }
+    d
 }
 
 // ───────────────────────────── catalog ─────────────────────────────
@@ -63,21 +117,26 @@ fn dial_def(id: DialId, name: &str, low: DialPole, high: DialPole, evidence: &st
     DialDef { id, name: name.into(), low, high, evidence: evidence.into() }
 }
 
-fn type_def(id: &str, name: &str, motto: &str, d: [u8; 6], promises: [&str; 3], lineage: &str) -> LearningTypeDef {
-    let [start, see, hook, pace, push, prove] = d;
+fn type_def(id: &str, name: &str, motto: &str, d: [u8; 12], promises: [&str; 3], lineage: &str) -> LearningTypeDef {
     LearningTypeDef {
         id: id.into(),
         name: name.into(),
         motto: motto.into(),
-        dials: Dials { start, see, hook, pace, push, prove },
+        dials: dials(d),
         promises: promises.iter().map(|p| (*p).to_owned()).collect(),
         lineage: lineage.into(),
     }
 }
 
-/// The dials and named types (`GET /api/learning/catalog`), the one copy the web reads.
+/// The dials, their groups and the named types (`GET /api/learning/catalog`), the one copy the web reads.
 pub fn catalog() -> LearningCatalog {
-    LearningCatalog { dials: dial_defs(), types: type_defs() }
+    LearningCatalog { dials: dial_defs(), groups: dial_groups(), types: type_defs() }
+}
+
+/// The panel's three groups of four, covering `DIALS` in order.
+pub fn dial_groups() -> Vec<DialGroup> {
+    let group = |name: &str, at: usize| DialGroup { name: name.into(), dials: DIALS[at..at + 4].to_vec() };
+    vec![group("How it teaches", 0), group("How it checks", 4), group("How it talks", 8)]
 }
 
 pub fn dial_defs() -> Vec<DialDef> {
@@ -111,11 +170,14 @@ pub fn dial_defs() -> Vec<DialDef> {
             "Small steps keep working memory free; longer runs suit ideas you already half know.",
         ),
         dial_def(
-            DialId::Push,
-            "How hard it pushes",
-            pole("Build momentum", "warm, quick wins first, hints offered early"),
-            pole("Earn every level", "strict: no answer until you have tried twice, levels only on proof"),
-            "Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.",
+            DialId::Place,
+            "Before teaching",
+            pole("Jump right in", "teaching starts right away, from the start of the topic"),
+            pole(
+                "Find my level first",
+                "three to five probing questions, easy to hard, place you before anything is taught",
+            ),
+            "A short diagnostic skips what you already know and finds the real gaps first.",
         ),
         dial_def(
             DialId::Prove,
@@ -123,6 +185,51 @@ pub fn dial_defs() -> Vec<DialDef> {
             pole("Drill it", "quick recall sprints and spaced cards"),
             pole("Explain it back", "you teach it back in your own words; the tutor finds the gaps"),
             "Retrieval practice and self-explanation both beat rereading; people lean to one.",
+        ),
+        dial_def(
+            DialId::Defend,
+            "When you’re right",
+            pole("Move on", "a right answer moves you straight to the next idea"),
+            pole("Defend it", "a right answer sometimes gets pushed back on (“are you sure? what about…?”) so you defend it"),
+            "Defending a right answer under pressure separates understanding from a lucky guess.",
+        ),
+        dial_def(
+            DialId::Review,
+            "Review",
+            pole("Stay on this topic", "the session stays on the topic at hand; review is left to your cards"),
+            pole("Surprise me", "earlier topics come back as surprise questions, without warning"),
+            "Mixing in earlier topics (interleaved, spaced retrieval) keeps them better than blocked practice.",
+        ),
+        dial_def(
+            DialId::Push,
+            "How hard it pushes",
+            pole("Build momentum", "warm, quick wins first, hints offered early"),
+            pole("Earn every level", "strict: a level goes up only on two independent checks, one from memory"),
+            "Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.",
+        ),
+        dial_def(
+            DialId::Stuck,
+            "When you’re stuck",
+            pole("Explain after one try", "a wrong answer gets the explanation right away, then a fresh check"),
+            pole(
+                "Narrower questions",
+                "a wrong answer gets a narrower question that exposes the slip; the explanation only after three tries",
+            ),
+            "A near miss you work through yourself sticks, but past a few tries frustration wins; this sets how many.",
+        ),
+        dial_def(
+            DialId::Tone,
+            "Feedback",
+            pole("Encouraging", "warm feedback that names what went right before what to fix"),
+            pole("Blunt, no flattery", "plain feedback, no praise: “Not quite: why would X happen if Y were true?”"),
+            "Specific feedback on the work helps; praise of the person doesn’t. This sets how much warmth wraps it.",
+        ),
+        dial_def(
+            DialId::Map,
+            "Show progress",
+            pole("Out of the way", "progress stays out of the chat unless you ask for it"),
+            pole("Skill map", "a 0–5 skill map of the topic’s parts after every level change"),
+            "Seeing where you stand helps plan the next step; for some it is only a distraction.",
         ),
     ]
 }
@@ -133,7 +240,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "sparring",
             "The Sparring Partner",
             "Ask me. Don’t tell me.",
-            [90, 35, 30, 35, 90, 85],
+            [90, 35, 30, 35, 85, 85, 90, 70, 90, 90, 85, 80],
             [
                 "One question at a time, and I wait for your answer.",
                 "Wrong? I ask a narrower question instead of giving it away.",
@@ -145,7 +252,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "apprentice",
             "The Apprentice",
             "Show me one, then let me do one.",
-            [10, 45, 40, 20, 35, 30],
+            [10, 45, 40, 20, 40, 30, 25, 40, 35, 20, 30, 50],
             [
                 "Every new idea starts with one fully worked example.",
                 "Each next example leaves one more step for you.",
@@ -157,7 +264,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "cartographer",
             "The Cartographer",
             "Show me the whole map first.",
-            [40, 90, 75, 75, 50, 60],
+            [40, 90, 75, 75, 70, 60, 45, 55, 50, 50, 45, 90],
             [
                 "Every idea comes with a picture you can point at.",
                 "We start from where it sits in the big picture.",
@@ -169,7 +276,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "storyteller",
             "The Storyteller",
             "Tell me why it matters.",
-            [45, 40, 95, 60, 40, 80],
+            [45, 40, 95, 60, 35, 80, 50, 45, 40, 55, 25, 30],
             [
                 "A real situation or analogy before any symbols.",
                 "I connect each idea to one you already know.",
@@ -181,7 +288,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "tinkerer",
             "The Tinkerer",
             "Let me break it first.",
-            [95, 60, 20, 30, 70, 40],
+            [95, 60, 20, 30, 20, 40, 65, 60, 70, 70, 70, 40],
             [
                 "You get a problem before the lesson; the near-miss teaches.",
                 "Small, hands-on steps you can test right away.",
@@ -193,7 +300,7 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
             "sprinter",
             "The Sprinter",
             "Just the moves. Then drill me.",
-            [30, 20, 10, 15, 75, 10],
+            [30, 20, 10, 15, 30, 10, 30, 90, 75, 25, 75, 65],
             [
                 "Straight to the method, no detours.",
                 "Fast recall rounds until it is automatic.",
@@ -207,41 +314,6 @@ pub fn type_defs() -> Vec<LearningTypeDef> {
 /// The named type with this id.
 pub fn type_def_of(id: &str) -> Option<LearningTypeDef> {
     type_defs().into_iter().find(|t| t.id == id)
-}
-
-// ───────────────────────────── scoring ─────────────────────────────
-
-/// How far one pick pulls its dial toward its side (of the distance left).
-const PULL: f64 = 0.45;
-/// A pick this quick (ms) or quicker counts the most; one this slow or slower counts plainly.
-const QUICK_MS: f64 = 1500.0;
-const SLOW_MS: f64 = 8000.0;
-/// How much more the quickest pick counts.
-const QUICK_BONUS: f64 = 0.5;
-
-/// The dials from the lab's picks, in order: every dial starts in the middle, each pick pulls its dial toward its
-/// side (Same toward the middle), and a quick pick a little more than a slow one. An unknown time (0) counts plainly.
-pub fn score(answers: &[PairAnswer]) -> Dials {
-    let mut d = [50.0_f64; 6];
-    for a in answers {
-        let target = match a.side {
-            PairSide::Low => 0.0,
-            PairSide::High => 100.0,
-            PairSide::Same => 50.0,
-        };
-        let weight = if a.ms == 0 {
-            1.0
-        } else {
-            1.0 + QUICK_BONUS * ((SLOW_MS - f64::from(a.ms)) / (SLOW_MS - QUICK_MS)).clamp(0.0, 1.0)
-        };
-        let i = DIALS.iter().position(|x| *x == a.dial).unwrap_or(0);
-        d[i] += (target - d[i]) * PULL * weight;
-    }
-    let mut out = MIDDLE;
-    for (i, id) in DIALS.iter().enumerate() {
-        set(&mut out, *id, d[i].round().clamp(0.0, 100.0) as u8);
-    }
-    out
 }
 
 fn sq_distance(a: &Dials, b: &Dials) -> i64 {
@@ -262,19 +334,52 @@ pub fn mix(dials: &Dials) -> Vec<TypeShare> {
 
 // ───────────────────────────── the profile ─────────────────────────────
 
-/// A profile with every dial in the middle (before the lab, or after skipping it).
+/// How many moves a profile keeps (the newest).
+const KEEP_MOVES: usize = 100;
+
+/// A profile with every dial in the middle, made `at` (sessions after it count).
 pub fn neutral(at: Ms) -> LearningProfile {
     LearningProfile {
         dials: MIDDLE,
-        answers: Vec::new(),
         mix: mix(&MIDDLE),
-        promises: Vec::new(),
-        lab_at: None,
-        course_id: None,
+        promises: promises(&MIDDLE),
         moves: Vec::new(),
-        skipped: false,
+        since: at,
         updated_at: at,
     }
+}
+
+/// A stored profile from any version: dials added since read as 50, moves from before ids get one and count as the
+/// learner's own, and a profile from before sessions counted starts counting from its last change. The mix and the
+/// promises are worked out again from the dials (so older wordings go), and fields of the lab (answers, its date
+/// and course, skipped, struck promises) are dropped.
+pub fn read_profile(json: &str) -> serde_json::Result<LearningProfile> {
+    use serde_json::{Value, json};
+    let mut v: Value = serde_json::from_str(json)?;
+    if let Some(d) = v.get_mut("dials").and_then(Value::as_object_mut) {
+        for id in DIALS {
+            d.entry(dial_key(id)).or_insert(json!(50));
+        }
+    }
+    if let Some(moves) = v.get_mut("moves").and_then(Value::as_array_mut) {
+        for (i, m) in moves.iter_mut().enumerate() {
+            let Some(m) = m.as_object_mut() else { continue };
+            let at = m.get("at").and_then(Value::as_u64).unwrap_or(0);
+            let id = format!("{at}-{}-{i}", m.get("dial").and_then(Value::as_str).unwrap_or(""));
+            m.entry("id").or_insert(json!(id));
+            m.entry("source").or_insert(json!("hand"));
+            m.entry("chatId").or_insert(Value::Null);
+            m.entry("undone").or_insert(json!(false));
+        }
+    }
+    if let Some(o) = v.as_object_mut() {
+        let updated = o.get("updatedAt").cloned().unwrap_or(json!(0));
+        o.entry("since").or_insert(updated);
+    }
+    let mut p: LearningProfile = serde_json::from_value(v)?;
+    p.mix = mix(&p.dials);
+    p.promises = promises(&p.dials);
+    Ok(p)
 }
 
 /// A dial counts as leaning once it sits this far from the middle.
@@ -282,46 +387,49 @@ const LEANS: u8 = 10;
 /// … and strongly from here.
 const STRONGLY: u8 = 25;
 
-/// What the tutor promises when a dial leans, worded around one of the course's units.
-fn promise_text(dial: DialId, high: bool, unit: &str) -> String {
+/// What the tutor promises when a dial leans: one short, general line (no course or unit names).
+fn promise_text(dial: DialId, high: bool) -> &'static str {
     match (dial, high) {
-        (DialId::Start, true) => format!("In {unit}, you get a question first; I explain after you’ve had a go."),
-        (DialId::Start, false) => {
-            format!("Every new idea in {unit} starts with one fully worked example, then the steps fade to you.")
-        }
-        (DialId::See, true) => format!("{unit} comes with a picture you can point at before any formula."),
-        (DialId::See, false) => {
-            format!("In {unit}, the precise definition and the formula come first; the picture backs them up.")
-        }
-        (DialId::Hook, true) => format!("Before the mechanics of {unit}: why it matters and where it shows up."),
-        (DialId::Hook, false) => format!("Straight to how {unit} works; what it means once it runs."),
-        (DialId::Pace, true) => format!("{unit} in one go, then a harder check at the end."),
-        (DialId::Pace, false) => format!("{unit} one small step at a time, with a check after each."),
-        (DialId::Push, true) => format!("No hints in {unit} until you’ve tried twice; a level goes up only on proof."),
-        (DialId::Push, false) => format!("Quick wins in {unit} first, and a hint as soon as you hesitate."),
-        (DialId::Prove, true) => format!("You explain {unit} back in your own words; I find the gaps."),
-        (DialId::Prove, false) => format!("Quick recall sprints on {unit}, then spaced cards bring it back."),
+        (DialId::Start, true) => "A question first on every new idea; I explain after you’ve had a go.",
+        (DialId::Start, false) => "Every new idea starts with one fully worked example, then the steps fade to you.",
+        (DialId::See, true) => "Every new idea comes with a picture you can point at before any formula.",
+        (DialId::See, false) => "The precise definition and the formula come first; a picture backs them up.",
+        (DialId::Hook, true) => "Why it matters and where it shows up, before the mechanics.",
+        (DialId::Hook, false) => "Straight to how it works; what it means once it runs.",
+        (DialId::Pace, true) => "The whole idea in one go, then a harder check at the end.",
+        (DialId::Pace, false) => "One small step at a time, with a check after each.",
+        (DialId::Place, true) => "A few questions to find your level before I teach anything.",
+        (DialId::Place, false) => "We start right away; no placement questions first.",
+        (DialId::Prove, true) => "You explain it back in your own words; I find the gaps.",
+        (DialId::Prove, false) => "Quick recall sprints, then spaced cards bring it back.",
+        (DialId::Defend, true) => "When you’re right, I sometimes push back so you can defend it.",
+        (DialId::Defend, false) => "When you’re right, we move straight on.",
+        (DialId::Review, true) => "Surprise questions on earlier topics, without warning.",
+        (DialId::Review, false) => "We stay on the topic at hand; review waits for your cards.",
+        (DialId::Push, true) => "A level goes up only on proof: two checks, one from memory.",
+        (DialId::Push, false) => "Quick wins first, and a hint as soon as you hesitate.",
+        (DialId::Stuck, true) => "Wrong? A narrower question first; I explain only after three tries.",
+        (DialId::Stuck, false) => "Wrong once? I explain it, then check again from a new angle.",
+        (DialId::Tone, true) => "Blunt feedback, no flattery.",
+        (DialId::Tone, false) => "Warm, encouraging feedback while you work it out.",
+        (DialId::Map, true) => "A 0–5 skill map after every level change.",
+        (DialId::Map, false) => "Progress stays out of the way unless you ask.",
     }
 }
 
-/// The promises for these dials: one for each of the (up to three) dials leaning furthest, worded with the course's
-/// units in turn, then the nearest type's own promises to make three.
-pub fn promises(dials: &Dials, units: &[&str]) -> Vec<Promise> {
+/// The promises for these dials: one for each of the (up to three) dials leaning furthest, then the nearest type's
+/// own promises to make three. General lines, never a course's or unit's name.
+pub fn promises(dials: &Dials) -> Vec<Promise> {
     let mut leaning: Vec<DialId> = DIALS.iter().copied().filter(|d| get(dials, *d).abs_diff(50) >= LEANS).collect();
     leaning.sort_by_key(|d| std::cmp::Reverse(get(dials, *d).abs_diff(50)));
     let mut out: Vec<Promise> = leaning
         .iter()
         .take(3)
-        .enumerate()
-        .map(|(i, d)| {
-            let unit = units.get(i % units.len().max(1)).copied().unwrap_or("every unit");
-            Promise {
-                id: format!("you-{}", dial_key(*d)),
-                text: promise_text(*d, get(dials, *d) > 50, unit),
-                dial: Some(*d),
-                origin: "you".into(),
-                struck: false,
-            }
+        .map(|d| Promise {
+            id: format!("you-{}", dial_key(*d)),
+            text: promise_text(*d, get(dials, *d) > 50).to_owned(),
+            dial: Some(*d),
+            origin: "you".into(),
         })
         .collect();
     let nearest = &mix(dials)[0].type_id;
@@ -332,413 +440,98 @@ pub fn promises(dials: &Dials, units: &[&str]) -> Vec<Promise> {
             text: text.clone(),
             dial: None,
             origin: t.id.clone(),
-            struck: false,
         }));
     }
     out
 }
 
-/// The profile the lab's answers make: the dials from the picks, the mix, and promises worded with `units` (the
-/// course's unit titles, in the order the lab drew them).
-pub fn from_lab(course_id: &str, answers: Vec<PairAnswer>, units: &[&str], at: Ms) -> LearningProfile {
-    let dials = score(&answers);
-    LearningProfile {
-        dials,
-        mix: mix(&dials),
-        promises: promises(&dials, units),
-        answers,
-        lab_at: Some(at),
-        course_id: Some(course_id.to_owned()),
-        moves: Vec::new(),
-        skipped: false,
-        updated_at: at,
+/// After the dials changed: the mix and the promises again, the newest moves kept.
+fn refresh(p: &mut LearningProfile, at: Ms) {
+    p.mix = mix(&p.dials);
+    p.promises = promises(&p.dials);
+    let extra = p.moves.len().saturating_sub(KEEP_MOVES);
+    p.moves.drain(..extra);
+    p.updated_at = at;
+}
+
+/// A move id not yet in the profile.
+fn move_id(p: &LearningProfile, dial: DialId, at: Ms) -> String {
+    let base = format!("{at}-{}", dial_key(dial));
+    let mut id = base.clone();
+    let mut n = 2;
+    while p.moves.iter().any(|m| m.id == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Who and why a turn is recorded with.
+#[derive(Debug, Clone, Copy)]
+pub struct By<'a> {
+    pub source: MoveSource,
+    pub why: &'a str,
+    pub chat_id: Option<&'a str>,
+}
+
+impl<'a> By<'a> {
+    pub fn hand(why: &'a str) -> Self {
+        By { source: MoveSource::Hand, why, chat_id: None }
     }
 }
 
-/// Turns the dials to `to`: one move per dial that changed, recorded with `why`, and the mix again.
-pub fn turn(p: &mut LearningProfile, to: Dials, why: &str, at: Ms) -> Vec<DialMove> {
+/// Turns the dials to `to`: one move per dial that changed, recorded with `by`, then the mix and promises again.
+pub fn turn(p: &mut LearningProfile, to: Dials, by: By, at: Ms) -> Vec<DialMove> {
     let mut moved = Vec::new();
     for d in DIALS {
         let (from, next) = (get(&p.dials, d), get(&to, d).min(100));
         if from != next {
-            moved.push(DialMove { dial: d, from, to: next, at, why: why.to_owned() });
+            let m = DialMove {
+                id: move_id(p, d, at),
+                dial: d,
+                from,
+                to: next,
+                at,
+                why: by.why.to_owned(),
+                source: by.source,
+                chat_id: by.chat_id.map(str::to_owned),
+                undone: false,
+            };
+            p.moves.push(m.clone());
+            moved.push(m);
             set(&mut p.dials, d, next);
         }
     }
     if !moved.is_empty() {
-        p.mix = mix(&p.dials);
-        p.moves.extend(moved.iter().cloned());
-        p.updated_at = at;
+        refresh(p, at);
     }
     moved
 }
 
-// ───────────────────────────── pairs from the course ─────────────────────────────
-
-/// A lesson step the tutor taught, with the units of the chat it was taught in.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Taught {
-    pub unit_ids: Vec<String>,
-    pub step: LessonStep,
+/// Loads a named type's dials as a starting point: `Preset` moves, which don't count as the learner's own choice.
+pub fn preset(p: &mut LearningProfile, type_id: &str, at: Ms) -> Result<Vec<DialMove>, &'static str> {
+    let t = type_def_of(type_id).ok_or("There is no such learning type.")?;
+    let why = format!("Started from {}", t.name);
+    Ok(turn(p, t.dials, By { source: MoveSource::Preset, why: &why, chat_id: None }, at))
 }
 
-/// Everything of one course the lab's pairs are told from.
-#[derive(Debug, Clone, Copy)]
-pub struct CourseContent<'a> {
-    pub units: &'a [Unit],
-    pub prereqs: &'a [Prereq],
-    pub cards: &'a [Card],
-    pub lessons: &'a [Taught],
-}
-
-/// The dial each of the eight pairs asks about, in order.
-const PLAN: [DialId; 8] =
-    [DialId::Start, DialId::See, DialId::Hook, DialId::Pace, DialId::Push, DialId::Prove, DialId::Start, DialId::Push];
-
-/// How many units the pairs are spread over.
-const UNITS_DRAWN: usize = 4;
-
-/// One unit with what the pairs tell it from.
-struct Drawn<'a> {
-    unit: &'a Unit,
-    cards: Vec<&'a Card>,
-    lessons: Vec<&'a LessonStep>,
-}
-
-impl Drawn<'_> {
-    /// The card that asks the best question: a problem, else a basic card, an explain card, a cloze.
-    fn card(&self, nth: usize) -> Option<&Card> {
-        let rank = |c: &Card| match c.kind {
-            CardKind::Problem => 0,
-            CardKind::Basic => 1,
-            CardKind::Explain => 2,
-            CardKind::Cloze => 3,
-        };
-        let mut cards = self.cards.clone();
-        cards.sort_by_key(|c| rank(c));
-        if cards.is_empty() { None } else { Some(cards[nth % cards.len()]) }
+/// Undoes a move: its dial goes back by what it moved (from where it is now), recorded as the learner's own turn so
+/// sessions leave that dial alone for a while; the move is marked undone. `None` when the dial is already there.
+pub fn undo(p: &mut LearningProfile, move_id: &str, at: Ms) -> Result<Option<DialMove>, &'static str> {
+    let i = p.moves.iter().position(|m| m.id == move_id).ok_or("That change isn’t in your history any more.")?;
+    if p.moves[i].undone {
+        return Err("That change was already undone.");
     }
-
-    fn question(&self, nth: usize) -> String {
-        match self.card(nth) {
-            Some(c) => question(c),
-            None => format!("What does {} let you do?", self.unit.title),
-        }
-    }
-
-    fn answer(&self, nth: usize) -> String {
-        match self.card(nth) {
-            Some(c) => answer(c),
-            None => self.about(),
-        }
-    }
-
-    /// Why the answer holds: the card's explanation, else its hint, else the unit's summary.
-    fn why(&self, nth: usize) -> String {
-        self.card(nth)
-            .and_then(|c| [&c.explanation, &c.hint].into_iter().find(|s| !s.trim().is_empty()))
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_else(|| self.about())
-    }
-
-    fn hint(&self, nth: usize) -> String {
-        match self.card(nth) {
-            Some(c) if !c.hint.trim().is_empty() => c.hint.trim().to_owned(),
-            Some(c) if !c.explanation.trim().is_empty() => first_sentence(&c.explanation),
-            _ => format!("Start from what {} is for: {}.", self.unit.title, self.objective().to_lowercase()),
-        }
-    }
-
-    fn about(&self) -> String {
-        let s = self.unit.summary.trim();
-        if s.is_empty() { format!("{}: {}.", self.unit.title, self.objective()) } else { s.to_owned() }
-    }
-
-    fn objective(&self) -> String {
-        self.unit.objectives.first().map(|o| o.trim().to_owned()).unwrap_or_else(|| self.unit.title.clone())
-    }
-
-    /// A worked example the tutor already taught for this unit, as numbered steps with their reasons.
-    fn worked(&self) -> Option<String> {
-        let step = self.lessons.iter().find(|l| !l.worked_example.is_empty())?;
-        Some(
-            step.worked_example
-                .iter()
-                .enumerate()
-                .map(|(i, w)| {
-                    if w.why.trim().is_empty() {
-                        format!("{}. {}", i + 1, w.step.trim())
-                    } else {
-                        format!("{}. {} (*{}*)", i + 1, w.step.trim(), w.why.trim())
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    }
-
-    /// A figure the course already has for this unit: a lesson step's picture, else one inside a card.
-    fn figure(&self) -> Option<String> {
-        self.lessons.iter().find_map(|l| figure_block(&l.picture)).or_else(|| {
-            self.cards
-                .iter()
-                .find_map(|c| [&c.back, &c.front, &c.explanation].into_iter().find_map(|t| figure_block(t)))
-        })
-    }
-
-    /// Recall questions for a drill: basic and cloze fronts first.
-    fn drill(&self) -> Vec<String> {
-        let mut cards: Vec<&&Card> =
-            self.cards.iter().filter(|c| matches!(c.kind, CardKind::Basic | CardKind::Cloze)).collect();
-        cards.extend(self.cards.iter().filter(|c| !matches!(c.kind, CardKind::Basic | CardKind::Cloze)));
-        let mut out: Vec<String> = cards.iter().take(3).map(|c| one_line(&question(c))).collect();
-        if out.is_empty() {
-            out = self.unit.objectives.iter().take(3).map(|o| format!("{}?", o.trim().trim_end_matches('.'))).collect();
-        }
-        out
-    }
-
-    fn explain_prompt(&self) -> String {
-        self.cards.iter().find(|c| c.kind == CardKind::Explain).map(|c| c.front.trim().to_owned()).unwrap_or_else(
-            || format!("Explain {} to a classmate who missed the lecture, in your own words.", self.unit.title),
-        )
-    }
-}
-
-/// A card's question: a cloze with its blanks hidden.
-fn question(c: &Card) -> String {
-    if c.kind == CardKind::Cloze { cloze(&c.front, false) } else { c.front.trim().to_owned() }
-}
-
-/// A card's answer: a cloze with its blanks filled in bold.
-fn answer(c: &Card) -> String {
-    if c.kind == CardKind::Cloze && c.back.trim().is_empty() { cloze(&c.front, true) } else { c.back.trim().to_owned() }
-}
-
-/// `{{answer}}` blanks hidden (`\_\_\_`) or shown (`**answer**`).
-fn cloze(text: &str, show: bool) -> String {
-    let mut out = String::new();
-    let mut rest = text.trim();
-    while let Some(open) = rest.find("{{") {
-        let Some(len) = rest[open + 2..].find("}}") else { break };
-        out.push_str(&rest[..open]);
-        let inner = &rest[open + 2..open + 2 + len];
-        if show {
-            out.push_str(&format!("**{inner}**"));
-        } else {
-            out.push_str("\\_\\_\\_\\_\\_");
-        }
-        rest = &rest[open + 2 + len + 2..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn first_sentence(s: &str) -> String {
-    let s = s.trim();
-    match s.find(". ") {
-        Some(i) => s[..=i].to_owned(),
-        None => s.to_owned(),
-    }
-}
-
-/// Text on one line, for a numbered list (a multi-line card front would break it).
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The first ```figure or ```mermaid block in `text`, fences included.
-fn figure_block(text: &str) -> Option<String> {
-    let start = ["```figure", "```mermaid"].iter().filter_map(|f| text.find(f)).min()?;
-    let body = &text[start + 3..];
-    let end = body.find("\n```")?;
-    Some(text[start..start + 3 + end + 4].to_owned())
-}
-
-fn quoted(s: &str) -> String {
-    s.replace('"', "'")
-}
-
-/// Where the unit sits on the map: what it builds on and what it unlocks, as a small mermaid flowchart. A unit with
-/// neither shows its objectives instead.
-fn map_figure(unit: &Unit, units: &[Unit], prereqs: &[Prereq]) -> String {
-    let title = |id: &str| units.iter().find(|u| u.id == id).map(|u| u.title.as_str());
-    let before: Vec<&str> = prereqs.iter().filter(|p| p.to == unit.id).filter_map(|p| title(&p.from)).take(3).collect();
-    let after: Vec<&str> = prereqs.iter().filter(|p| p.from == unit.id).filter_map(|p| title(&p.to)).take(3).collect();
-    let mut lines = vec!["```mermaid".to_owned(), "flowchart LR".to_owned()];
-    lines.push(format!("  u[\"{}\"]", quoted(&unit.title)));
-    for (i, b) in before.iter().enumerate() {
-        lines.push(format!("  b{i}[\"{}\"] --> u", quoted(b)));
-    }
-    for (i, a) in after.iter().enumerate() {
-        lines.push(format!("  u --> a{i}[\"{}\"]", quoted(a)));
-    }
-    if before.is_empty() && after.is_empty() {
-        for (i, o) in unit.objectives.iter().take(3).enumerate() {
-            lines.push(format!("  u --> o{i}[\"{}\"]", quoted(o.trim())));
-        }
-    }
-    lines.push("```".to_owned());
-    lines.join("\n")
-}
-
-fn tell(label: &str, text: String) -> Telling {
-    Telling { label: label.into(), text, figure: None }
-}
-
-/// The lab's eight would-you-rather pairs, every dial at least once and `start` and `push` twice, each telling the
-/// same bit of the learner's own course both ways. Drawn from the weightiest units not yet mastered that have cards
-/// (in turn), with their cards, the worked examples and pictures the tutor already taught, and the map. Deterministic:
-/// the same course gives the same pairs.
-pub fn pairs(course: &CourseContent) -> Result<Vec<LabPair>, &'static str> {
-    if course.units.is_empty() {
-        return Err("This course has no units yet, so there is nothing to build the lab from.");
-    }
-    let cards_of = |u: &Unit| -> Vec<&Card> {
-        let mut cs: Vec<&Card> = course.cards.iter().filter(|c| c.unit_id == u.id && !c.suspended).collect();
-        cs.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
-        cs
-    };
-    let mut order: Vec<&Unit> = course.units.iter().collect();
-    order.sort_by(|a, b| {
-        let key = |u: &Unit| (cards_of(u).is_empty(), u.mastered_at.is_some() || u.tested_out);
-        key(a)
-            .cmp(&key(b))
-            .then_with(|| b.weight.cmp(&a.weight))
-            .then_with(|| a.title.cmp(&b.title))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let with_cards = order.iter().filter(|u| !cards_of(u).is_empty()).count();
-    let n = if with_cards == 0 { order.len().min(UNITS_DRAWN) } else { with_cards.min(UNITS_DRAWN) };
-    let drawn: Vec<Drawn> = order[..n]
-        .iter()
-        .map(|u| Drawn {
-            unit: u,
-            cards: cards_of(u),
-            lessons: course.lessons.iter().filter(|l| l.unit_ids.contains(&u.id)).map(|l| &l.step).collect(),
-        })
-        .collect();
-
-    Ok(PLAN
-        .iter()
-        .enumerate()
-        .map(|(i, dial)| {
-            let d = &drawn[i % drawn.len()];
-            // The second round over the units uses their next card.
-            let nth = i / drawn.len();
-            let title = &d.unit.title;
-            let (situation, low, high) = match (dial, i) {
-                (DialId::Start, 0..=5) => {
-                    let shown = d.worked().unwrap_or_else(|| d.answer(nth));
-                    let next = if d.cards.len() > 1 {
-                        d.question(nth + 1)
-                    } else {
-                        "one like it, with new numbers.".to_owned()
-                    };
-                    (
-                        format!("A new idea in {title}"),
-                        tell(
-                            "Show me one solved",
-                            format!("**Worked example.** {}\n\n{shown}\n\n**Now you:** {next}", d.question(nth)),
-                        ),
-                        tell(
-                            "Let me try first",
-                            format!(
-                                "{}\n\nHave a go first: what do you think, and why? The explanation comes after your attempt.",
-                                d.question(nth)
-                            ),
-                        ),
-                    )
-                }
-                (DialId::Start, _) => (
-                    format!("How {title} gets taught"),
-                    tell("“Here’s how it’s done.”", format!("Here’s how it’s done:\n\n{}\n\n{}", d.answer(nth), d.why(nth))),
-                    tell("“What do you think happens if…?”", format!("What do you think happens here?\n\n{}", d.question(nth))),
-                ),
-                (DialId::See, _) => {
-                    let figure = d.figure().unwrap_or_else(|| map_figure(d.unit, course.units, course.prereqs));
-                    (
-                        format!("Seeing {title}"),
-                        tell(
-                            "Words and symbols",
-                            format!("**{}.**\n\n{}\n\n{}", d.objective().trim_end_matches('.'), d.answer(nth), d.why(nth)),
-                        ),
-                        Telling {
-                            label: "The picture".into(),
-                            text: format!("The picture first, then the words: {}.", d.objective().trim_end_matches('.')),
-                            figure: Some(figure),
-                        },
-                    )
-                }
-                (DialId::Hook, _) => (
-                    format!("Why {title}?"),
-                    tell("Straight to how", format!("{}\n\n{}", d.question(nth), d.answer(nth))),
-                    tell("Why it matters", format!("{}\n\n{}", d.about(), d.why(nth))),
-                ),
-                (DialId::Pace, _) => {
-                    let steps = d.unit.objectives.len().max(1);
-                    let list = d.unit.objectives.iter().map(|o| format!("- {}", o.trim())).collect::<Vec<_>>().join("\n");
-                    (
-                        format!("How much of {title} at once"),
-                        tell(
-                            "Bite-sized",
-                            format!(
-                                "**Step 1 of {steps}:** {}.\n\n**Check:** {}",
-                                d.objective().trim_end_matches('.'),
-                                d.question(nth)
-                            ),
-                        ),
-                        tell(
-                            "Deep dive",
-                            format!("{}\n\n{list}\n\n**Then a harder check:** {}", d.about(), d.question(nth + 1)),
-                        ),
-                    )
-                }
-                (DialId::Push, 0..=5) => (
-                    format!("Stuck on {title}"),
-                    tell("Hints as soon as I hesitate", format!("{}\n\n*Hint:* {}", d.question(nth), d.hint(nth))),
-                    tell(
-                        "No hints until I’ve tried twice",
-                        format!("{}\n\nNo hint yet: try it twice first. Stuck? Say what you tried.", d.question(nth)),
-                    ),
-                ),
-                (DialId::Push, _) => (
-                    format!("After an answer in {title}"),
-                    tell(
-                        "“Nice, that’s it!”",
-                        format!("**You:** {}\n\n“Nice, that’s it! One more like it.”", one_line(&d.answer(nth))),
-                    ),
-                    tell(
-                        "“Not quite. Why would that be true?”",
-                        format!(
-                            "**You:** {}\n\n“Not quite. Why would that be true? Start from the step you’re surest of.”",
-                            one_line(&d.answer(nth))
-                        ),
-                    ),
-                ),
-                (DialId::Prove, _) => {
-                    let drill =
-                        d.drill().iter().enumerate().map(|(k, q)| format!("{}. {q}", k + 1)).collect::<Vec<_>>().join("\n");
-                    (
-                        format!("Proving you know {title}"),
-                        tell("Ten quick recall questions", format!("Quick recall, a few seconds each:\n\n{drill}")),
-                        tell(
-                            "Explain it back",
-                            format!("{}\n\nI listen for the gaps and ask about the one that matters.", d.explain_prompt()),
-                        ),
-                    )
-                }
-            };
-            LabPair {
-                id: format!("{}-{}", dial_key(*dial), i + 1),
-                dial: *dial,
-                situation,
-                low,
-                high,
-                unit_id: Some(d.unit.id.clone()),
-            }
-        })
-        .collect())
+    p.moves[i].undone = true;
+    let m = p.moves[i].clone();
+    let now = get(&p.dials, m.dial);
+    let back = (i16::from(now) - (i16::from(m.to) - i16::from(m.from))).clamp(0, 100) as u8;
+    let mut to = p.dials;
+    set(&mut to, m.dial, back);
+    let why = format!("Undid “{}”", m.why);
+    let moved = turn(p, to, By::hand(&why), at).into_iter().next();
+    p.updated_at = at;
+    Ok(moved)
 }
 
 // ───────────────────────────── the tutor's prompt ─────────────────────────────
@@ -798,14 +591,15 @@ fn dial_line(def: &DialDef, v: u8, note: &str) -> String {
 const HEADING: &str = "## How this learner learns";
 
 /// The `{{learner}}` section of a teaching role's system prompt: one line per dial saying what the tutor does (the
-/// side it leans to, how strongly), the promises not struck, and the mix. A chat's mode replaces the dials and
-/// promises with that type's; its strictness replaces `push`. No profile and no mode: a neutral line.
+/// side it leans to, how strongly), how to do the socratic ones that lean high, the promises, and the mix. A chat's
+/// mode replaces the dials and promises with that type's; its strictness replaces `push`. No profile and no mode: a
+/// neutral line.
 pub fn learner_block(l: &Learner) -> String {
     let mode = l.mode.and_then(type_def_of);
-    let profile = l.profile.filter(|p| !(p.skipped && p.answers.is_empty() && p.moves.is_empty()));
     let defs = dial_defs();
-    let strict_line = |v: u8| dial_line(&defs[4], v, "set for this chat");
-    let (dials, promises, intro): (Dials, Vec<String>, String) = match (&mode, profile) {
+    let push_def = defs.iter().find(|d| d.id == DialId::Push).expect("the push dial");
+    let strict_line = |v: u8| dial_line(push_def, v, "set for this chat");
+    let (mut dials, promises, intro): (Dials, Vec<String>, String) = match (&mode, l.profile) {
         (Some(t), _) => (
             t.dials,
             t.promises.clone(),
@@ -821,12 +615,10 @@ pub fn learner_block(l: &Learner) -> String {
                 .filter(|s| s.share > 0)
                 .filter_map(|s| type_def_of(&s.type_id).map(|t| format!("{} {}%", t.name, s.share)))
                 .collect();
-            let from =
-                if p.answers.is_empty() { "set by the learner" } else { "from their own answers in CRAM’s lab" };
             (
                 p.dials,
-                p.promises.iter().filter(|x| !x.struck).map(|x| x.text.clone()).collect(),
-                format!("Their learning type, {from}: {}.", names.join(", ")),
+                p.promises.iter().map(|x| x.text.clone()).collect(),
+                format!("Their learning type, set by the learner and tuned by their sessions: {}.", names.join(", ")),
             )
         }
         (None, None) => {
@@ -840,6 +632,9 @@ pub fn learner_block(l: &Learner) -> String {
             return text;
         }
     };
+    if let Some(s) = l.strictness {
+        dials.push = s.min(100);
+    }
     let mut lines = vec![HEADING.to_owned(), format!("{intro} Teach this way unless they ask otherwise in the chat:")];
     for def in &defs {
         lines.push(match (def.id, l.strictness) {
@@ -847,16 +642,66 @@ pub fn learner_block(l: &Learner) -> String {
             _ => dial_line(def, get(&dials, def.id), ""),
         });
     }
+    let how = how_to(&dials);
+    if !how.is_empty() {
+        lines.push("How to do those:".to_owned());
+        lines.extend(how.into_iter().map(|h| format!("- {h}")));
+    }
     if !promises.is_empty() {
         lines.push("What you promised them (keep each one, word for word):".to_owned());
         lines.extend(promises.iter().map(|p| format!("- {p}")));
     }
     lines.push(
         "Where this says a question comes first or the picture leads, it wins over the default order in “How to teach \
-         one idea”. When they press “Just tell me”, explain directly that turn whatever the dials say."
+         one idea”. When they press “Just tell me”, explain directly that turn whatever the dials say. When they say \
+         “harder” or “easier”, shift the difficulty for the rest of the chat."
             .to_owned(),
     );
     lines.join("\n")
+}
+
+/// The socratic-tutor practices behind the dials that lean high, spelled out so the tutor can follow them.
+fn how_to(d: &Dials) -> Vec<&'static str> {
+    let high = |id: DialId| get(d, id) >= 50 + LEANS;
+    let mut out = Vec::new();
+    if high(DialId::Place) {
+        out.push(
+            "Before teaching a new topic: say you'll start with a few questions, then ask 3–5 probing ones, easy to \
+             hard, one at a time, and teach nothing until they're answered. Then say where you'll start.",
+        );
+    }
+    if high(DialId::Stuck) {
+        out.push(
+            "When they're wrong: don't give the answer; ask one narrower question that exposes the slip. Explain \
+             directly only after 2–3 failed tries, then re-test the same idea from a different angle.",
+        );
+    }
+    if high(DialId::Defend) {
+        out.push(
+            "When they're right: now and then play devil's advocate (“are you sure? what about …?”) so they defend \
+             it under pressure.",
+        );
+    }
+    if high(DialId::Review) {
+        out.push("Every few questions, re-test an earlier part of the topic without warning; if they miss it, revisit it.");
+    }
+    if high(DialId::Push) {
+        out.push(
+            "A level goes up only on 2+ independent checks, one of them unprompted recall (not right after you told \
+             them). A vague or partly right answer is not right: probe it.",
+        );
+    }
+    if high(DialId::Tone) {
+        out.push("No flattery: “Not quite: why would X happen if Y were true?” beats “Great try!”.");
+    }
+    if high(DialId::Map) {
+        out.push(
+            "Keep a skill map of the topic's parts at levels 0–5 (0 unaware · 1 heard of it · 2 can follow along · \
+             3 can do with help · 4 can do independently · 5 can teach it) and show it as a small text table after \
+             every level change, and whenever they ask for progress.",
+        );
+    }
+    out
 }
 
 // ───────────────────────────── tuning after a session ─────────────────────────────
@@ -1002,21 +847,22 @@ pub fn tune_question(chat_id: &str, messages: &[ChatMessage]) -> Option<TuneQues
     Some(TuneQuestion { id: format!("{chat_id}-{}", dial_key(dial)), dial, question: question.into(), choices })
 }
 
-/// Applies the learner's pick: turns the question's dial by the choice's delta, recorded with why (`chat` names the
-/// session). `None` when the dial stays put; an error for a choice the question doesn't have.
+/// Applies the learner's pick: turns the question's dial by the choice's delta, recorded with why (`title` names the
+/// session, `chat_id` is it) as the learner's own choice (`Tune`). `None` when the dial stays put; an error for a
+/// choice the question doesn't have.
 pub fn apply_tune(
     p: &mut LearningProfile,
     q: &TuneQuestion,
     choice: usize,
-    chat: &str,
+    (chat_id, title): (&str, &str),
     at: Ms,
 ) -> Result<Option<DialMove>, &'static str> {
     let c = q.choices.get(choice).ok_or("That question has no such answer.")?;
     let mut to = p.dials;
     let from = get(&p.dials, q.dial);
     set(&mut to, q.dial, (i16::from(from) + i16::from(c.delta)).clamp(0, 100) as u8);
-    let why = format!("After “{chat}”: {}", c.label);
-    Ok(turn(p, to, &why, at).into_iter().next())
+    let why = format!("After “{title}”: {}", c.label);
+    Ok(turn(p, to, By { source: MoveSource::Tune, why: &why, chat_id: Some(chat_id) }, at).into_iter().next())
 }
 
 #[cfg(test)]

@@ -101,14 +101,6 @@
 	<header class="top">
 		<h1 class="mark"><Logo size={30} /></h1>
 		<span class="grow"></span>
-		<button type="button" class="dx-icon cmd" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
-		<Bell>
-			{#snippet trigger({ unread, open, toggle })}
-				<button type="button" class="dx-icon bell" aria-haspopup="dialog" aria-expanded={open} aria-pressed={open} title={unread ? `Inbox · ${unread} new` : 'Inbox'} aria-label={unread ? `Inbox, ${unread} new` : 'Inbox'} onclick={toggle}
-					><BellIcon />{#if unread}<span class="unread" aria-hidden="true"></span>{/if}</button
-				>
-			{/snippet}
-		</Bell>
 		<Button variant={courses.length ? 'quiet' : 'secondary'} onclick={() => ui.openImport()} title="Add a course someone shared: a .cram file or a link" aria-label="Import a course">
 			{#snippet icon()}<Import />{/snippet}
 			<span class="wide">Import</span>
@@ -125,6 +117,14 @@
 				<span class="wide">New course</span>
 			</Button>
 		{/if}
+		<button type="button" class="dx-icon cmd" title="Go to or do (Ctrl K)" aria-label="Open the command palette" onclick={() => (ui.palette = true)}><Command /></button>
+		<Bell>
+			{#snippet trigger({ unread, open, toggle })}
+				<button type="button" class="dx-icon bell" aria-haspopup="dialog" aria-expanded={open} aria-pressed={open} title={unread ? `Inbox · ${unread} new` : 'Inbox'} aria-label={unread ? `Inbox, ${unread} new` : 'Inbox'} onclick={toggle}
+					><BellIcon />{#if unread}<span class="unread" aria-hidden="true"></span>{/if}</button
+				>
+			{/snippet}
+		</Bell>
 		<!-- your face once there is a profile; otherwise a neutral Settings (look and account), never a sign-in prompt -->
 		{#if account.current?.signedIn}
 			<a href="/friends" class="dx-icon" title="Friends" aria-label="Friends"><UsersRound /></a>

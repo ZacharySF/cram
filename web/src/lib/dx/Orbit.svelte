@@ -2,9 +2,9 @@
 	import { reducedMotion } from './dither.ts';
 
 	/**
-	 * An agent thinking: three accent dots circling on a tilted ring, so they read as turning in 3D: the near dot
-	 * grows and brightens, the far ones shrink and dim behind it, and the ring's tilt sways slowly. Reduced motion
-	 * holds them still as a triangle. `size` in px is the box it turns in.
+	 * An agent thinking: two four-pointed accent stars circling on a tilted ring, so they read as turning in 3D: the
+	 * near star grows and brightens, the far one shrinks and dims behind it, and the ring's tilt sways slowly. Reduced
+	 * motion holds them still. `size` in px is the box it turns in.
 	 */
 	let { size = 16, label = 'Thinking' }: { size?: number; label?: string } = $props();
 
@@ -26,9 +26,9 @@
 		// the ring tips toward and away from you, and leans a little, so the turn never looks flat
 		const tilt = 0.42 + 0.16 * Math.sin(t * 0.9);
 		const lean = 0.28 * Math.sin(t * 0.6);
-		return [0, 1, 2]
+		return [0, 1]
 			.map((i) => {
-				const a = spin + (i * Math.PI * 2) / 3 - Math.PI / 2;
+				const a = spin + i * Math.PI - Math.PI / 4;
 				const x = Math.cos(a);
 				const z = Math.sin(a);
 				const y = z * tilt;
@@ -56,16 +56,18 @@
 		inline-size: var(--s);
 		block-size: var(--s);
 		vertical-align: middle;
+		/* the glow follows the star shapes (a box-shadow would be clipped by their mask) */
+		filter: drop-shadow(0 0 calc(var(--s) * 0.12) color-mix(in oklch, var(--dx-accent) 50%, transparent));
 	}
 	i {
 		position: absolute;
 		inset-block-start: 50%;
 		inset-inline-start: 50%;
-		inline-size: 26%;
-		block-size: 26%;
-		margin: -13% 0 0 -13%;
-		border-radius: 50%;
-		background: radial-gradient(circle at 35% 30%, color-mix(in oklch, var(--dx-accent) 55%, white), var(--dx-accent) 60%, color-mix(in oklch, var(--dx-accent) 70%, black));
-		box-shadow: 0 0 calc(var(--s) * 0.25) color-mix(in oklch, var(--dx-accent) 45%, transparent);
+		inline-size: 46%;
+		block-size: 46%;
+		margin: -23% 0 0 -23%;
+		/* a sparkle: long thin points, the side ones shorter, curving into a small waist */
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 0C52.5 36 58 46 88 50C58 54 52.5 64 50 100C47.5 64 42 54 12 50C42 46 47.5 36 50 0Z'/%3E%3C/svg%3E") center / contain no-repeat;
+		background: linear-gradient(160deg, color-mix(in oklch, var(--dx-accent) 55%, white), var(--dx-accent) 55%, color-mix(in oklch, var(--dx-accent) 70%, black));
 	}
 </style>

@@ -21,6 +21,16 @@ export const SKY_CELL = 80;
 /** The sky everyone sees unless a caller picks another. */
 export const SKY_SEED = 0x5eed;
 
+/**
+ * The grid the sky is painted on for a canvas of `W` × `H` device pixels at screen scale `ratio`: each dot is `k`
+ * whole device pixels square (the scale rounded, at least 1) and the grid is `w` × `h` dots, just covering the canvas.
+ * Stretching one-CSS-pixel dots by a fractional scale would mix 1- and 2-pixel dots into stripes and blotches.
+ */
+export function dotGrid(W: number, H: number, ratio: number): { k: number; w: number; h: number } {
+	const k = Math.max(1, Math.round(ratio));
+	return { k, w: Math.ceil(W / k), h: Math.ceil(H / k) };
+}
+
 /** The chance a cell holds 0, 1, 2 or 3 stars (about one star per cell: ~160 per megapixel). */
 const COUNTS = [0.35, 0.35, 0.2, 0.1];
 /** The share of stars that are bright and haloed. */

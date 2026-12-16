@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { dust, glowAxes, stars } from './sky.ts';
+	import { dotGrid, dust, glowAxes, stars } from './sky.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
@@ -7,7 +7,8 @@
 	 * ground colour, a sparse dust of dots in the main colour thinning away from the top left and in the chat colour
 	 * from the bottom right, then stars (sky.ts places them) as square points of varied brightness, most in plain ink,
 	 * some in the two colours, the few bright ones a small cross in a dithered halo. Painted once per window size and
-	 * colours, one CSS px per dot scaled up whole onto one fixed canvas at the device's own pixel size; never animated.
+	 * colours, on one fixed canvas at the device's own pixel size, every dot the same whole number of device pixels
+	 * (`dotGrid`) so a fractional screen scale can't stretch them into stripes; never animated.
 	 */
 	let el = $state<HTMLCanvasElement>();
 	/** the canvas in CSS px and in device px, as the browser lays it out */
@@ -45,11 +46,13 @@
 		const colours = [ink.ink, main, chat];
 		const ground = ink.ground;
 		if (!c || !w || !h || !W || !H) return;
-		const id = requestAnimationFrame(() => paint(c, w, h, W, H, ground, colours));
+		const id = requestAnimationFrame(() => paint(c, W, H, W / w, ground, colours));
 		return () => cancelAnimationFrame(id);
 	});
 
-	function paint(c: HTMLCanvasElement, w: number, h: number, W: number, H: number, ground: string, colours: string[]) {
+	function paint(c: HTMLCanvasElement, W: number, H: number, ratio: number, ground: string, colours: string[]) {
+		// `w` × `h` dots of `k` × `k` device pixels each
+		const { k, w, h } = dotGrid(W, H, ratio);
 		c.width = W;
 		c.height = H;
 		const g = c.getContext('2d', { alpha: false })!;
@@ -115,7 +118,7 @@
 		const off = new OffscreenCanvas(w, h);
 		off.getContext('2d')!.putImageData(img, 0, 0);
 		g.imageSmoothingEnabled = false;
-		g.drawImage(off, 0, 0, W, H);
+		g.drawImage(off, 0, 0, w * k, h * k);
 	}
 </script>
 

@@ -290,8 +290,16 @@ pub(crate) fn build(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: C
 
 /// What Begin starts for "I have `minutes` right now": today's remaining once-overs and lessons in plan order (then
 /// the next days'), a recall block every ~25 minutes, a break every 50, a recap at the end. With the exam under
-/// 90 minutes away: the last look and rapid recall instead.
+/// 90 minutes away: the last look and rapid recall instead. With the course's flashcards off, no card review blocks.
 pub fn session(view: &CourseView, plan: &Plan, minutes: u16, clock: Clock) -> Vec<CramBlock> {
+    let mut blocks = session_blocks(view, plan, minutes, clock);
+    if !view.course.settings.flashcards {
+        blocks.retain(|b| !plan::reviews_cards(b.kind));
+    }
+    blocks
+}
+
+fn session_blocks(view: &CourseView, plan: &Plan, minutes: u16, clock: Clock) -> Vec<CramBlock> {
     let exam_soon = view.course.exam_at.is_some_and(|e| e > clock.now && e - clock.now < LAST_LOOK_LEAD_MIN * MINUTE);
     if exam_soon || plan.mode == PlanMode::LastLook {
         let look = minutes.min(LAST_LOOK_MINUTES);
@@ -720,14 +728,20 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
                 plan::review_minutes(n as u32, review_seconds) as u16,
             ));
         }
-        notes.push("The exam is over: reviews only, no new learning.".into());
+        let cards = view.course.settings.flashcards;
+        notes.push(if cards { "The exam is over: reviews only, no new learning." } else { "The exam is over." }.into());
         let scope = view.units.iter().map(|u| u.id.clone()).collect();
         return Crunch {
             selection: Selection { units: Vec::new(), coverage: 0.0, one_more_hour: None, scope },
             days: vec![day],
             fit: PlanFit::Open,
             notes,
-            headline: "The exam is over. Reviews keep it fresh; set a new exam date to plan again.".into(),
+            headline: if cards {
+                "The exam is over. Reviews keep it fresh; set a new exam date to plan again."
+            } else {
+                "The exam is over. Set a new exam date to plan again."
+            }
+            .into(),
         };
     }
     let exam = h.exam_at.unwrap_or(clock.now);
@@ -757,7 +771,10 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
     }
 
     let unproven = view.units.iter().any(|u| u.mastered_at.is_none() && !u.tested_out);
-    let prime = course.priming == PrimingStatus::NotStarted && unproven && mode != PlanMode::LastLook;
+    let prime = course.settings.pretest
+        && course.priming == PrimingStatus::NotStarted
+        && unproven
+        && mode != PlanMode::LastLook;
     let study_days: Vec<&DayWindow> = h.days.iter().filter(|d| !d.exam_day).collect();
     let eve = study_days.last().map(|d| d.day.clone());
     let mock_day = (mode == PlanMode::FullOver && course.settings.mock_exam_days_before > 0)

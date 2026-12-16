@@ -38,7 +38,7 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', flashcards: true, pretest: true, ...structuredClone($state.snapshot(init.settings)) });
 
 	// one number for every day, or (Different by weekday) the seven
 	let byDay = $state(new Set(init.settings.dailyMinutes).size > 1);
@@ -223,6 +223,12 @@
 				Your learning type sets how every tutor teaches you, in this course and the rest.
 				<a class="dx-link" href="/profile#learn">Set how you learn</a>
 			</p>
+		</fieldset>
+
+		<fieldset>
+			<legend>How you study</legend>
+			<Toggle bind:checked={s.flashcards} label="Flashcards" hint="Off: no card reviews. Your cards wait until you turn it back on." />
+			<Toggle bind:checked={s.pretest} label="Pretest" hint="Off: new units start with the lesson, not Find what you know." />
 		</fieldset>
 
 		<fieldset>

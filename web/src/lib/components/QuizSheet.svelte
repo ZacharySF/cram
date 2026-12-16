@@ -11,6 +11,7 @@
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
 	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount, setQuizCount, unitChoices } from '#lib/model.ts';
+	import { quizKinds } from '#lib/options.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -29,7 +30,9 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
-	const kinds = QUIZ_KINDS.map((k) => ({ value: k.value, label: k.label }));
+	// no pretest or placement while the course's pretest is off
+	const offered = $derived(quizKinds(QUIZ_KINDS.map((k) => k.value), g.course));
+	const kinds = $derived(QUIZ_KINDS.filter((k) => offered.includes(k.value)).map((k) => ({ value: k.value, label: k.label })));
 	const countModes = [
 		{ value: 'auto', label: 'Auto' },
 		{ value: 'set', label: 'A number' }

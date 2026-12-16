@@ -2403,7 +2403,8 @@ export function createFixture(): Api {
 		const order = topoOrder(us, pre);
 		for (const uid of order) {
 			const u = us.find((x) => x.id === uid)!;
-			const cs = db.cards.filter((x) => x.unitId === uid && !x.suspended);
+			// as cram-core: a course with its flashcards off counts no cards
+			const cs = c.settings.flashcards === false ? [] : db.cards.filter((x) => x.unitId === uid && !x.suspended);
 			const reviewed = cs.filter((x) => x.memory.phase !== 'new');
 			const r = reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, t), 0) / reviewed.length : null;
 			const rExam = c.examAt && reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, c.examAt!), 0) / reviewed.length : null;
@@ -2463,7 +2464,9 @@ export function createFixture(): Api {
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
-		const levelOf = (u: Unit) => (levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
+		// as cram-core: with the pretest off, priors are left unused and nothing offers finding what you know
+		const pretest = c.settings.pretest !== false;
+		const levelOf = (u: Unit) => (!pretest ? null : levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
 		const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
 		const toProve = us.filter((u) => !proven(u) && levelOf(u) === 'known');
 		const order = topoOrder(us, prereqsOf(cid)).filter(
@@ -2478,7 +2481,7 @@ export function createFixture(): Api {
 			return { id, left: refresh ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes, refresh, part: 0, parts: 1 };
 		});
 		// as cram-core: offered until priming starts, while any unit is still unproven (progress or not)
-		const prime = c.priming === 'notStarted' && us.some((u) => !proven(u));
+		const prime = pretest && c.priming === 'notStarted' && us.some((u) => !proven(u));
 		let prove = toProve.length > 0;
 		const proveMinutes = Math.max(10, 5 * toProve.length);
 		let short = 0;
@@ -2493,10 +2496,12 @@ export function createFixture(): Api {
 			let room = available;
 			const daysLeft = Math.round((last - d) / DAY);
 			if (!isExam && available > 0) {
-				const rev = Math.max(5, 22 - i * 2 + (i % 3) * 4);
-				const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
-				items.push({ kind: 'review', unitId: null, title: i === 0 ? `Review ${dueNow} cards` : 'Review', minutes: Math.min(room, rev), done: i === 0 && dueNow === 0 });
-				room -= Math.min(room, rev);
+				if (c.settings.flashcards !== false) {
+					const rev = Math.max(5, 22 - i * 2 + (i % 3) * 4);
+					const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
+					items.push({ kind: 'review', unitId: null, title: i === 0 ? `Review ${dueNow} cards` : 'Review', minutes: Math.min(room, rev), done: i === 0 && dueNow === 0 });
+					room -= Math.min(room, rev);
+				}
 				if (prime && i === 0) items.unshift({ kind: 'prime', unitId: null, title: 'Find what you know', minutes: 0, done: false });
 				if (prove && i <= 1 && (room >= proveMinutes || i === 1)) {
 					const one = toProve.length === 1 ? toProve[0] : null;

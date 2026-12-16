@@ -7,6 +7,11 @@ gives the focused layout. Contract types: `Familiarity`, `Prior`, `PriorSource`,
 `Unit.struggling`, `Course.priming`, `CourseSettings.questionTypes`, `PlanItemKind::{Prime, ProveIt}`,
 `Event::PrimingChanged`.
 
+A course's **Pretest** option (`CourseSettings.pretest`, on by default) turns all of this off for that course: the
+plan ignores priors and never suggests Find what you know or Prove it, the map, palette, F key and unit page don't
+offer them, and agents can't make pretest or placement quizzes. Answers already given are kept and count again once it
+is back on.
+
 ## Backwards compatibility (hard requirement)
 
 Existing data must keep working and gain priming:

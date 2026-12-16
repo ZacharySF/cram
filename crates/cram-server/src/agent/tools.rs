@@ -525,6 +525,32 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     json!({ "tools": tools })
 }
 
+/// The card tools, which a course with its flashcards off doesn't give its chats.
+const CARD_TOOLS: &[&str] = &["add_cards", "update_card"];
+
+/// A chat's `set_host_tools` definitions: its role's tools, less what the course's options turn off. With flashcards
+/// off it gets no card tools; with the pretest off `make_quiz` makes no pretest or placement.
+pub fn chat_tools(role: ChatRole, settings: &CourseSettings) -> Value {
+    let names: Vec<&str> =
+        role_tools(role).iter().copied().filter(|n| settings.flashcards || !CARD_TOOLS.contains(n)).collect();
+    let mut tools = definitions(&names, settings.question_types);
+    if !settings.pretest
+        && let Some(list) = tools["tools"].as_array_mut()
+    {
+        for t in list.iter_mut().filter(|t| t["name"] == "make_quiz") {
+            if let Some(kinds) = t.pointer_mut("/parameters/properties/kind/enum").and_then(Value::as_array_mut) {
+                kinds.retain(|k| !placing(k.as_str()));
+            }
+        }
+    }
+    tools
+}
+
+/// A pretest or placement: what a course with its pretest off never makes.
+fn placing(kind: Option<&str>) -> bool {
+    matches!(kind, Some("pretest" | "placement"))
+}
+
 pub fn args<T: DeserializeOwned>(tool: &str, v: Value) -> Result<T, String> {
     let v = if v.is_null() { json!({}) } else { v };
     serde_json::from_value(v)
@@ -604,9 +630,20 @@ fn failure_line(tool: &str) -> String {
     format!("Tried to {what}, but it didn't work")
 }
 
+/// The course as its agents see it: without its cards while its flashcards are off, and without what Find what you
+/// know found while its pretest is off. Both are kept, and seen again once the option is back on.
 async fn snapshot(ctx: &Ctx) -> Result<Snapshot, String> {
     let id = ctx.course_id.clone();
-    ctx.app.db.call(move |c| Snapshot::load(c, &id)).await.map_err(api)
+    let mut s = ctx.app.db.call(move |c| Snapshot::load(c, &id)).await.map_err(api)?;
+    if !s.course.settings.flashcards {
+        s.cards.clear();
+    }
+    if !s.course.settings.pretest {
+        for u in &mut s.units {
+            u.prior = None;
+        }
+    }
+    Ok(s)
 }
 
 fn resolve<'a>(s: &'a Snapshot, key: &str) -> Result<&'a Unit, String> {
@@ -662,7 +699,8 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
             "title": c.title, "subject": c.subject, "exam": exam_line(c, clk),
             "examAt": c.exam_at.map(day_text), "daysLeft": days_left(c, clk),
             "targetRetention": c.settings.target_retention, "masteryThreshold": c.settings.mastery_threshold,
-            "gating": enc(&c.settings.gating), "priming": enc(&c.priming),
+            "gating": enc(&c.settings.gating),
+            "priming": if c.settings.pretest { json!(enc(&c.priming)) } else { json!("off") },
         },
         "today": clk.today(),
         "units": units,
@@ -704,6 +742,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         })
         .await
         .map_err(api)?;
+    let (primed, struggling) = if s.course.settings.pretest { (primed, struggling) } else { (Vec::new(), Vec::new()) };
     let struggling: Vec<Value> = struggling
         .iter()
         .map(|q| {
@@ -1222,6 +1261,9 @@ struct MakeQuizArg {
 async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let a: MakeQuizArg = args("make_quiz", v)?;
     let s = snapshot(ctx).await?;
+    if !s.course.settings.pretest && matches!(a.kind, QuizKind::Pretest | QuizKind::Placement) {
+        return Err("This course has its pretest turned off: make a checkpoint or practice quiz instead.".to_owned());
+    }
     let unit_ids = a.unit_ids.iter().map(|k| resolve(&s, k).map(|u| u.id.clone())).collect::<Result<Vec<_>, _>>()?;
     let mut config = quiz::default_config(a.kind, unit_ids, &s.course);
     if let Some(n) = a.count {

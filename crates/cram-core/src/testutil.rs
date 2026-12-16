@@ -33,6 +33,8 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             bedtime: "23:30".into(),
             wake: "07:30".into(),
             look: None,
+            flashcards: true,
+            pretest: true,
         },
         created_at: NOW - 30 * DAY,
         origin: None,

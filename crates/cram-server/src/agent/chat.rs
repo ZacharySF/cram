@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 use super::lesson::{self, Guard};
 use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
-use super::tools::{self, Ctx, definitions, role_tools};
+use super::tools::{self, Ctx, chat_tools};
 use crate::app::{AppRef, clock, new_id, now_ms};
 use crate::chat_images;
 use crate::db::{self, ChatRow, enc};
@@ -190,7 +190,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
         let spec = app.agents.spawn_spec(app, &course, &file, resume, false, row.chat.effort)?;
         let (omp, rx) = Omp::spawn(spec, app.agents.running()).await?;
         app.agents.track(&omp);
-        let tools = definitions(role_tools(row.chat.role), course.settings.question_types);
+        let tools = chat_tools(row.chat.role, &course.settings);
         omp.request("set_host_tools", tools, COMMAND_TIMEOUT).await?;
         let state = omp.request("get_state", json!({}), COMMAND_TIMEOUT).await?;
         Ok::<_, String>((omp, rx, state))

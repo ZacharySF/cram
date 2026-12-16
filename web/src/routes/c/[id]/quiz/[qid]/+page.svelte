@@ -22,6 +22,7 @@
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Answer, AnswerPass, Question } from '#lib/api/bindings.ts';
 	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
+	import { studies } from '#lib/options.ts';
 	import { minutes, pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { chooseNext, learnWithTutor } from '#lib/actions.ts';
@@ -620,7 +621,7 @@
 					<div class="row quiet">
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
-						{#if toCard.length && !pending}<button type="button" class="dx-link back" disabled={carding || madeCards} onclick={makeCards}>{madeCards ? 'Cards made' : carded.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
+						{#if toCard.length && !pending && studies(g.course).flashcards}<button type="button" class="dx-link back" disabled={carding || madeCards} onclick={makeCards}>{madeCards ? 'Cards made' : carded.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
 					</div>
 					{#if carded.length}<p class="dx-hint">{carded.length === 1 ? 'The one you were sure about is a card now' : `The ${carded.length} you were sure about are cards now`}; {carded.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 				</header>

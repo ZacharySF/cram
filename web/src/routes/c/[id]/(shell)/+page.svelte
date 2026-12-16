@@ -15,7 +15,8 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import { newQuiz, reviewUnits } from '#lib/actions.ts';
-	import { isOpen } from '#lib/priming.ts';
+	import { isOpen, primable } from '#lib/priming.ts';
+	import { studies } from '#lib/options.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
@@ -28,7 +29,8 @@
 	// offered on a course that was never primed, once the builder is done and no session is open; Not now hides it
 	// until an import or update brings it back. Finding what you know itself runs in the dock (PrimingDock.svelte).
 	const offer = $derived(
-		!isOpen(store.priming.value) &&
+		primable(g.course) &&
+			!isOpen(store.priming.value) &&
 			!ui.offerClosed[store.id] &&
 			!building &&
 			g.units.length > 0 &&
@@ -127,7 +129,7 @@
 	{#if ui.selected.length}
 		<div class="selection dx-pane dx-raised" role="toolbar" aria-label="Selected units" transition:dissolve={{ duration: 160 }}>
 			<span class="dx-label num">{ui.selected.length} selected</span>
-			<Button variant="secondary" onclick={() => reviewUnits(store.id, [...ui.selected], true)}>Review these</Button>
+			{#if studies(g.course).flashcards}<Button variant="secondary" onclick={() => reviewUnits(store.id, [...ui.selected], true)}>Review these</Button>{/if}
 			<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [...ui.selected])}>Quiz on these</Button>
 			<Button variant="quiet" disabled={agentOff} onclick={() => (ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: 'guide' })}>Chat about these</Button>
 			<button type="button" class="dx-icon" aria-label="Clear the selection" onclick={() => (ui.selected = [])}><X /></button>

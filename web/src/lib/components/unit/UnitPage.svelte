@@ -31,6 +31,7 @@
 	import { ancestors, DEPTH_ABOUT, DEPTH_LABEL, STATUS_ABOUT, STATUS_WORD } from '#lib/model.ts';
 	import { minutes, pct, recallWords } from '#lib/format.ts';
 	import { LEVELS, priorWords } from '#lib/priming.ts';
+	import { studies } from '#lib/options.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import UnitMenu, { type MenuItem } from './UnitMenu.svelte';
 	import UnitCards from './UnitCards.svelte';
@@ -57,8 +58,11 @@
 	const agentOff = $derived(live.agent.value?.available === false);
 	const exam = $derived(g.course.examAt !== null);
 	const quick = $derived(g.course.quick ?? false);
+	const opts = $derived(studies(g.course));
+	// what you knew before, and checking or proving it: not on a quick cram, nor with the pretest off
+	const placing = $derived(!quick && opts.pretest);
 	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
-	const knewIt = $derived(!proven && unit?.prior?.level === 'known');
+	const knewIt = $derived(placing && !proven && unit?.prior?.level === 'known');
 	const prior = $derived(unit ? priorWords(unit) : null);
 	const branch = $derived(ancestors(g.prereqs, unitId));
 	const needs = $derived(g.prereqs.filter((p) => p.to === unitId).map((p) => p.from));
@@ -96,7 +100,7 @@
 		const agents = agentOff ? 'The agents are off' : undefined;
 		const out: MenuItem[] = [];
 		// a quick cram is one thing gone over with the tutor: nothing to place or prove
-		if (!quick) {
+		if (placing) {
 			out.push({ key: 'check', label: 'Check what I still know', about: 'A few quick questions; the map colours in what you know.', icon: ScanSearch, run: () => void check([unitId]) });
 			if (branch.length)
 				out.push({
@@ -107,7 +111,7 @@
 					run: () => void check([unitId, ...branch])
 				});
 		}
-		if (!proven && !quick) out.push({ key: 'prove', label: 'Prove it', about: 'Already know it? Pass a short quiz and it counts as mastered.', icon: BadgeCheck, run: () => newQuiz(store, 'placement', [unitId]), off: agents });
+		if (!proven && placing) out.push({ key: 'prove', label: 'Prove it', about: 'Already know it? Pass a short quiz and it counts as mastered.', icon: BadgeCheck, run: () => newQuiz(store, 'placement', [unitId]), off: agents });
 		if (!proven)
 			out.push({
 				key: 'checkpoint',
@@ -118,17 +122,18 @@
 				off: agents
 			});
 		out.push({ key: 'practice', label: 'Practice quiz', about: 'Questions on it whenever you like.', icon: PencilLine, run: () => newQuiz(store, 'practice', [unitId]), off: agents });
-		if (!started && !proven && !quick)
+		if (!started && !proven && placing)
 			out.push({ key: 'pretest', label: 'Pretest', about: 'Before the lesson: shows what to look out for. The score doesn’t count.', icon: Lightbulb, run: () => newQuiz(store, 'pretest', [unitId]), off: agents });
-		out.push({
-			key: 'review-all',
-			label: 'Review all its cards',
-			about: branch.length ? 'Its cards and those of what it builds on, due or not.' : 'Its cards, due or not.',
-			icon: Repeat,
-			run: () => reviewUnits(store.id, [unitId, ...branch], true),
-			off: st?.cardsTotal ? undefined : 'No cards yet',
-			rule: true
-		});
+		if (opts.flashcards)
+			out.push({
+				key: 'review-all',
+				label: 'Review all its cards',
+				about: branch.length ? 'Its cards and those of what it builds on, due or not.' : 'Its cards, due or not.',
+				icon: Repeat,
+				run: () => reviewUnits(store.id, [unitId, ...branch], true),
+				off: st?.cardsTotal ? undefined : 'No cards yet',
+				rule: true
+			});
 		return out;
 	});
 
@@ -142,7 +147,7 @@
 		return [
 			{ key: 'details', label: 'Edit details', about: 'Title, summary, objectives, module, time, weight.', icon: Pencil, run: () => (editing = true) },
 			...(g.units.length > 1 ? [{ key: 'links', label: 'Needs and unlocks', about: 'Its place on the map.', icon: Waypoints, run: () => (linking = true) }] : []),
-			{ key: 'card', label: 'Add a card', icon: Plus, run: () => (adding = true) },
+			...(opts.flashcards ? [{ key: 'card', label: 'Add a card', icon: Plus, run: () => (adding = true) }] : []),
 			{
 				key: 'struggling',
 				label: 'I’m struggling with this',
@@ -211,7 +216,8 @@
 		if (!exam || !units || !unit) return null;
 		if (unit.flag === 'excluded') return { head: 'Not on your exam', text: 'Left out of the plan and the cram sheet.' };
 		const c = units.find((u) => u.unitId === unitId);
-		if (!c) return { head: 'Not planned', text: proven ? 'Mastered; its cards keep it fresh.' : 'You already know it; its cards keep it fresh.' };
+		const fresh = opts.flashcards ? '; its cards keep it fresh.' : '.';
+		if (!c) return { head: 'Not planned', text: proven ? `Mastered${fresh}` : `You already know it${fresh}` };
 		if (!c.depth) return { head: 'Skipped for now', text: 'Not enough time before the exam. Must cover puts it in.' };
 		const refresh = c.refreshers.length ? ` Starts with a short refresher on ${c.refreshers.map(title).join(', ')}.` : '';
 		return { head: `${DEPTH_LABEL[c.depth]}, about ${minutes(c.minutes)}`, text: `${DEPTH_ABOUT[c.depth]}${refresh}` };
@@ -256,10 +262,12 @@
 				<span class="dx-faint line">{aboutLine(unit, quick)}</span>
 			</div>
 			<div class="go">
-				<Button size="lg" disabled={!st?.cardsTotal} title={st?.cardsTotal ? (due ? 'Its due cards' : 'Its cards, due or not') : 'No cards yet'} onclick={review}>
-					{#snippet icon()}<Layers />{/snippet}
-					{due ? `Review · ${due} due` : 'Review'}
-				</Button>
+				{#if opts.flashcards}
+					<Button size="lg" disabled={!st?.cardsTotal} title={st?.cardsTotal ? (due ? 'Its due cards' : 'Its cards, due or not') : 'No cards yet'} onclick={review}>
+						{#snippet icon()}<Layers />{/snippet}
+						{due ? `Review · ${due} due` : 'Review'}
+					</Button>
+				{/if}
 				{#if knewIt}
 					<!-- you said you know it: proving it is the step, the lesson the other way -->
 					<Button variant="primary" size="lg" disabled={agentOff} title={agentOff ? 'The agents are off' : 'Pass a short quiz and it counts as mastered'} onclick={() => newQuiz(store, 'placement', [unitId])}>
@@ -286,7 +294,7 @@
 					<section class="why" aria-labelledby={`${hid}-why`}>
 						<p id={`${hid}-why`}><Lock size={13} aria-hidden="true" /><strong>Locked until you master {@render unitLinks(blockers)}.</strong></p>
 						<p class="dx-soft">
-							Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}.{#if g.course.settings.gating === 'auto' && exam}
+							Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it{#if placing}, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}{/if}.{#if g.course.settings.gating === 'auto' && exam}
 								If time gets short before the exam, it opens on its own with a quick refresher first.{/if}
 						</p>
 					</section>
@@ -310,26 +318,28 @@
 					{/if}
 				</section>
 
-				<UnitCards {store} {unit} bind:adding />
+				{#if opts.flashcards}<UnitCards {store} {unit} bind:adding />{/if}
 			</div>
 
 			<aside class="side">
-				<section class="recall" aria-labelledby={`${hid}-recall`}>
-					<h2 id={`${hid}-recall`} class="dx-label">Your recall</h2>
-					<div class="figure-row">
-						<span class="dx-figure">{st?.recall != null ? pct(st.recall) : '–'}</span>
-						<span class="dx-soft">{recallWords(st?.recall)}</span>
-					</div>
-					<Meter
-						value={st?.recall ?? 0}
-						mark={target}
-						color={status === 'fading' ? ink.a2 : undefined}
-						label={`Recall ${st?.recall != null ? pct(st.recall) : 'not measured yet'}, target ${pct(target)}`}
-					/>
-					<p class="dx-faint small">{recallNote(st, exam)}</p>
-				</section>
+				{#if opts.flashcards}
+					<section class="recall" aria-labelledby={`${hid}-recall`}>
+						<h2 id={`${hid}-recall`} class="dx-label">Your recall</h2>
+						<div class="figure-row">
+							<span class="dx-figure">{st?.recall != null ? pct(st.recall) : '–'}</span>
+							<span class="dx-soft">{recallWords(st?.recall)}</span>
+						</div>
+						<Meter
+							value={st?.recall ?? 0}
+							mark={target}
+							color={status === 'fading' ? ink.a2 : undefined}
+							label={`Recall ${st?.recall != null ? pct(st.recall) : 'not measured yet'}, target ${pct(target)}`}
+						/>
+						<p class="dx-faint small">{recallNote(st, exam)}</p>
+					</section>
+				{/if}
 
-				{#if !quick}
+				{#if placing}
 					<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>
 						<h2 id={`${hid}-prior`} class="dx-label">What you knew before</h2>
 						{#if prior}

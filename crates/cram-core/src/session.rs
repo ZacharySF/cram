@@ -26,6 +26,7 @@ const LONG_CARD_SECONDS: u32 = 60;
 /// forward by the exam cap (BeforeExam), Relearning cards (Relearn) and Learning-step cards (New).
 /// Suspended cards never appear.
 pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clock) -> ReviewQueue {
+    let view = &view.studied();
     let course = view.course;
     let settings = &course.settings;
     let params = view.params();

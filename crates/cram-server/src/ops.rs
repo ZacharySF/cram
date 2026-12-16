@@ -35,6 +35,8 @@ pub fn default_settings() -> CourseSettings {
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
         look: None,
+        flashcards: true,
+        pretest: true,
     }
 }
 
@@ -377,6 +379,9 @@ impl App {
             .db
             .call(move |c| {
                 let unit = db::unit(c, &unit_id)?;
+                if !db::course(c, &unit.course_id)?.settings.flashcards {
+                    return Err(ApiErr::conflict("Flashcards are off for this course. Turn them on in its settings."));
+                }
                 let tx = c.transaction()?;
                 let mut out = Vec::with_capacity(inputs.len());
                 for i in inputs {
@@ -718,13 +723,17 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
 /// "You were sure about this one; it comes back soon": each sure miss becomes a card of its unit, made by the tutor
 /// (`Origin::Agent`) with the question's choices on it, scheduled like a confident error in review (due within a
 /// day), so it comes back even in a mastered unit. The card's id goes on the answer, which is how the results and the
-/// tutor know which misses already are cards. Deleted units are skipped.
+/// tutor know which misses already are cards. Deleted units are skipped, and nothing is made while the course's
+/// flashcards are off.
 fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
     let misses: Vec<Question> = quiz::sure_misses(q).into_iter().cloned().collect();
     if misses.is_empty() {
         return Ok(());
     }
     let course = db::course(c, &q.course_id)?;
+    if !course.settings.flashcards {
+        return Ok(());
+    }
     let params = fsrs::Params::with_weights(db::weights(c)?, course.settings.target_retention);
     for question in &misses {
         match db::unit(c, &question.unit_id) {

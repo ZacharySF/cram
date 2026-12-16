@@ -190,7 +190,95 @@ fn settings_read_without_a_look_or_with_one_this_build_lacks() {
     v["look"] = "moss".into();
     assert_eq!(serde_json::from_value::<CourseSettings>(v.clone()).expect("moss").look, Some(PaletteId::Moss));
     v["look"] = "neon".into();
-    assert_eq!(serde_json::from_value::<CourseSettings>(v).expect("unknown").look, None, "a newer palette reads as none");
+    assert_eq!(
+        serde_json::from_value::<CourseSettings>(v).expect("unknown").look,
+        None,
+        "a newer palette reads as none"
+    );
+}
+
+#[test]
+fn settings_saved_before_the_options_existed_read_with_flashcards_and_pretest_on() {
+    let mut v = serde_json::to_value(default_settings()).expect("json");
+    let o = v.as_object_mut().expect("object");
+    o.remove("flashcards");
+    o.remove("pretest");
+    let s: CourseSettings = serde_json::from_value(v).expect("old settings");
+    assert!(s.flashcards && s.pretest);
+}
+
+#[tokio::test]
+async fn flashcards_off_hides_every_card_and_turning_them_on_brings_them_back() {
+    let app = app("flashcards");
+    let (course, units) = course(&app, 24 * 20).await;
+    let reviewing = |p: &Plan| p.days.iter().flat_map(|d| &d.items).filter(|it| plan::reviews_cards(it.kind)).count();
+    let shown = |g: &CourseGraph| g.states.iter().map(|s| (s.cards_total, s.cards_due)).collect::<Vec<_>>();
+    let graph = app.graph(course.id.clone()).await.expect("graph");
+    let plan = app.plan(course.id.clone()).await.expect("plan");
+    assert!(shown(&graph).iter().all(|&(total, _)| total == 2));
+    assert!(reviewing(&plan) > 0);
+
+    let off = CourseSettings { flashcards: false, ..course.settings.clone() };
+    app.patch_course(course.id.clone(), settings_patch(off)).await.expect("off");
+    let g = app.graph(course.id.clone()).await.expect("graph");
+    assert!(shown(&g).iter().all(|&s| s == (0, 0)), "nothing for the bell or Home to announce: {:?}", shown(&g));
+    assert_eq!(reviewing(&app.plan(course.id.clone()).await.expect("plan")), 0);
+    let input = CardInput {
+        unit_id: units[0].id.clone(),
+        kind: CardKind::Basic,
+        front: "New?".into(),
+        back: "No.".into(),
+        explanation: String::new(),
+        hint: String::new(),
+        source_locator: String::new(),
+        provenance: None,
+    };
+    assert!(app.create_cards(units[0].id.clone(), vec![input.clone()], Origin::Agent).await.is_err());
+    let kept = app.list_cards(course.id.clone(), None).await.expect("cards");
+    assert_eq!(kept.len(), 8, "every card is kept");
+
+    app.patch_course(course.id.clone(), settings_patch(course.settings.clone())).await.expect("on");
+    let g = app.graph(course.id.clone()).await.expect("graph");
+    assert_eq!(shown(&g), shown(&graph));
+    let back = app.plan(course.id.clone()).await.expect("plan");
+    assert_eq!(lessons(&back), lessons(&plan));
+    assert!(reviewing(&back) > 0);
+    assert_eq!(app.list_cards(course.id.clone(), None).await.expect("cards"), kept);
+    assert!(app.create_cards(units[0].id.clone(), vec![input], Origin::Agent).await.is_ok());
+}
+
+#[tokio::test]
+async fn without_a_pretest_the_plan_starts_with_learning_and_turning_it_on_brings_it_back() {
+    let app = app("pretest");
+    let (course, _) = course(&app, 24 * 20).await;
+    let first = |p: &Plan| p.days[0].items.iter().find(|it| !plan::reviews_cards(it.kind)).map(|it| it.kind);
+    let plan = app.plan(course.id.clone()).await.expect("plan");
+    assert_eq!(first(&plan), Some(PlanItemKind::Prime), "Find what you know comes first");
+
+    let off = CourseSettings { pretest: false, ..course.settings.clone() };
+    app.patch_course(course.id.clone(), settings_patch(off)).await.expect("off");
+    let p = app.plan(course.id.clone()).await.expect("plan");
+    assert_eq!(first(&p), Some(PlanItemKind::Learn), "Continue goes straight to learning");
+    assert!(
+        p.days.iter().flat_map(|d| &d.items).all(|it| !matches!(it.kind, PlanItemKind::Prime | PlanItemKind::ProveIt))
+    );
+
+    app.patch_course(course.id.clone(), settings_patch(course.settings.clone())).await.expect("on");
+    assert_eq!(lessons(&app.plan(course.id.clone()).await.expect("plan")), lessons(&plan));
+}
+
+/// What a plan has each day other than card reviews, whose days follow the clock to the millisecond.
+fn lessons(p: &Plan) -> Vec<Vec<(PlanItemKind, Option<Id>, u16)>> {
+    p.days
+        .iter()
+        .map(|d| {
+            d.items
+                .iter()
+                .filter(|it| !plan::reviews_cards(it.kind))
+                .map(|it| (it.kind, it.unit_id.clone(), it.minutes))
+                .collect()
+        })
+        .collect()
 }
 
 #[tokio::test]

@@ -421,6 +421,13 @@ encrypts it, which is why its address comes first.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **How you study** (`CourseSettings.flashcards`, `CourseSettings.pretest`, both on by default; Settings and the new
+  course's study step; `lib/options.ts`): with flashcards off, `CourseView::studied` leaves the cards out of unit
+  states, the review queue, insights and the plan (no review, recap, warm-up or consolidation items, no review time),
+  agents get no card tools and quiz sure misses make no card; the sidebar drops Cram and Review and the unit page its
+  cards. With the pretest off the plan ignores priors (every unit learned in full) and offers no Find what you know or
+  Prove it, agents can't make pretest or placement quizzes, and nothing in the app offers them. Nothing is deleted:
+  turning an option back on restores everything.
 - **How you learn** (`components/learning/live/HowYouLearn.svelte` on You, `#learn`; arithmetic in `lib/learning.ts`):
   the one place to see and set the learning type. The type card (nearest type with its share, a streak of the second,
   "Your tutor will" as the server wrote it from the current dials, the lineage) beside the twelve dials in the

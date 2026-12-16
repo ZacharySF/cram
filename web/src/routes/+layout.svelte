@@ -25,6 +25,7 @@
 	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
+	import { studies } from '#lib/options.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -57,7 +58,7 @@
 		if (store && g) {
 			const s = store;
 			out.push(
-				{ id: 'cmd-review', kind: 'command', label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) },
+				...(studies(g.course).flashcards ? [{ id: 'cmd-review', kind: 'command' as const, label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) }] : []),
 				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },

@@ -122,6 +122,7 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
 
 /// [`unit_states`] with Auto gating treated as Strict.
 pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
+    let view = &view.studied();
     let target = view.course.settings.target_retention;
     let exam = view.course.exam_at;
     let p = view.params();

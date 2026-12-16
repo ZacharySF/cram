@@ -139,6 +139,9 @@ export class Draft extends Material {
 	/** Minutes by weekday, Monday first, once the learner opens "Different by weekday"; null = `minutes` every day. */
 	week = $state<Week | null>(null);
 	kinds = $state<CardKind[]>(['basic', 'problem', 'explain', 'cloze']);
+	/** The course's study options (Settings → How you study), on unless turned off here. */
+	flashcards = $state(true);
+	pretest = $state(true);
 	/** How hard the builder thinks. */
 	effort = $state<Effort>('normal');
 	/** Anything else for the builder, typed on the last step. */

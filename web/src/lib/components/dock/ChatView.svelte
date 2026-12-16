@@ -13,6 +13,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
+	import { studies } from '#lib/options.ts';
 	import WidgetCard from './WidgetCard.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
@@ -240,14 +241,16 @@
 	<div class="selbar dx-pane dx-raised" style:left={`${s.x}px`} style:top={`${s.y}px`} role="toolbar" aria-label="Selection" transition:dissolve={{ duration: 120 }}>
 		<button type="button" class="new" onpointerdown={(e) => e.preventDefault()} onclick={() => newChatFrom(s)} disabled={splitting}><MessageSquarePlus size={14} aria-hidden="true" /> New chat from this</button>
 		<button type="button" onpointerdown={(e) => e.preventDefault()} onclick={() => quote(s)} disabled={session.locked}><Quote size={14} aria-hidden="true" /> Quote</button>
-		<button
-			type="button"
-			onpointerdown={(e) => e.preventDefault()}
-			onclick={() => {
-				carding = s.text;
-				sel = null;
-			}}><SquarePlus size={14} aria-hidden="true" /> Make a card</button
-		>
+		{#if store.graph.value && studies(store.graph.value.course).flashcards}
+			<button
+				type="button"
+				onpointerdown={(e) => e.preventDefault()}
+				onclick={() => {
+					carding = s.text;
+					sel = null;
+				}}><SquarePlus size={14} aria-hidden="true" /> Make a card</button
+			>
+		{/if}
 	</div>
 {/if}
 

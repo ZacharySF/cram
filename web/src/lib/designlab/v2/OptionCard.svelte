@@ -1,36 +1,49 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import Maximize from '@lucide/svelte/icons/maximize';
+	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import { commenting } from './comments.svelte.ts';
 	import Explain from './Explain.svelte';
 	import Frame from './Frame.svelte';
+	import Pins from './Pins.svelte';
 	import type { LabOption, LabQuestion } from './types.ts';
 
 	/**
-	 * One option to pick. The whole card is the pick button (its live mock is a picture here); "Look closer" sits on
-	 * top and opens the mock large without picking. Picked: an accent frame, the dither rising and a Picked badge;
-	 * once something else is picked, the rest step back.
+	 * One option to pick. The whole card is the pick button (its live mock is a picture here); the pins on its mock,
+	 * "Look closer", "Comment on B" and the comment field sit on top and never pick. In Comment mode (or with Alt) a
+	 * click on the mock drops a pin and a click elsewhere on the card opens its comment. Picked: an accent frame, the
+	 * dither rising and a Picked badge; once something else is picked, the rest step back.
 	 */
 	let {
+		key,
 		option,
 		question,
 		picked,
 		dim,
 		frameHeight,
+		comment,
 		onpick,
-		oncloser
+		oncloser,
+		oncomment
 	}: {
+		key: string;
 		option: LabOption;
 		question: LabQuestion;
 		picked: boolean;
 		dim: boolean;
 		frameHeight: string;
+		/** The saved comment on this option as a whole; '' when none. */
+		comment: string;
 		onpick: () => void;
 		oncloser: () => void;
+		oncomment: (text: string) => void;
 	} = $props();
+
+	let writing = $state(false);
 </script>
 
-<article class="card dx-pane" class:picked class:dim data-option={option.id}>
+<article class="card dx-pane" class:picked class:dim class:commenting={commenting.on} data-option={option.id}>
 	{#if picked}<DitherFill ramp="up" from={-0.7} to={0.22} cell={3} />{/if}
 	<header>
 		<span class="letter dx-pixel">{option.id}</span>
@@ -40,13 +53,60 @@
 	</header>
 	{#if option.why}<p class="why">{option.why}</p>{/if}
 	{#if option.preview}
-		<div class="shot">
-			<Frame {option} canvas={question.canvas} height={frameHeight} />
-			<button class="closer dx-mono" type="button" onclick={oncloser}><Maximize />Look closer</button>
-		</div>
+		<Frame {option} canvas={question.canvas} height={frameHeight}>
+			{#snippet overlay()}<Pins {key} option={option.id} surface="card" />{/snippet}
+		</Frame>
 	{/if}
-	{#if option.explain || option.diagram}<Explain {option} />{/if}
-	<button class="hit" type="button" aria-pressed={picked} aria-label={`${option.id}: ${option.name}`} onclick={onpick}></button>
+	{#if option.explain || option.diagram}
+		{#if option.preview}
+			<Explain {option} />
+		{:else}
+			<div class="surface"><Explain {option} /><Pins {key} option={option.id} surface="card" /></div>
+		{/if}
+	{/if}
+	<div class="acts">
+		<span class="hint dx-mono">
+			{#if commenting.on}Click the {option.preview ? 'mock' : 'explanation'} to pin a comment
+			{:else if picked}<Check />Picked · click to unpick
+			{:else}Click to pick {option.id}{/if}
+		</span>
+		<button class="act dx-mono" type="button" onclick={oncloser}><Maximize />Look closer</button>
+		<button class="act dx-mono" type="button" aria-expanded={writing || !!comment} onclick={() => (writing = true)}>
+			<MessageSquarePlus />Comment on {option.id}
+		</button>
+	</div>
+	{#if writing || comment}
+		<input
+			class="say"
+			type="text"
+			maxlength={2000}
+			placeholder={`Your comment on ${option.id} · Enter saves, Esc cancels`}
+			aria-label={`Comment on ${option.id}: ${option.name}`}
+			value={comment}
+			onkeydown={(e) => {
+				if (e.key === 'Enter') e.currentTarget.blur();
+				else if (e.key === 'Escape') {
+					e.currentTarget.value = comment;
+					e.currentTarget.blur();
+				} else return;
+				e.preventDefault();
+			}}
+			onblur={(e) => {
+				writing = false;
+				if (e.currentTarget.value.trim() !== comment) oncomment(e.currentTarget.value);
+			}}
+			{@attach (el) => {
+				if (writing) el.focus();
+			}}
+		/>
+	{/if}
+	<button
+		class="hit"
+		type="button"
+		aria-pressed={picked}
+		aria-label={`${option.id}: ${option.name}`}
+		onclick={(e) => (commenting.on || e.altKey ? (writing = true) : onpick())}
+	></button>
 </article>
 
 <style>
@@ -151,14 +211,47 @@
 	.hit:focus-visible {
 		outline: none;
 	}
-	.shot {
-		position: relative;
+	.commenting .hit {
+		cursor: text;
 	}
-	.closer {
-		position: absolute;
+	/* An explanation pins can sit on: above the pick button like a preview, clicks passing through to it. */
+	.surface {
+		position: relative;
 		z-index: 2;
-		inset-block-start: 10px;
-		inset-inline-end: 10px;
+		pointer-events: none;
+	}
+	.acts {
+		position: relative;
+		z-index: 2;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin-block-start: auto;
+		pointer-events: none;
+	}
+	.hint {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		margin-inline-end: auto;
+		padding: 4px 8px;
+		background: var(--dx-pane);
+		border-radius: var(--dx-r-sm);
+		font-size: 12px;
+		color: var(--dx-ink-3);
+		transition: color 120ms var(--dx-ease);
+	}
+	.card:hover .hint,
+	.card:has(.hit:focus-visible) .hint,
+	.picked .hint {
+		color: var(--dx-accent-ink);
+	}
+	.hint :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
+	}
+	.act {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -168,16 +261,35 @@
 		background: var(--dx-pane-2);
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r);
-		cursor: zoom-in;
-		opacity: 0.85;
+		cursor: pointer;
+		pointer-events: auto;
 	}
-	.closer:hover,
-	.closer:focus-visible {
-		opacity: 1;
-		border-color: var(--dx-line-3);
+	.act:hover,
+	.act:focus-visible {
+		border-color: var(--dx-accent-ink);
+		outline: none;
 	}
-	.closer :global(svg) {
+	.act :global(svg) {
 		inline-size: 13px;
 		block-size: 13px;
+	}
+	.say {
+		position: relative;
+		z-index: 2;
+		min-block-size: 36px;
+		padding: 0 10px;
+		font: inherit;
+		font-size: 14px;
+		color: var(--dx-ink);
+		background: var(--dx-sunk);
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
+	}
+	.say::placeholder {
+		color: var(--dx-ink-3);
+	}
+	.say:focus {
+		outline: none;
+		border-color: var(--dx-accent-ink);
 	}
 </style>

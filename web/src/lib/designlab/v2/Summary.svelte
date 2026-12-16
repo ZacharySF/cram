@@ -1,10 +1,10 @@
 <script lang="ts">
 	import Button from '#lib/dx/Button.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
-	import { answerKey, isAnswered, type Answers } from './answers.ts';
+	import { answerKey, commentLines, isAnswered, type Answers } from './answers.ts';
 	import type { LabSection } from './types.ts';
 
-	/** Every pick on one sheet, to look over after "I'm done"; a row jumps back to its question to change it. */
+	/** Every pick, note and comment on one sheet, to look over after "I'm done"; a row jumps back to its question. */
 	let {
 		sections,
 		answers,
@@ -36,6 +36,7 @@
 									{/if}
 								</span>
 								{#if a?.note.trim()}<span class="note">“{a.note.trim()}”</span>{/if}
+								{#each commentLines(a) as line, i (i)}<span class="note">{line}</span>{/each}
 							</button>
 						</li>
 					{/each}

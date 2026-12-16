@@ -294,8 +294,8 @@ export function shootingStar(seed: number, n: number): { wait: number; x: number
 
 /**
  * A shooting star's streak, `length` dots long along (`ux`, `uy`) (a unit vector, the way it flies), on a see-through
- * sprite `w` × `h` dots: dithered dots thickening from nothing at the tail to the head, a small cross. `head` is
- * where the head is in the sprite.
+ * sprite `w` × `h` dots: dithered dots thickening from nothing at the tail to two dots wide behind the head, a small
+ * cross. `head` is where the head is in the sprite.
  */
 export function paintStreak(ux: number, uy: number, length: number, ink: Rgb): { w: number; h: number; d: Uint8ClampedArray<ArrayBuffer>; head: [number, number] } {
 	const pad = 2;
@@ -307,11 +307,15 @@ export function paintStreak(ux: number, uy: number, length: number, ink: Rgb): {
 	const dot = (x: number, y: number, a: number) => {
 		if (x >= 0 && y >= 0 && x < w && y < h) lay(d, (y * w + x) * 4, ink, a);
 	};
+	// the second dot of the wide part sits beside the line, on the side away from the way it falls
+	const sx = Math.abs(uy) > Math.abs(ux) ? 1 : 0;
+	const sy = 1 - sx;
 	for (let i = 0; i <= length; i++) {
 		const f = i / length;
 		const x = Math.round(tx + ux * i);
 		const y = Math.round(ty + uy * i);
-		if (f ** 1.4 > dust(i, 0, 31)) dot(x, y, 0.3 + 0.7 * f);
+		if (f ** 0.9 > dust(i, 0, 31)) dot(x, y, 0.35 + 0.65 * f);
+		if (f > 0.55 && (f - 0.55) * 2.2 > dust(i, 1, 31)) dot(x - sx, y - sy, 0.25 + 0.5 * f);
 	}
 	const hx = Math.round(tx + ux * length);
 	const hy = Math.round(ty + uy * length);

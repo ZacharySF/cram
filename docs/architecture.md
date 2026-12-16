@@ -203,7 +203,7 @@ published defaults. Fitting (cram-server `scheduler`, the `fsrs` crate's optimiz
 FSRS-7 scheduling penalties) pools every course's review logs, one training item per review after a card's first.
 It fits on all but the latest 20% of items and compares log loss on those with the defaults'; only if the fit predicts
 them better is it refitted on everything and adopted, and every card's memory rebuilt from its logs
-(`session::rebuild`). It runs from Settings › Scheduler (`POST /scheduler/fit`) once there are 1000 reviews, and on
+(`session::rebuild`). It runs from Settings › Memory (`POST /scheduler/fit`) once there are 1000 reviews, and on
 its own after every 400 new reviews past that.
 
 **FSRS-6 memories** (`Memory.model` 6, read from rows saved before FSRS-7) keep FSRS-6's power curve in `recall`.
@@ -473,6 +473,16 @@ encrypts it, which is why its address comes first.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
   the course is open, so CSS variables and every canvas reading `ink` follow it, and Home's `CourseTint.svelte` wears
   it around the course's pane (scoped `--dx-*` variables, `provideLook` for the canvases inside).
+- **Sky and mark** (`dx/Sky.svelte`, its pure parts in `dx/sky.ts`): the Milky Way behind every page in the
+  palette's own accent and the chat colour (never the Cat tutor's rainbow), painted once per window size and colours
+  in three depths. The band and the faint stars hold still; brighter stars slide left, the nearest fastest, moved by
+  the compositor one dot at a time (`DRIFT`, `driftLoop`), and a shooting star crosses every two to five minutes
+  (`shootingStar`). Paused while the tab is hidden; still under reduced motion (the system's, or Settings › This
+  device). The mark (`theme.mark`: `Logo.svelte` and the favicon) is the main colour dissolving into the chat colour.
+- **Course settings** (`routes/c/[id]/(shell)/settings`, `components/settings/sections.ts`): an index of sections on
+  the left, one showing; the URL's hash names it (`#general`, `#exam`, `#study`, `#sharing`, `#look`, `#sessions`,
+  `#memory`, `#unlocking`, `#agents`, `#device`, `#account`, `#delete`), so a link lands on its section. One Save
+  sends every section's edits, a hidden section's too, and the index marks the sections with unsaved edits.
 - **Cat tutor** (an easter egg, `lib/cat/`): nine clicks on the CRAM mark within four seconds, or typing `meow`
   outside a text field, turns it on (confetti, a toast) or off; once found it has a switch in Look and the palette.
   While on, the accent turns round the hue wheel (`spinRainbow` in `dx/theme.svelte.ts`: a step 15 times a second,

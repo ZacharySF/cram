@@ -151,6 +151,8 @@
 		overflow: auto;
 		display: grid;
 		align-content: start;
+		/* every row as tall as its content: the page scrolls, nothing in it shrinks (the day row scrolls sideways) */
+		grid-auto-rows: max-content;
 		gap: 14px;
 		padding: 20px 0 40px;
 	}

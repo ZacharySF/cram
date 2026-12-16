@@ -6,7 +6,7 @@ included, and starts with fresh progress. When the sharer publishes an update, p
 "An update is ready" and can apply it without losing their progress or their own edits.
 
 What is never shared: card memory (FSRS state), review logs, quiz attempts and answers, mastery, `started_at`,
-priors and struggling marks, plan overrides, agent session files, absolute file paths, the model setting.
+priors and struggling marks, agent session files, absolute file paths, the model setting.
 
 ## Bundle format (`.cram`, versions 1 and 2)
 

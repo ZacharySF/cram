@@ -12,7 +12,6 @@
 	import Button from '#lib/dx/Button.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
-	import Parallax from '#lib/dx/Parallax.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
@@ -96,7 +95,6 @@
 {:else if gate === 'signin'}
 	<SignIn />
 {:else}
-<Parallax />
 <main class="home">
 	<header class="top">
 		<h1 class="mark"><Logo size={30} /></h1>

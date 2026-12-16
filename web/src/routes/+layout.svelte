@@ -75,7 +75,7 @@
 					keywords: 'tutor learn topic explain any no unit lesson',
 					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
 				},
-				{ id: 'cmd-plan', kind: 'command', label: 'Open plan & progress', keywords: 'plan insights progress', run: () => void goto(`/c/${s.id}/progress`) },
+				{ id: 'cmd-plan', kind: 'command', label: 'Open exam prep', keywords: 'exam prep plan readiness chapters insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
 				{
 					id: 'cmd-cram',

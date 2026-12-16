@@ -165,6 +165,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/events", get(events))
         .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
+        .merge(crate::levels::routes())
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)

@@ -1360,6 +1360,10 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
         // A graded check is evidence for its units' readiness, which the graph carries.
         app.emit(Event::GraphChanged { course_id });
     }
+    // a card CRAM made ("New one like this") is between the learner and CRAM: the tutor isn't waiting on it
+    if crate::levels::answered_widget(app, &m, correct).await {
+        return Ok(());
+    }
     let Some(widget) = m.widget else { return Ok(()) };
     let Some(reply) = widget.reply.clone() else { return Ok(()) };
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();

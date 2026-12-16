@@ -17,6 +17,8 @@ const GRADER: &str = include_str!("../../prompts/grader.md");
 const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
 const CARD_WRITER: &str = include_str!("../../prompts/card_writer.md");
+const QUESTION_MAKER: &str = include_str!("../../prompts/question_maker.md");
+const SOLVER: &str = include_str!("../../prompts/solver.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
 /// Added to the prompt of a Tutor chat without a unit: the learner picks the topic.
@@ -38,6 +40,10 @@ pub enum Prompt {
     PrimingWriter,
     SheetWriter,
     CardWriter,
+    /// Writes a twin of a question ("New one like this", a twin of a miss).
+    QuestionMaker,
+    /// Solves a made question blind, to check its key.
+    Solver,
 }
 
 impl Prompt {
@@ -51,6 +57,8 @@ impl Prompt {
             Prompt::PrimingWriter => PRIMING_WRITER,
             Prompt::SheetWriter => SHEET_WRITER,
             Prompt::CardWriter => CARD_WRITER,
+            Prompt::QuestionMaker => QUESTION_MAKER,
+            Prompt::Solver => SOLVER,
         }
     }
 }
@@ -217,6 +225,8 @@ mod tests {
             PRIMING_WRITER,
             SHEET_WRITER,
             CARD_WRITER,
+            QUESTION_MAKER,
+            SOLVER,
             QUICK,
             TUTOR_OPEN,
         ] {

@@ -511,7 +511,7 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     let tools: Vec<Value> = names
         .iter()
         .filter_map(|name| {
-            let (description, parameters) = spec(name, types)?;
+            let (description, parameters) = spec(name, types).or_else(|| crate::levels::maker::tool_spec(name))?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),

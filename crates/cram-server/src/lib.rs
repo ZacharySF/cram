@@ -14,6 +14,7 @@ mod guard;
 mod hear;
 mod lab;
 mod learning;
+mod levels;
 mod links;
 mod ops;
 mod photo;
@@ -145,6 +146,9 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         together: Together::new(TogetherConfig::from_env()),
         auth: Default::default(),
     });
+
+    // Twins queued before a restart are made now.
+    levels::kick(&app);
 
     // Profile listing changes reach the account service in the background, retried until they do.
     tokio::spawn(account::run_listings(Arc::clone(&app)));

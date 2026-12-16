@@ -18,9 +18,12 @@
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
 	import WriterLog from '#lib/components/study/WriterLog.svelte';
+	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
+	import Staircase from '#lib/components/levels/Staircase.svelte';
+	import { touched } from '#lib/levels.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Answer, AnswerPass, Question } from '#lib/api/bindings.ts';
+	import type { Answer, AnswerPass, MadeQuestion, Question } from '#lib/api/bindings.ts';
 	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
 	import { studies } from '#lib/options.ts';
 	import { minutes, pct } from '#lib/format.ts';
@@ -231,6 +234,41 @@
 		}
 	}
 
+	// ── New one like this (the ⋯ on each question) ──
+	/** The question a new one is being made from; its progress shows under it, then where the new one went. */
+	let making = $state<string | null>(null);
+	let madeNote = $state<{ from: string; text: string; failed: boolean } | null>(null);
+	const madeLine = $derived(making ? (store.progressOf(qid).value?.at(-1)?.text ?? 'Starting…') : '');
+	/** Which questions CRAM made, for their tag; asked again whenever the quiz gains one. */
+	let made = $state<MadeQuestion[]>([]);
+	$effect(() => {
+		if (quiz?.questions.length === undefined) return;
+		void api.madeQuestions(qid).then(
+			(m) => (made = m),
+			() => {}
+		);
+	});
+	const tag = (qq: Question) => {
+		const m = made.find((x) => x.questionId === qq.id);
+		return m ? `${m.twin ? 'Twin' : 'New'} · Level ${m.level} · checked` : '';
+	};
+	async function like(harder: boolean) {
+		const from = q?.id;
+		if (!from || making) return;
+		making = from;
+		madeNote = null;
+		void store.progressOf(qid).load();
+		try {
+			await api.likeQuestion(qid, from, { harder });
+			await res.load();
+			madeNote = { from, text: 'Added as the next question', failed: false };
+		} catch (e) {
+			madeNote = { from, text: message(e), failed: true };
+		} finally {
+			making = null;
+		}
+	}
+
 	async function finish() {
 		busy = true;
 		error = null;
@@ -238,6 +276,7 @@
 			const f = await api.finishQuiz(qid);
 			store.upsertQuiz(f);
 			void store.graph.load();
+			void store.levels.load();
 		} catch (e) {
 			error = message(e);
 		} finally {
@@ -520,7 +559,10 @@
 		{:else if quiz.status === 'inProgress' && q}
 			{#key q.id}
 				<article class="question dx-pane" in:dissolve={{ duration: 200 }}>
-					<p class="dx-label">Question {idx + 1} of {quiz.questions.length}</p>
+					<div class="qhead">
+						<p class="dx-label">Question {idx + 1} of {quiz.questions.length}{#if tag(q)}<span class="made"> · {tag(q)}</span>{/if}</p>
+						<LikeThisMenu pick={like} busy={making !== null} off={live.agent.value?.available === false ? 'The agents are off' : undefined} />
+					</div>
 					<div class="prompt"><Markdown text={q.kind === 'cloze' ? clozeHide(q.prompt) : q.prompt} /></div>
 
 					{#if feedback}
@@ -570,6 +612,11 @@
 						</div>
 					{/if}
 
+					{#if making === q.id}
+						<p class="making" role="status"><Loader kind="pulse" size={14} label="Making a new one" /> <span>{madeLine}</span></p>
+					{:else if madeNote?.from === q.id}
+						<p class="making" class:failed={madeNote.failed} role="status">{madeNote.text}</p>
+					{/if}
 					{#if error}<div class="dx-error" role="alert"><span>{error}</span><button type="button" class="dx-link" onclick={() => (feedbackFor ? next() : passed ? pass(passed) : submit())}>Try again</button></div>{/if}
 
 					<footer class="row end next">
@@ -625,6 +672,14 @@
 					</div>
 					{#if carded.length}<p class="dx-hint">{carded.length === 1 ? 'The one you were sure about is a card now' : `The ${carded.length} you were sure about are cards now`}; {carded.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 				</header>
+
+				{#if !pending && cfg.kind !== 'pretest' && cfg.kind !== 'placement'}
+					<section class="levels" aria-label="Levels">
+						{#each touched(quiz).filter((u) => g.units.some((x) => x.id === u)) as u (u)}
+							<Staircase {store} unitId={u} compact title={title(u)} />
+						{/each}
+					</section>
+				{/if}
 
 				{#if objectives.length > 1}
 					<section class="objs dx-pane">
@@ -796,6 +851,35 @@
 		gap: 20px;
 		padding: 26px 28px;
 		background: var(--dx-pane-solid);
+	}
+	.qhead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-block-end: -8px;
+	}
+	.qhead .dx-label {
+		margin: 0;
+	}
+	.made {
+		color: var(--dx-accent-ink);
+	}
+	.making {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0;
+		font-size: 13px;
+		color: var(--dx-ink-3);
+	}
+	.making.failed {
+		color: oklch(0.72 0.16 var(--dx-wrong-h));
+	}
+	.levels {
+		display: grid;
+		gap: 8px;
+		container-type: inline-size;
 	}
 	.prompt {
 		font-size: 19px;

@@ -1153,7 +1153,8 @@ export type LevelMove = {
 
 /**
  *  "New one like this" on a quiz question (`POST /api/quizzes/{id}/questions/{qid}/like`) or a chat question card
- *  (`POST /api/widgets/{id}/like`). The new question arrives by events: in place in the quiz, or as a new card.
+ *  (`POST /api/widgets/{id}/like`). Answered once it is made and checked: the question, put right after the one it was
+ *  made from, or the new card's message. Progress streams meanwhile (`QuizProgress`, a chat note updated in place).
  */
 export type LikeThis = {
 	/**  The next level's demand instead of the same level. */

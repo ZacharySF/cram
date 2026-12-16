@@ -18,6 +18,7 @@
 import { http, type Api, type StreamState } from './client.ts';
 import type {
 	Account,
+	UnitLevel,
 	AgentInfo,
 	Answer,
 	Card,
@@ -101,7 +102,7 @@ import type {
 	Heard
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday } from '../format.ts';
-import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
+import { ancestors, clozeAnswers, defaultQuizConfig, sameAnswer, topoOrder } from '../model.ts';
 import { createTogether } from './fixture-together.ts';
 
 const now = () => Date.now();
@@ -2285,6 +2286,12 @@ export function createFixture(): Api {
 		return c;
 	};
 	const unitsOf = (cid: string) => db.units.filter((u) => u.courseId === cid);
+	/** Each unit's step and Stay here (levels); a unit not in it is on the floor. */
+	const levels = new Map<string, { level: number; held: boolean; since: number }>();
+	const levelOf = (unitId: string): UnitLevel => {
+		const s = levels.get(unitId) ?? { level: 0, held: false, since: 0 };
+		return { unitId, ...s, window: [], fromMemory: false, toFix: 0, fixable: 0, making: 0, later: 0, ready: false };
+	};
 	/** What each quiz's writer did, kept like the server keeps it: a count right after a count replaces it, the last 50. */
 	const progress = new Map<string, ProgressLine[]>();
 	const tell = (q: Quiz, kind: ProgressKind, text: string, at = now()) => {
@@ -4552,6 +4559,44 @@ export function createFixture(): Api {
 		async deleteQuiz(qid) {
 			await tick();
 			db.quizzes = db.quizzes.filter((q) => q.id !== qid);
+		},
+		// levels: the demo keeps each unit's step and Stay here; it has no agent to make twins, so nothing to fix
+		async levels(cid) {
+			await tick();
+			return unitsOf(cid).map((u) => levelOf(u.id));
+		},
+		async moveLevel(uid, b) {
+			await tick();
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) throw new Error('That unit no longer exists.');
+			const s = levels.get(uid) ?? { level: 0, held: false, since: 0 };
+			if (b.action === 'up') levels.set(uid, { level: Math.min(5, s.level + 1), held: false, since: now() });
+			else levels.set(uid, { ...s, held: b.action === 'stay' });
+			emit({ type: 'graphChanged', courseId: u.courseId });
+			return levelOf(uid);
+		},
+		async fixLevel() {
+			await tick();
+			throw new Error('Nothing to fix right now: no twin is ready.');
+		},
+		async quizAtLevel(uid) {
+			const u = db.units.find((x) => x.id === uid);
+			if (!u) throw new Error('That unit no longer exists.');
+			const c = db.courses.find((x) => x.id === u.courseId);
+			if (!c) throw new Error('That course no longer exists.');
+			return api.createQuiz(u.courseId, { ...defaultQuizConfig('practice', [uid], c), count: 5, autoCount: false });
+		},
+		async madeQuestions() {
+			await tick();
+			return [];
+		},
+		async likeQuestion() {
+			await tick();
+			throw new Error('New questions are made by an agent; the demo course has none.');
+		},
+		async likeWidget() {
+			await tick();
+			throw new Error('New questions are made by an agent; the demo course has none.');
 		},
 		async plan(cid) {
 			await tick();

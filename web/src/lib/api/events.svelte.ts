@@ -26,6 +26,7 @@ import type {
 	PrimingSession,
 	ProgressLine,
 	Quiz,
+	UnitLevel,
 	UpdateCheck
 } from './bindings.ts';
 
@@ -89,6 +90,8 @@ export class CourseStore {
 	readonly quizzes: Resource<Quiz[]>;
 	readonly plan: Resource<Plan>;
 	readonly insights: Resource<Insights>;
+	/** Every unit's level (docs/levels.md), loaded by what shows it; refreshed whenever answers or twins may move it. */
+	readonly levels: Resource<UnitLevel[]>;
 	/** Cards per unit id, loaded when a unit is opened. Each resource is reactive; the maps only cache them. */
 	readonly cards = new Map<string, Resource<Card[]>>();
 	/** Messages per chat id, loaded when a chat is opened. */
@@ -121,6 +124,7 @@ export class CourseStore {
 		this.quizzes = new Resource(() => api.quizzes(id));
 		this.plan = new Resource(() => api.plan(id));
 		this.insights = new Resource(() => api.insights(id));
+		this.levels = new Resource(() => api.levels(id));
 		this.update = new Resource(() => {
 			const force = this.#forceUpdate;
 			this.#forceUpdate = false;
@@ -287,11 +291,13 @@ export class CourseStore {
 				break;
 			case 'graphChanged':
 				void this.graph.load();
+				if (this.levels.value) void this.levels.load();
 				break;
 			case 'cardsChanged': {
 				const targets = e.unitId ? [this.cards.get(e.unitId), this.cards.get('')] : [...this.cards.values()];
 				for (const r of targets) if (r) void r.load();
 				void this.graph.load();
+				if (this.levels.value) void this.levels.load();
 				if (this.insights.value) void this.insights.load();
 				break;
 			}

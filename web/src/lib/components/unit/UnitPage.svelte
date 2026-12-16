@@ -38,6 +38,7 @@
 	import UnitForm from './UnitForm.svelte';
 	import UnitLinks from './UnitLinks.svelte';
 	import SourceMark from './SourceMark.svelte';
+	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
 
 	/**
@@ -287,6 +288,7 @@
 				</Button>
 			</div>
 		</header>
+		<Staircase {store} unitId={unit.id} />
 
 		<div class="cols">
 			<div class="main">

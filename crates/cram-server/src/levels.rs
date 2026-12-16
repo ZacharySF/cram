@@ -15,7 +15,6 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::routing::{get, post};
 use contract::*;
 use cram_core::Clock;
@@ -639,9 +638,9 @@ fn question_level(c: &Connection, quiz: &Quiz, q: &Question) -> ApiResult<u8> {
     Ok(quiz_level(c, &quiz.id)?.unwrap_or_else(|| rule::demand(q.kind, q.difficulty, quiz.config.kind)))
 }
 
-/// "New one like this" on a quiz question: made in the background, then put right after it (in a quiz that is done
-/// by then, it waits for Fix instead). Progress goes on the quiz's progress log.
-async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harder: bool) -> ApiResult<()> {
+/// "New one like this" on a quiz question: made, then put right after it (in a quiz that is done by then, it waits
+/// for Fix instead). Progress goes on the quiz's progress log. The work goes on if the caller stops waiting.
+async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harder: bool) -> ApiResult<Question> {
     agents_on(app).await?;
     let (qid, quid) = (quiz_id.clone(), question_id.clone());
     let (quiz, brief) = app
@@ -658,7 +657,7 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
         })
         .await?;
     let app = Arc::clone(app);
-    tokio::spawn(async move {
+    let work = tokio::spawn(async move {
         let (cid, qid) = (quiz.course_id.clone(), quiz.id.clone());
         tell_quiz(&app, &cid, &qid, if harder { "Making a harder one" } else { "Making a new one like this" });
         let mut hands = AgentHands::new(&app, &cid, |line: &str| tell_quiz(&app, &cid, &qid, line));
@@ -666,9 +665,13 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
         drop(hands);
         let q = match made {
             Ok(q) => q,
-            Err(e) => return tell_quiz(&app, &cid, &qid, &format!("Couldn’t make one that checks out: {e}")),
+            Err(e) => {
+                let e = format!("Couldn’t make one that checks out: {e}");
+                tell_quiz(&app, &cid, &qid, &e);
+                return Err(ApiErr::conflict(e));
+            }
         };
-        let (base, level) = (brief.base.clone(), brief.level);
+        let (base, level, kept) = (brief.base.clone(), brief.level, q.clone());
         let placed = app
             .db
             .call(move |c| {
@@ -685,16 +688,13 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
                 Ok(open)
             })
             .await;
-        match placed {
-            Ok(open) => {
-                tell_quiz(&app, &cid, &quiz.id, if open { "Added after this question" } else { "Kept for Fix" });
-                app.emit(Event::QuizChanged { course_id: cid.clone(), quiz_id: quiz.id.clone() });
-                app.emit(Event::GraphChanged { course_id: cid });
-            }
-            Err(e) => tell_quiz(&app, &cid, &quiz.id, &format!("Couldn’t add it: {e}")),
-        }
+        let open = placed?;
+        tell_quiz(&app, &cid, &quiz.id, if open { "Added after this question" } else { "Kept for Fix" });
+        app.emit(Event::QuizChanged { course_id: cid.clone(), quiz_id: quiz.id.clone() });
+        app.emit(Event::GraphChanged { course_id: cid });
+        Ok(kept)
     });
-    Ok(())
+    work.await.map_err(|e| ApiErr::internal(format!("making a question: {e}")))?
 }
 
 /// A quiet line in a chat ("Making a new one like this…"), updated in place as it goes.
@@ -714,9 +714,9 @@ fn note_message(chat_id: &str, summary: &str, ok: bool) -> ChatMessage {
     }
 }
 
-/// "New one like this" on a chat question card: made in the background and asked as a new card under it. A choice
+/// "New one like this" on a chat question card: made and asked as a new card under it. A choice
 /// card gets a multiple-choice twin, a typed one a short or number answer; explain-back cards have no key to check.
-async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult<()> {
+async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult<ChatMessage> {
     agents_on(app).await?;
     let id = widget_id.clone();
     let (chat_id, course_id, brief, kind) = app
@@ -749,7 +749,7 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
     app.db.call(move |c| db::insert_message(c, &first)).await?;
     app.emit(Event::ChatMessage { message: note.clone() });
     let app = Arc::clone(app);
-    tokio::spawn(async move {
+    let work = tokio::spawn(async move {
         let made = maker::make(&mut AgentHands::new(&app, &course_id, |_: &str| {}), &brief).await;
         let outcome = match made {
             Ok(q) => {
@@ -788,25 +788,27 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
                     .await;
                 match kept {
                     Ok(()) => {
-                        app.emit(Event::ChatMessage { message: card });
-                        Ok(if harder { "Made a harder one · checked" } else { "Made a new one like this · checked" })
+                        app.emit(Event::ChatMessage { message: card.clone() });
+                        Ok(card)
                     }
                     Err(e) => Err(e.message),
                 }
             }
-            Err(e) => Err(e),
+            Err(e) => Err(format!("Couldn’t make one that checks out: {e}")),
         };
-        let (summary, ok) = match outcome {
-            Ok(s) => (s.to_owned(), true),
-            Err(e) => (format!("Couldn’t make one that checks out: {e}"), false),
+        let summary = match &outcome {
+            Ok(_) if harder => "Made a harder one · checked".to_owned(),
+            Ok(_) => "Made a new one like this · checked".to_owned(),
+            Err(e) => e.clone(),
         };
-        note.tool = Some(ToolNote { name: "new_question".to_owned(), summary, ok });
+        note.tool = Some(ToolNote { name: "new_question".to_owned(), summary, ok: outcome.is_ok() });
         let stored = note.clone();
         if app.db.call(move |c| db::update_message(c, &stored)).await.is_ok() {
             app.emit(Event::ChatMessage { message: note });
         }
+        outcome.map_err(ApiErr::conflict)
     });
-    Ok(())
+    work.await.map_err(|e| ApiErr::internal(format!("making a question: {e}")))?
 }
 
 /// Which of a quiz's questions CRAM made, at which step.
@@ -881,16 +883,12 @@ async fn made_questions(State(app): S, Path(id): Path<String>) -> J<Vec<MadeQues
     Ok(Json(app.db.call(move |c| made_in(c, &id)).await?))
 }
 
-async fn like_in_quiz(
-    State(app): S,
-    Path((id, qid)): Path<(String, String)>,
-    Json(b): Json<LikeThis>,
-) -> ApiResult<StatusCode> {
-    like_question(&app, id, qid, b.harder).await?;
-    Ok(StatusCode::ACCEPTED)
+/// Answers once the new question is made and placed (the work goes on if the caller stops waiting).
+async fn like_in_quiz(State(app): S, Path((id, qid)): Path<(String, String)>, Json(b): Json<LikeThis>) -> J<Question> {
+    Ok(Json(like_question(&app, id, qid, b.harder).await?))
 }
 
-async fn like_in_chat(State(app): S, Path(id): Path<String>, Json(b): Json<LikeThis>) -> ApiResult<StatusCode> {
-    like_widget(&app, id, b.harder).await?;
-    Ok(StatusCode::ACCEPTED)
+/// Answers with the new card once it is asked.
+async fn like_in_chat(State(app): S, Path(id): Path<String>, Json(b): Json<LikeThis>) -> J<ChatMessage> {
+    Ok(Json(like_widget(&app, id, b.harder).await?))
 }

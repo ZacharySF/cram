@@ -218,14 +218,6 @@
 		</fieldset>
 
 		<fieldset>
-			<legend>How you learn</legend>
-			<p class="dx-hint">
-				Your learning type sets how every tutor teaches you, in this course and the rest.
-				<a class="dx-link" href="/profile#learn">Set how you learn</a>
-			</p>
-		</fieldset>
-
-		<fieldset>
 			<legend>Sharing</legend>
 			<CourseVisibility {store} />
 			<SharingSettings {store} />
@@ -262,7 +254,7 @@
 						<label class="dx-field">
 							<span class="dx-label">One session, minutes</span>
 							<input class="dx-input num" type="number" min="5" max="180" step="5" bind:value={s.sessionMinutes} />
-							<span class="dx-hint">A review ends here with a clear stop, even if more is due.</span>
+							<span class="dx-hint">A review ends here with a clear stop, even if more cards are ready.</span>
 						</label>
 						<label class="dx-field">
 							<span class="dx-label">New cards a day</span>

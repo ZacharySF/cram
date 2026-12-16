@@ -41,6 +41,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
     include_str!("../migrations/023_learning_sessions.sql"),
+    include_str!("../migrations/029_update_check.sql"),
 ];
 
 #[derive(Clone)]
@@ -397,6 +398,20 @@ pub fn course_by_share(c: &Connection, share_id: &str) -> ApiResult<Option<Cours
 
 pub fn set_course_origin(c: &Connection, id: &str, origin: &CourseOrigin) -> ApiResult<()> {
     c.execute("UPDATE courses SET origin_json = ?2 WHERE id = ?1", params![id, to_json(origin)])?;
+    Ok(())
+}
+
+/// The last update check of an imported course, if it ever asked.
+pub fn update_check(c: &Connection, id: &str) -> ApiResult<Option<UpdateCheck>> {
+    let json: Option<String> = c
+        .query_row("SELECT update_check_json FROM courses WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| ApiErr::not_found("Course"))?;
+    Ok(opt_json(json)?)
+}
+
+pub fn set_update_check(c: &Connection, id: &str, check: &UpdateCheck) -> ApiResult<()> {
+    c.execute("UPDATE courses SET update_check_json = ?2 WHERE id = ?1", params![id, to_json(check)])?;
     Ok(())
 }
 

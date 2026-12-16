@@ -273,18 +273,18 @@
 		{:else if done}
 			<section class="end" in:dissolve={{ duration: 260 }}>
 				{#if seen === 0}
-					<h1 class="dx-title">{scopeCards === 0 ? 'No cards to review yet' : 'No cards are due right now'}</h1>
+					<h1 class="dx-title">{scopeCards === 0 ? 'No cards to review yet' : 'Nothing to review right now'}</h1>
 					<p class="dx-soft">
 						{scopeCards === 0
-							? 'Cards come from learning: the tutor writes them as you go through a unit, and they come back here when they’re due.'
+							? 'Cards come from learning: the tutor writes them as you go through a unit, and they come back here when they’re ready to review.'
 							: `Reviewing now would be early: CRAM asks again right before you’d forget${course.examAt ? ', and before the exam' : ''}.`}
 						{#if !fromCram && learnNext}The best use of this time is learning the next unit.{/if}
 					</p>
 				{:else}
-					<h1 class="dx-title">{queue.moreDue > 0 ? 'That’s a good session' : extra ? 'Extra practice done' : 'That’s everything due'}</h1>
+					<h1 class="dx-title">{queue.moreDue > 0 ? 'That’s a good session' : extra ? 'Extra practice done' : 'That’s everything for now'}</h1>
 					<p class="dx-soft">
 						You went through {seen === 1 ? 'one card' : `${seen} cards`}{comeBack ? `, and the ones that slipped came back until they stuck` : ''}.
-						{queue.moreDue > 0 ? 'A few more are due; they’ll keep until your next session.' : 'Each one comes back right before you’d forget it.'}
+						{queue.moreDue > 0 ? 'A few more are ready; they’ll keep until your next session.' : 'Each one comes back right before you’d forget it.'}
 					</p>
 				{/if}
 				{#if confidentErrors.length}

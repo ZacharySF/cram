@@ -441,7 +441,7 @@
 					aria-pressed={ui.selected.includes(u.id)}
 					aria-label={c
 						? `${u.title}: ${c.asking ? 'being asked now' : c.level ? LEVEL_WORD[c.level] : 'not known yet'}${c.inferred ? ', from your other answers' : ''}`
-						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
+						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards ready to review' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -473,7 +473,7 @@
 						</span>
 						<span class="title">{u.title}</span>
 					</div>
-					{#if s?.cardsDue && !cells}<span class="due" title="Cards due" aria-hidden="true"></span>{/if}
+					{#if s?.cardsDue && !cells}<span class="due" title="Cards ready to review" aria-hidden="true"></span>{/if}
 				</div>
 			{/if}
 		{/each}

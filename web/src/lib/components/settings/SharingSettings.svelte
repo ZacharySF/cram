@@ -1,14 +1,36 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
 	import Share2 from '@lucide/svelte/icons/share-2';
-	import type { CourseStore } from '#lib/api/events.svelte.ts';
+	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import { ago } from '#lib/format.ts';
 	import { changeWords } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
-	/** Where the course came from (with its update check) and sharing it on. */
+	/**
+	 * Where the course came from and sharing it on. A course from a share link checks for a newer revision by itself
+	 * (here on open, on the map and from the bell); this row says how that stands, with Update when there is one and
+	 * Check now to ask the share at once.
+	 */
 	let { store }: { store: CourseStore } = $props();
 	const course = $derived(store.graph.value!.course);
+
+	$effect(() => {
+		if (course.origin?.shareId) untrack(() => store.checkForUpdate());
+	});
+
+	let updating = $state(false);
+	async function update() {
+		updating = true;
+		try {
+			const words = changeWords(await store.applyUpdate());
+			ui.say(`Updated${words ? `: ${words}` : ''}.`);
+		} catch (e) {
+			ui.say(`Couldn’t update: ${message(e)}`);
+		} finally {
+			updating = false;
+		}
+	}
 </script>
 
 {#if course.origin}
@@ -20,18 +42,18 @@
 			<span class="dx-hint">
 				{o.author ? `${o.author}’s` : 'A'} <a href={o.url} target="_blank" rel="noopener noreferrer">share link</a>, {ago(o.importedAt)}; revision {o.revision}.
 			</span>
-			<div class="row">
-				<Button variant="secondary" busy={store.update.loading} onclick={() => store.checkForUpdate(true)}>Check for updates</Button>
-				{#if store.update.error}
-					<span class="dx-hint" role="status">Couldn’t check: {store.update.error}</span>
-				{:else if check?.error}
-					<span class="dx-hint" role="status">Couldn’t check: {check.error}</span>
+			<div class="row" role="status">
+				{#if store.update.error || check?.error}
+					<span class="dx-hint">Couldn’t check: {store.update.error || check?.error}</span>
+					<button type="button" class="dx-link" onclick={() => store.checkForUpdate(true)}>Check now</button>
 				{:else if check?.available}
-					<span class="dx-hint" role="status">
-						Revision {check.latest} is ready{check.changes && changeWords(check.changes) ? ` (${changeWords(check.changes)})` : ''}. <a href={`/c/${store.id}`} onclick={() => (store.updateLater = 0)}>Apply it from the map</a>.
-					</span>
+					<span class="dx-hint">Update available: revision {check.latest}{check.changes && changeWords(check.changes) ? ` (${changeWords(check.changes)})` : ''}.</span>
+					<Button variant="secondary" busy={updating} onclick={update}>Update</Button>
 				{:else if check}
-					<span class="dx-hint" role="status">Up to date.</span>
+					<span class="dx-hint">Up to date · checked {ago(check.checkedAt)}</span>
+					<button type="button" class="dx-link" disabled={store.update.loading} onclick={() => store.checkForUpdate(true)}>Check now</button>
+				{:else}
+					<span class="dx-hint">Checking for updates…</span>
 				{/if}
 			</div>
 		{:else}

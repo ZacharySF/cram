@@ -365,7 +365,7 @@ pub fn session(view: &CourseView, plan: &Plan, minutes: u16, clock: Clock) -> Ve
     let recap = reserve.min(studied.div_ceil(6));
     left += reserve - recap;
     if left > 0 {
-        blocks.push(block(PlanItemKind::Review, None, "Review due cards".into(), left, None));
+        blocks.push(block(PlanItemKind::Review, None, "Review cards".into(), left, None));
     }
     if recap > 0 {
         blocks.push(block(PlanItemKind::Recap, None, "Recap: what you covered".into(), recap, None));

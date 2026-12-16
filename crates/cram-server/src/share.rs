@@ -22,6 +22,31 @@ use crate::links;
 /// How long an import preview can be confirmed.
 const PREVIEW_TTL: Duration = Duration::from_secs(60 * 60);
 
+/// An imported course asks its share for a newer revision at most this often by itself.
+const UPDATE_CHECK_EVERY: Ms = 3 * 60 * 60 * 1000;
+/// After a failed check (offline, the service down) it asks again sooner.
+const UPDATE_RETRY: Ms = 10 * 60 * 1000;
+
+/// Whether the last update check is too old to answer with (or there was none, or the clock went back past it).
+fn recheck(last: Option<&UpdateCheck>, now: Ms) -> bool {
+    last.is_none_or(|k| {
+        let age = now - k.checked_at;
+        age < 0 || age >= if k.error.is_empty() { UPDATE_CHECK_EVERY } else { UPDATE_RETRY }
+    })
+}
+
+/// A kept check as of the revision the course is on now: an update applied since is no longer available.
+fn as_of(kept: UpdateCheck, current: u32) -> UpdateCheck {
+    let available = kept.available && kept.latest > current;
+    UpdateCheck {
+        available,
+        current,
+        latest: kept.latest.max(current),
+        changes: if available { kept.changes } else { None },
+        ..kept
+    }
+}
+
 /// An import waiting for `POST /import/:token`: the `.cram` on disk (source files are extracted from it) and its
 /// parsed entries.
 #[derive(Clone)]
@@ -455,14 +480,38 @@ impl App {
         }
     }
 
-    /// Asks the origin share for a newer revision and dry-runs the merge.
-    pub async fn check_update(&self, course_id: String) -> ApiResult<UpdateCheck> {
+    /// The origin share's latest revision with a dry run of the merge. The last check is kept on the course and
+    /// answers (as of the revision applied since) until it is stale (`recheck`); `force` always asks.
+    pub async fn check_update(&self, course_id: String, force: bool) -> ApiResult<UpdateCheck> {
         let cid = course_id.clone();
-        let course = self.db.call(move |c| db::course(c, &cid)).await?;
+        let (course, kept) = self.db.call(move |c| Ok((db::course(c, &cid)?, db::update_check(c, &cid)?))).await?;
         let origin = Self::share_origin(&course)?;
         let current = origin.revision;
-        let failed =
-            |e: ApiErr| UpdateCheck { available: false, current, latest: current, changes: None, error: e.message };
+        // A check made against an older revision that is still behind the share dry-ran another merge: ask again.
+        if !force
+            && let Some(k) =
+                kept.filter(|k| !recheck(Some(k), now_ms()) && (k.current == current || k.latest <= current))
+        {
+            return Ok(as_of(k, current));
+        }
+        let check = self.ask_share(course_id.clone(), &origin).await?;
+        let row = check.clone();
+        self.db.call(move |c| db::set_update_check(c, &course_id, &row)).await?;
+        Ok(check)
+    }
+
+    /// Asks the share service for the origin's latest revision and dry-runs the merge.
+    async fn ask_share(&self, course_id: String, origin: &CourseOrigin) -> ApiResult<UpdateCheck> {
+        let current = origin.revision;
+        let checked_at = now_ms();
+        let failed = |e: ApiErr| UpdateCheck {
+            available: false,
+            current,
+            latest: current,
+            changes: None,
+            error: e.message,
+            checked_at,
+        };
         let base = self.share.base_of(&origin.url);
         let meta = match self.share.meta(&base, &origin.share_id).await {
             Ok(m) => m,
@@ -475,6 +524,7 @@ impl App {
                 latest: meta.revision,
                 changes: None,
                 error: String::new(),
+                checked_at,
             });
         }
         let unpacked = match self.share.bundle(&base, &origin.share_id, Some(meta.revision)).await {
@@ -485,7 +535,14 @@ impl App {
             Err(e) => return Ok(failed(e)),
         };
         let (_, report) = self.db.call(move |c| plan_in(c, &course_id, &unpacked.bundle)).await?;
-        Ok(UpdateCheck { available: true, current, latest: meta.revision, changes: Some(report), error: String::new() })
+        Ok(UpdateCheck {
+            available: true,
+            current,
+            latest: meta.revision,
+            changes: Some(report),
+            error: String::new(),
+            checked_at,
+        })
     }
 
     /// Downloads the latest revision of the origin share and merges it.

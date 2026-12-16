@@ -25,9 +25,9 @@
 				words: now === null ? 'Shows up after your first reviews.' : `${capital(recallWords(now))}. Your target is ${pct(target)}.`
 			},
 			{
-				label: 'Cards due this week',
+				label: 'Reviews coming up this week',
 				figure: String(v.dueWeek),
-				words: v.dueWeek ? `About ${Math.ceil(v.dueWeek / 7)} a day.` : 'Nothing due. Learn something new.'
+				words: v.dueWeek ? `About ${Math.ceil(v.dueWeek / 7)} a day.` : 'Nothing coming up. Learn something new.'
 			},
 			{
 				label: 'Calibration',

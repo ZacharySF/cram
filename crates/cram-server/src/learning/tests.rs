@@ -239,7 +239,8 @@ async fn a_finished_tutor_session_moves_the_dials_once_with_a_why_and_undo_puts_
     assert!(matches!(events.recv().await, Ok(Event::LearningChanged)));
     // the same session counts once
     assert_eq!(profile(&app).await.expect("again").expect("profile"), p);
-    let back = patch(&app, LearningPatch { undo: Some(see.id.clone()), ..LearningPatch::default() }).await.expect("undo");
+    let back =
+        patch(&app, LearningPatch { undo: Some(see.id.clone()), ..LearningPatch::default() }).await.expect("undo");
     assert_eq!(back.dials.see, 50);
     // a new session on that chat leaves See alone now that the learner chose it
     pictures_beat_words(&app, &row.chat.id, now_ms() - 30 * MIN).await;

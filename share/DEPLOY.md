@@ -27,7 +27,8 @@ project someone else controls: whoever owns the client can see and change who si
 ## 2. R2 lifecycle rules
 
 Waiting sign-ins, their codes, Google round trips, invites and sessions expire in the Worker's own checks; these
-rules delete what is left behind (abandoned sign-ins, unused invites, sessions nobody used for six months):
+rules delete what is left behind (abandoned sign-ins, unused invites, sessions nobody used for six months, the parts
+of uploads nobody completed):
 
 ```sh
 pnpm exec wrangler r2 bucket lifecycle set cram-shares --file r2-lifecycle.json
@@ -40,6 +41,8 @@ pnpm exec wrangler r2 bucket lifecycle list cram-shares
 | sign-in-codes | `accounts/devicecodes/` | 1 day |
 | google-round-trips | `accounts/logins/` | 1 day |
 | friend-invites | `accounts/invites/` | 8 days (an invite lasts 7) |
+| uploads-in-parts | `uploads/` | 1 day (an upload in parts is forgotten after a day) |
+| unfinished-uploads | `shares/` | parts of an upload never completed, aborted after 1 day |
 | sessions | `accounts/sessions/` | 181 days (a session ends after 30 days unused or 180 days) |
 
 ## 3. Rate limits

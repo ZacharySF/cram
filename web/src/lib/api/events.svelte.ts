@@ -8,6 +8,7 @@ import { account } from '../account.svelte.ts';
 import { build } from '../build.svelte.ts';
 import { together } from '../components/together/room.svelte.ts';
 import { learning } from '../learning.svelte.ts';
+import type { ShareProgress } from '../share.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -107,6 +108,8 @@ export class CourseStore {
 	readonly priming: Resource<PrimingSession | null>;
 	/** What the last finished session found, shown on the map until the learner moves on. */
 	primingResult = $state<PrimingResult | null>(null);
+	/** How far the publish in progress got (`shareProgress` events); null when none runs. */
+	shareProgress = $state<ShareProgress | null>(null);
 	/** The open cram session (resumed after a reload), or the one just finished, for its recap. */
 	readonly cram: Resource<CramSession | null>;
 	/** The cram sheet, loaded when it is opened. */
@@ -312,6 +315,9 @@ export class CourseStore {
 			}
 			case 'planChanged':
 				if (this.plan.value || this.plan.loading) void this.plan.load();
+				break;
+			case 'shareProgress':
+				this.shareProgress = { sent: e.sent, total: e.total };
 				break;
 			case 'courseChanged':
 				void this.graph.load();

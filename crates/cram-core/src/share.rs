@@ -24,10 +24,31 @@ const VERSION_LINKS: u32 = 2;
 pub const NEWER: &str = "This course was made with a newer CRAM. Update CRAM to open it.";
 pub const MAX_UNITS: usize = 2_000;
 pub const MAX_CARDS: usize = 50_000;
-/// Largest `.cram` file accepted or produced.
-pub const MAX_BUNDLE_BYTES: u64 = 50 * 1024 * 1024;
+/// Largest `.cram` file accepted or produced: enough for a course with its textbooks.
+pub const MAX_BUNDLE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Largest total unpacked size of a bundle (zip-bomb guard).
-pub const MAX_UNPACKED_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_UNPACKED_BYTES: u64 = 4 * MAX_BUNDLE_BYTES;
+/// The most the share service takes in one request: a bundle up to this size goes up in one request, a bigger one in
+/// parts of at most this size (Cloudflare refuses request bodies over 100 MB).
+pub const MAX_PART_BYTES: u64 = 50 * 1024 * 1024;
+
+/// A size for a sentence: "1 GB", "50 MB", "194.5 MB", "2 KB" (binary units, at most one decimal, none when whole).
+pub fn size_words(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * KB;
+    const GB: u64 = MB * KB;
+    let (unit, name) = match bytes {
+        b if b >= GB => (GB, "GB"),
+        b if b >= MB => (MB, "MB"),
+        _ => return format!("{} KB", (bytes + KB / 2) / KB),
+    };
+    let tenths = (bytes * 10 + unit / 2) / unit;
+    if tenths.is_multiple_of(10) {
+        format!("{} {name}", tenths / 10)
+    } else {
+        format!("{}.{} {name}", tenths / 10, tenths % 10)
+    }
+}
 
 // ───────────────────────────── bundle entries ─────────────────────────────
 

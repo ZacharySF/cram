@@ -545,9 +545,11 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     let bob = app(&base, "bob-file");
     let s = sharer_course(&alice).await;
     let opts = ShareOptions { include_sources: false, include_exam_date: false, ..options() };
-    let (title, bytes) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
+    let (title, cram) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
     assert_eq!(title, "Calculus III");
-    let preview = bob.preview_file(bytes.clone()).await.expect("preview");
+    let mut copy = bob.temp_cram().await.expect("temp");
+    copy.bytes = std::fs::copy(&cram.path, &copy.path).expect("copy");
+    let preview = bob.preview_file(cram).await.expect("preview");
     assert_eq!(preview.exam_at, None);
     assert!(!preview.sources_included);
     let course = bob.import(preview.token, ImportChoice::default()).await.expect("import");
@@ -557,7 +559,7 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     assert_eq!(graph.sources.len(), 1);
     assert!(graph.sources[0].path.is_empty(), "shared by name only");
     // A second file import is a separate course.
-    let preview = bob.preview_file(bytes).await.expect("preview again");
+    let preview = bob.preview_file(copy).await.expect("preview again");
     assert_eq!(preview.existing_course_id, None);
     bob.import(preview.token, ImportChoice::default()).await.expect("import again");
     assert_eq!(bob.db.call(|c| db::courses(c)).await.expect("courses").len(), 2);
@@ -575,8 +577,8 @@ async fn a_selection_shares_only_those_units() {
     let alice = app(&base, "alice-sel");
     let s = sharer_course(&alice).await;
     let opts = ShareOptions { unit_ids: vec![s.units[1].id.clone(), s.units[2].id.clone()], ..options() };
-    let (_, bytes) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
-    let un = bundle::read(&bytes).expect("read");
+    let (_, cram) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
+    let un = bundle::read(&cram.path).expect("read");
     assert_eq!(un.bundle.units.len(), 2);
     assert_eq!(un.bundle.prereqs.len(), 1, "Limits → Derivatives crosses the selection");
     assert!(un.bundle.sources.is_empty(), "only Limits cites the notes");

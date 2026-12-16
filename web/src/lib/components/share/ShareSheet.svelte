@@ -7,6 +7,7 @@
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Button from '#lib/dx/Button.svelte';
+	import Meter from '#lib/dx/Meter.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Select from '#lib/dx/Select.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
@@ -17,7 +18,7 @@
 	import SendToFriends from './SendToFriends.svelte';
 	import { ancestors, unitChoices } from '#lib/model.ts';
 	import { ago, bytes, date } from '#lib/format.ts';
-	import { saveAuthor, saveFile, savedAuthor } from '#lib/share.ts';
+	import { saveAuthor, saveFile, savedAuthor, uploadShown } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -125,11 +126,15 @@
 		});
 	}
 
+	/** A course too big for one request goes up in parts; this follows them. */
+	const upload = $derived(busy === 'publish' ? uploadShown(store.shareProgress) : null);
+
 	function publish() {
 		saveAuthor(author.trim());
 		const again = !!share;
 		void run('publish', again ? 'publish the update' : 'publish the link', async () => {
-			const r = await api.publish(store.id, $state.snapshot(options));
+			store.shareProgress = null;
+			const r = await api.publish(store.id, $state.snapshot(options)).finally(() => (store.shareProgress = null));
 			g.course.share = r.share;
 			showOptions = false;
 			// the button that had focus is gone: hand it to the link, selected and ready to copy
@@ -318,6 +323,12 @@
 			<div class="dx-error" role="alert"><span>{error.text}</span><button type="button" class="dx-link" onclick={error.retry}>Try again</button></div>
 		{/if}
 		{#if status}<p class="done dx-hint" role="status">{status}</p>{/if}
+		{#if upload}
+			<div class="upload" role="status">
+				<Meter value={upload.fraction} height={6} label="Uploaded" />
+				<span class="dx-hint num">Uploading {bytes(upload.sent)} of {bytes(upload.total)}</span>
+			</div>
+		{/if}
 	</div>
 
 	{#snippet footer()}
@@ -348,6 +359,10 @@
 	.body {
 		display: grid;
 		gap: 20px;
+	}
+	.upload {
+		display: grid;
+		gap: 6px;
 	}
 	.link {
 		display: grid;

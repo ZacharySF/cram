@@ -103,7 +103,8 @@ mod tests {
 
         let file = super::path(&app);
         assert!(file.starts_with(&app.data) && file.ends_with("design-lab/responses.json"));
-        let on_disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).expect("the file")).expect("JSON");
+        let on_disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("the file")).expect("JSON");
         assert_eq!(on_disk["answers"]["home/layout"]["picked"], serde_json::json!(["A", "C"]));
         assert_eq!(on_disk["answers"]["sync/store"]["more"], true);
         assert_eq!(on_disk["done"], true);
@@ -136,7 +137,8 @@ mod tests {
         assert!(wrong_shape.await.expect("put").status().is_client_error());
         for key in ["no-slash", "/q", "s/", "s/q/r"] {
             let mut bad = answers();
-            bad.answers.insert(key.into(), LabAnswer { picked: vec!["A".into()], note: String::new(), more: false, at: 1 });
+            bad.answers
+                .insert(key.into(), LabAnswer { picked: vec!["A".into()], note: String::new(), more: false, at: 1 });
             let res = client.put(&url).json(&bad).send().await.expect("put");
             assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{key}");
         }

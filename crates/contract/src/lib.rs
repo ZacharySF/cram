@@ -10,6 +10,9 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod levels;
+pub use levels::*;
+
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
 pub type Id = String;
@@ -3269,6 +3272,11 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         RoomTimerChange,
         StartDuel,
         DuelAnswer,
+        UnitLevel,
+        LevelAction,
+        LevelMove,
+        LikeThis,
+        MadeQuestion,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

@@ -31,6 +31,12 @@
 			"deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
 		},
 		{
+			"id": "unfinished-uploads",
+			"enabled": true,
+			"conditions": { "prefix": "shares/" },
+			"abortMultipartUploadsTransition": { "condition": { "type": "Age", "maxAge": 86400 } }
+		},
+		{
 			"id": "sessions",
 			"enabled": true,
 			"conditions": { "prefix": "accounts/sessions/" },

@@ -48,13 +48,17 @@ to deploy until it is done.
 
 The four rate limits use namespace ids 7357 to 7360, which must be unused by any other Worker on the account.
 
-R2 layout: `shares/<id>/meta.json` (`{ revision, updatedAt, tokenHash, manifest, bytes, exam }`) and
-`shares/<id>/<revision>.cram`. After `DELETE` only a tombstone `meta.json` (`{ removedAt, tokenHash }`) is left, so
+R2 layout: `shares/<id>/meta.json` (`{ revision, updatedAt, tokenHash, manifest, bytes, exam, keys? }`) and
+`shares/<id>/<revision>.cram`, or `shares/<id>/upload-<upload>.cram` for a revision uploaded in parts (`keys` maps
+those revisions to their objects); `uploads/<upload>.json` while an upload in parts is under way. After `DELETE` only a tombstone `meta.json` (`{ removedAt, tokenHash }`) is left, so
 the page can answer 410 "This share was removed" instead of 404. `exam` is copied from `course.json` for the page.
 
 ## Limits
 
-- 50 MB per bundle (413 past that, checked before and while the body arrives).
+- 1 GB per bundle (`MAX_BUNDLE_BYTES`); one request takes at most 50 MB (`MAX_PART_BYTES`; Cloudflare refuses bodies
+  over 100 MB), checked before and while the body arrives (413). A bigger bundle goes up in parts (`src/uploads.ts`,
+  docs/sharing.md): parts of exactly 50 MB but the last, validated by reading the zip's directory a range at a time.
+- An upload in parts not completed within a day is forgotten, and its parts are aborted (r2-lifecycle.json).
 - `manifest.json` and `course.json` at most 1 MB each; account JSON bodies at most 16 KB; photos at most 2 MB.
 - The rate limits above answer 429 with `Retry-After: 60`.
 - The last 5 revisions are kept; older ones answer 404 on `GET /v1/shares/:id/bundle?revision=n`.

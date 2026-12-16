@@ -394,6 +394,8 @@ export type CourseGraph = {
 	units: Unit[],
 	prereqs: Prereq[],
 	states: UnitState[],
+	/**  How prepared the learner is for the exam, across all its units. */
+	readiness: Readiness,
 	/**  Chats as map nodes, attached to units and to their parent chat. */
 	chats: Chat[],
 };
@@ -1761,6 +1763,19 @@ export type QuizStatus =
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";
 
+/**
+ *  How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
+ *  weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
+ */
+export type Readiness = {
+	/**  0–1: the exam-weighted mean proficiency over every unit on the exam; a unit not started counts as 0. */
+	ready: number,
+	/**  Units on the exam. */
+	unitsTotal: number,
+	/**  Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered. */
+	unitsStrong: number,
+};
+
 /**  `POST /api/friends/invites/redeem`. */
 export type RedeemInvite = {
 	code?: string,
@@ -2307,7 +2322,10 @@ export type UnitState = {
 	status: UnitStatus,
 	/**  0–1: checkpoint score blended with current card recall. */
 	mastery: number,
-	/**  Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. */
+	/**
+	 *  Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. A card seeded by
+	 *  Find what you know is not reviewed until it comes up and is graded.
+	 */
 	recall: number | null,
 	/**  Predicted recall on exam day if nothing else is reviewed; `None` without an exam or reviews. */
 	recallAtExam: number | null,

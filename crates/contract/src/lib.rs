@@ -278,7 +278,8 @@ pub struct UnitState {
     /// 0–1: checkpoint score blended with current card recall.
     #[specta(type = Num)]
     pub mastery: f64,
-    /// Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review.
+    /// Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. A card seeded by
+    /// Find what you know is not reviewed until it comes up and is graded.
     #[specta(type = Option<Num>)]
     pub recall: Option<f64>,
     /// Predicted recall on exam day if nothing else is reviewed; `None` without an exam or reviews.
@@ -302,6 +303,8 @@ pub struct CourseGraph {
     pub units: Vec<Unit>,
     pub prereqs: Vec<Prereq>,
     pub states: Vec<UnitState>,
+    /// How prepared the learner is for the exam, across all its units.
+    pub readiness: Readiness,
     /// Chats as map nodes, attached to units and to their parent chat.
     pub chats: Vec<Chat>,
 }
@@ -987,6 +990,22 @@ pub struct ActivityPoint {
     pub day: Day,
     pub reviews: u32,
     pub minutes: u16,
+}
+
+// ───────────────────────────── readiness ─────────────────────────────
+
+/// How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
+/// weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Readiness {
+    /// 0–1: the exam-weighted mean proficiency over every unit on the exam; a unit not started counts as 0.
+    #[specta(type = Num)]
+    pub ready: f64,
+    /// Units on the exam.
+    pub units_total: u32,
+    /// Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered.
+    pub units_strong: u32,
 }
 
 // ───────────────────────────── agents ─────────────────────────────
@@ -3058,6 +3077,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Mistake,
         WeakObjective,
         ActivityPoint,
+        Readiness,
         ChatRole,
         ChatStatus,
         Chat,

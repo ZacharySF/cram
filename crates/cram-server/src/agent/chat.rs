@@ -1347,8 +1347,19 @@ fn store_reply(
 
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
     let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
-    let (m, correct) = app.db.call(move |c| store_reply(c, &widget_id, reply)).await?;
+    let (m, correct, course_id) = app
+        .db
+        .call(move |c| {
+            let (m, correct) = store_reply(c, &widget_id, reply)?;
+            let course_id = db::chat(c, &m.chat_id)?.chat.course_id;
+            Ok((m, correct, course_id))
+        })
+        .await?;
     app.emit(Event::ChatMessage { message: m.clone() });
+    if correct.is_some() {
+        // A graded check is evidence for its units' readiness, which the graph carries.
+        app.emit(Event::GraphChanged { course_id });
+    }
     let Some(widget) = m.widget else { return Ok(()) };
     let Some(reply) = widget.reply.clone() else { return Ok(()) };
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();

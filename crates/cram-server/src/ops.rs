@@ -1,7 +1,7 @@
 //! Domain operations shared by the HTTP API and the agents' host tools. Each persists, then emits its events.
 
 use contract::*;
-use cram_core::{crunch, fsrs, graph, insights, plan, quiz, session};
+use cram_core::{crunch, fsrs, graph, insights, plan, quiz, readiness, session};
 use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
@@ -165,10 +165,13 @@ impl App {
         self.db
             .call(move |c| {
                 let s = Snapshot::load(c, &course_id)?;
-                let states = graph::unit_states(&s.view(), clock());
+                let clk = clock();
+                let states = graph::unit_states(&s.view(), clk);
+                let readiness = readiness::build(&s.view(), &s.quizzes, &db::tutor_checks(c, &course_id)?, clk);
                 Ok(CourseGraph {
                     sources: db::sources(c, &course_id)?,
                     states,
+                    readiness,
                     chats: db::chats(c, &course_id)?.into_iter().map(|r| r.chat).collect(),
                     course: share::course_out(c, s.course)?,
                     units: s.units,

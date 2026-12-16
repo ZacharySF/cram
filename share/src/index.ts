@@ -3,11 +3,12 @@
 
 import { accounts } from './accounts';
 import { linkForm, linkSubmit } from './auth';
-import { MAX_BUNDLE_BYTES, readBundle } from './bundle';
-import { bearerToken, CORS_READ, HttpError, json, limitUploads, methodNotAllowed, noContent } from './http';
-import { hashToken, newId, newToken, normalizeCode, normalizeId, tokenMatches } from './ids';
+import { bytesSource, MAX_PART_BYTES, readBundle, sizeWords } from './bundle';
+import { CORS_READ, HttpError, json, limitUploads, methodNotAllowed, noContent } from './http';
+import { newId, normalizeCode, normalizeId } from './ids';
 import { aboutPage, invitePage, notFoundPage, privacyPage, removedPage, sharePage } from './pages';
 import { unlistShare } from './profiles';
+import { firstRevision, liveShare, NOT_FOUND, nextRevision, readBody, requireToken, TOO_MANY_UPLOADS } from './shares';
 import {
 	bundleKey,
 	deleteRevisions,
@@ -15,93 +16,40 @@ import {
 	isRemoved,
 	putBundle,
 	putMeta,
-	pruneRevisions,
+	revisionKey,
 	shareExists,
-	type LiveMeta,
-	type Stored,
 } from './store';
+import { uploads } from './uploads';
 
-const REMOVED = 'This share was removed by the person who published it.';
-const NOT_FOUND = 'There is no share with that id.';
-
-const shareUrl = (origin: string, id: string) => `${origin}/s/${id}`;
-
-/** Reads the request body, refusing anything over 50 MB before or while it arrives. */
-async function readBody(request: Request): Promise<Uint8Array> {
-	const tooBig = new HttpError(413, 'This bundle is over the 50 MB limit. Share it without source files, or with fewer of them.');
-	const declared = Number(request.headers.get('Content-Length') ?? NaN);
-	if (declared > MAX_BUNDLE_BYTES) throw tooBig;
-	if (!request.body) throw new HttpError(400, 'Send the .cram file as the request body.');
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	const reader = request.body.getReader();
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > MAX_BUNDLE_BYTES) {
-			await reader.cancel();
-			throw tooBig;
-		}
-		chunks.push(value);
-	}
-	if (total === 0) throw new HttpError(400, 'Send the .cram file as the request body.');
-	const body = new Uint8Array(total);
-	let at = 0;
-	for (const c of chunks) {
-		body.set(c, at);
-		at += c.byteLength;
-	}
-	return body;
-}
-
-const TOO_MANY_UPLOADS = 'Too many uploads from this address. Wait a minute and try again.';
-
-async function requireToken(request: Request, tokenHash: string): Promise<void> {
-	const token = bearerToken(request);
-	if (!token) throw new HttpError(401, 'This needs the share\'s edit token (Authorization: Bearer <token>).');
-	if (!(await tokenMatches(token, tokenHash))) throw new HttpError(401, 'That edit token doesn\'t match this share.');
-}
-
-/** A share that exists and wasn't removed. */
-async function liveShare(env: Env, id: string): Promise<Stored & { meta: LiveMeta }> {
-	const stored = await getMeta(env.SHARES, id);
-	if (!stored) throw new HttpError(404, NOT_FOUND);
-	if (isRemoved(stored.meta)) throw new HttpError(410, REMOVED);
-	return stored as Stored & { meta: LiveMeta };
-}
+const overOneRequest = () =>
+	new HttpError(413, `This bundle is over ${sizeWords(MAX_PART_BYTES)}, the most one request takes. Send it in parts (POST /v1/uploads).`);
 
 async function create(request: Request, env: Env, origin: string): Promise<Response> {
 	await limitUploads(request, env, TOO_MANY_UPLOADS);
-	const body = await readBody(request);
-	const { manifest, exam, probes } = readBundle(body);
+	const body = await readBody(request, MAX_PART_BYTES, overOneRequest);
+	const info = await readBundle(bytesSource(body));
 	let id = newId();
 	while (await shareExists(env.SHARES, id)) id = newId();
-	const editToken = newToken();
 	await putBundle(env.SHARES, id, 1, body);
-	const meta: LiveMeta = { revision: 1, updatedAt: Date.now(), tokenHash: await hashToken(editToken), manifest, bytes: body.byteLength, exam, probes };
-	await putMeta(env.SHARES, id, meta, null);
-	return json({ id, revision: 1, editToken, url: shareUrl(origin, id) }, 201);
+	return firstRevision(env, id, info, body.byteLength, null, origin);
 }
 
 async function update(request: Request, env: Env, id: string, origin: string): Promise<Response> {
 	await limitUploads(request, env, TOO_MANY_UPLOADS);
-	const { meta, etag } = await liveShare(env, id);
-	await requireToken(request, meta.tokenHash);
-	const body = await readBody(request);
-	const { manifest, exam, probes } = readBundle(body);
-	const revision = meta.revision + 1;
-	// Both writes are conditional: of two publishers racing for the same revision, the second gets a 409.
+	const live = await liveShare(env, id);
+	await requireToken(request, live.meta.tokenHash);
+	const body = await readBody(request, MAX_PART_BYTES, overOneRequest);
+	const info = await readBundle(bytesSource(body));
+	const revision = live.meta.revision + 1;
+	// Conditional too: a concurrent publisher that already wrote this revision gets a 409.
 	await putBundle(env.SHARES, id, revision, body);
 	try {
-		await putMeta(env.SHARES, id, { ...meta, revision, updatedAt: Date.now(), manifest, bytes: body.byteLength, exam, probes }, etag);
+		return await nextRevision(env, id, live, info, body.byteLength, null, origin);
 	} catch (e) {
 		// meta.json moved on (removed meanwhile): this revision will never be served.
 		await env.SHARES.delete(bundleKey(id, revision));
 		throw e;
 	}
-	await pruneRevisions(env.SHARES, id, revision);
-	return json({ id, revision, url: shareUrl(origin, id) });
 }
 
 async function remove(request: Request, env: Env, id: string): Promise<Response> {
@@ -138,7 +86,7 @@ async function bundle(env: Env, id: string, url: URL): Promise<Response> {
 		}
 		revision = Number(asked);
 	}
-	const obj = await env.SHARES.get(bundleKey(id, revision));
+	const obj = await env.SHARES.get(revisionKey(meta, id, revision));
 	if (!obj) throw new HttpError(404, `Revision ${revision} is no longer kept (only the last 5 are). The latest is ${meta.revision}.`);
 	return new Response(obj.body, {
 		headers: {
@@ -169,11 +117,12 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 		if (method !== 'POST') methodNotAllowed('POST');
 		return create(request, env, url.origin);
 	}
+	if (path === '/v1/uploads' || path.startsWith('/v1/uploads/')) return uploads(request, env, url.origin, path);
 	const m = /^\/v1\/shares\/([^/]+)(\/bundle)?$/.exec(path);
 	if (!m) {
 		const answer = await accounts(request, env, url, path);
 		if (answer) return answer;
-		throw new HttpError(404, 'Nothing here. The API lives under /v1/shares, /v1/auth, /v1/me, /v1/users, /v1/friends and /v1/inbox.');
+		throw new HttpError(404, 'Nothing here. The API lives under /v1/shares, /v1/uploads, /v1/auth, /v1/me, /v1/users, /v1/friends and /v1/inbox.');
 	}
 	const id = normalizeId(m[1]);
 	if (!id) throw new HttpError(404, NOT_FOUND);

@@ -1,6 +1,7 @@
-// R2 layout: `shares/<id>/meta.json` and `shares/<id>/<revision>.cram`; the last 5 revisions are kept.
+// R2 layout: `shares/<id>/meta.json` and `shares/<id>/<revision>.cram`, or `shares/<id>/upload-<upload>.cram` for a
+// revision uploaded in parts (R2 can't rename an object); the last 5 revisions are kept.
 
-import type { Exam, Manifest } from './bundle';
+import type { ByteSource, Exam, Manifest } from './bundle';
 import { HttpError } from './http';
 
 export const KEPT_REVISIONS = 5;
@@ -17,6 +18,8 @@ export interface LiveMeta {
 	exam: Exam | null;
 	/** The latest revision holds ready-made placement probes, as this service read the archive (absent: no). */
 	probes?: boolean;
+	/** Revisions uploaded in parts → the key they were put together under (absent: none of the kept ones). */
+	keys?: Record<string, string>;
 }
 
 /** What's left after DELETE: enough to say "removed" (410) instead of "never existed" (404). */
@@ -32,6 +35,29 @@ export const isRemoved = (m: Meta): m is RemovedMeta => 'removedAt' in m;
 const prefix = (id: string) => `shares/${id}/`;
 const metaKey = (id: string) => `${prefix(id)}meta.json`;
 export const bundleKey = (id: string, revision: number) => `${prefix(id)}${revision}.cram`;
+/** Where an upload in parts for share `id` is put together. */
+export const uploadedKey = (id: string, upload: string) => `${prefix(id)}upload-${upload}.cram`;
+/** Where a revision's bundle is. */
+export const revisionKey = (meta: LiveMeta, id: string, revision: number) => meta.keys?.[revision] ?? bundleKey(id, revision);
+
+/** `keys` for a meta whose latest revision is `latest` (stored at `key` when uploaded in parts): only kept revisions. */
+export function keptKeys(keys: Record<string, string> | undefined, latest: number, key: string | null): Record<string, string> | undefined {
+	const kept = Object.entries(keys ?? {}).filter(([r]) => Number(r) > latest - KEPT_REVISIONS);
+	if (key) kept.push([String(latest), key]);
+	return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
+/** An object in the bucket, read a range at a time. */
+export function objectSource(bucket: R2Bucket, key: string, size: number): ByteSource {
+	return {
+		size,
+		async read(offset, length) {
+			const obj = await bucket.get(key, { range: { offset, length } });
+			if (!obj) throw new Error(`${key} vanished while it was being read`);
+			return new Uint8Array(await obj.arrayBuffer());
+		},
+	};
+}
 
 export interface Stored {
 	meta: Meta;
@@ -87,13 +113,24 @@ async function listRevisions(bucket: R2Bucket, id: string): Promise<number[]> {
 	return revisions.sort((a, b) => b - a);
 }
 
-/** Deletes revisions older than the last `KEPT_REVISIONS` before `latest` (inclusive). */
-export async function pruneRevisions(bucket: R2Bucket, id: string, latest: number): Promise<void> {
-	const old = (await listRevisions(bucket, id)).filter((r) => r <= latest - KEPT_REVISIONS);
-	if (old.length) await bucket.delete(old.map((r) => bundleKey(id, r)));
+/**
+ * Deletes revisions older than the last `KEPT_REVISIONS` before `latest` (inclusive); `keys` are the revisions
+ * uploaded in parts as the meta before `latest` listed them.
+ */
+export async function pruneRevisions(bucket: R2Bucket, id: string, latest: number, keys: Record<string, string> = {}): Promise<void> {
+	const old = (await listRevisions(bucket, id)).filter((r) => r <= latest - KEPT_REVISIONS).map((r) => bundleKey(id, r));
+	old.push(...Object.entries(keys).filter(([r]) => Number(r) <= latest - KEPT_REVISIONS).map(([, key]) => key));
+	if (old.length) await bucket.delete(old);
 }
 
+/** Every bundle stored for a share, whichever way it was uploaded (meta.json stays). */
 export async function deleteRevisions(bucket: R2Bucket, id: string): Promise<void> {
-	const all = await listRevisions(bucket, id);
-	if (all.length) await bucket.delete(all.map((r) => bundleKey(id, r)));
+	const all: string[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix: prefix(id), cursor });
+		all.push(...page.objects.map((o) => o.key).filter((k) => k !== metaKey(id)));
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	if (all.length) await bucket.delete(all);
 }

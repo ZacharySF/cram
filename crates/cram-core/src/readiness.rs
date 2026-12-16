@@ -269,10 +269,16 @@ mod tests {
         assert!(close(r.ready, 3.2 / 6.0), "{}", r.ready);
         assert_eq!((r.units_total, r.units_strong), (3, 1));
         assert!(!per.contains_key("d"));
-        assert_eq!((per["a"].1, per["b"].1, per["c"].1), (ReadinessBand::Strong, ReadinessBand::Shaky, ReadinessBand::NotStarted));
+        assert_eq!(
+            (per["a"].1, per["b"].1, per["c"].1),
+            (ReadinessBand::Strong, ReadinessBand::Shaky, ReadinessBand::NotStarted)
+        );
         // Each unit on the exam, in map order, with its band: the Exam prep gauge draws one tick per unit.
         let listed: Vec<(&str, ReadinessBand)> = r.units.iter().map(|u| (u.unit_id.as_str(), u.band)).collect();
-        assert_eq!(listed, [("a", ReadinessBand::Strong), ("b", ReadinessBand::Shaky), ("c", ReadinessBand::NotStarted)]);
+        assert_eq!(
+            listed,
+            [("a", ReadinessBand::Strong), ("b", ReadinessBand::Shaky), ("c", ReadinessBand::NotStarted)]
+        );
         assert!(close(r.units[1].score, 0.5));
     }
 

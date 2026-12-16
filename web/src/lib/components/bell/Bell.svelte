@@ -145,7 +145,7 @@
 			// "Later" on the map's line is forgotten: the learner came for it
 			live.course(it.courseId).updateLater = 0;
 			void goto(`/c/${it.courseId}`);
-		} else void goto(`/c/${it.courseId}/plan`);
+		} else void goto(`/c/${it.courseId}/progress`);
 	}
 
 	const VERB: Record<BellItem['kind'], string> = { due: 'Begin', update: 'Open', share: 'Open', friend: 'Open', exam: 'Plan' };

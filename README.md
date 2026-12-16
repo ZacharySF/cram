@@ -60,7 +60,7 @@ CRAM is built around what actually works instead. It reads your course material 
     </td>
     <td width="33%" valign="top">
       <b>Plan</b><br>
-      <sub>A day-by-day plan from today to the exam, fitted to the minutes you have. It saves room for a mock exam and a light last day, and tells you plainly when the time doesn't fit.</sub>
+      <sub>A day-by-day plan from today to the exam that follows what you actually do: a short day rolls the rest forward, a long one moves it up. It saves room for a mock exam and a light last day. No hours to fill in.</sub>
     </td>
     <td width="33%" valign="top">
       <b>Branch</b><br>
@@ -78,7 +78,7 @@ CRAM is built around what actually works instead. It reads your course material 
   <img src="docs/assets/how-it-works-light-v2.png" width="100%" alt="Eight steps. Your course material and the exam date go to a builder agent, which reads it all and makes the map: units running top to bottom, prerequisites above what they unlock. Find what you know asks a short run of questions, each with how sure you are before the reveal, and colours the map as known, some of it or new; the plan is built from it. A tutor agent teaches the unit with lesson cards and figures, then probe, predict, check, and writes cards from what you miss. A checkpoint proves it, and a pass unlocks the units that depend on it. FSRS-7 spaced review brings each card back as recall reaches the target, with one more review before the exam. Underneath, the plan lays out each day from today to the exam: learn, checkpoint, review, rest, a mock exam, a consolidation day, then the exam.">
 </picture>
 
-**You bring the course.** Tell CRAM about it in your own words, typed or spoken: the class, the exam, what worries you. An agent picks out the name, the exam date and time and the minutes a day, and the next few short steps come prefilled for you to check. Then add whatever material you've got. PDFs are fine (agents read them page range by page range), and so are links to web pages and videos.
+**You bring the course.** Tell CRAM about it in your own words, typed or spoken: the class, the exam, what worries you. An agent picks out the name and the exam date and time, and the next few short steps come prefilled for you to check. Then add whatever material you've got. PDFs are fine (agents read them page range by page range), and so are links to web pages and videos.
 
 **The builder reads it.** It starts with the syllabus (what's covered, what's weighted), then the textbook chapters, slides and past exams. Each unit gets three to six objectives written as things you can do ("compute the flux through a closed surface using the divergence theorem"), an honest time estimate, an exam weight from 1 to 3, and page references back into your files. Prerequisites are only added where B really can't be understood without A. You watch the map fill in while it works, and you can tell it to change anything, or stop it.
 
@@ -139,7 +139,7 @@ When a checkpoint doesn't pass, the results lead with *Learn what you missed wit
 
 <img src="docs/screenshots/plan-v2.jpg" width="100%" alt="The Plan view: a note at the top saying Comfortable, everything fits before the exam with room to spare for a bad day, the mock exam on Saturday, Dec 19, three days out, and no new units in the last two days. Below, day columns from Today through Wednesday with minutes free and minutes planned: today is Review 9 cards and Prove it for the 2 units you know; the next days hold reviews, a refresher on Partial derivatives, checkpoints and Learn items for Extrema and Lagrange multipliers and Line integrals and Green's theorem.">
 
-The plan is recomputed every time something changes. A skipped day just moves the work forward, and nothing turns red. The note at the top says plainly whether the time you have is enough. If it isn't, it says how far short you are and what would fix it, and puts the lowest-weight units last so they're the ones that get dropped.
+The plan is recomputed every time something changes; it lives on the course's *Plan & progress* page, above your progress. What's left is spread evenly over the days left (two units a day without an exam date), so a skipped day just moves the work forward and an extra one pulls the next units up; nothing turns red and nothing is dropped. One line at the top says whether you're on track, ahead by a few units or behind by a few and already adjusted.
 
 ### What you actually know
 
@@ -214,7 +214,7 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 | Quiz writer | Plans an Auto quiz (one point per distinct thing to test), then writes questions against the objectives and your sources, of the kinds the course's question types allow | `plan_questions` `submit_questions` |
 | Priming writer | Writes the Find what you know questions, three per unit | `submit_priming_questions` |
 | Grader | Scores explanations and problems against a model answer | `submit_grade` |
-| Hearer | Picks the course name, exam and minutes a day out of what you said on New course's first step | `submit_heard` |
+| Hearer | Picks the course name and the exam out of what you said on New course's first step | `submit_heard` |
 
 `ask_learner` puts a question card in the chat and waits for your answer, so a lesson feels like a conversation rather than a lecture. Branching uses omp's own session fork, so a branch really does start from the parent's exact history. At most three chat processes run at once (laptops have finite memory); idle ones close and resume from their session file when you come back.
 
@@ -334,7 +334,6 @@ The README art lives in [`docs/assets/src/`](docs/assets/src/) as HTML pages tha
 | Setting | Default |
 | --- | --- |
 | Target recall | 90% |
-| Minutes per day | 60; *Different by weekday* sets each day |
 | Checkpoint pass mark | 80% |
 | Gating | Strict (locked until prerequisites are mastered) |
 | New cards per day | 20 |

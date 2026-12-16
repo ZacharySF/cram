@@ -45,7 +45,6 @@
 		if (i === 1) return 'Tomorrow';
 		return weekday(dayStart(d.day));
 	}
-	const used = (d: PlanDay) => d.items.reduce((s, x) => s + x.minutes, 0);
 
 	function act(it: PlanItem, i: number) {
 		if ((it.kind === 'learn' || it.kind === 'onceOver') && it.unitId) void learnWithTutor(store, it.unitId);
@@ -99,7 +98,7 @@
 				<li class="day" class:exam={d.isExamDay} class:first={i === 0}>
 					<header class="dh">
 						<span class="wd">{dayName(d, i)}</span>
-						<span class="dx-label">{shortDate(dayStart(d.day))}{!d.isExamDay && d.available ? ` · ${minutes(used(d))} planned` : ''}</span>
+						<span class="dx-label">{shortDate(dayStart(d.day))}</span>
 					</header>
 					{#if d.items.length}
 						<ul class="items">

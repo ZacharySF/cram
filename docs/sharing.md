@@ -8,7 +8,7 @@ applies it without losing their progress or their own edits. Settings shows the 
 ago") with a Check now beside it.
 
 What is never shared: card memory (FSRS state), review logs, quiz attempts and answers, mastery, `started_at`,
-priors and struggling marks, plan overrides, agent session files, absolute file paths, the model setting.
+priors and struggling marks, agent session files, absolute file paths, the model setting.
 
 ## Bundle format (`.cram`, versions 1 and 2)
 

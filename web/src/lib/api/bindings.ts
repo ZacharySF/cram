@@ -427,8 +427,6 @@ export type CoursePatch = {
 export type CourseSettings = {
 	/**  FSRS desired retention, 0.70–0.97. Higher = more reviews. */
 	targetRetention: number,
-	/**  Minutes available per weekday, Monday first. 0 = rest day. */
-	dailyMinutes: [number, number, number, number, number, number, number],
 	/**  Score (0–1) a checkpoint quiz needs to mark its unit mastered. */
 	masteryThreshold: number,
 	/**  Strict: a unit stays locked until every prerequisite is mastered. Soft: shown as "not ready" but openable. */
@@ -498,12 +496,6 @@ export type CramSheet = {
 	/**  Some sections are being (re)written. */
 	updating: boolean,
 	updatedAt: number,
-};
-
-/**  Per-day availability override (e.g. a day with another exam). */
-export type DayOverride = {
-	day: string,
-	minutes: number,
 };
 
 export type Depth = 
@@ -895,8 +887,6 @@ export type Heard = {
 	examDay: string | null,
 	/**  Exam time, `HH:MM`. */
 	examTime: string | null,
-	/**  Minutes a day they can study. */
-	minutesPerDay: number | null,
 	topics: string[],
 	/**  What the learner is worried about. */
 	worries: string[],
@@ -1305,10 +1295,11 @@ export type Plan = {
 	courseId: string,
 	generatedAt: number,
 	days: PlanDay[],
-	fit: PlanFit,
-	/**  Plain-language notes: "Two units moved to the weekend", "Mock exam on Dec 12". */
+	/**  How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead. */
+	pace: PlanPace | null,
+	/**  Plain-language notes: "Mock exam on Dec 12". */
 	notes: string[],
-	/**  The shape of the plan, chosen from usable minutes and nights left. Old clients may ignore it. */
+	/**  The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it. */
 	mode?: PlanMode,
 	/**  Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam. */
 	usableMinutes?: number,
@@ -1324,23 +1315,11 @@ export type Plan = {
 
 export type PlanDay = {
 	day: string,
-	/**  Minutes available that day (from settings or a per-day override). */
-	available: number,
 	items: PlanItem[],
 	isExamDay: boolean,
 	/**  Sleep window that day, `HH:MM`, shown as the bedtime line. */
 	bedtime?: string | null,
 };
-
-export type PlanFit = 
-/**  Everything fits with room to spare. */
-{ kind: "comfortable" } | 
-/**  Fits, using most available time. */
-{ kind: "tight" } | 
-/**  Does not fit; this many more minutes are needed. The plan still orders by exam weight. */
-{ kind: "over"; shortMinutes: number } | 
-/**  No exam date: a rolling 14-day plan. */
-{ kind: "open" };
 
 export type PlanItem = {
 	kind: PlanItemKind,
@@ -1383,14 +1362,26 @@ export type PlanMode =
 "oneNight" | 
 /**  2–3 nights. */
 "short" | 
-/**  4+ nights and it fits: the classic plan. */
+/**  4+ nights: the adaptive day-by-day plan. */
 "full" | 
-/**  4+ nights and it doesn't fit: classic rituals, triaged. */
-"fullOver" | 
 /**  No exam date: rolling plan. */
 "open" | 
 /**  The exam is over. */
 "after";
+
+/**
+ *  How the learner stands against the plan, counted in units. The plan always follows what is done: units left
+ *  from earlier days roll forward and the days left are rebalanced, and finishing early moves the rest up.
+ */
+export type PlanPace = 
+/**  Doing what the plan asks. */
+{ kind: "onTrack" } | 
+/**  This many units done beyond what the plan asked; the rest moved up. */
+{ kind: "ahead"; units: number } | 
+/**  This many units the plan asked for are not done; they are already spread over the days left. */
+{ kind: "behind"; units: number } | 
+/**  Nothing left to learn: reviews only (also once the exam is over). */
+{ kind: "done" };
 
 /**  One point an Auto quiz tests, as the quiz writer planned it before writing: one question each. */
 export type PlannedQuestion = {

@@ -21,7 +21,7 @@
 	const store = $derived(live.course(id));
 	const g = $derived(store.graph.value!);
 	const sheet = $derived(store.sheet);
-	const back = $derived(page.url.searchParams.get('back') === 'cram' ? `/c/${id}/cram` : `/c/${id}/plan`);
+	const back = $derived(page.url.searchParams.get('back') === 'cram' ? `/c/${id}/cram` : `/c/${id}/progress`);
 	const agentOff = $derived(live.agent.value?.available === false);
 
 	$effect(() => {

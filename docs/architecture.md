@@ -135,9 +135,9 @@ pub mod quiz {
 }
 
 pub mod plan {
-    /// Day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
+    /// Adaptive day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
     /// See "Planner" below.
-    pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clock: Clock) -> Plan;
+    pub fn build(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan;
 }
 
 pub mod insights {
@@ -212,19 +212,25 @@ logs, New cards stay New and priming-seeded Known cards are seeded again at thei
 modified.
 
 ### Planner
-1. Days: today … exam day. Available minutes per day = override or `daily_minutes[weekday]`; exam day = 0, marked.
-2. Fixed slots: a **Mock** exam (`mock_exam_days_before` days out, 45 min), the day before the exam **Consolidate**
+There is no time budget: the plan counts units, not minutes, and is computed from what is done every time it is asked
+for, so it adapts by itself.
+1. Days: today … exam day (marked, nothing planned), or a rolling 14 days without an exam date.
+2. Fixed slots: a **Mock** exam (`mock_exam_days_before` days out), the day before the exam **Consolidate**
    (fading/weak units, light), no new learning in the last 2 days.
 3. Reviews: forecast by simulating each reviewed card's due dates under Good grades (FSRS with the exam cap), plus cards
-   of units planned to be learned (their `cards_new`, or 8 per unit estimated if none yet), 15 s each; Review item per day.
-4. Learn: units not Mastered in `topo_order`, each `est_minutes` (default 45), followed by a **Checkpoint** (10 min) the
-   same day if it fits, else next day. A unit's Learn may not precede its prerequisites' Learn days. Packed greedily
-   into remaining minutes; a unit longer than a day's room splits across days ("Learn: Divergence (2/2)").
-5. If learning does not finish before the no-new-learning window: `Over { short_minutes }`, and low-weight units move
-   last (they are the ones dropped). Otherwise `Tight` when ≥ 85% of available minutes are used, else `Comfortable`.
-6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started today and has a
-   passed checkpoint or Learning status changed; Checkpoint done when passed today.
-7. `notes`: plain sentences about the important decisions.
+   of units planned to be learned (their `cards_new`, or 8 per unit estimated if none yet); a "Review N cards" item a day.
+4. Learn: units not Mastered in `topo_order` (touched today, then struggling, first), each one **Learn** and its
+   **Checkpoint** on the same day, never split. Today gets its share of the units left this morning,
+   `ceil(left / learning days left)` (without an exam a steady 2 a day); units finished today count toward it and stay
+   on today, done. The rest is spread evenly over the learning days after today, larger shares first. So unfinished
+   units roll forward and the days left rebalance, and finishing early pulls the next ones up; nothing is dropped.
+5. `pace`: yesterday's share (from the units left yesterday morning, by `mastered_at`) against the units finished
+   yesterday, plus any finished today beyond today's share: `OnTrack`, `Ahead { units }` or `Behind { units }`
+   (already absorbed by step 4); `Done` when nothing is left to learn or prove, and after the exam. `None` in the
+   time-aware modes of [crunch.md](crunch.md).
+6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
+   Checkpoint done when passed today (or the unit mastered today).
+7. `notes`: plain sentences about the important decisions (for agents; the plan page shows only the pace line).
 
 ## HTTP API (`/api`, JSON; errors are `ApiError` with 4xx/5xx)
 
@@ -244,7 +250,7 @@ modified.
 | PATCH `/sources/:id` | `SourcePatch` `{priority?, note?}` → `Source` (the learner flags it as a priority or comments on it; both reach every agent's source list, and stay local: never shared) |
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
-| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
+| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
 | POST `/tts` | `TtsRequest` → `audio/wav`: the Cat tutor's words in Piper's voice (`tts.rs`: `PIPER_BIN` or `piper` on PATH, voice `CRAM_VOICE` or the first `.onnx` in `<data>/voices/`; at most 2000 characters; recent clips cached in memory); 503 without Piper or a voice, and the stage falls back to the browser's voice |
 | GET `/transcribe` | `Transcriber`: whether voice (New course, the chat composer's mic) can be heard on this computer (`transcribe.rs`): `ready`, `missing` (whisper.cpp or ffmpeg isn't installed, or `CRAM_WHISPER_MODEL` names nothing; `message` says how to fix it), `noModel`, `downloading` (`done` of `total` bytes) or `failed`; never starts a download |
 | POST `/transcribe/model` | Starts fetching the speech model once (`CRAM_WHISPER_MODEL` as a name, else `ggml-base.en.bin`, from whisper.cpp's Hugging Face repo into `<data>/models/` via a `.part` file, kept only when it starts with ggml's magic) → `Transcriber` |
@@ -277,7 +283,6 @@ modified.
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
 | GET `/courses/:id/plan` | → `Plan` |
-| PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
 | PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |

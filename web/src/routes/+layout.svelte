@@ -74,7 +74,7 @@
 					keywords: 'tutor learn topic explain any no unit lesson',
 					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
 				},
-				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
+				{ id: 'cmd-plan', kind: 'command', label: 'Open plan & progress', keywords: 'plan insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
 				{
 					id: 'cmd-cram',
@@ -84,7 +84,6 @@
 					keywords: 'cram session begin how long timer',
 					run: () => (isOpenCram(s.cram.value) ? void goto(`/c/${s.id}/cram`) : void askHowLong(s.id))
 				},
-				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
 			if (g.units.length && primable(g.course))

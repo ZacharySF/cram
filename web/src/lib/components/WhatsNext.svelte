@@ -193,7 +193,7 @@
 	{/if}
 
 	<div data-footer>
-		<a href={`/c/${store.id}/plan`} class="dx-link" onclick={() => onclose()}>The whole plan</a>
+		<a href={`/c/${store.id}/progress`} class="dx-link" onclick={() => onclose()}>The whole plan</a>
 	</div>
 </div>
 

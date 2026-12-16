@@ -21,7 +21,8 @@ size each lesson to the time, and only run rituals (mock, consolidation, gating)
 
 `usable = study minutes between now and the exam, minus sleep, minus a 15-minute buffer before the exam`
 
-- Per day: `dailyMinutes[weekday]` stays the cap (existing setting), clipped to the hours actually left in that day.
+- Per day: at most 4 h (a cram day's worth; there is no daily time setting), clipped to the hours actually left in that
+  day. Exam morning is not capped.
 - New settings (defaults): `bedtime` 23:30, `wake` 07:30. Sleep is never planned over. The night before the exam is
   protected (≥ 7 h unless the learner explicitly picks "all night", which warns once and is respected).
 - A cram session (Begin a session on the Cram screen and the plan, "Study now" in the palette) asks **"How long do
@@ -88,13 +89,12 @@ Mode depends on usable minutes `U` and the number of nights `N` before the exam:
 | **Sprint** | `N = 0`, `U ≥ 60` | A once-over of every unit first when it fits, then the top units by density in condensed lessons, recall block every ~25 min, a 5-min break each 50 min, a 10-min recap at the end, then the last look in the final 20 min. |
 | **One night** | `N = 1` | Once-overs of every unit across tonight and the morning before deeper work, sprint blocks, ending tonight with a 10-min recall of tonight's units before bed. Bedtime protected. Morning: a 20-min warm-up (recall + cram sheet) if there are ≥ 2 h between waking and the exam. |
 | **Short** | `N = 2–3` | Once-overs of every unit early, then deepen by density across days; spaced reviews of earlier days' units each day; a **mini mock** (10–15 questions over covered units) the evening before, only if ≥ 60% of selected units are learned by then; last-morning warm-up. |
-| **Full** | `N ≥ 4` and the plan fits | Today's planner, unchanged (prereq order, checkpoints, mock `mockExamDaysBefore` days out, consolidation, no new learning in the last 2 days). |
-| **Full, over** | `N ≥ 4` and it doesn't fit | Full-mode rituals, but triage order, Auto gating, condensed lessons, and the "skipped" list. The no-new-learning window shrinks to the last evening. |
+| **Full** | `N ≥ 4` | The adaptive day-by-day planner (docs/architecture.md "Planner": what is left spread evenly over the days left, prereq order, checkpoints, mock `mockExamDaysBefore` days out, consolidation, no new learning in the last 2 days). With no time budget it always fits. |
 
 After the exam: **After** mode. The course asks once: "Another exam coming?" (set a new date) · "Keep it fresh"
 (maintenance reviews, no learning) · "Archive". Nothing is deleted.
 
-No exam date: Open mode, today's rolling 14-day plan, unchanged.
+No exam date: Open mode, the adaptive planner's rolling 14 days at a steady 2 units a day.
 
 ## 6. The cram sheet
 
@@ -137,7 +137,7 @@ skip." Plus **"What one more hour buys"**: the next unit by density.
 Nothing to do for the learner; the plan is computed, not stored.
 
 - **Data:** additive migration only: `courses.bedtime`, `courses.wake` (defaults), `course_unit_flags` (pin/exclude),
-  `cram_sessions`, `cram_sheets`. Day overrides keep working.
+  `cram_sessions`, `cram_sheets`. (Day overrides and the daily minutes were removed later, migration 027.)
 - **Gating:** existing courses are on Strict because it was the only default; they're moved to **Auto** once, with a
   one-line notice on the map: "Prerequisites now open up when time is short. Change it in Settings." (undo inline).
 - **What CRAM already knows is used directly:** priming priors (Known units cost almost nothing), mastery, card recall,

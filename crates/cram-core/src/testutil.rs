@@ -19,7 +19,6 @@ pub fn course(exam_at: Option<Ms>) -> Course {
         exam_label: "Final exam".into(),
         settings: CourseSettings {
             target_retention: 0.9,
-            daily_minutes: [60; 7],
             mastery_threshold: 0.8,
             gating: Gating::Strict,
             new_cards_per_day: 20,

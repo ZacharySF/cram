@@ -32,7 +32,6 @@ import type {
 	CoursePatch,
 	CramSession,
 	CramSheet,
-	DayOverride,
 	DuelAnswer,
 	Event,
 	GradeInput,
@@ -181,7 +180,6 @@ export interface Api {
 	finishQuiz(id: string): Promise<Quiz>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
-	setOverrides(courseId: string, body: DayOverride[]): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
 	chats(courseId: string): Promise<Chat[]>;
 	/** Where each chat's lesson plan stands, for the Tutor page. */
@@ -519,7 +517,6 @@ export const http: Api = {
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),
-	setOverrides: (courseId, b) => call('PUT', `/courses/${enc(courseId)}/overrides`, b),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
 	chats: (courseId) => call('GET', `/courses/${enc(courseId)}/chats`),
 	lessons: (courseId) => call('GET', `/courses/${enc(courseId)}/lessons`),

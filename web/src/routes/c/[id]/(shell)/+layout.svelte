@@ -7,7 +7,6 @@
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import Layers from '@lucide/svelte/icons/layers';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
-	import ChartLine from '@lucide/svelte/icons/chart-line';
 	import FileStack from '@lucide/svelte/icons/file-stack';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Timer from '@lucide/svelte/icons/timer';
@@ -83,12 +82,11 @@
 	type Place = { href: string; label: string; icon: typeof MapIcon; phone: boolean; group: 'Study' | 'Course' };
 	const NAV: Place[] = [
 		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
-		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true, group: 'Study' },
 		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
 		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
-		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false, group: 'Course' },
+		{ href: '/progress', label: 'Plan & progress', icon: CalendarDays, phone: true, group: 'Course' },
 		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false, group: 'Course' },
 		{ href: '/settings', label: 'Settings', icon: Settings, phone: false, group: 'Course' }
 	];
@@ -355,7 +353,7 @@
 		</div>
 		<!-- folded: one button per group, its sections in a panel beside it while pointed at (or focused) -->
 		<div class="mini" aria-hidden={!folded}>
-			{#each [{ group: 'Study', href: '', icon: BookOpen }, { group: 'Course', href: '/insights', icon: Library }] as const as m (m.group)}
+			{#each [{ group: 'Study', href: '', icon: BookOpen }, { group: 'Course', href: '/progress', icon: Library }] as const as m (m.group)}
 				<div class="fly">
 					<a href={`/c/${id}${m.href}`} class="place dx-dith" class:on={NAV.some((n) => n.group === m.group && isOn(n.href))} aria-haspopup="true"
 						><m.icon aria-hidden="true" /><span class="rail-label">{m.group}</span></a

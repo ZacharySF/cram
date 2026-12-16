@@ -177,7 +177,7 @@ export async function openProveIt(store: CourseStore): Promise<void> {
  */
 export async function askHowLong(courseId: string): Promise<void> {
 	const path = page.url.pathname;
-	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}/plan`);
+	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}/progress`);
 	ui.howLong = courseId;
 }
 

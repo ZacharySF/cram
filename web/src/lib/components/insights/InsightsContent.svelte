@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
@@ -8,10 +7,11 @@
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import Forecast from '#lib/components/insights/Forecast.svelte';
 	import Activity from '#lib/components/insights/Activity.svelte';
+	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { CalibrationBin, Insights, Mistake } from '#lib/api/bindings.ts';
 	import { startChat } from '#lib/actions.ts';
-	import { capital, date, daysUntil, pct, recallWords, shortDate } from '#lib/format.ts';
+	import { capital, date, daysUntil, pct, recallWords } from '#lib/format.ts';
 
 	/** The three headline numbers: recall now, the week's reviews, and whether "sure" can be trusted. */
 	function tiles(v: Insights, target: number) {
@@ -41,15 +41,10 @@
 			}
 		];
 	}
-	const examLine = (at: number | null, label: string) => {
-		if (at === null) return 'No exam date';
-		const d = daysUntil(at);
-		if (d < 0) return `${label} was ${shortDate(at)}`;
-		return `${label} on ${shortDate(at)}, ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}`;
-	};
 
-	/** How memory is holding, how well confidence matches reality, and what keeps going wrong. */
-	const store = $derived(live.course(page.params.id ?? ''));
+	/** How memory is holding, how well confidence matches reality, and what keeps going wrong: the second half of the
+	 * course's Plan & progress page. */
+	let { store }: { store: CourseStore } = $props();
 	const g = $derived(store.graph.value!);
 	const ins = $derived(store.insights);
 	$effect(() => {
@@ -83,11 +78,7 @@
 	}
 </script>
 
-<section class="page dx-pane">
-	<header class="head">
-		<h1 class="dx-title">Insights</h1>
-		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam')}</span>
-	</header>
+<section class="insights" aria-label="Progress">
 	{#if ins.error && !ins.value}
 		<div class="dx-error" role="alert"><span>Couldn’t load insights: {ins.error}</span><button type="button" class="dx-link" onclick={() => ins.load()}>Try again</button></div>
 	{:else if !ins.value}
@@ -191,20 +182,10 @@
 {/if}
 
 <style>
-	.page {
-		position: absolute;
-		inset: 0;
-		overflow: auto;
-		padding: 22px 24px 40px;
+	.insights {
 		display: grid;
 		align-content: start;
 		gap: 18px;
-	}
-	.head {
-		display: flex;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 6px 18px;
 	}
 	.tiles {
 		display: grid;
@@ -325,9 +306,6 @@
 		}
 	}
 	@media (max-width: 600px) {
-		.page {
-			padding: 16px 12px 32px;
-		}
 		.pair {
 			grid-template-columns: 1fr;
 		}

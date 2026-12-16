@@ -139,7 +139,7 @@
 		close();
 		if (it.kind === 'due') reviewUnits(it.courseId);
 		else if (it.kind === 'friend') void goto('/friends');
-		else void goto(`/c/${it.courseId}/plan`);
+		else void goto(`/c/${it.courseId}/progress`);
 	}
 
 	const VERB: Record<BellItem['kind'], string> = { due: 'Begin', share: 'Open', friend: 'Open', exam: 'Plan' };

@@ -29,11 +29,6 @@ export function daysUntil(ms: number, now = Date.now()): number {
 	return Math.round((startOfToday(ms) - startOfToday(now)) / DAY);
 }
 
-/** Monday-first weekday index (0 = Monday … 6 = Sunday), matching `CourseSettings.dailyMinutes`. */
-export function weekdayIndex(ms: number): number {
-	return (new Date(ms).getDay() + 6) % 7;
-}
-
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 export const WEEKDAYS_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 

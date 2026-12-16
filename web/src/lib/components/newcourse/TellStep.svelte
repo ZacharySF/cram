@@ -76,7 +76,6 @@
 			editDay = draft.fixed.examDay ?? draft.heard?.examDay ?? draft.examDay;
 			editTime = draft.fixed.examTime ?? draft.heard?.examTime ?? draft.examTime;
 		}
-		if (c.id === 'minutes') edit = String(Number.parseInt(c.value, 10) || draft.minutes);
 	}
 
 	function save(e?: SubmitEvent) {
@@ -87,9 +86,6 @@
 			draft.fixed.examDay = editDay;
 			draft.fixed.examTime = editTime;
 			draft.fixed.exam = examWords({ examLabel: draft.heard?.examLabel ?? '', examDay: editDay, examTime: editTime });
-		} else if (id === 'minutes') {
-			const n = Number.parseInt(edit, 10);
-			if (n > 0) draft.fixed.minutes = `${n} min`;
 		} else if (edit.trim()) draft.fixed[id] = edit.trim();
 		draft.off[id] = false;
 		editing = null;
@@ -111,9 +107,6 @@
 			{#if c.id === 'exam'}
 				<input class="dx-input" type="date" bind:value={editDay} aria-label="Exam day" />
 				<input class="dx-input time" type="time" bind:value={editTime} aria-label="Exam time" />
-			{:else if c.id === 'minutes'}
-				<input class="dx-input num" type="number" min="5" max="600" step="5" bind:value={edit} aria-label="Minutes a day" />
-				<span class="dx-faint">min a day</span>
 			{:else}
 				<!-- svelte-ignore a11y_autofocus -->
 				<input class="dx-input" bind:value={edit} aria-label={`Fix ${c.label || 'topic'}`} autofocus />
@@ -388,9 +381,6 @@
 		max-inline-size: 260px;
 		border-radius: var(--dx-r-sm);
 		min-block-size: 30px;
-	}
-	.fix .num {
-		inline-size: 76px;
 	}
 	.fix .time {
 		inline-size: 110px;

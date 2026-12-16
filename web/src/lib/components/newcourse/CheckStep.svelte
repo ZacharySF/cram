@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { countdown, fromInputs, minutes } from '#lib/format.ts';
+	import { countdown, fromInputs } from '#lib/format.ts';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -20,7 +20,6 @@
 	});
 	const videos = $derived(draft.videos === 'off' ? 'Off' : draft.videos === 'short' ? 'Short ones from YouTube' : 'From YouTube, any length');
 	const mix = $derived(MIX.filter((m) => draft.kinds.includes(m.kind)).map((m) => m.label).join(', '));
-	const daily = $derived(draft.week ? `By weekday, ${minutes(draft.dailyMinutes.reduce((a, b) => a + b, 0))} a week` : minutes(draft.minutes));
 </script>
 
 <section class="sum dx-pane">
@@ -32,7 +31,6 @@
 		<div><dt class="dx-faint">Exam</dt><dd><button type="button" class="dx-link" onclick={() => goto(3)}>{exam}</button></dd></div>
 		<div><dt class="dx-faint">Material</dt><dd><button type="button" class="dx-link" onclick={() => goto(2)}>{material}</button></dd></div>
 		<div><dt class="dx-faint">Videos</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{videos}</button></dd></div>
-		<div><dt class="dx-faint">Each day</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{daily}</button></dd></div>
 		<div><dt class="dx-faint">Quiz mix</dt><dd><button type="button" class="dx-link" onclick={() => goto(4)}>{mix}</button></dd></div>
 	</dl>
 	<div class="who"><PrivacyChoice bind:value={draft.visibility} /></div>

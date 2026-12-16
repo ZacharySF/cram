@@ -171,13 +171,12 @@ export const MODE_LABEL: Record<PlanMode, string> = {
 	oneNight: 'One night',
 	short: 'A few days',
 	full: 'Full plan',
-	fullOver: 'Full plan, triaged',
 	open: 'Rolling',
 	after: 'After the exam'
 };
 
 /** Plans shaped by the time left (docs/crunch.md § 5): the timeline view, Begin asks how long, sessions run. */
-export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short' || mode === 'fullOver';
+export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short';
 
 export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 

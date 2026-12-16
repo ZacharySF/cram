@@ -2,7 +2,7 @@
 // up in the plan, else the last result; never a date that has passed
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { headline, type HeadlineCourse } from './headline.ts';
+import { headline, todayLeft, type HeadlineCourse } from './headline.ts';
 import type { Plan, PlanDay, PlanItem, Quiz } from '../../api/bindings.ts';
 import { dayKey } from '../../format.ts';
 
@@ -86,4 +86,15 @@ test('while the plan or the quizzes are loading it waits rather than guess', () 
 
 test('a quick cram says when it started', () => {
 	assert.equal(headline({ course: course({ quick: true, examAt: NOW - DAY }), plan: undefined, quizzes: undefined, now: NOW }).kind, 'quick');
+});
+
+test("today's line counts what is left to do, never time", () => {
+	const today = day(0, [item({ kind: 'learn' }), item({ kind: 'review', done: true }), item({ kind: 'checkpoint' })]);
+	assert.equal(todayLeft(plan([today]), NOW), '2 things');
+	assert.equal(todayLeft(plan([day(0, [item({ kind: 'learn' })])]), NOW), '1 thing');
+	assert.equal(todayLeft(plan([day(0, [item({ kind: 'learn', done: true })])]), NOW), 'Done for today');
+	// nothing planned today (a later day only) is done too; a stale first day from yesterday is not today
+	assert.equal(todayLeft(plan([day(1, [item({ kind: 'learn' })])]), NOW), 'Done for today');
+	assert.equal(todayLeft(plan([day(-1, [item({ kind: 'learn' })])]), NOW), 'Done for today');
+	assert.equal(todayLeft(undefined, NOW), null, 'still loading');
 });

@@ -7,12 +7,12 @@
 	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { Course } from '#lib/api/bindings.ts';
-	import { minutes, pct } from '#lib/format.ts';
-	import { headline } from '#lib/components/home/headline.ts';
+	import { pct } from '#lib/format.ts';
+	import { headline, todayLeft } from '#lib/components/home/headline.ts';
 
 	/**
 	 * A course on Home as one of CRAM's panes, a little see-through so the field shows: the course in pixel type with
-	 * its subject, what comes next and today's time, and how ready it is for the exam as a dithered bar. Marks where it
+	 * its subject, what comes next and what's left today, and how ready it is for the exam as a dithered bar. Marks where it
 	 * came from, whether it's shared, and whether its share has an update waiting. No count of cards to review: Begin in
 	 * the course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is ready and Continue.
 	 * The pane opens the course (a quick cram opens on its tutor chat); a ⋯ in its corner, shown on hover, deletes it
@@ -39,8 +39,8 @@
 
 	// every unit on the exam, weighted by exam weight; one not started counts as 0 (cram-core readiness)
 	const ready = $derived(store.graph.value?.readiness);
-	const today = $derived(store.plan.value?.days[0]);
-	const todayMin = $derived(today ? today.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0) : null);
+	// how many study steps today still has: a count, never a time
+	const left = $derived(todayLeft(store.plan.value, Date.now()));
 
 	const update = $derived(store.update.value?.available ? store.update.value : null);
 </script>
@@ -70,7 +70,7 @@
 			<div>
 				<dt class="dx-label">Today</dt>
 				<dd class="num">
-					{#if todayMin === null}{#if store.plan.error}—{:else}<Loader kind="breathe" size={12} label="Planning" />{/if}{:else if todayMin === 0}Done for today{:else}{minutes(todayMin)}{/if}
+					{#if left === null}{#if store.plan.error}—{:else}<Loader kind="breathe" size={12} label="Planning" />{/if}{:else}{left}{/if}
 				</dd>
 			</div>
 		</dl>

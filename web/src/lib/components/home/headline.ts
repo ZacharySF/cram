@@ -38,6 +38,17 @@ function dayWords(day: string, now: number): string {
 	return d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : shortDate(at);
 }
 
+/**
+ * The pane's "Today": how many study steps today's plan still has ("2 things"), never a time; rest and breaks don't
+ * count. `null` while the plan loads.
+ */
+export function todayLeft(plan: Plan | undefined, now: number): string | null {
+	if (!plan) return null;
+	const today = plan.days.find((d) => d.day === dayKey(now));
+	const left = today ? today.items.filter((i) => !i.done && KIND_WORD[i.kind]).length : 0;
+	return left === 0 ? 'Done for today' : `${left} ${left === 1 ? 'thing' : 'things'}`;
+}
+
 export function headline({ course, plan, quizzes, now }: { course: HeadlineCourse; plan: Plan | undefined; quizzes: readonly Quiz[] | undefined; now: number }): Headline {
 	if (course.quick) return { kind: 'quick', label: 'Quick cram', value: `Started ${shortDate(course.createdAt)}` };
 	if (course.examAt !== null && course.examAt > now) {

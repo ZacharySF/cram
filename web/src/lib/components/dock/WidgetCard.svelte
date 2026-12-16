@@ -177,8 +177,11 @@
 {/if}
 
 <style>
+	/* one track that never grows past the dock: an auto track would size to the widest unbreakable child (a long
+	   line of code), pushing the choices and the Check button off the edge */
 	.card {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 14px;
 		padding: 14px;
 		margin-block: 6px;

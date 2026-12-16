@@ -1349,7 +1349,7 @@ mod tests {
             excerpt: String::new(),
             branch_message_id: None,
             effort: Effort::Normal,
-            mode: None,
+            style: None,
             strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),

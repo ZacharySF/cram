@@ -925,7 +925,7 @@ fn apply(
                 excerpt: c.excerpt.clone(),
                 branch_message_id: None,
                 effort: contract::Effort::Normal,
-                mode: None,
+                style: None,
                 strictness: None,
                 status: ChatStatus::Idle,
                 error: String::new(),

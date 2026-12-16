@@ -829,7 +829,7 @@ pub(crate) fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: 
             excerpt: String::new(),
             branch_message_id: None,
             effort,
-            mode: None,
+            style: None,
             strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),

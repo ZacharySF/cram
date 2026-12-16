@@ -1051,6 +1051,17 @@ export type LessonOutline = {
 	current: number,
 };
 
+/**
+ *  Where a chat's lesson stands, from its lesson plan (`set_outline`): the Tutor page's "Step 2 of 5" on each session.
+ *  `GET /api/courses/{courseId}/lessons` answers one per chat that has a plan.
+ */
+export type LessonProgress = {
+	chatId: string,
+	/**  The step being taught (0-based); `steps` once every step is done. */
+	current: number,
+	steps: number,
+};
+
 /**  The learner's response to a lesson step: a control, or words typed while the step waited. */
 export type LessonResponse = {
 	choice: LessonChoice | null,

@@ -1260,6 +1260,26 @@ pub fn outline_message(c: &Connection, chat_id: &str) -> ApiResult<Option<ChatMe
     .optional()?)
 }
 
+/// Where each chat of the course with a lesson plan stands: its latest plan's step and length.
+pub fn lesson_progress(c: &Connection, course_id: &str) -> ApiResult<Vec<LessonProgress>> {
+    all(
+        c,
+        "SELECT m.chat_id, m.outline FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND m.seq = \
+         (SELECT MAX(seq) FROM chat_messages WHERE chat_id = m.chat_id AND outline IS NOT NULL) \
+         ORDER BY m.seq",
+        [course_id],
+        |r| {
+            let plan: LessonOutline = from_json(r.get("outline")?)?;
+            Ok(LessonProgress {
+                chat_id: r.get("chat_id")?,
+                current: plan.current,
+                steps: u16::try_from(plan.steps.len()).unwrap_or(u16::MAX),
+            })
+        },
+    )
+}
+
 pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
     c.execute(
         "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id, lesson, \

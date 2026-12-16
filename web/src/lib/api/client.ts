@@ -47,6 +47,7 @@ import type {
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	LessonProgress,
 	LessonResponse,
 	Friends,
 	HostRoom,
@@ -183,6 +184,8 @@ export interface Api {
 	setOverrides(courseId: string, body: DayOverride[]): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
 	chats(courseId: string): Promise<Chat[]>;
+	/** Where each chat's lesson plan stands, for the Tutor page. */
+	lessons(courseId: string): Promise<LessonProgress[]>;
 	createChat(body: NewChat): Promise<Chat>;
 	patchChat(id: string, body: ChatPatch): Promise<Chat>;
 	/** Deletes the chat with every branch under it; their agents stop. */
@@ -518,6 +521,7 @@ export const http: Api = {
 	setOverrides: (courseId, b) => call('PUT', `/courses/${enc(courseId)}/overrides`, b),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
 	chats: (courseId) => call('GET', `/courses/${enc(courseId)}/chats`),
+	lessons: (courseId) => call('GET', `/courses/${enc(courseId)}/lessons`),
 	createChat: (b) => call('POST', '/chats', b),
 	patchChat: (id, b) => call('PATCH', `/chats/${enc(id)}`, b),
 	deleteChat: (id) => call('DELETE', `/chats/${enc(id)}`),

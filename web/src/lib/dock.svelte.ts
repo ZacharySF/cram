@@ -14,7 +14,7 @@ import type { DockViewId } from './components/dock/views.ts';
 import { theme } from './dx/theme.svelte.ts';
 
 /** The course screens that carry the dock (the course shell); from anywhere else, opening it goes to the map. */
-const SHELL = /^\/c\/[^/]+(\/(plan|cram|insights|quizzes|settings|sources))?\/?$/;
+const SHELL = /^\/c\/[^/]+(\/(plan|tutor|cram|insights|quizzes|settings|sources))?\/?$/;
 
 export type DockSize = 'closed' | 'side' | 'half' | 'full';
 export type OpenSize = Exclude<DockSize, 'closed'>;

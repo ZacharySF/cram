@@ -85,6 +85,7 @@
 	const NAV: Place[] = [
 		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
 		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true, group: 'Study' },
+		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
 		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
@@ -105,7 +106,7 @@
 	const onScreen = $derived(dockOpen && ui.dock.activeChat(id) ? ui.dock.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
 	const play = $derived(playStep(store, onScreen));
 
-	// a chat link (`?chat=`, and old Tutor links as `?dock=1`) opens the dock; the address is tidied after
+	// a chat link (`?chat=`, or `?dock=1` for the dock alone) opens the dock; the address is tidied after
 	$effect(() => {
 		const q = page.url.searchParams;
 		const chat = q.get('chat');
@@ -299,19 +300,12 @@
 
 <Parallax />
 {#snippet links(group: (typeof GROUPS)[number])}
-	{#each NAV.filter((n) => n.group === group) as n, i (n.label)}
+	{#each NAV.filter((n) => n.group === group) as n (n.label)}
 		{@const on = isOn(n.href)}
 		<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined}>
 			<n.icon aria-hidden="true" />
 			<span class="label">{n.label}</span>
 		</a>
-		{#if group === 'Study' && i === 1}
-			<button type="button" class="place dx-dith" aria-pressed={dockOpen} title={dockOpen ? 'Close the tutor dock (/ opens it)' : 'Open the tutor dock (/)'} onclick={() => ui.dock.toggle(id)}>
-				<MessagesSquare aria-hidden="true" />
-				<span class="label">Tutor</span>
-				<kbd class="hint-key">/</kbd>
-			</button>
-		{/if}
 	{/each}
 {/snippet}
 
@@ -403,18 +397,12 @@
 	</div>
 
 	<nav class="tabbar dx-pane" aria-label="Course">
-		{#each NAV.filter((n) => n.phone) as n, i (n.label)}
+		{#each NAV.filter((n) => n.phone) as n (n.label)}
 			{@const on = isOn(n.href) && !dockOpen}
 			<a href={`/c/${id}${n.href}`} class="dx-dith" class:on aria-current={on ? 'page' : undefined} onclick={() => ui.dock.close(id)}>
 				<n.icon aria-hidden="true" />
 				<span>{n.label}</span>
 			</a>
-			{#if i === 1}
-				<button type="button" class="dx-dith" aria-pressed={dockOpen} onclick={() => ui.dock.toggle(id)}>
-					<MessagesSquare aria-hidden="true" />
-					<span>Tutor</span>
-				</button>
-			{/if}
 		{/each}
 		<button type="button" class="more-btn dx-dith" class:on={restOn && !dockOpen} aria-haspopup="menu" aria-expanded={more} onclick={() => (more = !more)}>
 			<Ellipsis aria-hidden="true" />
@@ -714,17 +702,8 @@
 		color: var(--dx-ink);
 		text-decoration: none;
 	}
-	.place.on,
-	.place[aria-pressed='true'] {
+	.place.on {
 		color: var(--dx-ink);
-	}
-	/* the Tutor row says the dock is open (a faint dither, its icon in the accent), not that it is the screen you're on */
-	.place[aria-pressed='true']::before {
-		background-image: var(--dx-dot-hover);
-		background-size: var(--dx-dot-hover-size);
-	}
-	.place[aria-pressed='true'] :global(svg) {
-		color: var(--dx-accent-ink);
 	}
 	.hint-key {
 		margin-inline-start: auto;
@@ -1165,8 +1144,7 @@
 			inline-size: 20px;
 			block-size: 20px;
 		}
-		.tabbar > .on,
-		.tabbar > [aria-pressed='true'] {
+		.tabbar > .on {
 			color: var(--dx-ink);
 		}
 		.more {

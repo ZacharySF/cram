@@ -16,6 +16,7 @@ import { lastSeen } from './last.svelte.ts';
 import { nextChatEffort } from './effort.svelte.ts';
 import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
+import { lessonFinished } from './tutorhome.ts';
 
 /**
  * Opens the latest tutor chat for a unit, or starts one (and marks the unit started; the server's first prompt points
@@ -45,19 +46,27 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		}
 		return;
 	}
+	await newTutorSession(store, unitId);
+}
+
+/**
+ * A new tutor session, beside any earlier ones: on a unit (marked started the first time), or with no unit on the
+ * whole course, where the tutor asks what you want to learn.
+ */
+export async function newTutorSession(store: CourseStore, unitId: string | null): Promise<void> {
 	try {
 		// an empty first message: the server starts teaching on its own
-		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: [unitId], message: '', effort: nextChatEffort(store.id) });
+		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: unitId ? [unitId] : [], message: '', effort: nextChatEffort(store.id) });
 		store.upsertChat(chat);
 		ui.dock.open({ courseId: store.id, chatId: chat.id });
 		// started today: the plan's Learn for it is done, so the play button moves on to the next step
-		if (unit.startedAt === null)
+		if (unitId && store.graph.value?.units.find((u) => u.id === unitId)?.startedAt === null)
 			void api
 				.startUnit(unitId)
 				.then(() => store.plan.load())
 				.catch(() => undefined);
 	} catch (e) {
-		ui.say(`Couldn’t start the tutor: ${message(e)}`, { label: 'Retry', run: () => void learnWithTutor(store, unitId) });
+		ui.say(`Couldn’t start the tutor: ${message(e)}`, { label: 'Retry', run: () => void newTutorSession(store, unitId) });
 	}
 }
 
@@ -467,19 +476,12 @@ export function resumeStep(store: CourseStore): Step | null {
 export type Play = { verb: 'Continue' | 'Begin'; step: Step; title: string };
 
 /**
- * A chat's teaching is over: its lesson plan's steps are all done, or (a Tutor chat) every unit it teaches is
- * mastered or tested out, as a passed checkpoint does. The Tutor then offers What's next. Messages load once, then
- * the events keep them live.
+ * A chat's teaching is over (`lessonFinished`): the Tutor then offers What's next. Messages load once, then the
+ * events keep them live.
  */
 export function lessonDone(store: CourseStore, c: Chat): boolean {
-	const g = store.graph.value;
 	const outline = store.messagesOf(c.id).value?.findLast((m) => m.outline)?.outline ?? null;
-	if (outline !== null && outline.steps.length > 0 && outline.current >= outline.steps.length) return true;
-	if (c.role !== 'tutor' || !c.unitIds.length || !g) return false;
-	return c.unitIds.every((id) => {
-		const u = g.units.find((x) => x.id === id);
-		return !u || u.masteredAt !== null || u.testedOut;
-	});
+	return lessonFinished(outline && { current: outline.current, steps: outline.steps.length }, c, store.graph.value?.units);
 }
 
 /**

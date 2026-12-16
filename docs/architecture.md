@@ -277,6 +277,7 @@ modified.
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
+| GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
 | PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, mode?, strictness?, clearTeaching?}` → `Chat` (`mode`: a learning type id this chat teaches like; `strictness` 0–100 over the profile's push dial; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
@@ -408,6 +409,12 @@ encrypts it, which is why its address comes first.
   tray in the corner (`chats.ts`). One accent path runs from **You are here** (the lesson last open, else the unit
   started most recently) to **Next** (the plan's next lesson, the unit Begin teaches), or marks **Start here**
   (`route.ts`); it steps aside while Find what you know asks in the dock.
+- **Tutor page** (`routes/c/[id]/(shell)/tutor`, grouping in `lib/tutorhome.ts`): the sidebar's Tutor. Topics are the
+  units with tutor or guide chats, in map order under their module (no headings with one module), plus Whole course
+  for chats on no unit; builder chats stay in the dock's All chats. A topic lists its sessions newest first, with
+  where each lesson stopped (`/courses/:id/lessons`) and whether it is finished (as Begin judges it); a session opens
+  in the dock. New session per topic, a filter and Continue last session on top; on phones the topics and one topic's
+  sessions take turns (`?topic=`).
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
   still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
   (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the

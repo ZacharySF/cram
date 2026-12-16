@@ -83,6 +83,7 @@ import type {
 	Quiz,
 	QuizConfig,
 	Rating,
+	Readiness,
 	ReviewItem,
 	ReviewLog,
 	SentCourse,
@@ -2434,13 +2435,27 @@ export function createFixture(): Api {
 		return us.map((u) => out.find((s) => s.unitId === u.id)!);
 	}
 
+	/** Like cram-core's readiness, with each unit's mastery standing in for its evidence. */
+	function readiness(cid: string, st: UnitState[]): Readiness {
+		const us = unitsOf(cid).filter((u) => u.flag !== 'excluded');
+		const total = us.reduce((n, u) => n + Math.max(1, u.weight), 0);
+		const of = (id: string) => st.find((s) => s.unitId === id);
+		return {
+			ready: total ? us.reduce((n, u) => n + Math.max(1, u.weight) * (of(u.id)?.mastery ?? 0), 0) / total : 0,
+			unitsTotal: us.length,
+			unitsStrong: us.filter((u) => of(u.id)?.status === 'mastered').length
+		};
+	}
+
 	function graph(cid: string): CourseGraph {
+		const st = states(cid);
 		return clone({
 			course: course(cid),
 			sources: db.sources.filter((s) => s.courseId === cid),
 			units: unitsOf(cid).map((u) => ({ ...u, struggling: unitStruggling(u.id) })),
 			prereqs: prereqsOf(cid),
-			states: states(cid),
+			states: st,
+			readiness: readiness(cid, st),
 			chats: db.chats.filter((x) => x.courseId === cid)
 		});
 	}

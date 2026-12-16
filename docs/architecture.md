@@ -144,6 +144,11 @@ pub mod insights {
     pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clock) -> Insights;
 }
 
+pub mod readiness {
+    /// Exam-weighted mean proficiency over every unit on the exam (not started = 0); the formula is in the module docs.
+    pub fn build(view: &CourseView, quizzes: &[Quiz], checks: &[TutorCheck], clock: Clock) -> Readiness;
+}
+
 pub mod learning {
     /// The twelve dials, their three groups and the six named types.
     pub fn catalog() -> LearningCatalog;
@@ -177,6 +182,8 @@ pub mod learning {
 - Else `started_at` set or any card reviewed → Learning; else Ready.
 - `mastery` = 0.6 × best checkpoint score (0 if none) + 0.4 × mean recall of reviewed cards (0 if none); Mastered with
   no cards = checkpoint score.
+- Cards seeded by priming are not reviews: in a unit Known and not yet proven, a card still at its seeded single Good
+  review counts toward no recall (or mastery) until it is reviewed again.
 
 ### FSRS
 FSRS-7 (34 weights), ported to `f64` from the open-spaced-repetition reference, the `fsrs` crate 7.0.0
@@ -229,7 +236,7 @@ modified.
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
 | DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
 | POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
-| GET `/courses/:id/graph` | → `CourseGraph` |
+| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`, the Home pane's Ready meter) |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |

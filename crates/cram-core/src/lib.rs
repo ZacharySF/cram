@@ -12,6 +12,7 @@ pub mod lesson;
 pub mod plan;
 pub mod priming;
 pub mod quiz;
+pub mod readiness;
 pub mod session;
 pub mod share;
 
@@ -22,8 +23,8 @@ pub use contract::{
     ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, DayOverride,
     Difficulty, FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory,
     Mistake, Ms, NextDue, Phase, Plan, PlanDay, PlanFit, PlanItem, PlanItemKind, Prereq, Question, QuestionKind, Quiz,
-    QuizConfig, QuizKind, QuizStatus, Rating, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit,
-    UnitState, UnitStatus, WeakObjective,
+    QuizConfig, QuizKind, QuizStatus, Rating, Readiness, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason,
+    Unit, UnitState, UnitStatus, WeakObjective,
 };
 
 /// Milliseconds per minute.
@@ -53,6 +54,13 @@ pub struct CheckpointResult {
     pub score: f64,
     pub passed: bool,
     pub at: Ms,
+}
+
+/// One tutor question answered in a chat attached to `unit_id` that could be graded (a choice with a kept key).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TutorCheck {
+    pub unit_id: Id,
+    pub correct: bool,
 }
 
 /// Local-time helper: the server passes the local UTC offset (minutes east) for "today" math.

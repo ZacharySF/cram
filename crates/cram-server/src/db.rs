@@ -1319,6 +1319,24 @@ pub fn widget_key(c: &Connection, widget_id: &str) -> ApiResult<Option<(String, 
     Ok(row.filter(|(key, _)| !key.trim().is_empty()))
 }
 
+/// The course's tutor questions answered and graded (a choice with a kept key), once per unit their chat is on.
+pub fn tutor_checks(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core::TutorCheck>> {
+    let rows: Vec<(String, Option<Widget>)> = all(
+        c,
+        "SELECT ch.unit_ids, m.widget FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND m.widget IS NOT NULL ORDER BY m.seq",
+        [course_id],
+        |r| Ok((r.get(0)?, opt_json(r.get(1)?)?)),
+    )?;
+    let mut out = Vec::new();
+    for (unit_ids, widget) in rows {
+        let Some(correct) = widget.and_then(|w| w.reply).and_then(|r| r.correct) else { continue };
+        let unit_ids: Vec<Id> = serde_json::from_str(&unit_ids).unwrap_or_default();
+        out.extend(unit_ids.into_iter().map(|unit_id| cram_core::TutorCheck { unit_id, correct }));
+    }
+    Ok(out)
+}
+
 pub fn set_entry_id(c: &Connection, message_id: &str, entry_id: &str) -> ApiResult<()> {
     c.execute("UPDATE chat_messages SET entry_id=?2 WHERE id=?1", params![message_id, entry_id])?;
     Ok(())

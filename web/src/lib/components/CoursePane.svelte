@@ -7,16 +7,16 @@
 	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { Course } from '#lib/api/bindings.ts';
-	import { daysUntil, minutes, pct, recallWords, shortDate, time } from '#lib/format.ts';
+	import { daysUntil, minutes, pct, shortDate, time } from '#lib/format.ts';
 
 	/**
 	 * A course on Home as one of CRAM's panes, a little see-through so the field shows: the course in pixel type with
-	 * its subject, the exam and today's time, and recall as a dithered bar against the target. Marks where it came
+	 * its subject, the exam and today's time, and how ready it is for the exam as a dithered bar. Marks where it came
 	 * from, whether it's shared, and whether its share has an update waiting. No count of cards due: Begin in the
 	 * course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is due and Continue.
 	 * The pane opens the course (a quick cram opens on its tutor chat); a ⋯ in its corner, shown on hover, deletes it
 	 * after asking in place. Every pane is the same size: name and subject keep to one line (the whole in a tooltip)
-	 * and Recall sits at the bottom. On a phone the exam line becomes the eyebrow over the name.
+	 * and Ready sits at the bottom. On a phone the exam line becomes the eyebrow over the name.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -41,13 +41,8 @@
 	});
 	const examLabel = $derived(course.quick ? 'Quick cram' : course.examLabel || 'Exam');
 
-	const states = $derived(store.graph.value?.states);
-	const recall = $derived.by(() => {
-		const st = states?.filter((s) => s.recall !== null) ?? [];
-		return st.length ? st.reduce((s, x) => s + (x.recall ?? 0), 0) / st.length : null;
-	});
-	const units = $derived(store.graph.value?.units.length ?? 0);
-	const mastered = $derived(states?.filter((s) => s.status === 'mastered' || s.status === 'fading').length ?? 0);
+	// every unit on the exam, weighted by exam weight; one not started counts as 0 (cram-core readiness)
+	const ready = $derived(store.graph.value?.readiness);
 	const today = $derived(store.plan.value?.days[0]);
 	const todayMin = $derived(today ? today.items.reduce((s, i) => s + (i.done ? 0 : i.minutes), 0) : null);
 
@@ -84,14 +79,14 @@
 			</div>
 		</dl>
 
-		<div class="recall">
+		<div class="ready">
 			<div class="line">
-				<span class="dx-label">Recall</span>
+				<span class="dx-label num">{ready?.unitsTotal ? `Ready · ${pct(ready.ready)}` : 'Ready'}</span>
 				<span class="dx-label num">
-					{#if store.graph.error}Couldn’t load this course{:else if recall === null}{units ? `${mastered} of ${units} units mastered` : store.graph.value ? 'No units yet' : 'Loading'}{:else}{recallWords(recall)} · {pct(recall)}{/if}
+					{#if store.graph.error}Couldn’t load this course{:else if !ready}Loading{:else if !ready.unitsTotal}No units yet{:else}{ready.unitsStrong} of {ready.unitsTotal} {ready.unitsTotal === 1 ? 'unit' : 'units'} strong{/if}
 				</span>
 			</div>
-			<Meter value={recall ?? 0} mark={course.settings.targetRetention} label={`Recall ${recall === null ? 'not measured yet' : pct(recall)}; target ${pct(course.settings.targetRetention)}`} />
+			<Meter value={ready?.ready ?? 0} label={ready ? `Ready ${pct(ready.ready)}: ${ready.unitsStrong} of ${ready.unitsTotal} units strong` : 'Ready: not loaded yet'} />
 		</div>
 	</a>
 	<CourseDelete {course} cover />
@@ -99,7 +94,7 @@
 
 <style>
 	/* every pane on Home the same size whatever its words: one line each for name and subject, the pane filling its
-	 * grid cell, and Recall pinned to the bottom so the meters line up across a row */
+	 * grid cell, and Ready pinned to the bottom so the meters line up across a row */
 	.wrap {
 		position: relative;
 		display: grid;
@@ -205,7 +200,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.recall {
+	.ready {
 		display: grid;
 		gap: 6px;
 		margin-block-start: auto;

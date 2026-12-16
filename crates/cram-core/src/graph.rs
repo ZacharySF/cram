@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::{Clock, CourseView, Gating, Id, Phase, Prereq, Unit, UnitState, UnitStatus, mean};
+use crate::{Card, Clock, CourseView, Gating, Id, Phase, Prereq, Unit, UnitState, UnitStatus, mean};
 use contract::Familiarity;
 
 /// Whether adding the edge `from → to` would create a cycle (including a self-loop).
@@ -133,8 +133,9 @@ pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
         .map(|unit| {
             let cards: Vec<_> = view.cards.iter().filter(|c| c.unit_id == unit.id && !c.suspended).collect();
             let reviewed: Vec<_> = cards.iter().filter(|c| c.memory.phase != Phase::New).collect();
-            let recall = mean(reviewed.iter().map(|c| p.recall(&c.memory, clock.now)));
-            let recall_at_exam = exam.and_then(|at| mean(reviewed.iter().map(|c| p.recall(&c.memory, at))));
+            let recalled: Vec<_> = reviewed.iter().filter(|c| !seeded(unit, c)).collect();
+            let recall = mean(recalled.iter().map(|c| p.recall(&c.memory, clock.now)));
+            let recall_at_exam = exam.and_then(|at| mean(recalled.iter().map(|c| p.recall(&c.memory, at))));
             let best_checkpoint = view
                 .checkpoints
                 .iter()
@@ -190,6 +191,13 @@ pub(crate) fn raw_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
 /// Marked Known by priming (or by hand) and not yet confirmed by Prove it.
 pub(crate) fn known_unproven(unit: &Unit) -> bool {
     unit.prior.as_ref().is_some_and(|p| p.level == Familiarity::Known) && !unit.tested_out && unit.mastered_at.is_none()
+}
+
+/// A card seeded by priming and not reviewed since: in a unit Known and not yet proven, still at the one Good review
+/// the seeding gave it (Review, one rep, no lapse). It says nothing about recall. A real first review rated Easy looks
+/// the same and counts from the card's next review.
+pub(crate) fn seeded(unit: &Unit, card: &Card) -> bool {
+    known_unproven(unit) && card.memory.phase == Phase::Review && card.memory.reps == 1 && card.memory.lapses == 0
 }
 
 pub(crate) fn count(n: usize) -> u32 {
@@ -397,5 +405,56 @@ mod tests {
         units[0].prior = prior(Familiarity::Known);
         units[0].tested_out = true;
         assert_eq!(with(&units)["a"].status, UnitStatus::Mastered);
+    }
+
+    #[test]
+    fn cards_seeded_by_priming_are_not_recall_until_reviewed() {
+        // Find what you know marked it Known: its cards were seeded as one Good review each, which reads as about
+        // 88% recall, though the learner never studied it (the Home pane's "holding · 88%").
+        let course = course(Some(NOW + 20 * DAY));
+        let mut units = vec![unit("a", "M", 2, NOW)];
+        units[0].prior = Some(contract::Prior {
+            level: Familiarity::Known,
+            source: contract::PriorSource::Inferred,
+            missed_objectives: vec![],
+            at: NOW,
+        });
+        let seeded = |id: &str| {
+            let mut c = reviewed_card(id, "a", 2.3, 2.0);
+            c.memory.reps = 1;
+            c
+        };
+        let mut cards = vec![seeded("a1"), seeded("a2")];
+        let checkpoints = [CheckpointResult { unit_id: "a".into(), score: 0.4, passed: false, at: NOW - DAY }];
+        let with = |units: &[Unit], cards: &[crate::Card]| {
+            unit_states(
+                &CourseView {
+                    course: &course,
+                    units,
+                    prereqs: &[],
+                    cards,
+                    checkpoints: &checkpoints,
+                    weights: &crate::fsrs::DEFAULT_WEIGHTS,
+                },
+                clock(),
+            )
+            .remove(0)
+        };
+        let s = with(&units, &cards);
+        assert_eq!((s.recall, s.recall_at_exam), (None, None));
+        assert!((s.mastery - 0.6 * 0.4).abs() < 1e-12, "only the Prove it score: {}", s.mastery);
+        assert_eq!(s.status, UnitStatus::Ready);
+
+        // A tutor session starts the unit but reviews nothing: still no recall.
+        units[0].started_at = Some(NOW - DAY);
+        assert_eq!(with(&units, &cards).recall, None);
+        // A card reviewed since is recall, alone.
+        cards[1] = reviewed_card("a2", "a", 10.0, 1.0);
+        let r = with(&units, &cards).recall.expect("one card reviewed");
+        assert!((r - crate::fsrs::recall(&cards[1].memory, NOW)).abs() < 1e-12, "{r}");
+        // Proven (tested out): its cards are its recall.
+        cards[1] = seeded("a2");
+        units[0].tested_out = true;
+        assert!(with(&units, &cards).recall.is_some());
     }
 }

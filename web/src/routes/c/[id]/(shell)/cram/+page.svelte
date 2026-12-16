@@ -122,7 +122,7 @@
 	}
 
 	const WHAT: Partial<Record<CramBlock['kind'], string>> = {
-		review: 'Cards that are due, so nothing slips while you learn new things.',
+		review: 'Cards ready to review, so nothing slips while you learn new things.',
 		recap: 'Quick recall of what this session covered, while it is fresh.',
 		warmup: 'Recall and a look at the cram sheet to wake it all up.',
 		lastLook: 'The cram sheet first, then rapid recall. No new topics.',

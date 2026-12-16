@@ -4869,10 +4869,11 @@ export function createFixture(): Api {
 		async checkUpdate(cid) {
 			await wait(300);
 			const o = course(cid).origin;
-			if (!o?.shareId) return { available: false, current: o?.revision ?? 0, latest: o?.revision ?? 0, changes: null, error: 'This course didn’t come from a share link.' };
+			const checkedAt = Date.now();
+			if (!o?.shareId) return { available: false, current: o?.revision ?? 0, latest: o?.revision ?? 0, changes: null, error: 'This course didn’t come from a share link.', checkedAt };
 			const latest = o.shareId === ECEN_SHARE ? ECEN_REVISION : o.revision;
-			if (latest <= o.revision) return { available: false, current: o.revision, latest: o.revision, changes: null, error: '' };
-			return { available: true, current: o.revision, latest, changes: mergeEcen(cid, true), error: '' };
+			if (latest <= o.revision) return { available: false, current: o.revision, latest: o.revision, changes: null, error: '', checkedAt };
+			return { available: true, current: o.revision, latest, changes: mergeEcen(cid, true), error: '', checkedAt };
 		},
 		async applyUpdate(cid) {
 			await wait(700);

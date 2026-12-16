@@ -17,12 +17,12 @@ test('a unit has a page of its own under its course', () => {
 	assert.equal(unitHref('c 1', 'u/7'), '/c/c%201/unit/u%2F7');
 });
 
-test('a card says where it stands: paused, slipping, new, due, or when it comes back', () => {
+test('a card says where it stands: paused, slipping, new, ready to review, or when it comes back', () => {
 	assert.equal(cardState(card({ suspended: true, leech: true }), NOW), 'paused');
 	assert.equal(cardState(card({ leech: true, due: NOW - DAY }), NOW), 'keeps slipping');
 	assert.equal(cardState(card({ phase: 'new', due: NOW - DAY }), NOW), 'new');
-	assert.equal(cardState(card({ due: NOW }), NOW), 'due now');
-	assert.equal(cardState(card({ due: NOW - 3 * DAY }), NOW), 'due now');
+	assert.equal(cardState(card({ due: NOW }), NOW), 'ready to review');
+	assert.equal(cardState(card({ due: NOW - 3 * DAY }), NOW), 'ready to review');
 	assert.equal(cardState(card({ due: NOW + 2 * DAY }), NOW), 'back in 2 days');
 	assert.equal(cardState(card({ due: NOW + 9 * DAY }), NOW), 'back in 9 days');
 });

@@ -123,7 +123,7 @@
 		out.push({
 			key: 'review-all',
 			label: 'Review all its cards',
-			about: branch.length ? 'Its cards and those of what it builds on, due or not.' : 'Its cards, due or not.',
+			about: branch.length ? 'Its cards and those of what it builds on, ready or not.' : 'Its cards, ready or not.',
 			icon: Repeat,
 			run: () => reviewUnits(store.id, [unitId, ...branch], true),
 			off: st?.cardsTotal ? undefined : 'No cards yet',
@@ -256,9 +256,9 @@
 				<span class="dx-faint line">{aboutLine(unit, quick)}</span>
 			</div>
 			<div class="go">
-				<Button size="lg" disabled={!st?.cardsTotal} title={st?.cardsTotal ? (due ? 'Its due cards' : 'Its cards, due or not') : 'No cards yet'} onclick={review}>
+				<Button size="lg" disabled={!st?.cardsTotal} title={st?.cardsTotal ? (due ? 'Its cards ready to review' : 'Its cards, ready or not') : 'No cards yet'} onclick={review}>
 					{#snippet icon()}<Layers />{/snippet}
-					{due ? `Review · ${due} due` : 'Review'}
+					{due ? 'Review · ready' : 'Review'}
 				</Button>
 				{#if knewIt}
 					<!-- you said you know it: proving it is the step, the lesson the other way -->

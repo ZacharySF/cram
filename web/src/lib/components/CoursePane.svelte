@@ -7,16 +7,17 @@
 	import Meter from '#lib/dx/Meter.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { Course } from '#lib/api/bindings.ts';
-	import { daysUntil, minutes, pct, recallWords, shortDate, time } from '#lib/format.ts';
+	import { minutes, pct, recallWords } from '#lib/format.ts';
+	import { headline } from '#lib/components/home/headline.ts';
 
 	/**
 	 * A course on Home as one of CRAM's panes, a little see-through so the field shows: the course in pixel type with
-	 * its subject, the exam and today's time, and recall as a dithered bar against the target. Marks where it came
-	 * from, whether it's shared, and whether its share has an update waiting. No count of cards due: Begin in the
-	 * course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is due and Continue.
+	 * its subject, what comes next and today's time, and recall as a dithered bar against the target. Marks where it
+	 * came from, whether it's shared, and whether its share has an update waiting. No count of cards to review: Begin in
+	 * the course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is ready and Continue.
 	 * The pane opens the course (a quick cram opens on its tutor chat); a ⋯ in its corner, shown on hover, deletes it
 	 * after asking in place. Every pane is the same size: name and subject keep to one line (the whole in a tooltip)
-	 * and Recall sits at the bottom. On a phone the exam line becomes the eyebrow over the name.
+	 * and Recall sits at the bottom. On a phone the headline becomes the eyebrow over the name.
 	 */
 	let { course }: { course: Course } = $props();
 
@@ -25,21 +26,16 @@
 		store.graph.ensure();
 		store.plan.ensure();
 	});
-	// an imported course asks its share whether there's a newer revision (at most every ten minutes, like the map)
+	// past the exam (or without one) the headline falls back to the last quiz
 	$effect(() => {
-		if (course.origin?.shareId && store.graph.value) untrack(() => store.checkForUpdate());
+		if (!course.quick && (course.examAt === null || course.examAt <= Date.now())) store.quizzes.ensure();
+	});
+	// an imported course asks its share whether there's a newer revision (the server keeps its answer for a few hours)
+	$effect(() => {
+		if (course.origin?.shareId) untrack(() => store.checkForUpdate());
 	});
 
-	const exam = $derived.by(() => {
-		if (course.quick) return `Started ${shortDate(course.createdAt)}`;
-		if (course.examAt === null) return 'No exam date';
-		const days = daysUntil(course.examAt);
-		if (days < 0) return `Was ${shortDate(course.examAt)}`;
-		if (days === 0) return `Today at ${time(course.examAt)}`;
-		if (days === 1) return `Tomorrow at ${time(course.examAt)}`;
-		return `${shortDate(course.examAt)} · ${days} days`;
-	});
-	const examLabel = $derived(course.quick ? 'Quick cram' : course.examLabel || 'Exam');
+	const head = $derived(headline({ course, plan: store.plan.value, quizzes: store.quizzes.value, now: Date.now() }));
 
 	const states = $derived(store.graph.value?.states);
 	const recall = $derived.by(() => {
@@ -56,7 +52,7 @@
 
 <div class="wrap">
 	<a class="pane dx-pane" class:quick={course.quick} href={course.quick ? `/c/${course.id}?dock=1` : `/c/${course.id}`}>
-		<p class="eyebrow dx-label num">{examLabel} · {exam}</p>
+		<p class="eyebrow dx-label num">{head.label} · {head.value ?? '…'}</p>
 		<header>
 			<h2 class="title dx-pixel" title={course.title}>{course.title}</h2>
 			{#if course.quick || course.origin || course.share || update}
@@ -73,8 +69,8 @@
 
 		<dl>
 			<div class="exam-cell">
-				<dt class="dx-label">{examLabel}</dt>
-				<dd class="num">{exam}</dd>
+				<dt class="dx-label">{head.label}</dt>
+				<dd class="num" title={head.title}>{#if head.value === null}<Loader kind="breathe" size={12} label="Loading" />{:else}{head.value}{/if}</dd>
 			</div>
 			<div>
 				<dt class="dx-label">Today</dt>

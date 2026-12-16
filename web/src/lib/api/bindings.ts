@@ -2316,7 +2316,10 @@ export type UnitStruggling = {
 	struggling: boolean,
 };
 
-/**  Result of checking the origin share for a newer revision. */
+/**
+ *  Result of checking the origin share for a newer revision. The server keeps the last one and answers from it for a
+ *  few hours, so asking on every open is cheap.
+ */
 export type UpdateCheck = {
 	available: boolean,
 	current: number,
@@ -2325,6 +2328,8 @@ export type UpdateCheck = {
 	changes: MergeReport | null,
 	/**  Why it couldn't check (offline, share removed); empty when fine. */
 	error: string,
+	/**  When the share service was last asked. */
+	checkedAt: number,
 };
 
 export type Verdict = "correct" | "partial" | "incorrect";

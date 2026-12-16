@@ -2134,7 +2134,8 @@ pub struct ImportFromUrl {
     pub url: String,
 }
 
-/// Result of checking the origin share for a newer revision.
+/// Result of checking the origin share for a newer revision. The server keeps the last one and answers from it for a
+/// few hours, so asking on every open is cheap.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheck {
@@ -2145,6 +2146,9 @@ pub struct UpdateCheck {
     pub changes: Option<MergeReport>,
     /// Why it couldn't check (offline, share removed); empty when fine.
     pub error: String,
+    /// When the share service was last asked.
+    #[specta(type = Num)]
+    pub checked_at: Ms,
 }
 
 /// What an import update did (or would do). Your progress is always kept.

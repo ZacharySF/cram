@@ -2,8 +2,10 @@
 
 A course can be shared as a **`.cram` file** (send it anywhere) or a **share link** on the share service
 (`https://cram.songseeker.cc/s/<id>`). The person who opens it gets the map, cards and whatever else the sharer
-included, and starts with fresh progress. When the sharer publishes an update, people who imported the link see
-"An update is ready" and can apply it without losing their progress or their own edits.
+included, and starts with fresh progress. When the sharer publishes an update, people who imported the link are told
+by themselves (no button to press): an item in the bell's inbox and a line on the course's map with **Update**, which
+applies it without losing their progress or their own edits. Settings shows the status ("Up to date · checked 2 hours
+ago") with a Check now beside it.
 
 What is never shared: card memory (FSRS state), review logs, quiz attempts and answers, mastery, `started_at`,
 priors and struggling marks, plan overrides, agent session files, absolute file paths, the model setting.
@@ -89,7 +91,7 @@ Accounts, rate limits and deploying are in [`share/README.md`](../share/README.m
 | POST `/courses/:id/export` | `ShareOptions` → the `.cram` file (`Content-Disposition: attachment; filename="<title>.cram"`) |
 | POST `/courses/:id/publish` | `ShareOptions` → `PublishResult` (creates the share the first time, else a new revision) |
 | DELETE `/courses/:id/publish` | → 204 (deletes the share on the service and clears `course.share`) |
-| GET `/courses/:id/update` | → `UpdateCheck` (asks the service for the origin share's latest revision and dry-runs the merge) |
+| GET `/courses/:id/update` | `?force=true` optional → `UpdateCheck` (asks the service for the origin share's latest revision and dry-runs the merge). Without `force` the last check, kept in `courses.update_check_json` (migration 029), answers for 3 hours (10 minutes after a failed one), adjusted to the revision applied since; `checkedAt` says when it asked |
 | POST `/courses/:id/update` | → `MergeReport` (downloads, merges, bumps `origin.revision`; emits GraphChanged/CardsChanged) |
 | POST `/import/preview` | multipart `file` (a `.cram`) **or** JSON `ImportFromUrl` → `ImportPreview` |
 | POST `/import/:token` | optional `ImportChoice { acceptLinks }` → `Course` (new course, or the updated existing one when `existing_course_id` was set; links are accepted only with `acceptLinks`) |

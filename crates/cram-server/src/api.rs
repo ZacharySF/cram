@@ -917,8 +917,15 @@ async fn unpublish(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn check_update(State(app): S, Path(id): Path<String>) -> J<UpdateCheck> {
-    Ok(Json(app.check_update(id).await?))
+/// `?force=true`: ask the share service now ("Check now"); otherwise a recent check answers.
+#[derive(Deserialize)]
+struct UpdateQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn check_update(State(app): S, Path(id): Path<String>, Query(q): Query<UpdateQuery>) -> J<UpdateCheck> {
+    Ok(Json(app.check_update(id, q.force).await?))
 }
 
 async fn apply_update(State(app): S, Path(id): Path<String>) -> J<MergeReport> {

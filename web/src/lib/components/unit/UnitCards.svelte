@@ -13,9 +13,9 @@
 	import { cardState, oneLine } from './unit.ts';
 
 	/**
-	 * A unit's cards, one row each with where it stands (due now, new, back in 2 days, keeps slipping). A row opens to
-	 * the whole front and its tools: edit, pause or resume, delete. Add a card opens the editor at the top; `adding`
-	 * lets the page's Edit menu open it too.
+	 * A unit's cards, one row each with where it stands (ready to review, new, back in 2 days, keeps slipping). A row
+	 * opens to the whole front and its tools: edit, pause or resume, delete. Add a card opens the editor at the top;
+	 * `adding` lets the page's Edit menu open it too.
 	 */
 	let { store, unit, adding = $bindable(false) }: { store: CourseStore; unit: Unit; adding?: boolean } = $props();
 	const uid = $props.id();
@@ -24,7 +24,7 @@
 	let opened = $state<string | null>(null);
 	let editing = $state<string | null>(null);
 	let confirmDelete = $state<string | null>(null);
-	// the states are read against a clock that moves, so "due now" turns up without a reload
+	// the states are read against a clock that moves, so "ready to review" turns up without a reload
 	let now = $state(Date.now());
 	$effect(() => {
 		const t = setInterval(() => (now = Date.now()), 60_000);
@@ -95,7 +95,7 @@
 						<button type="button" class="row dx-dith" aria-expanded={opened === c.id} aria-controls={`${uid}-${c.id}`} onclick={() => toggle(c.id)}>
 							<ChevronRight class="chev" aria-hidden="true" />
 							<span class="front"><Markdown text={oneLine(front(c))} inline /></span>
-							<span class="state" class:due={state === 'due now'} class:slip={state === 'keeps slipping'}>{state}</span>
+							<span class="state" class:due={state === 'ready to review'} class:slip={state === 'keeps slipping'}>{state}</span>
 						</button>
 						{#if opened === c.id}
 							<div class="more" id={`${uid}-${c.id}`}>

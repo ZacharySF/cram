@@ -5,16 +5,15 @@
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
-	import { api } from '#lib/api/client.ts';
-	import { UPDATE_EVERY, live, message, type CourseStore } from '#lib/api/events.svelte.ts';
+	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { MergeReport } from '#lib/api/bindings.ts';
 	import { changeWords, keptWords } from '#lib/share.ts';
 
 	/**
 	 * Top of the map, for a course imported from a share link: a quiet line when the sharer published a newer
-	 * revision (checked on open and at most every ten minutes), with Apply and Later; after applying, what changed
-	 * and what of yours was kept. `onapplied` lets the map bring back its "Find what you know" offer. The map's top
-	 * layer places it.
+	 * revision (asked on open; the server keeps its answer for a few hours, and the bell asks again while CRAM is
+	 * open), with Update and Later; after updating, what changed and what of yours was kept. `onapplied` lets the map
+	 * bring back its "Find what you know" offer. The map's top layer places it.
 	 */
 	let { store, onapplied }: { store: CourseStore; onapplied?: () => void } = $props();
 
@@ -23,10 +22,7 @@
 	const who = $derived(g.course.origin?.author || 'The sharer');
 
 	$effect(() => {
-		if (!shareId) return;
-		untrack(() => store.checkForUpdate());
-		const t = setInterval(() => store.checkForUpdate(), UPDATE_EVERY);
-		return () => clearInterval(t);
+		if (shareId) untrack(() => store.checkForUpdate());
 	});
 
 	const check = $derived(store.update.value);
@@ -43,12 +39,7 @@
 		busy = true;
 		error = null;
 		try {
-			const report = await api.applyUpdate(store.id);
-			applied = { report, revision: c.latest };
-			store.update.value = { ...c, available: false, current: c.latest, changes: null };
-			void store.graph.load();
-			void store.plan.load();
-			void live.courses.load();
+			applied = { report: await store.applyUpdate(), revision: c.latest };
 			onapplied?.();
 		} catch (e) {
 			error = message(e);
@@ -80,7 +71,7 @@
 			{/if}
 		</div>
 		<div class="actions">
-			<Button variant="secondary" {busy} onclick={apply}>{error ? 'Try again' : 'Apply'}</Button>
+			<Button variant="secondary" {busy} onclick={apply}>{error ? 'Try again' : 'Update'}</Button>
 			<Button variant="quiet" disabled={busy} onclick={() => (store.updateLater = check.latest)}>Later</Button>
 		</div>
 	</div>

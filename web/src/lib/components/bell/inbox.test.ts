@@ -7,12 +7,12 @@ import type { FriendRequest, InboxItem } from '../../api/bindings.ts';
 
 const NOW = new Date(2026, 11, 13, 10).getTime();
 const DAY = 86_400_000;
-const course = (over: Partial<BellCourse>): BellCourse => ({ id: 'x', title: 'X', examAt: null, examLabel: '', due: 0, ...over });
+const course = (over: Partial<BellCourse>): BellCourse => ({ id: 'x', title: 'X', examAt: null, examLabel: '', due: 0, update: null, ...over });
 const priya = { id: 'u1', name: 'Priya Natarajan' };
 const share: InboxItem = { id: 's1', from: priya, shareId: 'sh', code: 'CHEM 107', title: 'General Chemistry', at: NOW - 2 * 3_600_000 };
 const request: FriendRequest = { id: 'r1', person: { id: 'u2', name: 'Sam Lee' }, at: NOW - DAY };
 
-test('cards due per course, the most first, with about how long they take', () => {
+test('reviews ready per course, the most first, with about how long they take', () => {
 	const items = buildInbox({
 		courses: [course({ id: 'a', title: 'CSCE 121', due: 3 }), course({ id: 'b', title: 'MATH 251', due: 38 }), course({ id: 'c', due: 0 })],
 		shares: [],
@@ -20,16 +20,21 @@ test('cards due per course, the most first, with about how long they take', () =
 		now: NOW
 	});
 	assert.deepEqual(
-		items.map((i) => [i.kind, i.courseId, i.title, i.detail]),
+		items.map((i) => [i.kind, i.courseId, i.detail]),
 		[
-			['due', 'b', '38 cards due in MATH 251', 'About 10 min'],
-			['due', 'a', '3 cards due in CSCE 121', 'About 1 min']
+			['due', 'b', 'About 10 min'],
+			['due', 'a', 'About 1 min']
 		]
 	);
-	assert.equal(buildInbox({ courses: [course({ id: 'a', title: 'A', due: 1 })], shares: [], requests: [], now: NOW })[0].title, '1 card due in A');
+	assert.match(items[0].title, /MATH 251/);
 });
 
-test('a due item is new again each day; an exam item again when the date moves', () => {
+test('the inbox never says "due" nor counts cards: this is studying, not homework', () => {
+	const items = buildInbox({ courses: [course({ id: 'a', title: 'MATH 151', due: 52, examAt: NOW + DAY, update: { latest: 3, from: 'Michael' } })], shares: [share], requests: [request], now: NOW });
+	for (const i of items) assert.doesNotMatch(`${i.title} ${i.detail}`, /\b(due|overdue)\b|\b52\b|\bcards?\b/i);
+});
+
+test('a to-review item is new again each day; an exam item again when the date moves', () => {
 	const c = course({ id: 'a', due: 5, examAt: NOW + DAY });
 	const today = buildInbox({ courses: [c], shares: [], requests: [], now: NOW }).map((i) => i.id);
 	const tonight = buildInbox({ courses: [c], shares: [], requests: [], now: NOW + 13 * 3_600_000 }).map((i) => i.id);
@@ -37,6 +42,22 @@ test('a due item is new again each day; an exam item again when the date moves',
 	assert.deepEqual(today, tonight);
 	const moved = buildInbox({ courses: [{ ...c, examAt: NOW + 2 * DAY }], shares: [], requests: [], now: NOW }).map((i) => i.id);
 	assert.notEqual(today[1], moved[1]);
+});
+
+test('a newer revision of a shared course shows once per revision', () => {
+	const at = (latest: number | null) =>
+		buildInbox({ courses: [course({ id: 'a', title: 'MATH 151', update: latest === null ? null : { latest, from: 'Michael' } })], shares: [], requests: [], now: NOW });
+	assert.deepEqual(at(null), [], 'up to date: nothing');
+	const three = at(3);
+	assert.deepEqual(
+		three.map((i) => [i.kind, i.courseId]),
+		[['update', 'a']]
+	);
+	assert.match(three[0].title, /MATH 151/);
+	const read = markRead({}, three, NOW);
+	assert.equal(unreadCount(at(3), read), 0, 'the same revision another day stays read');
+	assert.equal(unreadCount(buildInbox({ courses: [course({ id: 'a', update: { latest: 3, from: 'Michael' } })], shares: [], requests: [], now: NOW + 5 * DAY }), read), 0);
+	assert.equal(unreadCount(at(4), read), 1, 'a newer revision is new again');
 });
 
 test('shares and friend requests: who, what and when', () => {
@@ -79,11 +100,11 @@ test('exams within three days, soonest first; none further out, past, or undated
 	assert.match(items[0].detail, /^Exam · /);
 });
 
-test('order: due, then shares, friend requests and exams', () => {
-	const items = buildInbox({ courses: [course({ id: 'a', due: 2, examAt: NOW + DAY })], shares: [share], requests: [request], now: NOW });
+test('order: to review, updates, then shares, friend requests and exams', () => {
+	const items = buildInbox({ courses: [course({ id: 'a', due: 2, examAt: NOW + DAY, update: { latest: 2, from: '' } })], shares: [share], requests: [request], now: NOW });
 	assert.deepEqual(
 		items.map((i) => i.kind),
-		['due', 'share', 'friend', 'exam']
+		['due', 'update', 'share', 'friend', 'exam']
 	);
 	assert.equal(new Set(items.map((i) => i.id)).size, items.length);
 });

@@ -210,7 +210,8 @@ export interface Api {
 	/** Creates the share link the first time, else publishes a new revision. */
 	publish(courseId: string, body: ShareOptions): Promise<PublishResult>;
 	unpublish(courseId: string): Promise<void>;
-	checkUpdate(courseId: string): Promise<UpdateCheck>;
+	/** Whether the origin share has a newer revision; a check from the last few hours answers unless `force`. */
+	checkUpdate(courseId: string, force?: boolean): Promise<UpdateCheck>;
 	applyUpdate(courseId: string): Promise<MergeReport>;
 	/** What a `.cram` file, or a share link (page URL, bare id or direct `.cram` URL), contains. */
 	importPreview(from: File | string): Promise<ImportPreview>;
@@ -542,7 +543,7 @@ export const http: Api = {
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
 	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
 	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),
-	checkUpdate: (courseId) => call('GET', `/courses/${enc(courseId)}/update`),
+	checkUpdate: (courseId, force) => call('GET', `/courses/${enc(courseId)}/update${force ? '?force=true' : ''}`),
 	applyUpdate: (courseId) => call('POST', `/courses/${enc(courseId)}/update`),
 	importPreview(from) {
 		if (typeof from === 'string') return call('POST', '/import/preview', { url: from });

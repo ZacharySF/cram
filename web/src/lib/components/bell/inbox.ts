@@ -1,24 +1,36 @@
 /**
- * The bell's inbox, built from what CRAM already knows: cards due per course, courses friends shared, incoming friend
- * requests, and exams in the next three days. Each item has an id that says when it is new again: a course's due
- * cards once a day, an exam when its date moves, a share or a request once. What has been read is a map of item id to
- * when, kept in localStorage by the bell; marks older than `READ_KEEP_MS` are dropped so it never grows.
+ * The bell's inbox, built from what CRAM already knows: cards ready to review per course, newer revisions of courses
+ * that came from a share link, courses friends shared, incoming friend requests, and exams in the next three days.
+ * Each item has an id that says when it is new again: a course's cards to review once a day, an update once per
+ * revision, an exam when its date moves, a share or a request once. What has been read is a map of item id to when,
+ * kept in localStorage by the bell; marks older than `READ_KEEP_MS` are dropped so it never grows. Study words, never
+ * "due" and no card counts (PRODUCT.md): this is studying, not homework; about how long it takes is what helps.
  */
 import type { FriendRequest, InboxItem } from '../../api/bindings.ts';
 import { DAY, ago, dateTime, dayKey, daysUntil, minutes } from '../../format.ts';
 
-/** About how long a due card takes to review; cram-core's review queue counts 15 s for one (session.rs). */
+/** About how long a card takes to review; cram-core's review queue counts 15 s for one (session.rs). */
 const REVIEW_SECONDS = 15;
 /** How far ahead an exam shows. */
 const EXAM_DAYS = 3;
 /** How long a read mark is kept: longer than any item stays the same. */
 export const READ_KEEP_MS = 60 * DAY;
 
-export type BellCourse = { id: string; title: string; examAt: number | null; examLabel: string; due: number };
+export type BellCourse = {
+	id: string;
+	title: string;
+	examAt: number | null;
+	examLabel: string;
+	/** Cards ready to review. */
+	due: number;
+	/** The newer revision its share link has (and who shared it), when there is one. */
+	update: { latest: number; from: string } | null;
+};
 
 type Base = { id: string; title: string; detail: string };
 export type BellItem =
 	| (Base & { kind: 'due'; courseId: string })
+	| (Base & { kind: 'update'; courseId: string })
 	| (Base & { kind: 'share'; courseId?: undefined; share: InboxItem })
 	| (Base & { kind: 'friend'; courseId?: undefined; request: FriendRequest })
 	| (Base & { kind: 'exam'; courseId: string });
@@ -27,7 +39,7 @@ export type ReadMarks = Record<string, number>;
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
-/** The inbox in its order: due (most first), shares (newest first), friend requests, exams (soonest first). */
+/** The inbox in its order: to review (most first), updates, shares (newest first), friend requests, exams (soonest first). */
 export function buildInbox({ courses, shares, requests, now }: { courses: readonly BellCourse[]; shares: readonly InboxItem[]; requests: readonly FriendRequest[]; now: number }): BellItem[] {
 	const today = dayKey(now);
 	const due: BellItem[] = courses
@@ -37,8 +49,17 @@ export function buildInbox({ courses, shares, requests, now }: { courses: readon
 			id: `due:${c.id}:${today}`,
 			kind: 'due',
 			courseId: c.id,
-			title: `${c.due} ${c.due === 1 ? 'card' : 'cards'} due in ${c.title}`,
+			title: `Review ready in ${c.title}`,
 			detail: `About ${minutes(Math.ceil((c.due * REVIEW_SECONDS) / 60))}`
+		}));
+	const updates: BellItem[] = courses
+		.filter((c): c is BellCourse & { update: NonNullable<BellCourse['update']> } => c.update !== null)
+		.map((c) => ({
+			id: `update:${c.id}:${c.update.latest}`,
+			kind: 'update',
+			courseId: c.id,
+			title: `${c.title} has an update`,
+			detail: c.update.from ? `Revision ${c.update.latest} from ${firstName(c.update.from)}` : `Revision ${c.update.latest}`
 		}));
 	const shared: BellItem[] = [...shares]
 		.sort((a, b) => b.at - a.at)
@@ -66,7 +87,7 @@ export function buildInbox({ courses, shares, requests, now }: { courses: readon
 				detail: `${c.examLabel || 'Exam'} · ${dateTime(c.examAt)}`
 			};
 		});
-	return [...due, ...shared, ...friends, ...exams];
+	return [...due, ...updates, ...shared, ...friends, ...exams];
 }
 
 export function unreadCount(items: readonly BellItem[], read: ReadMarks): number {

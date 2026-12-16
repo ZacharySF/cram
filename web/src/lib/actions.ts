@@ -380,7 +380,7 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 				break;
 		}
 	}
-	if (due > 0) return { label: 'Review', detail: 'what’s due', run: () => reviewUnits(store.id) };
+	if (due > 0) return { label: 'Review', detail: 'what’s ready', run: () => reviewUnits(store.id) };
 	// a quick cram of one unit has nothing to choose between
 	if (!g.units.length || (g.course.quick && g.units.length === 1)) return null;
 	return { label: 'What’s next', detail: 'pick what to learn', run: () => void chooseNext(store.id), chooser: true };

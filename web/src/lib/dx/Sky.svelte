@@ -27,12 +27,10 @@
 			const css = e.contentBoxSize[0];
 			const dev = e.devicePixelContentBoxSize?.[0];
 			const r = devicePixelRatio || 1;
-			size = {
-				w: Math.round(css.inlineSize),
-				h: Math.round(css.blockSize),
-				W: dev ? dev.inlineSize : Math.round(css.inlineSize * r),
-				H: dev ? dev.blockSize : Math.round(css.blockSize * r)
-			};
+			// the device box is exact where it is reported and agrees with the ratio (an emulated ratio can leave it behind)
+			const W = dev && Math.abs(dev.inlineSize - css.inlineSize * r) < 2 ? dev.inlineSize : Math.round(css.inlineSize * r);
+			const H = dev && Math.abs(dev.blockSize - css.blockSize * r) < 2 ? dev.blockSize : Math.round(css.blockSize * r);
+			size = { w: Math.round(css.inlineSize), h: Math.round(css.blockSize), W, H };
 		});
 		ro.observe(c, { box: 'device-pixel-content-box' });
 		return () => ro.disconnect();

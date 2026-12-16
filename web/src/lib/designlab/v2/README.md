@@ -99,11 +99,44 @@ export default section;
   `full` the window less about 330px), and "Look closer" a box nearly the whole window. Fill it with
   `block-size: 100%` and lay out fluidly. With `canvas: { width, height }` (say 1400 × 900 for a whole screen) the
   mock is laid out at exactly that size and scaled to fit the box, so it looks the same everywhere.
+- Give a `canvas` whenever he may pin comments on details: pins are placed as fractions of the drawn canvas, so they
+  land on the same spot in the card and in "Look closer". Without one they are fractions of the box, which changes
+  shape between the two.
 - `layout`: `grid` (default) puts cards side by side, about two per row; use `wide` for big screens or long
   explanations, `full` when one option should fill the window.
 
 ## What the page does for you
 
-Picking (single, or several when `multi`), "None of these, show me more", a one-line note per question, "Look closer",
-keys (a letter picks, ↑ ↓ move between questions, ← → between options), progress per section, "Next unanswered",
-"I'm done" with a summary, and saving. A section only describes its questions.
+Picking (single, or several when `multi`), "None of these, show me more", a one-line note per question, comments
+(below), "Look closer" (with its own Pick button), keys (a letter picks, ↑ ↓ move between questions, ← → between
+options, Shift C turns Comment mode on and off), progress per section, "Next unanswered", "I'm done" with a summary,
+and saving. A section only describes its questions.
+
+## Comments
+
+He can comment on anything without leaving the lab:
+
+- **Pins**: in Comment mode (the top bar button or Shift C), or with Alt held at any time, a click on an option's
+  preview (its explanation when it has no preview), in the card or in "Look closer", drops a numbered pin there with
+  a short text. Hovering a pin shows it; clicking one edits or deletes it. A pin never picks.
+- **On an option**: "Comment on B" under each card opens one line for that option as a whole.
+
+A comment counts as answering the question. Each answer in `responses.json` carries them:
+
+```json
+"home/layout": {
+  "picked": ["A"], "note": "", "more": false, "at": 1797445508148,
+  "comments": [
+    { "option": "B", "x": 0.3, "y": 0.2, "text": "make this bolder", "at": 1797445453784 },
+    { "option": "A", "x": null, "y": null, "text": "close, but too pale", "at": 1797445453970 }
+  ]
+}
+```
+
+- `x`, `y` set: a pin on option `option`, as fractions of its preview (0,0 the top left, 1,1 the bottom right; of the
+  drawn `canvas` when the question has one, else of the box; of the explanation when the option has no preview).
+  Pins are numbered 1, 2, 3… across the question in the order they appear in `comments`; the summary calls them
+  "Pin 1 on B, near the top left".
+- `x`, `y` null: a comment on option `option` as a whole (at most one per option); `option` null would be about the
+  question as a whole (the lab writes those as `note` instead).
+- `at` is when it was written or last edited. Answers saved before comments existed have no `comments` field.

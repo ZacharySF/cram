@@ -1005,6 +1005,24 @@ export type LabAnswer = {
 	more: boolean,
 	/**  When this answer last changed. */
 	at: number,
+	/**
+	 *  The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
+	 *  before comments existed read as none.
+	 */
+	comments?: LabComment[],
+};
+
+/**  One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only. */
+export type LabComment = {
+	/**  The option id it is about ("B"); `None` for the question as a whole. */
+	option: string | null,
+	/**  Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right. */
+	x: number | null,
+	/**  Where the pin sits down that box: 0 top, 1 bottom. */
+	y: number | null,
+	text: string,
+	/**  When it was written or last edited. */
+	at: number,
 };
 
 /**

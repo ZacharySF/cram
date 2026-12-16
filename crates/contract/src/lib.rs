@@ -2067,6 +2067,28 @@ pub struct LabAnswer {
     /// When this answer last changed.
     #[specta(type = Num)]
     pub at: Ms,
+    /// The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
+    /// before comments existed read as none.
+    #[serde(default)]
+    pub comments: Vec<LabComment>,
+}
+
+/// One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabComment {
+    /// The option id it is about ("B"); `None` for the question as a whole.
+    pub option: Option<String>,
+    /// Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right.
+    #[specta(type = Option<Num>)]
+    pub x: Option<f64>,
+    /// Where the pin sits down that box: 0 top, 1 bottom.
+    #[specta(type = Option<Num>)]
+    pub y: Option<f64>,
+    pub text: String,
+    /// When it was written or last edited.
+    #[specta(type = Num)]
+    pub at: Ms,
 }
 
 // ───────────────────────────── sharing ─────────────────────────────
@@ -3134,6 +3156,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         BuildInfo,
         LabResponses,
         LabAnswer,
+        LabComment,
         ShareOptions,
         CourseOrigin,
         ShareInfo,

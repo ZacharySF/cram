@@ -1,10 +1,14 @@
 <script lang="ts">
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import type { LabAnswer } from '../../api/bindings.ts';
+	import { optionComment } from './answers.ts';
 	import OptionCard from './OptionCard.svelte';
 	import type { LabOption, LabQuestion, LabSection } from './types.ts';
 
-	/** One decision, about a window tall: what to pick, the option cards, a note, and "None of these, show me more". */
+	/**
+	 * One decision, about a window tall: what to pick, the option cards (each with its pins and comment), a note, and
+	 * "None of these, show me more".
+	 */
 	let {
 		key,
 		section,
@@ -15,7 +19,8 @@
 		onpick,
 		onnote,
 		onmore,
-		oncloser
+		oncloser,
+		oncomment
 	}: {
 		key: string;
 		section: LabSection;
@@ -27,6 +32,7 @@
 		onnote: (note: string) => void;
 		onmore: (more: boolean) => void;
 		oncloser: (option: LabOption) => void;
+		oncomment: (optionId: string, text: string) => void;
 	} = $props();
 
 	const layout = $derived(question.layout ?? 'grid');
@@ -46,13 +52,16 @@
 	<div class="options {layout}" class:more={answer?.more}>
 		{#each question.options as option (option.id)}
 			<OptionCard
+				{key}
 				{option}
 				{question}
 				{frameHeight}
 				picked={picked.includes(option.id)}
 				dim={(picked.length > 0 && !picked.includes(option.id)) || !!answer?.more}
+				comment={optionComment(answer, option.id)}
 				onpick={() => onpick(option.id)}
 				oncloser={() => oncloser(option)}
+				oncomment={(text) => oncomment(option.id, text)}
 			/>
 		{/each}
 	</div>
@@ -60,7 +69,7 @@
 		<input
 			class="note"
 			type="text"
-			placeholder="Anything to add?"
+			placeholder="Anything to add about this question?"
 			aria-label={`Anything to add about ${question.title}?`}
 			value={answer?.note ?? ''}
 			oninput={(e) => onnote(e.currentTarget.value)}

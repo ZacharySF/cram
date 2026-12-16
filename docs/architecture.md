@@ -411,6 +411,13 @@ encrypts it, which is why its address comes first.
   **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
   checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
   the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
+- **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
+  material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
+  type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on
+  this computer (`cram.sources.<courseId>`). Rows select with their box (shown on hover and focus) or a click on
+  their empty space, Shift-click for a run, the top box for all shown, a row's date for everything added that day,
+  or By date (on, before, after a day). "N selected · Remove" asks once with the count and removes them through
+  `DELETE /sources/:id` each; changing the filter clears the selection.
 - **Source reader** (`routes/c/[id]/(shell)/sources/[sid]`, `components/sources/`): every name on the Sources page
   opens it. A source picker and pager on top; the source on the left: a PDF as scrolling pages (pdf.js, drawn only
   near the view, dark paper, with its text layer), a text file as one sheet, a picture as itself, a link as an Open

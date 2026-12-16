@@ -29,7 +29,13 @@ pub struct QuizDone {
     pub at: Ms,
 }
 
-fn step(kind: PlanItemKind, unit_id: Option<Id>, title: String, minutes: u16, difficulty: Option<Difficulty>) -> PlanItem {
+fn step(
+    kind: PlanItemKind,
+    unit_id: Option<Id>,
+    title: String,
+    minutes: u16,
+    difficulty: Option<Difficulty>,
+) -> PlanItem {
     PlanItem { kind, unit_id, title, minutes, done: false, depth: None, difficulty }
 }
 
@@ -44,8 +50,12 @@ fn lesson(recipe: RecipeId, tweaks: Tweaks, learn: PlanItem, name: &str) -> Vec<
         let kind = if tweaks.chat { kind } else { PlanItemKind::Notes };
         PlanItem { done, ..step(kind, unit.clone(), title, minutes, None) }
     };
-    let notes = |minutes: u16| PlanItem { done, ..step(PlanItemKind::Notes, unit.clone(), format!("Notes: {name}"), minutes, None) };
-    let practice = |d: Difficulty, title: String| step(PlanItemKind::Practice, unit.clone(), title, PRACTICE_MINUTES, Some(d));
+    let notes = |minutes: u16| PlanItem {
+        done,
+        ..step(PlanItemKind::Notes, unit.clone(), format!("Notes: {name}"), minutes, None)
+    };
+    let practice =
+        |d: Difficulty, title: String| step(PlanItemKind::Practice, unit.clone(), title, PRACTICE_MINUTES, Some(d));
     let mut steps = match recipe {
         RecipeId::Deep | RecipeId::Solo => vec![notes(full)],
         RecipeId::Show | RecipeId::Socratic if tweaks.chat => vec![learn],
@@ -181,13 +191,20 @@ pub fn follow_recipe(
             day.items.insert(0, adaptive("Review quiz", PRACTICE_MINUTES));
         }
         if classic && recipe == RecipeId::Cards && i % 7 == 6 {
-            day.items.push(step(PlanItemKind::Practice, None, "Weekly quiz".into(), WEEKLY_MINUTES, Some(Difficulty::Mixed)));
+            day.items.push(step(
+                PlanItemKind::Practice,
+                None,
+                "Weekly quiz".into(),
+                WEEKLY_MINUTES,
+                Some(Difficulty::Mixed),
+            ));
         }
     }
-    if cram && !p.days.iter().any(|d| d.items.iter().any(|it| it.kind == PlanItemKind::Mock)) {
-        if let Some(last) = p.days.iter_mut().rev().find(|d| d.items.iter().any(unit_step)) {
-            last.items.push(step(PlanItemKind::Mock, None, "Mock exam".into(), MOCK_MINUTES, None));
-        }
+    if cram
+        && !p.days.iter().any(|d| d.items.iter().any(|it| it.kind == PlanItemKind::Mock))
+        && let Some(last) = p.days.iter_mut().rev().find(|d| d.items.iter().any(unit_step))
+    {
+        last.items.push(step(PlanItemKind::Mock, None, "Mock exam".into(), MOCK_MINUTES, None));
     }
 
     let done_today: Vec<&QuizDone> = quizzes.iter().filter(|q| clock.day_number(q.at) == today).collect();

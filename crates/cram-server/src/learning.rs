@@ -1,111 +1,32 @@
-//! The learning type (`/api/learning*`): the catalog, the profile (turning dials, starting from a type, undoing a
-//! move), the dials learning from finished tutor sessions, and the one tuning question after a tutor chat. The
-//! profile lives in `account.learning_json`, on this computer only. Every change says `LearningChanged` and closes
-//! idle teaching chats, so their next turn resumes with the new `{{learner}}` section of the system prompt. The logic
-//! is `cram_core::learning`.
+//! How you learn (`/api/learning*`): the catalog, the profile (recipe and tweaks, rules, comfort, the tutor's
+//! defaults), the one recipe switch CRAM suggests from what it saw (Switch or Keep), and the plan following the
+//! recipe. The profile lives in `account.learning_json`, on this computer only. Every change says `LearningChanged`
+//! and closes idle teaching chats, so their next turn resumes with the new `{{learner}}` section of the system
+//! prompt. The logic is `cram_core::learning` and `cram_core::plan::follow_recipe`.
 
 use contract::*;
-use cram_core::Ms;
-use cram_core::learning::sessions::{self, Session};
-use cram_core::learning::{self as core, By};
+use cram_core::learning::{self as core, JUST_TELL_ME, Signals};
+use cram_core::plan::{self, QuizDone};
+use cram_core::{Clock, Plan};
+use rusqlite::Connection;
 
-use crate::agent::chat;
-use crate::app::{AppRef, now_ms};
+use crate::agent::{chat, prompts};
+use crate::app::{AppRef, Snapshot, clock, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 
-/// A tutor chat counts as a finished session once it has been quiet this long (or its lesson plan is done).
-const QUIET: Ms = 20 * 60 * 1000;
-
-/// The profile, after the dials learned from any tutor session finished since the last look.
 pub async fn profile(app: &AppRef) -> ApiResult<Option<LearningProfile>> {
-    let (p, moved) = app
-        .db
-        .call(|c| {
-            let moved = learn_in(c, None, now_ms())?;
-            Ok((db::learning(c)?, moved))
-        })
-        .await?;
-    if moved {
-        changed(app).await;
-    }
-    Ok(p)
+    app.db.call(|c| db::learning(c)).await
 }
 
-/// The chat's lesson plan has every step taught.
-fn outline_done(messages: &[ChatMessage]) -> bool {
-    messages
-        .iter()
-        .rev()
-        .find_map(|m| m.outline.as_ref())
-        .is_some_and(|o| !o.steps.is_empty() && usize::from(o.current) >= o.steps.len())
-}
-
-/// One pass of the dials learning from tutor sessions (`cram_core::learning::sessions`), for a learner with a
-/// profile: every tutor chat touched since the profile was made and not looked at since, once finished (its plan
-/// done, or quiet for `QUIET`; `only` names a chat whose lesson just finished on screen and reads just that one).
-/// Each reads only its messages after the last pass that had enough to say; thin evidence waits for more. Whether a
-/// dial moved.
-fn learn_in(c: &rusqlite::Connection, only: Option<&str>, at: Ms) -> ApiResult<bool> {
-    let Some(mut p) = db::learning(c)? else { return Ok(false) };
-    let rows = match only {
-        Some(id) => vec![db::chat(c, id)?],
-        None => db::tutor_chats_to_learn(c, p.since)?,
-    };
-    let mut moved = false;
-    for row in rows {
-        let chat = &row.chat;
-        if chat.role != ChatRole::Tutor || chat.status == ChatStatus::Working {
-            continue;
-        }
-        let all = db::messages(c, &chat.id)?;
-        if only.is_none() && !outline_done(&all) && at.saturating_sub(chat.updated_at) < QUIET {
-            continue;
-        }
-        let (through, _) = db::learning_session(c, &chat.id)?.unwrap_or((0, 0));
-        let after = through.max(p.since);
-        let new: Vec<ChatMessage> = all.into_iter().filter(|m| m.at > after).collect();
-        let s = Session {
-            chat_id: &chat.id,
-            title: &chat.title,
-            messages: &new,
-            whys: db::why_branches(c, &chat.id, after)?,
-        };
-        let said = !sessions::signals(&s).is_empty();
-        moved |= !sessions::learn(&mut p, &s, at).is_empty();
-        let through = if said { new.last().map_or(through, |m| m.at) } else { through };
-        db::set_learning_session(c, &chat.id, through, at)?;
-    }
-    if moved {
-        db::set_learning(c, &p)?;
-    }
-    Ok(moved)
-}
-
-/// Turns dials (one move each, with `why`), loads a named type's dials, or undoes a move. The first change makes the
-/// profile, every dial in the middle; the promises are written again from the dials every time.
+/// Applies a patch; the first one makes the profile, on the recipe it names (else the default).
 pub async fn patch(app: &AppRef, body: LearningPatch) -> ApiResult<LearningProfile> {
-    if let Some(d) = &body.dials
-        && core::DIALS.iter().any(|id| core::get(d, *id) > 100)
-    {
-        return Err(ApiErr::bad("A dial goes from 0 to 100."));
-    }
     let p = app
         .db
         .call(move |c| {
             let at = now_ms();
-            let mut p = db::learning(c)?.unwrap_or_else(|| core::neutral(at));
-            if let Some(t) = &body.preset {
-                core::preset(&mut p, t, at).map_err(ApiErr::bad)?;
-            }
-            if let Some(d) = body.dials {
-                let why = if body.why.trim().is_empty() { "Turned by hand" } else { body.why.trim() };
-                core::turn(&mut p, d, By::hand(why), at);
-            }
-            if let Some(id) = &body.undo {
-                core::undo(&mut p, id, at).map_err(ApiErr::conflict)?;
-            }
-            p.updated_at = at;
+            let mut p = db::learning(c)?.unwrap_or_else(|| core::fresh(body.recipe.unwrap_or_default(), at));
+            core::apply(&mut p, body, at).map_err(ApiErr::bad)?;
             db::set_learning(c, &p)?;
             Ok(p)
         })
@@ -114,60 +35,82 @@ pub async fn patch(app: &AppRef, body: LearningPatch) -> ApiResult<LearningProfi
     Ok(p)
 }
 
-/// The one tuning question after a tutor chat: the one already asked until it is answered, else one chosen from the
-/// chat (stored, so it stays the same); `None` once answered, or when the chat shows nothing to ask about. Asked when
-/// the lesson finishes on screen, so the dials learn from the session first.
-pub async fn tune_question(app: &AppRef, chat_id: Id) -> ApiResult<Option<TuneQuestion>> {
-    let (q, moved) = app
-        .db
-        .call(move |c| {
-            let row = db::chat(c, &chat_id)?;
-            if row.chat.role != ChatRole::Tutor {
-                return Ok((None, false));
+/// What CRAM saw in the last two weeks: the nearest exam ahead, "Just tell me" presses and every message in tutor
+/// chats, quiz misses (and the sure ones), and how often they studied (quizzes finished, days with card reviews).
+fn signals(c: &Connection, clk: Clock) -> ApiResult<Signals> {
+    let after = clk.now - core::WINDOW;
+    let (tutor_messages, just_tell_me) = db::tutor_messages_since(c, after, JUST_TELL_ME)?;
+    let mut s = Signals { just_tell_me, tutor_messages, ..Signals::default() };
+    let mut quizzes = 0;
+    for course in db::courses(c)? {
+        if !course.quick
+            && course.exam_at.is_some_and(|at| at >= clk.now)
+            && let Some(days) = prompts::days_left(&course, clk)
+            && s.exam.as_ref().is_none_or(|(_, d)| days < *d)
+        {
+            let name = if course.subject.trim().is_empty() { &course.title } else { &course.subject };
+            s.exam = Some((name.trim().to_owned(), days));
+        }
+        for q in db::quizzes(c, &course.id)?.into_iter().filter(|q| q.finished_at.is_some_and(|at| at > after)) {
+            quizzes += 1;
+            for a in q.answers.iter().filter(|a| a.score.is_some_and(|x| x < 1.0)) {
+                s.misses += 1;
+                s.sure_misses += u32::from(a.confidence == Some(Confidence::Sure));
             }
-            let moved = learn_in(c, Some(&chat_id), now_ms())?;
-            if let Some((q, answered)) = db::tune(c, &chat_id)? {
-                return Ok(((!answered).then_some(q), moved));
-            }
-            let Some(q) = core::tune_question(&chat_id, &db::messages(c, &chat_id)?) else { return Ok((None, moved)) };
-            db::insert_tune(c, &chat_id, &q, now_ms())?;
-            Ok((Some(q), moved))
-        })
-        .await?;
-    if moved {
-        changed(app).await;
+        }
     }
-    Ok(q)
+    s.study_sessions = quizzes + db::review_days_since(c, after, clk)?;
+    Ok(s)
 }
 
-/// The learner's answer to the tuning question: turns its dial (or leaves it), and the question is done.
-pub async fn answer_tune(app: &AppRef, body: TuneAnswer) -> ApiResult<TuneResult> {
-    let r = app
+/// The one recipe switch to suggest now, with why; `None` before a recipe was picked or when nothing holds.
+pub async fn suggestion(app: &AppRef) -> ApiResult<Option<RecipeSuggestion>> {
+    app.db
+        .call(|c| {
+            let Some(p) = db::learning(c)? else { return Ok(None) };
+            let clk = clock();
+            Ok(core::suggest(&p, &signals(c, clk)?, clk.now))
+        })
+        .await
+}
+
+/// Switch (to the suggestion's recipe) or Keep (that suggestion stays silent for two weeks).
+pub async fn answer_suggestion(app: &AppRef, body: SuggestionAnswer) -> ApiResult<LearningProfile> {
+    let p = app
         .db
         .call(move |c| {
-            let row = db::chat(c, &body.chat_id)?;
-            let Some((q, answered)) = db::tune(c, &body.chat_id)? else {
-                return Err(ApiErr::conflict("No question was asked after this chat."));
+            let Some(mut p) = db::learning(c)? else {
+                return Err(ApiErr::conflict("Pick a recipe first."));
             };
-            if answered {
-                return Err(ApiErr::conflict("That question was already answered."));
-            }
-            if q.id != body.id {
-                return Err(ApiErr::conflict("That isn’t the question asked after this chat."));
-            }
-            let at = now_ms();
-            let mut p = db::learning(c)?.unwrap_or_else(|| core::neutral(at));
-            let choice = usize::try_from(body.choice).unwrap_or(usize::MAX);
-            let moved =
-                core::apply_tune(&mut p, &q, choice, (&body.chat_id, &row.chat.title), at).map_err(ApiErr::bad)?;
-            p.updated_at = at;
+            core::answer(&mut p, body.kind, body.switch, now_ms());
             db::set_learning(c, &p)?;
-            db::answer_tune(c, &body.chat_id, at)?;
-            Ok(TuneResult { profile: p, moved })
+            Ok(p)
         })
         .await?;
     changed(app).await;
-    Ok(r)
+    Ok(p)
+}
+
+/// The plan as the learner's recipe has it: its steps per unit, today's done by the course's quizzes finished today.
+pub(crate) fn follow(c: &Connection, s: &Snapshot, p: &mut Plan, clk: Clock) -> ApiResult<()> {
+    let (recipe, tweaks) = match db::learning(c)? {
+        Some(l) => (l.recipe, l.tweaks),
+        None => (RecipeId::default(), core::default_tweaks(RecipeId::default())),
+    };
+    let quizzes: Vec<QuizDone> = s
+        .quizzes
+        .iter()
+        .filter_map(|q| {
+            Some(QuizDone {
+                kind: q.config.kind,
+                unit_ids: q.config.unit_ids.clone(),
+                difficulty: q.config.difficulty,
+                at: q.finished_at?,
+            })
+        })
+        .collect();
+    plan::follow_recipe(p, &s.view(), recipe, tweaks, &quizzes, clk);
+    Ok(())
 }
 
 async fn changed(app: &AppRef) {

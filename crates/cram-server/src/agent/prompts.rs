@@ -136,8 +136,8 @@ fn asking(types: QuestionTypes) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The role's system prompt. `learner` (teaching roles only: Tutor, Guide) renders `{{learner}}`, how this learner
-/// learns; without it the section is left out.
+/// The role's system prompt. `learner` (the teaching chats, Tutor and Guide, and the quiz and card writers) renders
+/// `{{learner}}`, how this learner learns; without it the section is left out.
 pub fn render(
     prompt: Prompt,
     course: &Course,
@@ -194,7 +194,7 @@ fn how_studied(course: &Course) -> String {
     if !s.pretest {
         lines.push(
             "- No pretest: never quiz them to find their level before teaching (no pretest, placement, Prove it or \
-             Find what you know), whatever their learning type says. Start teaching; the lesson's own questions and the \
+             Find what you know), whatever their study recipe says. Start teaching; the lesson's own questions and the \
              checkpoint check them.",
         );
     }

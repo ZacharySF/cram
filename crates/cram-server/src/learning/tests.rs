@@ -1,15 +1,15 @@
-//! The learning type against a real database, without agents: turning dials, starting from a type, undoing, the
-//! dials learning from finished tutor sessions, the one tuning question after a chat, a chat's own mode, and the
-//! tutor's system prompt.
+//! How you learn against a real database, without agents: the API round trip over HTTP, the 030 migration mapping
+//! every old profile to its closest recipe, suggestions from what CRAM recorded with Switch and Keep, a chat's own
+//! style, the system prompts, and the plan following the recipe.
 
 use std::sync::Arc;
 
+use rusqlite::Connection;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::agent::Agents;
-use crate::agent::chat;
 use crate::app::{App, new_id};
 use crate::db::{ChatRow, Db};
 use crate::share::Imports;
@@ -33,13 +33,13 @@ fn app(tag: &str) -> Arc<App> {
     })
 }
 
-/// A small C++ course: three units, the middle one built on the first, each with a card or two.
-async fn cpp(app: &Arc<App>) -> (Course, Vec<Unit>) {
+/// A small C++ course with two units, the exam `exam_in` ms from now (or none).
+async fn cpp(app: &Arc<App>, exam_in: Option<Ms>) -> (Course, Vec<Unit>) {
     let course = app
         .create_course(NewCourse {
-            title: "CSCE 121".into(),
-            subject: "C++".into(),
-            exam_at: None,
+            title: "Programming".into(),
+            subject: "CSCE 121".into(),
+            exam_at: exam_in.map(|d| now_ms() + d),
             exam_label: String::new(),
             settings: None,
             visibility: None,
@@ -47,116 +47,19 @@ async fn cpp(app: &Arc<App>) -> (Course, Vec<Unit>) {
         .await
         .expect("course");
     let mut units = Vec::new();
-    for (title, weight) in [("Pointers and references", 3), ("RAII and destructors", 2), ("Function templates", 1)] {
+    for title in ["Pointers and references", "RAII and destructors"] {
         let input = UnitInput {
             title: title.into(),
-            summary: format!("What {title} are and why C++ has them."),
+            summary: format!("What {title} are."),
             objectives: vec![format!("Use {title}")],
             est_minutes: 30,
-            weight,
+            weight: 2,
             module: "C++".into(),
             source_refs: vec![],
         };
         units.push(app.create_unit(course.id.clone(), input).await.expect("unit"));
     }
-    app.link(Prereq { from: units[0].id.clone(), to: units[1].id.clone() }).await.expect("link");
-    let card = |unit: &Unit, kind: CardKind, front: &str, back: &str| CardInput {
-        unit_id: unit.id.clone(),
-        kind,
-        front: front.into(),
-        back: back.into(),
-        explanation: "Because the pointer stores the address.".into(),
-        hint: "Think of an arrow.".into(),
-        source_locator: String::new(),
-        provenance: None,
-    };
-    let inputs = vec![
-        card(&units[0], CardKind::Problem, "What does `*p` give after `int x = 4; int* p = &x;`?", "`4`"),
-        card(&units[0], CardKind::Basic, "Can a reference be reseated?", "No."),
-    ];
-    app.create_cards(units[0].id.clone(), inputs, Origin::Agent).await.expect("cards");
-    let raii = vec![card(&units[1], CardKind::Explain, "Explain why RAII is exception safe.", "Destructors run.")];
-    app.create_cards(units[1].id.clone(), raii, Origin::Agent).await.expect("cards");
-    let tmpl = vec![card(&units[2], CardKind::Basic, "When is a template instantiated?", "When it is used.")];
-    app.create_cards(units[2].id.clone(), tmpl, Origin::Agent).await.expect("cards");
     (course, units)
-}
-
-/// Stores a message in the chat at `at` (the chat's `updated_at` follows).
-async fn put(app: &Arc<App>, chat_id: &str, at: Ms, f: impl FnOnce(&mut ChatMessage)) {
-    let mut m = ChatMessage {
-        id: new_id(),
-        chat_id: chat_id.to_owned(),
-        author: Author::Agent,
-        text: String::new(),
-        tool: None,
-        widget: None,
-        at,
-        entry_id: String::new(),
-        lesson: None,
-        outline: None,
-        images: vec![],
-    };
-    f(&mut m);
-    app.db.call(move |c| db::insert_message(c, &m)).await.expect("message");
-}
-
-fn step(m: &mut ChatMessage, picture: bool) {
-    m.lesson = Some(Box::new(LessonStep {
-        id: new_id(),
-        title: "A step".into(),
-        explanation: "How it works.".into(),
-        picture: if picture { "```mermaid\nflowchart LR\n  a --> b\n```".into() } else { String::new() },
-        worked_example: vec![],
-        objective: String::new(),
-        outline_step: None,
-        awaits: false,
-        response: None,
-    }));
-}
-
-fn check(m: &mut ChatMessage, correct: bool) {
-    m.widget = Some(Widget {
-        id: new_id(),
-        kind: WidgetKind::Choice,
-        prompt: "Which?".into(),
-        choices: vec!["a".into(), "b".into()],
-        ask_confidence: false,
-        ask_thinking: false,
-        reply: Some(WidgetReply {
-            answer: "a".into(),
-            confidence: None,
-            sure: None,
-            thinking: String::new(),
-            stuck: None,
-            correct: Some(correct),
-        }),
-        answer: Some(0),
-        explanation: None,
-    });
-}
-
-/// A session: five checks after a picture (4 right), five after words (2 right), from `at` on.
-async fn pictures_beat_words(app: &Arc<App>, chat_id: &str, at: Ms) {
-    let mut t = at;
-    for (picture, results) in [(true, [true, true, false, true, true]), (false, [true, false, false, true, false])] {
-        put(app, chat_id, t, |m| step(m, picture)).await;
-        for ok in results {
-            t += 1000;
-            put(app, chat_id, t, |m| check(m, ok)).await;
-        }
-        t += 1000;
-    }
-}
-
-const MIN: Ms = 60 * 1000;
-
-/// A profile made `ago` ms before now.
-async fn profile_made(app: &Arc<App>, ago: Ms) -> LearningProfile {
-    let p = cram_core::learning::neutral(now_ms() - ago);
-    let copy = p.clone();
-    app.db.call(move |c| db::set_learning(c, &copy)).await.expect("profile");
-    p
 }
 
 async fn tutor_chat(app: &Arc<App>, course: &Course, unit: &Unit) -> ChatRow {
@@ -173,11 +76,11 @@ async fn tutor_chat(app: &Arc<App>, course: &Course, unit: &Unit) -> ChatRow {
     row
 }
 
-async fn say(app: &Arc<App>, chat_id: &str, author: Author, text: &str) {
+async fn say(app: &Arc<App>, chat_id: &str, text: &str) {
     let m = ChatMessage {
         id: new_id(),
         chat_id: chat_id.to_owned(),
-        author,
+        author: Author::Learner,
         text: text.into(),
         tool: None,
         widget: None,
@@ -190,188 +93,244 @@ async fn say(app: &Arc<App>, chat_id: &str, author: Author, text: &str) {
     app.db.call(move |c| db::insert_message(c, &m)).await.expect("message");
 }
 
-#[tokio::test]
-async fn patching_turns_dials_starts_from_a_type_and_undoes() {
-    let app = app("patch");
-    assert_eq!(profile(&app).await.expect("none yet"), None);
-    let p = patch(&app, LearningPatch { preset: Some("cartographer".into()), ..LearningPatch::default() })
-        .await
-        .expect("preset");
-    assert_eq!(p.dials, cram_core::learning::type_def_of("cartographer").unwrap().dials);
-    assert!(p.moves.iter().all(|m| m.source == MoveSource::Preset));
-    assert!(p.since > 0);
-    let mut to = p.dials;
-    to.see = 40;
-    let p = patch(&app, LearningPatch { dials: Some(to), why: "Words first".into(), ..LearningPatch::default() })
-        .await
-        .expect("turn");
-    let last = p.moves.last().unwrap().clone();
-    assert_eq!((last.dial, last.from, last.to, last.why.as_str()), (DialId::See, 90, 40, "Words first"));
-    assert_eq!(p.mix, cram_core::learning::mix(&p.dials));
-    assert_eq!(p.promises, cram_core::learning::promises(&p.dials), "written from the dials on every change");
-    let p = patch(&app, LearningPatch { undo: Some(last.id.clone()), ..LearningPatch::default() }).await.expect("undo");
-    assert_eq!(p.dials.see, 90);
-    assert!(p.moves.iter().find(|m| m.id == last.id).unwrap().undone);
-    assert!(patch(&app, LearningPatch { undo: Some(last.id), ..LearningPatch::default() }).await.is_err());
-    let mut too_far = to;
-    too_far.hook = 101;
-    assert!(patch(&app, LearningPatch { dials: Some(too_far), ..LearningPatch::default() }).await.is_err());
-    assert!(patch(&app, LearningPatch { preset: Some("wizard".into()), ..LearningPatch::default() }).await.is_err());
-    std::fs::remove_dir_all(&app.data).ok();
+const DAY: Ms = 24 * 3_600_000;
+
+/// The API on a free port, as the web calls it.
+async fn serve(app: &Arc<App>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let guard = crate::guard::Guard::new(addr, None).expect("guard");
+    let router = crate::api::router(Arc::clone(app), guard);
+    tokio::spawn(async move { axum::serve(listener, router).await.ok() });
+    format!("http://{addr}")
 }
 
 #[tokio::test]
-async fn a_finished_tutor_session_moves_the_dials_once_with_a_why_and_undo_puts_it_back() {
-    let app = app("sessions");
-    let (course, units) = cpp(&app).await;
-    profile_made(&app, 3 * 60 * MIN).await;
-    let row = tutor_chat(&app, &course, &units[0]).await;
-    pictures_beat_words(&app, &row.chat.id, now_ms() - 60 * MIN).await;
+async fn the_profile_round_trips_through_the_api_and_a_ninth_rule_is_refused() {
+    let app = app("api");
+    let base = serve(&app).await;
+    let http = reqwest::Client::new();
+    let get = || async {
+        http.get(format!("{base}/api/learning")).send().await.expect("get").json::<Option<LearningProfile>>().await
+    };
+    assert_eq!(get().await.expect("json"), None, "no recipe picked yet");
+    let catalog: LearningCatalog =
+        http.get(format!("{base}/api/learning/catalog")).send().await.expect("catalog").json().await.expect("json");
+    assert_eq!(catalog.recipes.len(), 8);
+
+    let send = |body: serde_json::Value| {
+        http.patch(format!("{base}/api/learning")).header("Origin", base.clone()).json(&body).send()
+    };
     let mut events = app.events.subscribe();
-    let p = profile(&app).await.expect("learned").expect("profile");
-    let see = p.moves.iter().find(|m| m.dial == DialId::See).expect("See moved").clone();
-    assert_eq!((see.from, see.to, see.source), (50, 55, MoveSource::Session));
-    assert_eq!(see.chat_id.as_deref(), Some(row.chat.id.as_str()));
-    assert_eq!(
-        see.why,
-        "From Learning Pointers and references: you answered 4 of 5 right after pictures vs 2 of 5 after text"
-    );
+    let rules: Vec<String> = (1..=8).map(|i| format!("Rule {i}")).collect();
+    let made: LearningProfile = send(serde_json::json!({
+        "recipe": "deep",
+        "rules": rules,
+        "comfort": ["biggerText", "simplerEnglish"],
+        "devilsAdvocate": false,
+        "strictness": 85,
+    }))
+    .await
+    .expect("patch")
+    .json()
+    .await
+    .expect("json");
+    assert_eq!(made.recipe, RecipeId::Deep);
+    assert_eq!(made.tweaks, cram_core::learning::default_tweaks(RecipeId::Deep));
+    assert_eq!(made.rules.len(), 8);
+    assert_eq!(made.comfort, [Comfort::BiggerText, Comfort::SimplerEnglish]);
+    assert!(!made.devils_advocate);
+    assert_eq!(get().await.expect("json"), Some(made.clone()), "what was saved is what is read");
     assert!(matches!(events.recv().await, Ok(Event::LearningChanged)));
-    // the same session counts once
-    assert_eq!(profile(&app).await.expect("again").expect("profile"), p);
-    let back =
-        patch(&app, LearningPatch { undo: Some(see.id.clone()), ..LearningPatch::default() }).await.expect("undo");
-    assert_eq!(back.dials.see, 50);
-    // a new session on that chat leaves See alone now that the learner chose it
-    pictures_beat_words(&app, &row.chat.id, now_ms() - 30 * MIN).await;
-    let after = profile(&app).await.expect("learned").expect("profile");
-    assert_eq!(after.dials.see, 50);
+
+    let nine: Vec<String> = (1..=9).map(|i| format!("Rule {i}")).collect();
+    let refused = send(serde_json::json!({ "rules": nine })).await.expect("patch");
+    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(get().await.expect("json"), Some(made), "a refused patch changes nothing");
     std::fs::remove_dir_all(&app.data).ok();
 }
 
-#[tokio::test]
-async fn sessions_wait_until_finished_and_count_only_after_the_profile_was_made() {
-    let app = app("waits");
-    let (course, units) = cpp(&app).await;
-    // no profile: nothing is learned and none is made
-    let early = tutor_chat(&app, &course, &units[0]).await;
-    pictures_beat_words(&app, &early.chat.id, now_ms() - 5 * 60 * MIN).await;
-    assert_eq!(profile(&app).await.expect("none"), None);
-    // made after that session: it doesn't count
-    profile_made(&app, 2 * 60 * MIN).await;
-    assert!(profile(&app).await.expect("p").expect("profile").moves.is_empty());
-    // a session still going (quiet for minutes, not 20) waits
-    let live = tutor_chat(&app, &course, &units[1]).await;
-    pictures_beat_words(&app, &live.chat.id, now_ms() - 2 * MIN).await;
-    assert!(profile(&app).await.expect("p").expect("profile").moves.is_empty());
-    // until its lesson finishes on screen: the tuning question learns from it first
-    tune_question(&app, live.chat.id.clone()).await.expect("tune");
-    let p = profile(&app).await.expect("p").expect("profile");
-    assert!(p.moves.iter().any(|m| m.dial == DialId::See && m.chat_id.as_deref() == Some(live.chat.id.as_str())));
-    std::fs::remove_dir_all(&app.data).ok();
-}
-
-#[tokio::test]
-async fn one_tuning_question_per_chat_and_its_answer_turns_the_dial() {
-    let app = app("tune");
-    let (course, units) = cpp(&app).await;
-    let row = tutor_chat(&app, &course, &units[0]).await;
-    let id = row.chat.id.clone();
-    assert_eq!(tune_question(&app, id.clone()).await.expect("nothing yet"), None);
-    say(&app, &id, Author::Learner, "teach me pointers").await;
-    say(&app, &id, Author::Learner, cram_core::learning::JUST_TELL_ME).await;
-    let q = tune_question(&app, id.clone()).await.expect("ask").expect("a question");
-    assert_eq!(q.dial, DialId::Start);
-    assert_eq!(tune_question(&app, id.clone()).await.expect("again"), Some(q.clone()), "the same one until answered");
-    let down = q.choices.iter().position(|c| c.delta < 0).expect("a way down") as u32;
-    let r =
-        answer_tune(&app, TuneAnswer { id: q.id.clone(), chat_id: id.clone(), choice: down }).await.expect("answer");
-    let moved = r.moved.expect("moved");
-    assert_eq!((moved.dial, moved.from, moved.source), (DialId::Start, 50, MoveSource::Tune));
-    assert!(moved.to < 50 && moved.why.contains(&row.chat.title));
-    assert_eq!(r.profile.dials.start, moved.to);
-    assert_eq!(profile(&app).await.expect("stored").expect("profile").dials.start, moved.to);
-    assert_eq!(tune_question(&app, id.clone()).await.expect("after"), None, "at most one per chat");
-    assert!(answer_tune(&app, TuneAnswer { id: q.id, chat_id: id, choice: 0 }).await.is_err());
-    std::fs::remove_dir_all(&app.data).ok();
-}
-
-#[tokio::test]
-async fn the_tutors_system_prompt_carries_the_learner_and_the_chats_mode() {
-    let app = app("prompt");
-    let (course, units) = cpp(&app).await;
-    let row = tutor_chat(&app, &course, &units[0]).await;
-    let system = |app: Arc<App>, id: String| async move {
-        app.db
-            .call(move |c| {
-                let row = db::chat(c, &id)?;
-                let course = db::course(c, &row.chat.course_id)?;
-                let units = db::units(c, &course.id)?;
-                let profile = db::learning(c)?;
-                Ok(chat::system_prompt(&row, &course, &units, &[], profile.as_ref()))
-            })
-            .await
-            .expect("prompt")
-    };
-    let before = system(Arc::clone(&app), row.chat.id.clone()).await;
-    assert!(before.contains("## How this learner learns\nNo learning type yet"), "{before}");
-
-    let p = patch(&app, LearningPatch { preset: Some("sparring".into()), ..LearningPatch::default() })
+/// A library from just before 030 with this stored profile and a chat taught like `mode`, migrated.
+async fn migrated(learning_json: Option<&str>, mode: Option<&str>) -> (Option<LearningProfile>, Option<ChatStyle>) {
+    let dir = std::env::temp_dir().join(format!("cram-learning-migrate-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("cram.db");
+    {
+        let c = Connection::open(&path).expect("open");
+        let at = db::MIGRATIONS.iter().position(|m| m.contains("How you learn as study recipes")).expect("030");
+        for sql in &db::MIGRATIONS[..at] {
+            c.execute_batch(sql).expect("old migration");
+        }
+        c.pragma_update(None, "user_version", at).expect("version");
+        c.execute("UPDATE account SET learning_json = ?1 WHERE id = 1", [learning_json]).expect("profile");
+        c.execute(
+            "INSERT INTO courses (id, title, subject, exam_label, settings, created_at) VALUES ('c', 'C', 'S', '', '{}', 1)",
+            [],
+        )
+        .expect("course");
+        c.execute(
+            "INSERT INTO chats (id, course_id, title, role, unit_ids, status, error, session_file, created_at, \
+             updated_at, effort, mode) VALUES ('ch', 'c', 'T', 'tutor', '[]', 'idle', '', '', 1, 1, 'normal', ?1)",
+            [mode],
+        )
+        .expect("chat");
+    }
+    let db = Db::open(&path).expect("migrate");
+    let got = db
+        .call(|c| {
+            let tables: i64 = c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('learning_tunes', 'learning_sessions')",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(tables, 0, "the tuning tables are gone");
+            Ok((db::learning(c)?, db::chat(c, "ch")?.chat.style))
+        })
         .await
-        .expect("preset");
-    let text = system(Arc::clone(&app), row.chat.id.clone()).await;
-    let section = text.split("## How this learner learns").nth(1).expect("the section").split("\n\nFigures:").next();
-    println!("## How this learner learns{}", section.unwrap_or_default());
-    assert!(text.contains("strongly toward “Let me try first”"), "{text}");
-    for pr in &p.promises {
-        assert!(text.contains(&pr.text), "{text}");
-    }
-    assert!(text.contains("set by the learner and tuned by their sessions"));
-    for want in [
-        "Before teaching: strongly toward “Find my level first”",
-        "When you’re right: strongly toward “Defend it”",
-        "When you’re stuck: strongly toward “Narrower questions”",
-        "Feedback: strongly toward “Blunt, no flattery”",
-        "Show progress: strongly toward “Skill map”",
-        "teach nothing until they're answered",
-        "0 unaware · 1 heard of it",
+        .expect("read");
+    std::fs::remove_dir_all(&dir).ok();
+    got
+}
+
+fn old_profile(nearest: &str, push: u8) -> String {
+    format!(
+        r#"{{"dials":{{"start":89,"see":84,"hook":63,"pace":21,"place":50,"prove":81,"defend":50,"review":50,
+        "push":{push},"stuck":50,"tone":50,"map":50}},"mix":[{{"typeId":"{nearest}","share":54}},
+        {{"typeId":"cartographer","share":46}}],"promises":[],"moves":[],"since":1,"updatedAt":1797225147372}}"#
+    )
+}
+
+#[tokio::test]
+async fn the_migration_maps_every_old_profile_to_its_closest_recipe() {
+    for (nearest, recipe) in [
+        ("sparring", RecipeId::Socratic),
+        ("apprentice", RecipeId::Show),
+        ("cartographer", RecipeId::Deep),
+        ("storyteller", RecipeId::Deep),
+        ("tinkerer", RecipeId::Quiz),
+        ("sprinter", RecipeId::Cards),
+        ("someone new", RecipeId::Show),
     ] {
-        assert!(text.contains(want), "missing {want}: {text}");
+        let (p, _) = migrated(Some(&old_profile(nearest, 75)), None).await;
+        let p = p.expect("kept");
+        assert_eq!(p.recipe, recipe, "{nearest}");
+        assert_eq!(p.tweaks, cram_core::learning::default_tweaks(recipe), "{nearest}");
+        assert_eq!((p.strictness, p.updated_at), (75, 1_797_225_147_372), "how strict it was, and when");
+        assert!(p.devils_advocate && p.rules.is_empty() && p.comfort.is_empty());
     }
-    assert!(!text.contains("Pointers and references comes with"), "promises name no units");
+    let (p, _) = migrated(Some(r#"{"dials":{},"moves":[]}"#), None).await;
+    assert_eq!(p.map(|p| (p.recipe, p.strictness)), Some((RecipeId::Show, 55)), "no mix: the default recipe");
+    assert_eq!(migrated(None, None).await.0, None, "no profile stays none: the deck opens");
+    for (mode, style) in [
+        (Some("sparring"), Some(ChatStyle::Socratic)),
+        (Some("sprinter"), Some(ChatStyle::Drill)),
+        (Some("tinkerer"), Some(ChatStyle::Teach)),
+        (None, None),
+    ] {
+        assert_eq!(migrated(None, mode).await.1, style, "{mode:?}");
+    }
+}
 
-    let patch = ChatPatch {
-        title: None,
-        unit_ids: None,
-        effort: None,
-        mode: Some("apprentice".into()),
-        strictness: Some(20),
-        clear_teaching: None,
-    };
-    let chat = chat::patch(&app, row.chat.id.clone(), patch).await.expect("mode");
-    assert_eq!((chat.mode.as_deref(), chat.strictness), (Some("apprentice"), Some(20)));
-    let moded = system(Arc::clone(&app), row.chat.id.clone()).await;
-    assert!(moded.contains("taught like The Apprentice") && moded.contains("(20/100, set for this chat)"), "{moded}");
-    let cleared = ChatPatch {
-        title: None,
-        unit_ids: None,
-        effort: None,
-        mode: None,
-        strictness: None,
-        clear_teaching: Some(true),
-    };
-    let chat = chat::patch(&app, row.chat.id.clone(), cleared).await.expect("clear");
-    assert_eq!((chat.mode, chat.strictness), (None, None));
-    let wrong = ChatPatch { mode: Some("wizard".into()), ..ChatPatch::default() };
-    assert!(chat::patch(&app, row.chat.id.clone(), wrong).await.is_err());
+#[tokio::test]
+async fn suggestions_come_from_what_was_recorded_and_keep_silences_one_for_two_weeks() {
+    let app = app("suggest");
+    let (course, units) = cpp(&app, None).await;
+    assert_eq!(suggestion(&app).await.expect("none"), None, "nothing before a recipe is picked");
+    patch(&app, LearningPatch { recipe: Some(RecipeId::Socratic), ..LearningPatch::default() }).await.expect("pick");
+    assert_eq!(suggestion(&app).await.expect("none"), None);
 
-    // Builders and workers never hear it.
-    let builder = prompts_for_builder(&course);
+    let row = tutor_chat(&app, &course, &units[0]).await;
+    for _ in 0..3 {
+        say(&app, &row.chat.id, cram_core::learning::JUST_TELL_ME).await;
+    }
+    let s = suggestion(&app).await.expect("one").expect("a suggestion");
+    assert_eq!((s.kind, s.recipe), (SuggestionKind::JustTellMe, RecipeId::Show));
+    assert!(s.reason.contains("3 times"), "{}", s.reason);
+
+    // An exam in two days comes first.
+    cpp(&app, Some(2 * DAY + 3_600_000)).await;
+    let s = suggestion(&app).await.expect("one").expect("a suggestion");
+    assert_eq!((s.kind, s.recipe), (SuggestionKind::ExamClose, RecipeId::Cram));
+    assert!(s.reason.contains("CSCE 121"), "{}", s.reason);
+
+    // Keep: that one goes quiet and the next shows.
+    let kept = answer_suggestion(&app, SuggestionAnswer { kind: SuggestionKind::ExamClose, switch: false })
+        .await
+        .expect("keep");
+    assert_eq!(kept.recipe, RecipeId::Socratic);
+    assert!(kept.kept.iter().any(|k| k.kind == SuggestionKind::ExamClose && k.until >= now_ms() + 13 * DAY));
+    assert_eq!(suggestion(&app).await.expect("next").map(|s| s.kind), Some(SuggestionKind::JustTellMe));
+
+    // Switch: the recipe changes and nothing more is suggested.
+    let switched = answer_suggestion(&app, SuggestionAnswer { kind: SuggestionKind::JustTellMe, switch: true })
+        .await
+        .expect("switch");
+    assert_eq!(switched.recipe, RecipeId::Show);
+    assert_eq!(suggestion(&app).await.expect("none"), None);
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+async fn system(app: &Arc<App>, id: String) -> String {
+    app.db
+        .call(move |c| {
+            let row = db::chat(c, &id)?;
+            let course = db::course(c, &row.chat.course_id)?;
+            let units = db::units(c, &course.id)?;
+            let profile = db::learning(c)?;
+            Ok(chat::system_prompt(&row, &course, &units, &[], profile.as_ref()))
+        })
+        .await
+        .expect("prompt")
+}
+
+#[tokio::test]
+async fn the_tutors_prompt_carries_the_recipe_rules_and_the_chats_own_style() {
+    let app = app("prompt");
+    let (course, units) = cpp(&app, None).await;
+    let row = tutor_chat(&app, &course, &units[0]).await;
+    let before = system(&app, row.chat.id.clone()).await;
+    assert!(before.contains("## How this learner learns\nTheir study recipe: Show me, then let me"), "{before}");
+
+    let body = LearningPatch {
+        recipe: Some(RecipeId::Ladder),
+        rules: Some(vec!["Use C++17".into()]),
+        comfort: Some(vec![Comfort::SimplerEnglish]),
+        ..LearningPatch::default()
+    };
+    patch(&app, body).await.expect("patch");
+    let text = system(&app, row.chat.id.clone()).await;
+    assert!(text.contains("Problem ladder") && text.contains("- Use C++17") && text.contains("Simpler English"));
+    assert!(text.contains("Style in this chat: teach"), "the recipe's own style");
+
+    let own = ChatPatch { style: Some(ChatStyle::Drill), strictness: Some(20), ..ChatPatch::default() };
+    let chat = chat::patch(&app, row.chat.id.clone(), own).await.expect("style");
+    assert_eq!((chat.style, chat.strictness), (Some(ChatStyle::Drill), Some(20)));
+    let text = system(&app, row.chat.id.clone()).await;
+    assert!(text.contains("Style in this chat: drill") && text.contains("Strictness: gentle"), "{text}");
+    let back = ChatPatch { clear_teaching: Some(true), ..ChatPatch::default() };
+    let chat = chat::patch(&app, row.chat.id.clone(), back).await.expect("clear");
+    assert_eq!((chat.style, chat.strictness), (None, None));
+
+    // Builders never hear it.
+    use crate::agent::prompts::{Prompt, render};
+    let builder = render(Prompt::Chat(ChatRole::Builder), &course, &[], &[], None, clock());
     assert!(!builder.contains("How this learner learns") && !builder.contains("{{learner}}"));
     std::fs::remove_dir_all(&app.data).ok();
 }
 
-fn prompts_for_builder(course: &Course) -> String {
-    use crate::agent::prompts::{Prompt, render};
-    render(Prompt::Chat(ChatRole::Builder), course, &[], &[], None, crate::app::clock())
+#[tokio::test]
+async fn the_plan_follows_the_recipe() {
+    let app = app("plan");
+    let (course, _) = cpp(&app, Some(20 * DAY)).await;
+    let plan = |app: Arc<App>, id: String| async move {
+        app.db.call(move |c| crate::ops::plan_in(c, &id)).await.expect("plan")
+    };
+    let kinds = |p: &Plan| p.days.iter().flat_map(|d| &d.items).map(|it| it.kind).collect::<Vec<_>>();
+    let show = plan(Arc::clone(&app), course.id.clone()).await;
+    assert!(kinds(&show).contains(&PlanItemKind::Learn));
+    patch(&app, LearningPatch { recipe: Some(RecipeId::Deep), ..LearningPatch::default() }).await.expect("deep");
+    let deep = plan(Arc::clone(&app), course.id.clone()).await;
+    assert!(kinds(&deep).contains(&PlanItemKind::Notes));
+    assert!(!kinds(&deep).contains(&PlanItemKind::Learn), "Deep notes leads with notes, not a lesson");
+    std::fs::remove_dir_all(&app.data).ok();
 }

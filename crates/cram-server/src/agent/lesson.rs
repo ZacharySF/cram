@@ -221,7 +221,7 @@ const TEACH_IT: &str = "They don't know it or forgot: teach it with teach_step (
 /// What the tutor is told after "Just tell me" (`POST /api/chats/:id/tell`), for that turn only.
 pub const TELL_ME: &str = "For this turn only: explain it directly and fully now with teach_step (checkIn false): the \
                            answer and every step with its reason, no question first and no hint ladder, whatever \
-                           their learning type says. Then ask exactly one check question with ask_learner.";
+                           their study recipe says. Then ask exactly one check question with ask_learner.";
 
 /// A widget reply as stored: `sure` (1–10) checked and read as its level, which the client never sets itself.
 pub fn rated(mut reply: WidgetReply) -> Result<WidgetReply, &'static str> {

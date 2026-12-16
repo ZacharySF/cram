@@ -16,7 +16,8 @@ fn setup() -> (Course, Vec<Unit>, Vec<Card>) {
 }
 
 fn planned(c: &Course, units: &[Unit], cards: &[Card], recipe: RecipeId, tweaks: Tweaks, quizzes: &[QuizDone]) -> Plan {
-    let view = CourseView { course: c, units, prereqs: &[], cards, checkpoints: &[], weights: &crate::fsrs::DEFAULT_WEIGHTS };
+    let view =
+        CourseView { course: c, units, prereqs: &[], cards, checkpoints: &[], weights: &crate::fsrs::DEFAULT_WEIGHTS };
     let mut p = build(&view, &[], clock());
     follow_recipe(&mut p, &view, recipe, tweaks, quizzes, clock());
     p
@@ -27,8 +28,11 @@ fn plan_for(recipe: RecipeId) -> Plan {
     planned(&c, &units, &cards, recipe, default_tweaks(recipe), &[])
 }
 
-/// The kinds of one unit's steps, in plan order, with a Practice step's difficulty.
-fn steps(p: &Plan, unit: &str) -> Vec<(K, Option<Difficulty>)> {
+/// A step's kind, with a Practice step's difficulty.
+type Step = (K, Option<Difficulty>);
+
+/// The kinds of one unit's steps, in plan order.
+fn steps(p: &Plan, unit: &str) -> Vec<Step> {
     p.days
         .iter()
         .flat_map(|d| &d.items)
@@ -48,7 +52,7 @@ fn count(p: &Plan, kind: K) -> usize {
 #[test]
 fn each_recipe_plans_its_own_steps_for_a_unit() {
     use Difficulty::*;
-    let expect: [(RecipeId, Vec<(K, Option<Difficulty>)>); 8] = [
+    let expect: [(RecipeId, Vec<Step>); 8] = [
         (RecipeId::Deep, vec![(K::Notes, None), (K::Checkpoint, None)]),
         (RecipeId::Quiz, vec![(K::Practice, Some(Mixed)), (K::Learn, None), (K::Checkpoint, None)]),
         (RecipeId::Show, vec![(K::Learn, None), (K::Checkpoint, None)]),
@@ -58,7 +62,12 @@ fn each_recipe_plans_its_own_steps_for_a_unit() {
         (RecipeId::Solo, vec![(K::Notes, None), (K::Checkpoint, None)]),
         (
             RecipeId::Ladder,
-            vec![(K::Practice, Some(Easier)), (K::Practice, Some(Mixed)), (K::Practice, Some(Harder)), (K::Checkpoint, None)],
+            vec![
+                (K::Practice, Some(Easier)),
+                (K::Practice, Some(Mixed)),
+                (K::Practice, Some(Harder)),
+                (K::Checkpoint, None),
+            ],
         ),
     ];
     for (recipe, want) in expect {
@@ -72,7 +81,14 @@ fn each_recipe_plans_its_own_steps_for_a_unit() {
 #[test]
 fn show_me_then_let_me_is_the_plan_as_it_was() {
     let (c, units, cards) = setup();
-    let view = CourseView { course: &c, units: &units, prereqs: &[], cards: &cards, checkpoints: &[], weights: &crate::fsrs::DEFAULT_WEIGHTS };
+    let view = CourseView {
+        course: &c,
+        units: &units,
+        prereqs: &[],
+        cards: &cards,
+        checkpoints: &[],
+        weights: &crate::fsrs::DEFAULT_WEIGHTS,
+    };
     let before = build(&view, &[], clock());
     let after = planned(&c, &units, &cards, RecipeId::Show, default_tweaks(RecipeId::Show), &[]);
     assert_eq!(after.days, before.days);
@@ -146,7 +162,10 @@ fn last_minute_cram_plans_a_once_over_a_mock_and_sure_but_wrong_first() {
     let p = plan_for(RecipeId::Cram);
     assert_eq!(count(&p, K::Mock), 1);
     let today = &p.days[0].items;
-    assert_eq!((today[0].kind, today[0].difficulty, today[0].unit_id.as_deref()), (K::Practice, Some(Difficulty::Adaptive), None));
+    assert_eq!(
+        (today[0].kind, today[0].difficulty, today[0].unit_id.as_deref()),
+        (K::Practice, Some(Difficulty::Adaptive), None)
+    );
     // A mock already planned by the course is not doubled.
     let (mut c, units, cards) = setup();
     c.settings.mock_exam_days_before = 3;

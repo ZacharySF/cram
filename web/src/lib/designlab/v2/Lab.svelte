@@ -345,7 +345,10 @@
 		color: var(--dx-ink);
 		border-inline-start-color: var(--dx-accent-ink);
 	}
+	/* the name gives way (ellipsis) so "x of y" always shows whole */
 	.name {
+		flex: 1 1 auto;
+		min-inline-size: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

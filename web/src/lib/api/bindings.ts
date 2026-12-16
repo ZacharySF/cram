@@ -993,6 +993,31 @@ export type JoinRoom = {
 	invite: string,
 };
 
+/**  One question's answer in the design lab. */
+export type LabAnswer = {
+	/**  The picked option ids ("A", "C"); several mean "a mix of these". */
+	picked: string[],
+	/**  Anything the learner added in words. */
+	note: string,
+	/**  "None of these, show me more". */
+	more: boolean,
+	/**  When this answer last changed. */
+	at: number,
+};
+
+/**
+ *  Everything answered in the design lab (`GET`/`PUT /lab/responses`), kept as one JSON document at
+ *  `<data>/design-lab/responses.json` for the coding agent to read.
+ */
+export type LabResponses = {
+	/**  When the server last stored it; 0 before the first save. The server sets it on every `PUT`. */
+	updatedAt: number,
+	/**  The learner pressed "I'm done": every answer is ready to read. */
+	done: boolean,
+	/**  Keyed `"<section id>/<question id>"`. */
+	answers: { [key in string]: LabAnswer },
+};
+
 /**
  *  `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
  *  them).

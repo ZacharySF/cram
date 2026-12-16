@@ -17,7 +17,7 @@ A ZIP (deflate) with:
 | Entry | Content |
 |---|---|
 | `manifest.json` | `{ format: "cram-course", version: 1 \| 2, revision, title, subject, author, note, createdAt, counts: {units, cards, quizzes, sources, chats}, includes: {quizzes, sources, chats, examDate}, modules: string[] }` |
-| `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`) |
+| `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`; `settings.dailyMinutes` is always the old default `[60,60,60,60,60,90,90]`, written only because older CRAM requires it, and ignored when read) |
 | `units.json` | `[{ key, title, summary, objectives, estMinutes, weight, module, sourceRefs: [{ sourceKey, locator }] }]` |
 | `prereqs.json` | `[{ from: key, to: key }]` (both ends in the shared set) |
 | `cards.json` | `[{ key, unitKey, kind, front, back, explanation, hint, sourceLocator, suspended, provenance? }]`; `provenance` = `{ sourceKey, page?, quote }`, only when the card has one and its source is shared (left out otherwise, so older readers and older hashes are unchanged) |

@@ -77,11 +77,18 @@ pub struct SharedCourse {
     pub settings: SharedSettings,
 }
 
+/// The plan has no daily time budget any more, but an older CRAM requires `dailyMinutes` to open a version 1 file, so
+/// shares still carry its old default; readers ignore it.
+pub const LEGACY_DAILY_MINUTES: [u16; 7] = [60, 60, 60, 60, 60, 90, 90];
+
 /// `CourseSettings` minus the model (a machine setting).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedSettings {
     pub target_retention: f64,
+    /// Always [`LEGACY_DAILY_MINUTES`] when written; optional and unused when read.
+    #[serde(default)]
+    pub daily_minutes: [u16; 7],
     pub mastery_threshold: f64,
     pub gating: Gating,
     pub new_cards_per_day: u16,
@@ -95,6 +102,7 @@ impl SharedSettings {
     pub fn from_settings(s: &CourseSettings) -> Self {
         Self {
             target_retention: s.target_retention,
+            daily_minutes: LEGACY_DAILY_MINUTES,
             mastery_threshold: s.mastery_threshold,
             gating: s.gating,
             new_cards_per_day: s.new_cards_per_day,

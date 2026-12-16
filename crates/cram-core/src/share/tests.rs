@@ -916,3 +916,15 @@ fn validation_rejects_damaged_bundles() {
     b.course.settings.target_retention = 5.0;
     assert!(validate(&b).unwrap_err().contains("out of range"));
 }
+
+#[test]
+fn shared_settings_still_carry_daily_minutes_for_older_cram() {
+    // an older CRAM requires `dailyMinutes` to open a version 1 file, though the plan no longer has a time budget
+    let json = serde_json::to_value(SharedSettings::from_settings(&course(None).settings)).unwrap();
+    assert_eq!(json["dailyMinutes"], serde_json::json!(LEGACY_DAILY_MINUTES));
+    // files written without it (by this version's readers' peers, or hand-made) still open
+    let mut without = json.clone();
+    without.as_object_mut().unwrap().remove("dailyMinutes");
+    let back: SharedSettings = serde_json::from_value(without).unwrap();
+    assert_eq!(back.into_settings("m".into()).target_retention, course(None).settings.target_retention);
+}

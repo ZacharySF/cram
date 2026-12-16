@@ -25,6 +25,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use crate::account;
 use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
+use crate::bundle;
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::guard::{self, Guard};
@@ -884,14 +885,18 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+/// The `.cram` streams from disk; its file is unlinked once open, so it is gone when the response is.
 async fn export(State(app): S, Path(id): Path<String>, Json(o): Json<ShareOptions>) -> ApiResult<Response> {
-    let (title, bytes) = app.export_file(id, o).await?;
+    let (title, cram) = app.export_file(id, o).await?;
+    let file = tokio::fs::File::open(&cram.path).await?;
+    let len = cram.bytes;
+    drop(cram);
     let name = format!("{}.cram", title.trim().replace(['/', '\\'], "-"));
     Response::builder()
         .header(header::CONTENT_TYPE, "application/zip")
         .header(header::CONTENT_DISPOSITION, attachment(&name))
-        .header(header::CONTENT_LENGTH, bytes.len())
-        .body(Body::from(bytes))
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024)))
         .map_err(|e| ApiErr::internal(e.to_string()))
 }
 
@@ -933,17 +938,18 @@ async fn import_preview(State(app): S, req: Request) -> J<ImportPreview> {
         if field.name() != Some("file") {
             continue;
         }
-        let mut bytes = Vec::new();
+        // Saved as it arrives (the file goes away with `cram` unless the preview takes it over).
+        let mut cram = app.temp_cram().await?;
+        let mut out = tokio::io::BufWriter::new(tokio::fs::File::create(&cram.path).await?);
         while let Some(chunk) = field.chunk().await.map_err(bad)? {
-            if (bytes.len() + chunk.len()) as u64 > MAX_BUNDLE_BYTES {
-                return Err(ApiErr::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "This file is over 50 MB; CRAM opens shared courses up to 50 MB.",
-                ));
+            cram.bytes += chunk.len() as u64;
+            if cram.bytes > MAX_BUNDLE_BYTES {
+                return Err(bundle::too_big_to_open(cram.bytes));
             }
-            bytes.extend_from_slice(&chunk);
+            out.write_all(&chunk).await?;
         }
-        return Ok(Json(app.preview_file(bytes).await?));
+        out.flush().await?;
+        return Ok(Json(app.preview_file(cram).await?));
     }
     Err(ApiErr::bad("Attach a .cram file (form field `file`)."))
 }

@@ -190,7 +190,11 @@ fn settings_read_without_a_look_or_with_one_this_build_lacks() {
     v["look"] = "moss".into();
     assert_eq!(serde_json::from_value::<CourseSettings>(v.clone()).expect("moss").look, Some(PaletteId::Moss));
     v["look"] = "neon".into();
-    assert_eq!(serde_json::from_value::<CourseSettings>(v).expect("unknown").look, None, "a newer palette reads as none");
+    assert_eq!(
+        serde_json::from_value::<CourseSettings>(v).expect("unknown").look,
+        None,
+        "a newer palette reads as none"
+    );
 }
 
 #[tokio::test]

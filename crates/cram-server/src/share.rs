@@ -22,6 +22,32 @@ use crate::links;
 /// How long an import preview can be confirmed.
 const PREVIEW_TTL: Duration = Duration::from_secs(60 * 60);
 
+/// A `.cram` in the imports folder (a course being exported, published or read): its file is removed when this
+/// goes, unless [`CramFile::keep`] hands the path on.
+#[derive(Debug)]
+pub struct CramFile {
+    pub path: PathBuf,
+    /// Its size, once written.
+    pub bytes: u64,
+    kept: bool,
+}
+
+impl CramFile {
+    /// Hands the file on: it stays when this goes.
+    fn keep(mut self) -> PathBuf {
+        self.kept = true;
+        std::mem::take(&mut self.path)
+    }
+}
+
+impl Drop for CramFile {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// An import waiting for `POST /import/:token`: the `.cram` on disk (source files are extracted from it) and its
 /// parsed entries.
 #[derive(Clone)]
@@ -199,10 +225,25 @@ impl App {
         self.data.join("imports")
     }
 
+    /// A new, not yet written `.cram` in the imports folder.
+    pub async fn temp_cram(&self) -> ApiResult<CramFile> {
+        let dir = self.imports_dir();
+        tokio::fs::create_dir_all(&dir).await?;
+        Ok(CramFile { path: dir.join(format!("{}.cram", new_id())), bytes: 0, kept: false })
+    }
+
+    /// Packs `bundle` (with `files`) into a new `.cram` in the imports folder.
+    async fn pack(&self, bundle: Bundle, files: Vec<PackFile>) -> ApiResult<CramFile> {
+        let mut cram = self.temp_cram().await?;
+        let path = cram.path.clone();
+        cram.bytes = blocking(move || bundle::write(&bundle, &files, &path)).await?;
+        Ok(cram)
+    }
+
     // ───────────────────────────── export and publish ─────────────────────────────
 
-    /// The `.cram` file for `options`: (course title, bytes).
-    pub async fn export_file(&self, course_id: String, options: ShareOptions) -> ApiResult<(String, Vec<u8>)> {
+    /// The `.cram` file for `options`: (course title, the file).
+    pub async fn export_file(&self, course_id: String, options: ShareOptions) -> ApiResult<(String, CramFile)> {
         let (title, bundle, files) = self
             .db
             .call(move |c| {
@@ -214,11 +255,11 @@ impl App {
         if bundle.units.is_empty() {
             return Err(nothing_to_share());
         }
-        let bytes = blocking(move || bundle::write(&bundle, &files)).await?;
-        Ok((title, bytes))
+        Ok((title, self.pack(bundle, files).await?))
     }
 
-    /// Publishes the course: a new share the first time, else a new revision of it.
+    /// Publishes the course: a new share the first time, else a new revision of it. How much has gone up is told as
+    /// `ShareProgress` events.
     pub async fn publish(&self, course_id: String, options: ShareOptions) -> ApiResult<PublishResult> {
         let now = now_ms();
         let opts = options.clone();
@@ -236,11 +277,14 @@ impl App {
             return Err(nothing_to_share());
         }
         let hash = share::content_hash(&bundle);
-        let bytes = blocking(move || bundle::write(&bundle, &files)).await?;
+        let cram = self.pack(bundle, files).await?;
+        let progress = |sent: u64, total: u64| {
+            self.emit(Event::ShareProgress { course_id: course.id.clone(), sent, total });
+        };
         let (info, token) = match (&course.share, secret) {
             (Some(s), Some((token, _))) => {
                 let base = self.share.base_of(&s.url);
-                let up = self.share.update(&base, &s.share_id, &token, bytes).await?;
+                let up = self.share.update(&base, &s.share_id, &token, &cram.path, &progress).await?;
                 let info = ShareInfo {
                     share_id: s.share_id.clone(),
                     url: up.url,
@@ -252,7 +296,7 @@ impl App {
                 (info, token)
             }
             _ => {
-                let made = self.share.create(bytes).await?;
+                let made = self.share.create(&cram.path, &progress).await?;
                 let info = ShareInfo {
                     share_id: made.id,
                     url: made.url,
@@ -294,15 +338,12 @@ impl App {
     // ───────────────────────────── import ─────────────────────────────
 
     /// Reads a `.cram` (from a file or a link) and keeps it for an hour behind a token.
-    async fn preview(&self, bytes: Vec<u8>, share_id: String, url: String) -> ApiResult<ImportPreview> {
+    async fn preview(&self, cram: CramFile, share_id: String, url: String) -> ApiResult<ImportPreview> {
         self.imports.purge();
-        let size = bytes.len() as u64;
-        let (unpacked, bytes) = blocking(move || Ok((bundle::read(&bytes)?, bytes))).await?;
+        let size = cram.bytes;
+        let path = cram.path.clone();
+        let unpacked = blocking(move || bundle::read(&path)).await?;
         let token = new_id();
-        let dir = self.imports_dir();
-        tokio::fs::create_dir_all(&dir).await?;
-        let path = dir.join(format!("{token}.cram"));
-        tokio::fs::write(&path, &bytes).await?;
         let existing = if share_id.is_empty() {
             None
         } else {
@@ -341,26 +382,33 @@ impl App {
                 .collect(),
             links_left_out: unpacked.links_left_out,
         };
-        let pending =
-            Pending { path, unpacked: Arc::new(unpacked), share_id, url, expires: Instant::now() + PREVIEW_TTL };
+        let pending = Pending {
+            path: cram.keep(),
+            unpacked: Arc::new(unpacked),
+            share_id,
+            url,
+            expires: Instant::now() + PREVIEW_TTL,
+        };
         self.imports.lock().insert(token, pending);
         Ok(preview)
     }
 
-    pub async fn preview_file(&self, bytes: Vec<u8>) -> ApiResult<ImportPreview> {
-        self.preview(bytes, String::new(), String::new()).await
+    /// Previews a `.cram` already saved in the imports folder ([`App::temp_cram`]); the preview takes the file over.
+    pub async fn preview_file(&self, cram: CramFile) -> ApiResult<ImportPreview> {
+        self.preview(cram, String::new(), String::new()).await
     }
 
     pub async fn preview_url(&self, input: ImportFromUrl) -> ApiResult<ImportPreview> {
+        let mut cram = self.temp_cram().await?;
         match parse_target(&input.url, self.share.base())? {
             Target::Share { base, id } => {
-                let (bytes, _) = self.share.bundle(&base, &id, None).await?;
+                (cram.bytes, _) = self.share.bundle(&base, &id, None, &cram.path).await?;
                 let page = format!("{base}/s/{id}");
-                self.preview(bytes, id, page).await
+                self.preview(cram, id, page).await
             }
             Target::File(url) => {
-                let bytes = self.share.download(&url).await?;
-                self.preview(bytes, String::new(), String::new()).await
+                cram.bytes = self.share.download(&url, &cram.path).await?;
+                self.preview(cram, String::new(), String::new()).await
             }
         }
     }
@@ -477,13 +525,21 @@ impl App {
                 error: String::new(),
             });
         }
-        let unpacked = match self.share.bundle(&base, &origin.share_id, Some(meta.revision)).await {
-            Ok((bytes, _)) => match blocking(move || bundle::read(&bytes)).await {
-                Ok(u) => u,
-                Err(e) => return Ok(failed(e)),
-            },
+        let cram = match self.temp_cram().await {
+            Ok(c) => c,
             Err(e) => return Ok(failed(e)),
         };
+        let unpacked = match self.share.bundle(&base, &origin.share_id, Some(meta.revision), &cram.path).await {
+            Ok(_) => {
+                let path = cram.path.clone();
+                match blocking(move || bundle::read(&path)).await {
+                    Ok(u) => u,
+                    Err(e) => return Ok(failed(e)),
+                }
+            }
+            Err(e) => return Ok(failed(e)),
+        };
+        drop(cram);
         let (_, report) = self.db.call(move |c| plan_in(c, &course_id, &unpacked.bundle)).await?;
         Ok(UpdateCheck { available: true, current, latest: meta.revision, changes: Some(report), error: String::new() })
     }
@@ -494,24 +550,17 @@ impl App {
         let course = self.db.call(move |c| db::course(c, &cid)).await?;
         let origin = Self::share_origin(&course)?;
         let base = self.share.base_of(&origin.url);
-        let (bytes, served) = self.share.bundle(&base, &origin.share_id, None).await?;
-        let dir = self.imports_dir();
-        tokio::fs::create_dir_all(&dir).await?;
-        let path = dir.join(format!("{}.cram", new_id()));
-        tokio::fs::write(&path, &bytes).await?;
-        let result = async {
-            let unpacked = blocking(move || bundle::read(&bytes)).await?;
-            let revision = served.unwrap_or(unpacked.bundle.manifest.revision);
-            if revision <= origin.revision {
-                return Ok(MergeReport::default());
-            }
-            let next = CourseOrigin { revision, author: unpacked.bundle.manifest.author.clone(), ..origin.clone() };
-            // Links new in an update wait for the learner to allow them on the Sources page.
-            Ok(self.merge_into(&course_id, &path, &unpacked, next, false).await?.1)
+        let cram = self.temp_cram().await?;
+        let (_, served) = self.share.bundle(&base, &origin.share_id, None, &cram.path).await?;
+        let path = cram.path.clone();
+        let unpacked = blocking(move || bundle::read(&path)).await?;
+        let revision = served.unwrap_or(unpacked.bundle.manifest.revision);
+        if revision <= origin.revision {
+            return Ok(MergeReport::default());
         }
-        .await;
-        let _ = tokio::fs::remove_file(&path).await;
-        result
+        let next = CourseOrigin { revision, author: unpacked.bundle.manifest.author.clone(), ..origin.clone() };
+        // Links new in an update wait for the learner to allow them on the Sources page.
+        Ok(self.merge_into(&course_id, &cram.path, &unpacked, next, false).await?.1)
     }
 
     /// Plans and applies `unpacked` onto the course (source files extracted from `cram`; new links allowed for agents

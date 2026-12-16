@@ -1608,6 +1608,14 @@ pub enum Event {
     CourseChanged {
         course_id: Id,
     },
+    /// Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed).
+    ShareProgress {
+        course_id: Id,
+        #[specta(type = Num)]
+        sent: u64,
+        #[specta(type = Num)]
+        total: u64,
+    },
     /// A priming session changed (questions ready, answer recorded, finished).
     PrimingChanged {
         course_id: Id,

@@ -159,10 +159,10 @@ async fn a_shared_link_keeps_its_address_only_with_sources_and_waits_to_be_allow
             author: String::new(),
             note: String::new(),
         };
-        let (_, bytes) = alice.export_file(c.id.clone(), options).await.expect("export");
-        let version = crate::bundle::read(&bytes).expect("read").bundle.manifest.version;
+        let (_, cram) = alice.export_file(c.id.clone(), options).await.expect("export");
+        let version = crate::bundle::read(&cram.path).expect("read").bundle.manifest.version;
         assert_eq!(version, if include_sources { 2 } else { 1 });
-        let preview = bob.preview_file(bytes).await.expect("preview");
+        let preview = bob.preview_file(cram).await.expect("preview");
         let got = bob.import(preview.token, ImportChoice::default()).await.expect("import");
         let graph = bob.graph(got.id.clone()).await.expect("graph");
         if !include_sources {

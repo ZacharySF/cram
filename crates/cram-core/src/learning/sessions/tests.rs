@@ -1,6 +1,6 @@
 use contract::{
-    Author, ChatMessage, DialId, LessonChoice, LessonResponse, LessonStep, MoveSource, StuckRung, Widget,
-    WidgetKind, WidgetReply,
+    Author, ChatMessage, DialId, LessonChoice, LessonResponse, LessonStep, MoveSource, StuckRung, Widget, WidgetKind,
+    WidgetReply,
 };
 
 use super::*;
@@ -194,7 +194,11 @@ fn lesson_buttons_move_how_a_new_idea_starts_and_chunk_size() {
     let start = moved.iter().find(|m| m.dial == DialId::Start).expect("start moved");
     // 3 tries of 4: target 75 → 50 + 6.25 → 56
     assert_eq!(start.to, 56);
-    assert!(start.why.contains("Let me try one 3×") && start.why.contains("Show me another example 1×"), "{}", start.why);
+    assert!(
+        start.why.contains("Let me try one 3×") && start.why.contains("Show me another example 1×"),
+        "{}",
+        start.why
+    );
     // no Got it among 3 Explain it differently: target 0 → −12.5, capped at −8
     let pace = moved.iter().find(|m| m.dial == DialId::Pace).expect("pace moved");
     assert_eq!(pace.to, 50 - CAP);

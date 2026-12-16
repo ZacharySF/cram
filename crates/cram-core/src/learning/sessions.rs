@@ -3,7 +3,9 @@
 //! answers held under challenge) becomes a target per dial, and each dial takes a small, bounded, deterministic step
 //! toward it. Thin evidence moves nothing, and a dial the learner set themselves lately is left alone.
 
-use contract::{Author, ChatMessage, DialId, DialMove, LearningProfile, LessonChoice, MoveSource, StuckRung, WidgetKind};
+use contract::{
+    Author, ChatMessage, DialId, DialMove, LearningProfile, LessonChoice, MoveSource, StuckRung, WidgetKind,
+};
 
 use super::{By, JUST_TELL_ME, get, set, turn};
 use crate::Ms;
@@ -111,7 +113,11 @@ fn count(messages: &[ChatMessage]) -> Counts {
         if last_graded == Some(false) && ok {
             c.fixed += 1;
         }
-        if ok { c.right += 1 } else { c.wrong += 1 }
+        if ok {
+            c.right += 1
+        } else {
+            c.wrong += 1
+        }
         match after_picture {
             Some(true) => add(&mut c.pic, ok),
             Some(false) => add(&mut c.text, ok),
@@ -159,7 +165,11 @@ pub fn signals(s: &Session) -> Vec<Signal> {
             target: 100.0 * ratio(c.tries, starts),
             why: from(format!(
                 "you pressed {}",
-                presses(&[("Let me try one", c.tries), ("Show me another example", c.examples), ("Just tell me", c.tells)])
+                presses(&[
+                    ("Let me try one", c.tries),
+                    ("Show me another example", c.examples),
+                    ("Just tell me", c.tells)
+                ])
             )),
         });
     }
@@ -168,7 +178,10 @@ pub fn signals(s: &Session) -> Vec<Signal> {
         out.push(Signal {
             dial: DialId::Pace,
             target: 100.0 * ratio(c.got, paced),
-            why: from(format!("you pressed {}", presses(&[("Got it", c.got), ("Explain it differently", c.differently)]))),
+            why: from(format!(
+                "you pressed {}",
+                presses(&[("Got it", c.got), ("Explain it differently", c.differently)])
+            )),
         });
     }
     if c.steps >= MIN_STEPS_FOR_WHY {

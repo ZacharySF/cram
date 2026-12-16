@@ -149,11 +149,11 @@ export function tones(p: Palette) {
 }
 
 /**
- * The CRAM mark's colours in a palette (Logo.svelte, the favicon): the solid C in the main colour in use, its dither
- * dissolving through the world's sweep. Dusk with its own accent gives the brand mark: coral, apricot, sky.
+ * The CRAM mark's colours (Logo.svelte, the favicon): the solid C in the palette's main colour, its dither dissolving
+ * into the chat colour `chat`, and the exam dot in the chat colour too. With the chat matching, all one colour.
  */
-export function markStops(p: Palette): [string, string, string] {
-	return [p.accent, p.a2, p.a3];
+export function markColours(p: Palette, chat: string): { stops: [string, string, string]; dot: string } {
+	return { stops: [p.accent, p.accent, chat], dot: chat };
 }
 
 /** The palette as `--dx-*` variables: lab.css derives every neutral token from `--dx-h` and `--dx-c` on a `.dx`. */

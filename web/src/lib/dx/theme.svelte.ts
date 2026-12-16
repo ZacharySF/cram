@@ -13,7 +13,7 @@ import { getContext, setContext } from 'svelte';
 import type { PaletteId } from '../api/bindings.ts';
 import { hexHue } from './colour.ts';
 import { levelTile, rampTile } from './dither.ts';
-import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, markStops, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
+import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, markColours, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
 
 /**
  * How a dithered fill draws its dots. `anchor`: every dot a fixed share of its cell (a visible mesh). `fine` (the
@@ -133,8 +133,6 @@ class Theme {
 	p = $derived(this.#resolve(this.course));
 	/** its neutrals as colours, for canvases */
 	neutrals = $derived(tones(this.p));
-	/** the logo mark's colours (Logo.svelte and the favicon): the palette's own, never the Cat tutor's rainbow */
-	mark = $derived(markStops(this.p));
 
 	/** your side of a chat: fill and readable text */
 	chatColour = $derived.by(() => {
@@ -143,6 +141,10 @@ class Theme {
 		const h = c === 'custom' ? this.chatHue : (SWATCHES.find((s) => s.id === c)?.hue ?? this.hue);
 		return { fill: hueAccent(h), ink: hueInk(h) };
 	});
+	/** the chat colour for what is painted once (the sky, the logo): the palette's own accent when matching, never the Cat tutor's rainbow */
+	chatStill = $derived(this.chat === 'match' ? this.p.accent : this.chatColour.fill);
+	/** the logo mark's colours (Logo.svelte and the favicon): the main colour dissolving into the chat colour */
+	mark = $derived(markColours(this.p, this.chatStill));
 
 	/** quiz feedback hues, kept apart from the accent */
 	feedback = $derived({ right: apart(this.hue, RIGHT) < 45 ? RIGHT_NEAR_PURPLE : RIGHT, wrong: WRONG });

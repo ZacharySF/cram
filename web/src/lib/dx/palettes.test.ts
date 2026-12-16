@@ -2,7 +2,7 @@
 // course's own look), and the colours and variables a palette gives canvases and a scoped `.dx` element
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PALETTES, PALETTE_IDS, hueAccent, hueInk, lookOf, markStops, paletteVars, resolvePalette, tones } from './palettes.ts';
+import { PALETTES, PALETTE_IDS, hueAccent, hueInk, lookOf, markColours, paletteVars, resolvePalette, tones } from './palettes.ts';
 
 const OKLCH = /^oklch\(\s*[\d.]+\s+[\d.]+\s+[\d.]+\s*\)$/;
 
@@ -61,14 +61,15 @@ test('a palette as variables for a scoped .dx element', () => {
 	assert.ok(v.includes(`--dx-a3: ${PALETTES.moss.a3}`));
 });
 
-test('the logo mark leads with the main colour in use and dissolves through the world’s sweep', () => {
-	// Dusk with its own accent is the brand mark: coral, apricot, sky
-	assert.deepEqual(markStops(PALETTES.dusk), ['oklch(0.72 0.15 32)', 'oklch(0.83 0.11 68)', 'oklch(0.78 0.09 228)']);
+test('the logo mark is the main colour in use, dissolving into the chat colour, its dot in the chat colour', () => {
 	for (const id of PALETTE_IDS) {
 		const p = PALETTES[id];
-		assert.equal(markStops(p)[0], p.accent);
-		assert.deepEqual(markStops(p).slice(1), [p.a2, p.a3]);
+		const m = markColours(p, hueAccent(250));
+		assert.deepEqual(m.stops, [p.accent, p.accent, hueAccent(250)]);
+		assert.equal(m.dot, hueAccent(250));
 	}
+	// a chat matching the main colour leaves the mark in the main colour alone
+	assert.deepEqual(markColours(PALETTES.dusk, PALETTES.dusk.accent), { stops: Array(3).fill(PALETTES.dusk.accent), dot: PALETTES.dusk.accent });
 	const teal = resolvePalette({ world: 'dusk', accentHue: 190, course: null });
-	assert.equal(markStops(teal)[0], hueAccent(190));
+	assert.equal(markColours(teal, hueAccent(30)).stops[0], hueAccent(190));
 });

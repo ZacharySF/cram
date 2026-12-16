@@ -1,7 +1,7 @@
 // node --test: the night sky behind every page (sky.ts): where its stars fall and how bright, and its glow
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SKY_CELL, dust, glowAt, stars } from './sky.ts';
+import { SKY_CELL, dotGrid, dust, glowAt, stars } from './sky.ts';
 
 const key = (s: { x: number; y: number }) => `${s.x.toFixed(3)},${s.y.toFixed(3)}`;
 
@@ -101,4 +101,24 @@ test('the glow’s dust threshold is even and never repeats like a tile', () => 
 	assert.ok(Math.abs(sum / (n * n) - 0.5) < 0.01);
 	assert.equal(same, 0);
 	assert.equal(dust(5, 9), dust(5, 9));
+});
+
+test('every dot is the same whole number of device pixels at any screen scale', () => {
+	// a fractional scale stretched 1 CSS px dots into a mix of 1 and 2 device px: stripes and blotches
+	for (const [W, H, ratio, k] of [
+		[1400, 900, 1, 1],
+		[1750, 1125, 1.25, 1],
+		[2100, 1350, 1.5, 2],
+		[2450, 1575, 1.75, 2],
+		[2800, 1800, 2, 2],
+		[4200, 2700, 3, 3]
+	]) {
+		const g = dotGrid(W, H, ratio);
+		assert.equal(g.k, k, `scale ${ratio}`);
+		assert.ok(Number.isInteger(g.w) && Number.isInteger(g.h));
+		// the grid covers the canvas, overshooting by less than one dot
+		assert.ok(g.w * g.k >= W && (g.w - 1) * g.k < W);
+		assert.ok(g.h * g.k >= H && (g.h - 1) * g.k < H);
+	}
+	assert.equal(dotGrid(800, 600, 0.5).k, 1, 'never under a device pixel');
 });

@@ -82,7 +82,6 @@ pub struct SharedCourse {
 #[serde(rename_all = "camelCase")]
 pub struct SharedSettings {
     pub target_retention: f64,
-    pub daily_minutes: [u16; 7],
     pub mastery_threshold: f64,
     pub gating: Gating,
     pub new_cards_per_day: u16,
@@ -96,7 +95,6 @@ impl SharedSettings {
     pub fn from_settings(s: &CourseSettings) -> Self {
         Self {
             target_retention: s.target_retention,
-            daily_minutes: s.daily_minutes,
             mastery_threshold: s.mastery_threshold,
             gating: s.gating,
             new_cards_per_day: s.new_cards_per_day,
@@ -110,7 +108,6 @@ impl SharedSettings {
     pub fn into_settings(self, model: String) -> CourseSettings {
         CourseSettings {
             target_retention: self.target_retention,
-            daily_minutes: self.daily_minutes,
             mastery_threshold: self.mastery_threshold,
             gating: self.gating,
             new_cards_per_day: self.new_cards_per_day,

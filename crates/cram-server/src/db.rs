@@ -41,6 +41,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
     include_str!("../migrations/023_learning_sessions.sql"),
+    include_str!("../migrations/027_no_daily_minutes.sql"),
 ];
 
 #[derive(Clone)]
@@ -1321,27 +1322,6 @@ pub fn widget_key(c: &Connection, widget_id: &str) -> ApiResult<Option<(String, 
 
 pub fn set_entry_id(c: &Connection, message_id: &str, entry_id: &str) -> ApiResult<()> {
     c.execute("UPDATE chat_messages SET entry_id=?2 WHERE id=?1", params![message_id, entry_id])?;
-    Ok(())
-}
-
-// ───────────────────────────── day overrides ─────────────────────────────
-
-pub fn overrides(c: &Connection, course_id: &str) -> ApiResult<Vec<DayOverride>> {
-    all(c, "SELECT day, minutes FROM day_overrides WHERE course_id = ?1 ORDER BY day", [course_id], |r| {
-        Ok(DayOverride { day: r.get(0)?, minutes: r.get(1)? })
-    })
-}
-
-pub fn replace_overrides(c: &mut Connection, course_id: &str, list: &[DayOverride]) -> ApiResult<()> {
-    let tx = c.transaction()?;
-    tx.execute("DELETE FROM day_overrides WHERE course_id = ?1", [course_id])?;
-    for o in list {
-        tx.execute(
-            "INSERT OR REPLACE INTO day_overrides (course_id, day, minutes) VALUES (?1, ?2, ?3)",
-            params![course_id, o.day, o.minutes],
-        )?;
-    }
-    tx.commit()?;
     Ok(())
 }
 

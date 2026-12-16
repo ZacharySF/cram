@@ -19,11 +19,11 @@ pub mod share;
 mod testutil;
 
 pub use contract::{
-    ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, DayOverride,
-    Difficulty, FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory,
-    Mistake, Ms, NextDue, Phase, Plan, PlanDay, PlanFit, PlanItem, PlanItemKind, Prereq, Question, QuestionKind, Quiz,
-    QuizConfig, QuizKind, QuizStatus, Rating, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit,
-    UnitState, UnitStatus, WeakObjective,
+    ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, Difficulty,
+    FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory, Mistake, Ms,
+    NextDue, Phase, Plan, PlanDay, PlanItem, PlanItemKind, PlanPace, Prereq, Question, QuestionKind, Quiz, QuizConfig,
+    QuizKind, QuizStatus, Rating, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit, UnitState,
+    UnitStatus, WeakObjective,
 };
 
 /// Milliseconds per minute.

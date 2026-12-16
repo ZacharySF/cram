@@ -494,12 +494,11 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                         "subject": { "type": "string", "description": "What the course is about in words (\"Calculus III\"). Empty if not said." },
                         "examAt": { "type": "string", "description": "Local date of the exam, \"YYYY-MM-DD\", or with the time \"YYYY-MM-DDTHH:MM\" (24-hour). Today or later. Empty if no date was said." },
                         "examLabel": { "type": "string", "description": "What the exam is called: \"Final exam\", \"Midterm 2\", \"Exam 3\". Empty if not said." },
-                        "minutesPerDay": { "type": "integer", "minimum": 0, "maximum": 600, "description": "Minutes a day they can study; 0 if not said." },
                         "topics": list("Topics the course or exam covers, each a short noun phrase in their words."),
                         "worries": list("What they are worried about or struggle with, each a short noun phrase."),
                         "materialHints": list("Material they mentioned (a textbook and its chapters, slides, notes, a website), each a short phrase.")
                     },
-                    "required": ["course", "subject", "examAt", "examLabel", "minutesPerDay", "topics", "worries", "materialHints"]
+                    "required": ["course", "subject", "examAt", "examLabel", "topics", "worries", "materialHints"]
                 }),
             )
         }
@@ -683,7 +682,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
-    let (logs, overrides, primed, struggling) = ctx
+    let (logs, primed, struggling) = ctx
         .app
         .db
         .call(move |c| {
@@ -700,7 +699,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                 .filter(|r| r.struggling && r.question.unit_id == uid)
                 .map(|r| r.question)
                 .collect();
-            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed, struggling))
+            Ok((db::logs(c, &id)?, primed, struggling))
         })
         .await
         .map_err(api)?;
@@ -759,7 +758,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         })
         .collect();
     // The depth, minute budget and refreshers the plan gives this unit, when it is in the plan.
-    let crunch = plan::build(&s.view(), &overrides, &logs, clk)
+    let crunch = plan::build(&s.view(), &logs, clk)
         .units
         .into_iter()
         .find(|x| x.unit_id == unit.id && x.depth.is_some())
@@ -826,12 +825,11 @@ fn latest_quiz(q: &Quiz, unit_id: &str) -> Value {
 async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let id = ctx.course_id.clone();
-    let (logs, overrides) =
-        ctx.app.db.call(move |c| Ok((db::logs(c, &id)?, db::overrides(c, &id)?))).await.map_err(api)?;
+    let logs = ctx.app.db.call(move |c| db::logs(c, &id)).await.map_err(api)?;
     let clk = clock();
     let view = s.view();
     let ins = insights::build(&view, &logs, &s.quizzes, clk);
-    let p = plan::build(&view, &overrides, &logs, clk);
+    let p = plan::build(&view, &logs, clk);
     let titles: HashMap<&str, &str> = s.units.iter().map(|u| (u.id.as_str(), u.title.as_str())).collect();
     let states = graph::unit_states(&view, clk);
     let due: Vec<Value> = states
@@ -852,7 +850,7 @@ async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
         "leeches": leeches,
         "dueNow": due,
         "today": p.days.first(),
-        "planFit": p.fit,
+        "planPace": p.pace,
         "planNotes": p.notes,
     });
     Ok(Outcome::ok(out, "Checked your progress"))

@@ -21,7 +21,6 @@ pub const QUOTE_MAX: usize = 300;
 pub fn default_settings() -> CourseSettings {
     CourseSettings {
         target_retention: 0.9,
-        daily_minutes: [60, 60, 60, 60, 60, 90, 90],
         mastery_threshold: 0.8,
         gating: Gating::Auto,
         new_cards_per_day: 20,
@@ -466,10 +465,9 @@ impl App {
             .call(move |c| {
                 let s = Snapshot::load(c, &q.course_id)?;
                 let logs = db::logs(c, &q.course_id)?;
-                let overrides = db::overrides(c, &q.course_id)?;
                 let clk = clock();
                 // During a crunch only covered units' cards are scheduled before the exam.
-                let scoped: Vec<Card> = match crunch::review_scope_for(&s.view(), &overrides, clk) {
+                let scoped: Vec<Card> = match crunch::review_scope_for(&s.view(), clk) {
                     Some(units) => s.cards.iter().filter(|c| units.contains(&c.unit_id)).cloned().collect(),
                     None => s.cards.clone(),
                 };
@@ -515,25 +513,6 @@ impl App {
 
     pub async fn plan(&self, course_id: String) -> ApiResult<Plan> {
         self.db.call(move |c| plan_in(c, &course_id)).await
-    }
-
-    pub async fn set_overrides(&self, course_id: String, list: Vec<DayOverride>) -> ApiResult<Plan> {
-        for o in &list {
-            if chrono::NaiveDate::parse_from_str(&o.day, "%Y-%m-%d").is_err() {
-                return Err(ApiErr::bad(format!("“{}” is not a YYYY-MM-DD day.", o.day)));
-            }
-        }
-        let id = course_id.clone();
-        let plan = self
-            .db
-            .call(move |c| {
-                db::course(c, &id)?;
-                db::replace_overrides(c, &id, &list)?;
-                plan_in(c, &id)
-            })
-            .await?;
-        self.emit(Event::PlanChanged { course_id });
-        Ok(plan)
     }
 
     pub async fn insights(&self, course_id: String) -> ApiResult<Insights> {
@@ -661,10 +640,9 @@ pub fn link_in(c: &Connection, p: &Prereq) -> ApiResult<String> {
 /// The course's plan, with the one-time gating notice for a week after the migration moved it to Auto.
 pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let s = Snapshot::load(c, course_id)?;
-    let overrides = db::overrides(c, course_id)?;
     let logs = db::logs(c, course_id)?;
     let clk = clock();
-    let mut p = plan::build(&s.view(), &overrides, &logs, clk);
+    let mut p = plan::build(&s.view(), &logs, clk);
     if s.course.settings.gating == Gating::Auto
         && db::gating_auto_at(c, course_id)?.is_some_and(|at| clk.now - at < GATING_NOTICE_MS)
     {

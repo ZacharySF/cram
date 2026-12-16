@@ -80,7 +80,6 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/quizzes/{id}/reflect", post(reflect))
         .route("/quizzes/{id}/finish", post(finish_quiz))
         .route("/courses/{id}/plan", get(plan))
-        .route("/courses/{id}/overrides", axum::routing::put(overrides))
         .route("/courses/{id}/insights", get(insights))
         .route("/courses/{id}/priming", get(current_priming).post(start_priming))
         .route("/courses/{id}/priming/skip", post(skip_priming))
@@ -630,10 +629,6 @@ async fn finish_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
 
 async fn plan(State(app): S, Path(id): Path<String>) -> J<Plan> {
     Ok(Json(app.plan(id).await?))
-}
-
-async fn overrides(State(app): S, Path(id): Path<String>, Json(list): Json<Vec<DayOverride>>) -> J<Plan> {
-    Ok(Json(app.set_overrides(id, list).await?))
 }
 
 async fn insights(State(app): S, Path(id): Path<String>) -> J<Insights> {

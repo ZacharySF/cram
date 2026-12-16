@@ -56,8 +56,6 @@ pub struct CourseSettings {
     /// FSRS desired retention, 0.70–0.97. Higher = more reviews.
     #[specta(type = Num)]
     pub target_retention: f64,
-    /// Minutes available per weekday, Monday first. 0 = rest day.
-    pub daily_minutes: [u16; 7],
     /// Score (0–1) a checkpoint quiz needs to mark its unit mastered.
     #[specta(type = Num)]
     pub mastery_threshold: f64,
@@ -818,10 +816,11 @@ pub struct Plan {
     #[specta(type = Num)]
     pub generated_at: Ms,
     pub days: Vec<PlanDay>,
-    pub fit: PlanFit,
-    /// Plain-language notes: "Two units moved to the weekend", "Mock exam on Dec 12".
+    /// How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead.
+    pub pace: Option<PlanPace>,
+    /// Plain-language notes: "Mock exam on Dec 12".
     pub notes: Vec<String>,
-    /// The shape of the plan, chosen from usable minutes and nights left. Old clients may ignore it.
+    /// The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it.
     #[serde(default)]
     pub mode: PlanMode,
     /// Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam.
@@ -846,8 +845,6 @@ pub struct Plan {
 #[serde(rename_all = "camelCase")]
 pub struct PlanDay {
     pub day: Day,
-    /// Minutes available that day (from settings or a per-day override).
-    pub available: u16,
     pub items: Vec<PlanItem>,
     pub is_exam_day: bool,
     /// Sleep window that day, `HH:MM`, shown as the bedtime line.
@@ -897,25 +894,19 @@ pub enum PlanItemKind {
     Break,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+/// How the learner stands against the plan, counted in units. The plan always follows what is done: units left
+/// from earlier days roll forward and the days left are rebalanced, and finishing early moves the rest up.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
-pub enum PlanFit {
-    /// Everything fits with room to spare.
-    Comfortable,
-    /// Fits, using most available time.
-    Tight,
-    /// Does not fit; this many more minutes are needed. The plan still orders by exam weight.
-    Over { short_minutes: u32 },
-    /// No exam date: a rolling 14-day plan.
-    Open,
-}
-
-/// Per-day availability override (e.g. a day with another exam).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DayOverride {
-    pub day: Day,
-    pub minutes: u16,
+pub enum PlanPace {
+    /// Doing what the plan asks.
+    OnTrack,
+    /// This many units done beyond what the plan asked; the rest moved up.
+    Ahead { units: u32 },
+    /// This many units the plan asked for are not done; they are already spread over the days left.
+    Behind { units: u32 },
+    /// Nothing left to learn: reviews only (also once the exam is over).
+    Done,
 }
 
 // ───────────────────────────── insights ─────────────────────────────
@@ -1971,8 +1962,6 @@ pub struct Heard {
     pub exam_day: Option<String>,
     /// Exam time, `HH:MM`.
     pub exam_time: Option<String>,
-    /// Minutes a day they can study.
-    pub minutes_per_day: Option<u16>,
     pub topics: Vec<String>,
     /// What the learner is worried about.
     pub worries: Vec<String>,
@@ -3004,8 +2993,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         PlanDay,
         PlanItem,
         PlanItemKind,
-        PlanFit,
-        DayOverride,
+        PlanPace,
         Insights,
         ForecastPoint,
         CalibrationBin,
@@ -3212,11 +3200,9 @@ pub enum PlanMode {
     OneNight,
     /// 2–3 nights.
     Short,
-    /// 4+ nights and it fits: the classic plan.
+    /// 4+ nights: the adaptive day-by-day plan.
     #[default]
     Full,
-    /// 4+ nights and it doesn't fit: classic rituals, triaged.
-    FullOver,
     /// No exam date: rolling plan.
     Open,
     /// The exam is over.

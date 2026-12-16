@@ -11,8 +11,8 @@ use contract::{CramBlock, CramBlockStatus, Depth, Familiarity, PlanMode, Priming
 use crate::graph::{descendants, known_unproven, order_by, raw_states, topo_order};
 use crate::plan::{self, item, plural};
 use crate::{
-    Clock, Course, CourseView, DAY, Day, DayOverride, Id, MINUTE, Ms, Phase, Plan, PlanDay, PlanFit, PlanItem,
-    PlanItemKind, ReviewLog, Unit, day_string, weekday,
+    Clock, Course, CourseView, DAY, Day, Id, MINUTE, Ms, Phase, Plan, PlanDay, PlanItem, PlanItemKind, ReviewLog, Unit,
+    day_string, weekday,
 };
 
 /// No study in the last minutes before the exam.
@@ -25,6 +25,9 @@ const EXAM_MORNING_LEAD_MIN: i64 = 75;
 const MORNING_LEARNING_MIN: i64 = 120;
 const DEFAULT_WAKE: i64 = 7 * 60 + 30;
 const DEFAULT_BEDTIME: i64 = 23 * 60 + 30;
+/// The most study one day of cramming holds (exam morning aside): there is no daily time setting, and a plan of every
+/// waking hour helps no one.
+const CRAM_DAY_MINUTES: u32 = 4 * 60;
 /// Last look: under this many usable minutes, or the exam starts within `LAST_LOOK_LEAD_MIN`.
 const LAST_LOOK_USABLE: u32 = 60;
 const LAST_LOOK_LEAD_MIN: i64 = 90;
@@ -65,7 +68,7 @@ const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 #[derive(Debug, Clone, PartialEq)]
 pub struct Horizon {
     pub mode: PlanMode,
-    /// Study minutes left: each day's window (sleep removed, the exam buffer removed) clipped to its daily cap.
+    /// Study minutes left: each day's window (sleep removed, the exam buffer removed), at most a cram day's worth.
     pub usable_minutes: u32,
     /// Sleeps between now and the exam.
     pub nights: u32,
@@ -79,13 +82,11 @@ pub struct DayWindow {
     pub day: Day,
     pub start: Ms,
     pub end: Ms,
-    /// Minutes of study that day: the window, clipped to the daily cap (exam morning is not capped).
+    /// Minutes of study that day: the window, at most `CRAM_DAY_MINUTES` (exam morning is not capped).
     pub minutes: u32,
     pub exam_day: bool,
     /// When sleep starts that evening; `None` on the exam day.
     pub bedtime: Option<Ms>,
-    /// The daily cap, not the window, set the minutes.
-    pub capped: bool,
 }
 
 /// How deep each unit not yet known is covered.
@@ -101,7 +102,7 @@ pub struct Selection {
 }
 
 /// Usable minutes, nights and the mode for a course at `clock`.
-pub fn horizon(course: &Course, overrides: &[DayOverride], clock: Clock) -> Horizon {
+pub fn horizon(course: &Course, clock: Clock) -> Horizon {
     let empty = |mode| Horizon { mode, usable_minutes: 0, nights: 0, days: Vec::new(), exam_at: course.exam_at };
     let Some(exam) = course.exam_at else { return empty(PlanMode::Open) };
     let now = clock.now;
@@ -139,12 +140,7 @@ pub fn horizon(course: &Course, overrides: &[DayOverride], clock: Clock) -> Hori
             continue;
         }
         let window = u32::try_from((to - from) / MINUTE).unwrap_or(0);
-        let cap = if n == exam_day {
-            window
-        } else {
-            let day = day_string(n);
-            u32::from(overrides.iter().find(|o| o.day == day).map_or(settings.daily_minutes[weekday(n)], |o| o.minutes))
-        };
+        let cap = if n == exam_day { window } else { CRAM_DAY_MINUTES };
         let label = clock.day_of(from);
         match days.last_mut() {
             // A window running past midnight joins the day it ends up in.
@@ -160,7 +156,6 @@ pub fn horizon(course: &Course, overrides: &[DayOverride], clock: Clock) -> Hori
                 minutes: window.min(cap),
                 exam_day: n == exam_day,
                 bedtime,
-                capped: cap < window,
             }),
         }
     }
@@ -194,8 +189,8 @@ pub fn review_scope(sel: &Selection) -> Vec<Id> {
 
 /// The review queue's scope right now: `None` when every card is reviewed as usual (classic, open or after the
 /// exam), else only cards of these units are scheduled before the exam.
-pub fn review_scope_for(view: &CourseView, overrides: &[DayOverride], clock: Clock) -> Option<Vec<Id>> {
-    let p = plan::build(view, overrides, &[], clock);
+pub fn review_scope_for(view: &CourseView, clock: Clock) -> Option<Vec<Id>> {
+    let p = plan::build(view, &[], clock);
     if matches!(p.mode, PlanMode::Full | PlanMode::Open | PlanMode::After) {
         return None;
     }
@@ -209,42 +204,23 @@ pub fn review_scope_for(view: &CourseView, overrides: &[DayOverride], clock: Clo
     )
 }
 
-/// Units Auto gating opens: when time is short, every unit the plan covers is learnable now.
+/// Units Auto gating opens: when time is short, every unit the plan covers is learnable now. With 4+ nights the
+/// plan spreads every unit over the days left, so nothing opens early.
 pub(crate) fn auto_unlocked(view: &CourseView, clock: Clock) -> HashSet<Id> {
-    let h = horizon(view.course, &[], clock);
-    let h = match h.mode {
-        PlanMode::Open | PlanMode::After => return HashSet::new(),
-        PlanMode::Full if classic_fits(view, &h, clock) => return HashSet::new(),
-        PlanMode::Full => Horizon { mode: PlanMode::FullOver, ..h },
-        _ => h,
-    };
+    let h = horizon(view.course, clock);
+    if matches!(h.mode, PlanMode::Full | PlanMode::Open | PlanMode::After) {
+        return HashSet::new();
+    }
     crunch(view, &h, &[], clock).selection.units.into_iter().filter(|u| u.depth.is_some()).map(|u| u.unit_id).collect()
 }
 
-/// Rough fit check for Auto gating with 4+ nights: the classic plan's learning minutes against the study minutes
-/// before the no-new-learning window.
-fn classic_fits(view: &CourseView, h: &Horizon, clock: Clock) -> bool {
-    let Some(exam) = h.exam_at else { return true };
-    let last = clock.day_number(exam) - 3;
-    let room: u32 = h.days.iter().filter(|d| clock.day_number(d.start) <= last).map(|d| d.minutes).sum();
-    let need: u32 = candidates(view, clock).iter().map(|c| plan::unit_plan_minutes(c.unit, c.level)).sum();
-    need <= room
-}
-
-/// Fills the time-aware fields of a classic (Full or Open) plan.
+/// Fills the time-aware fields of an adaptive (Full or Open) plan.
 pub(crate) fn describe_classic(p: &mut Plan, view: &CourseView, h: &Horizon, clock: Clock) {
     let sel = classic_selection(view, h, clock);
     p.mode = h.mode;
     p.usable_minutes = h.usable_minutes;
     p.coverage = sel.coverage;
     p.units = sel.units;
-    p.one_more_hour = None;
-    p.headline = match (h.mode, h.exam_at) {
-        (PlanMode::Full, Some(exam)) => {
-            format!("You have about {} before {}; every unit fits.", hours(h.usable_minutes), exam_moment(exam, clock))
-        }
-        _ => "No exam date: a rolling two-week plan.".into(),
-    };
 }
 
 fn classic_selection(view: &CourseView, h: &Horizon, clock: Clock) -> Selection {
@@ -277,7 +253,7 @@ pub(crate) fn build(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: C
         course_id: view.course.id.clone(),
         generated_at: clock.now,
         days: c.days,
-        fit: c.fit,
+        pace: None,
         notes: c.notes,
         mode: h.mode,
         usable_minutes: h.usable_minutes,
@@ -650,7 +626,6 @@ fn one_more_hour(cands: &[Cand], depths: &[Option<Depth>], budget: i64, max_dept
 struct Crunch {
     selection: Selection,
     days: Vec<PlanDay>,
-    fit: PlanFit,
     notes: Vec<String>,
     headline: String,
 }
@@ -711,8 +686,7 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
         let due =
             view.cards.iter().filter(|c| !c.suspended && c.memory.phase != Phase::New && c.memory.due <= clock.now);
         let n = due.count();
-        let mut day =
-            PlanDay { day: day_string(today), available: 0, items: Vec::new(), is_exam_day: false, bedtime: None };
+        let mut day = PlanDay { day: day_string(today), items: Vec::new(), is_exam_day: false, bedtime: None };
         if n > 0 {
             day.items.push(ritual(
                 PlanItemKind::Review,
@@ -725,7 +699,6 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
         return Crunch {
             selection: Selection { units: Vec::new(), coverage: 0.0, one_more_hour: None, scope },
             days: vec![day],
-            fit: PlanFit::Open,
             notes,
             headline: "The exam is over. Reviews keep it fresh; set a new exam date to plan again.".into(),
         };
@@ -760,8 +733,6 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
     let prime = course.priming == PrimingStatus::NotStarted && unproven && mode != PlanMode::LastLook;
     let study_days: Vec<&DayWindow> = h.days.iter().filter(|d| !d.exam_day).collect();
     let eve = study_days.last().map(|d| d.day.clone());
-    let mock_day = (mode == PlanMode::FullOver && course.settings.mock_exam_days_before > 0)
-        .then(|| day_string(exam_day - i64::from(course.settings.mock_exam_days_before)));
 
     // `squeeze` trims rituals so the once-over floor fits: 1 drops the optional ones (spaced review, mocks,
     // consolidation, Find what you know) and recall blocks (once-overs carry their own recall cards), 2 also
@@ -819,7 +790,7 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
                 if squeeze >= 3 {
                     return f;
                 }
-                if matches!(mode, PlanMode::Short | PlanMode::FullOver) && seen_study_day && squeeze == 0 {
+                if mode == PlanMode::Short && seen_study_day && squeeze == 0 {
                     f.head.push(ritual(
                         PlanItemKind::Review,
                         "Spaced review: earlier days' units",
@@ -827,18 +798,8 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
                     ));
                 }
                 seen_study_day = true;
-                if squeeze == 0 {
-                    if mock_day.as_deref() == Some(f.day.as_str()) && !is_eve {
-                        f.tail.push(ritual(PlanItemKind::Mock, "Mock exam", plan::MOCK_MINUTES));
-                    }
-                    if is_eve && mini_mock {
-                        f.tail.push(ritual(PlanItemKind::MiniMock, "Mini mock: covered units", MINI_MOCK_MINUTES));
-                    }
-                    if is_eve && mode == PlanMode::FullOver {
-                        let states = raw_states(view, clock);
-                        let title = plan::consolidate_title(view.units, &states);
-                        f.tail.push(item(PlanItemKind::Consolidate, None, title, plan::CONSOLIDATE_MINUTES));
-                    }
+                if squeeze == 0 && is_eve && mini_mock {
+                    f.tail.push(ritual(PlanItemKind::MiniMock, "Mini mock: covered units", MINI_MOCK_MINUTES));
                 }
                 let recap = if is_eve && mode == PlanMode::OneNight {
                     "Recall tonight's units before bed"
@@ -967,7 +928,6 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
         }
         days.push(PlanDay {
             day: f.day,
-            available: f.window.map_or(0, |w| u16::try_from(w.minutes).unwrap_or(u16::MAX)),
             items,
             is_exam_day,
             bedtime: f.window.and_then(|w| w.bedtime).map(|b| hhmm(b, clock, true)),
@@ -991,14 +951,6 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
             skipped.join(", ")
         ));
     }
-    for w in h.days.iter().filter(|w| w.capped && !w.exam_day) {
-        let n = clock.day_number(w.start);
-        notes.push(format!(
-            "{} is capped at your {} study minutes; raise it for that day to go deeper.",
-            WEEKDAYS[weekday(n)],
-            w.minutes
-        ));
-    }
     if let Some(w) = study_days.last()
         && let Some(b) = w.bedtime
     {
@@ -1016,23 +968,6 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
             );
         }
     }
-    let used: u32 = days
-        .iter()
-        .flat_map(|d| &d.items)
-        .filter(|it| it.kind != PlanItemKind::Prime)
-        .map(|it| u32::from(it.minutes))
-        .sum();
-    let fit = if skipped.is_empty() {
-        if used > 0 && f64::from(used) >= 0.85 * f64::from(h.usable_minutes) {
-            PlanFit::Tight
-        } else {
-            PlanFit::Comfortable
-        }
-    } else {
-        let short_minutes =
-            cands.iter().zip(&depths).filter(|(_, d)| d.is_none()).map(|(c, _)| u32::from(c.floor)).sum();
-        PlanFit::Over { short_minutes }
-    };
     let when = exam_moment(exam, clock);
     let time = hours(h.usable_minutes);
     let headline = if mode == PlanMode::LastLook {
@@ -1057,7 +992,7 @@ fn crunch(view: &CourseView, h: &Horizon, logs: &[ReviewLog], clock: Clock) -> C
             plural(cands.len(), "unit")
         )
     };
-    Crunch { selection, days, fit, notes, headline }
+    Crunch { selection, days, notes, headline }
 }
 
 fn first_window(windows: &[DayWindow], today: i64, clock: Clock) -> usize {

@@ -1,7 +1,7 @@
 // node --test: code blocks in markdown (markdown.ts) are syntax highlighted, and stay escaped
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { render } from './markdown.ts';
+import { codeLanguage, render } from './markdown.ts';
 
 const fork = 'pid_t pid = fork();\nif (pid == 0) {\n    printf("child\\n");\n} else {\n    wait(NULL);\n}';
 
@@ -39,4 +39,44 @@ test('markup inside code is shown as text, never injected', () => {
 test('mermaid blocks are left for the diagram renderer', () => {
 	const html = render('```mermaid\ngraph TD; A-->B\n```');
 	assert.match(html, /^<div class="mermaid" data-src="graph TD; A--&gt;B"><pre><code>graph TD; A--&gt;B<\/code><\/pre><\/div>/);
+});
+
+// a passage quoted from a real tutor message: the indented lines under `>` are an indented code block to markdown
+const quoted =
+	"> Error 2: you said −∞ at 3+. Put in the side you're approaching from and read off the sign of each factor:\n" +
+	'> \n' +
+	">     every factor that doesn't go to zero → plug in the number\n" +
+	'>     the factor that goes to zero → 0+ or 0−, depending on the side\n' +
+	'> \n' +
+	'> A positive number over a tiny positive number is a huge positive number.';
+
+test('only code is coloured: prose in a code block stays plain', () => {
+	assert.equal(codeLanguage("every factor that doesn't go to zero → plug in the number\nthe factor that goes to zero → 0+ or 0−, depending on the side"), null);
+	assert.equal(codeLanguage('Four score and seven years ago our fathers brought forth on this continent a new nation,\nconceived in Liberty.'), null);
+	assert.equal(codeLanguage('The mitochondria (as the text puts it) is where the student(s) should look first.', 'quote'), null);
+	assert.equal(codeLanguage('if you can, return early', 'text'), 'text');
+});
+
+test('only code is coloured: code in a block is coloured', () => {
+	assert.equal(codeLanguage(fork, 'cpp'), 'cpp');
+	assert.equal(codeLanguage(fork, 'C++ main.cpp'), 'c++');
+	assert.equal(codeLanguage(fork), 'auto');
+	assert.equal(codeLanguage('def f(x):\n    return x + 1', 'notalanguage'), 'auto');
+	assert.equal(codeLanguage('a = 1\nb = a + 2'), 'auto');
+});
+
+test('a quoted prose passage renders without code colours', () => {
+	const html = render(quoted);
+	assert.match(html, /<blockquote>/);
+	assert.doesNotMatch(html, /hljs-/);
+	assert.match(html, /<pre><code class="hljs">every factor that doesn&#39;t go to zero|<pre><code class="hljs">every factor that doesn't go to zero/);
+});
+
+test('a typed prose answer shown back as code stays plain', () => {
+	assert.doesNotMatch(render('```\nThe reference changes b, so it prints 1 and then 11 because the copy is left alone.\n```'), /hljs-/);
+	assert.match(render('```\nint main() { return 0; }\n```'), /hljs-keyword/);
+});
+
+test('inline code is shown as code, uncoloured, as before', () => {
+	assert.equal(render('Use `fork()` here.').trim(), '<p>Use <code>fork()</code> here.</p>');
 });

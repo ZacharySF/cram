@@ -670,6 +670,8 @@ export type Event =
 { type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | 
 /**  The agent writing a quiz did something: one more line for its progress log. */
 { type: "quizProgress"; courseId: string; quizId: string; line: ProgressLine } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
+/**  Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed). */
+{ type: "shareProgress"; courseId: string; sent: number; total: number } | 
 /**  A priming session changed (questions ready, answer recorded, finished). */
 { type: "primingChanged"; courseId: string; sessionId: string } | 
 /**  A cram session changed (started, block done, re-planned, stopped). */

@@ -1,6 +1,7 @@
 /**
  * Sharing helpers the share and import screens have in common: the remembered author name, saving a downloaded
- * `.cram`, recognising one, and what an update did or would do, in words (docs/sharing.md).
+ * `.cram`, recognising one, a publish's upload progress, and what an update did or would do, in words
+ * (docs/sharing.md).
  */
 import type { Download } from './api/client.ts';
 import type { MergeReport } from './api/bindings.ts';
@@ -39,6 +40,18 @@ export function saveFile({ blob, filename }: Download): void {
 }
 
 export const isCram = (f: File) => /\.cram$/i.test(f.name);
+
+/** The most a course goes up in one request (the server's `MAX_PART_BYTES`); bigger ones go in parts. */
+export const ONE_REQUEST_BYTES = 50 * 1024 * 1024;
+
+/** How far a publish got (`shareProgress` events): bytes up so far, of the course's size. */
+export type ShareProgress = { sent: number; total: number };
+
+/** The upload worth showing: a course too big for one request takes a while; a smaller one is up at once. */
+export function uploadShown(p: ShareProgress | null): (ShareProgress & { fraction: number }) | null {
+	if (!p || p.total <= ONE_REQUEST_BYTES) return null;
+	return { fraction: Math.min(1, Math.max(0, p.sent / p.total)), sent: p.sent, total: p.total };
+}
 
 /** Whether a drag carries files (so Home can offer to take a `.cram`). */
 export const dragsFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');

@@ -15,7 +15,9 @@ mod hear;
 mod lab;
 mod learning;
 mod links;
+mod notes;
 mod ops;
+mod pagemap;
 mod photo;
 mod priming;
 mod quick;
@@ -122,6 +124,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     let db = Db::open(&data.join("cram.db")).context("opening the database")?;
     db.call(|c| {
         db::reset_chat_statuses(c)?;
+        db::fail_orphaned_notes(c)?;
         db::fail_orphaned_quizzes(c)
     })
     .await
@@ -145,6 +148,9 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         together: Together::new(TogetherConfig::from_env()),
         auth: Default::default(),
     });
+
+    // PDF sources get their page maps in the background, one book at a time.
+    pagemap::soon(&app);
 
     // Profile listing changes reach the account service in the background, retried until they do.
     tokio::spawn(account::run_listings(Arc::clone(&app)));

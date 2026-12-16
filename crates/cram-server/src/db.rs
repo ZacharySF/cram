@@ -15,7 +15,10 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
+mod notes;
 mod pins;
+
+pub use notes::*;
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
@@ -43,6 +46,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/023_learning_sessions.sql"),
     include_str!("../migrations/027_no_daily_minutes.sql"),
     include_str!("../migrations/029_update_check.sql"),
+    include_str!("../migrations/031_unit_notes.sql"),
 ];
 
 #[derive(Clone)]

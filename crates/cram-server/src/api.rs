@@ -32,7 +32,7 @@ use crate::guard::{self, Guard};
 use crate::learning;
 use crate::priming;
 use crate::share;
-use crate::{chat_images, cram, lab, quick, scheduler, sheet};
+use crate::{chat_images, cram, lab, notes, pagemap, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -62,6 +62,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/units", post(create_unit))
         .route("/units/{id}", patch(patch_unit).delete(delete_unit))
         .route("/units/{id}/start", post(start_unit))
+        .route("/units/{id}/notes", get(unit_notes).post(write_notes))
         .route("/prereqs", post(link).delete(unlink))
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
@@ -401,6 +402,7 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
         })
         .await?;
     app.emit(Event::GraphChanged { course_id });
+    pagemap::soon(&app);
     Ok(Json(sources))
 }
 
@@ -479,6 +481,7 @@ async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
         .await?;
     if s.kind != SourceKind::Link {
         let _ = tokio::fs::remove_file(&s.path).await;
+        pagemap::forget(&app, &s).await;
     }
     app.emit(Event::GraphChanged { course_id: s.course_id });
     Ok(StatusCode::NO_CONTENT)
@@ -717,6 +720,14 @@ async fn block_skip(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<Cr
 
 async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
     Ok(Json(cram::stop(&app, id).await?))
+}
+
+async fn unit_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
+    Ok(Json(notes::get(&app, id).await?))
+}
+
+async fn write_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
+    Ok(Json(notes::write(&app, id).await?))
 }
 
 async fn cram_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {

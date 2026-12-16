@@ -10,6 +10,9 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod notes;
+pub use notes::*;
+
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
 pub type Id = String;
@@ -1659,6 +1662,17 @@ pub enum Event {
     SheetChanged {
         course_id: Id,
     },
+    /// A unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`.
+    NotesChanged {
+        course_id: Id,
+        unit_id: Id,
+    },
+    /// The writer of a unit's notes did something: one more line for its progress.
+    NotesProgress {
+        course_id: Id,
+        unit_id: Id,
+        line: ProgressLine,
+    },
     /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
     /// `/api/auth/status` while one waits).
     AccountChanged,
@@ -3136,6 +3150,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         BranchChat,
         SendMessage,
         Event,
+        UnitNotes,
+        NotesStatus,
+        NotesCheck,
         NewCourse,
         NewQuickCram,
         QuickCram,

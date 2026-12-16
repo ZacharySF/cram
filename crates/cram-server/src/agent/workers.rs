@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use contract::*;
+use cram_core::learning::Learner;
 use cram_core::{fsrs, insights, quiz};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -84,13 +85,39 @@ impl Worker {
         tools: &[&str],
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
+        Self::spawn_as(app, course_id, prompt, tools, effort, false).await
+    }
+
+    /// `spawn` for a writer that teaches (the notes writer): how this learner learns goes into its prompt too.
+    pub async fn spawn_teaching(
+        app: &AppRef,
+        course_id: &str,
+        prompt: Prompt,
+        tools: &[&str],
+        effort: Option<Effort>,
+    ) -> Result<Worker, String> {
+        Self::spawn_as(app, course_id, prompt, tools, effort, true).await
+    }
+
+    async fn spawn_as(
+        app: &AppRef,
+        course_id: &str,
+        prompt: Prompt,
+        tools: &[&str],
+        effort: Option<Effort>,
+        teaching: bool,
+    ) -> Result<Worker, String> {
         let id = course_id.to_owned();
-        let (snap, sources) = app
+        let (snap, sources, profile) = app
             .db
-            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?)))
+            .call(move |c| {
+                let profile = if teaching { db::learning(c)? } else { None };
+                Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, profile))
+            })
             .await
             .map_err(|e| e.message)?;
-        let system = prompts::render(prompt, &snap.course, &[], &sources, None, clock());
+        let learner = Learner { profile: profile.as_ref(), mode: None, strictness: None };
+        let system = prompts::render(prompt, &snap.course, &[], &sources, teaching.then_some(&learner), clock());
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;

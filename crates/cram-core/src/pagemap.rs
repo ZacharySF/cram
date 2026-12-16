@@ -178,11 +178,8 @@ fn printed(line: &str) -> Option<u32> {
 fn candidates(text: &str) -> Vec<u32> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let k = lines.len();
-    let mut out: Vec<u32> = (0..k)
-        .filter(|&i| i < EDGE || i + EDGE >= k)
-        .filter_map(|i| printed(lines[i]))
-        .filter(|&n| n >= 1)
-        .collect();
+    let mut out: Vec<u32> =
+        (0..k).filter(|&i| i < EDGE || i + EDGE >= k).filter_map(|i| printed(lines[i])).filter(|&n| n >= 1).collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -518,11 +515,14 @@ mod tests {
         assert_eq!(map.page_of("16"), Some(22));
         assert_eq!(map.summary().as_deref(), Some("PDF 5–19 = pp. 1–15; PDF 22–40 = pp. 16–34"));
         // the contents page lists sections with page numbers: it is not where they start
-        assert_eq!(map.sections, [
-            Section { number: "1.1".into(), title: "Four Ways to Represent a Function".into(), page: 5 },
-            Section { number: "1.2".into(), title: "Mathematical Models".into(), page: 11 },
-            Section { number: "1.3".into(), title: "New Functions from Old Functions".into(), page: 17 },
-        ]);
+        assert_eq!(
+            map.sections,
+            [
+                Section { number: "1.1".into(), title: "Four Ways to Represent a Function".into(), page: 5 },
+                Section { number: "1.2".into(), title: "Mathematical Models".into(), page: 11 },
+                Section { number: "1.3".into(), title: "New Functions from Old Functions".into(), page: 17 },
+            ]
+        );
         assert_eq!(map.locate("Book §1.3 New Functions, pp. 6–8; assigned Exercises 1–5, p. 12"), [10, 11, 12, 16]);
         assert_eq!(map.locate("pages 15-16"), [19, 22]);
         // a section without pages: from its start to the next section's, the last one to the end

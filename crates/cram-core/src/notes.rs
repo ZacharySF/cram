@@ -415,7 +415,9 @@ fn close(o: Open) -> Result<Block, String> {
                 return Err(format!("Line {at}: an explain-it-back needs its prompt: `:::explain <the prompt>`."));
             }
             if o.items.is_empty() {
-                return Err(format!("Line {at}: an explain-it-back needs the key points an answer has, as a `-` list."));
+                return Err(format!(
+                    "Line {at}: an explain-it-back needs the key points an answer has, as a `-` list."
+                ));
             }
             Ok(Block::Explain { prompt: head, points: o.items })
         }
@@ -534,7 +536,9 @@ fn part_text(p: &Part) -> String {
             Block::Example { problem, steps } => {
                 std::iter::once(problem.as_str()).chain(steps.iter().flat_map(|s| [&*s.work, &*s.why])).collect()
             }
-            Block::Order { title, steps } => std::iter::once(title.as_str()).chain(steps.iter().map(|s| &**s)).collect(),
+            Block::Order { title, steps } => {
+                std::iter::once(title.as_str()).chain(steps.iter().map(|s| &**s)).collect()
+            }
             Block::Explain { prompt, points } => {
                 std::iter::once(prompt.as_str()).chain(points.iter().map(|s| &**s)).collect()
             }
@@ -630,10 +634,9 @@ pub fn check<'a>(notes: &Notes, goals: &[String], cite: bool, lookup: impl Fn(&s
                         ));
                     }
                 }
-                Lookup::Missing { pages } => r.misses.push(format!(
-                    "“{}” links PDF page {page}, past the end of the book ({pages} pages).",
-                    c.label
-                )),
+                Lookup::Missing { pages } => r
+                    .misses
+                    .push(format!("“{}” links PDF page {page}, past the end of the book ({pages} pages).", c.label)),
                 Lookup::Unchecked => {}
                 Lookup::Unknown => r.misses.push(format!(
                     "“{}” cites source {}, which isn't one of this course's sources.",
@@ -704,11 +707,10 @@ int main() { int a = 4; bump(a); std::cout << a; }
     fn notes_parse_into_parts_and_blocks() {
         let n = parse(NOTES).expect("parses");
         assert_eq!(n.lead, "A short lead.");
-        assert_eq!(n.parts.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), [
-            "The idea",
-            "Tangent line at a point",
-            "Pass by value"
-        ]);
+        assert_eq!(
+            n.parts.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+            ["The idea", "Tangent line at a point", "Pass by value"]
+        );
         assert_eq!(n.parts.iter().map(|p| p.goals.clone()).collect::<Vec<_>>(), [vec![1], vec![2, 3], vec![3]]);
         let idea = &n.parts[0].blocks;
         assert!(matches!(&idea[0], Block::Text(t) if t.starts_with("Differentiate both sides")));
@@ -763,16 +765,19 @@ int main() { int a = 4; bump(a); std::cout << a; }
     #[test]
     fn citations_carry_their_page_and_quote() {
         let md = r#"One [p. 209](source:S1?page=241 "the method of implicit differentiation"), two [p. 210](source:S1?page=242), the key [sheet](source:KEY) and [web](https://x.y)."#;
-        assert_eq!(citations(md).unwrap(), [
-            Cite {
-                label: "p. 209".into(),
-                source_id: "S1".into(),
-                page: Some(241),
-                quote: "the method of implicit differentiation".into()
-            },
-            Cite { label: "p. 210".into(), source_id: "S1".into(), page: Some(242), quote: String::new() },
-            Cite { label: "sheet".into(), source_id: "KEY".into(), page: None, quote: String::new() },
-        ]);
+        assert_eq!(
+            citations(md).unwrap(),
+            [
+                Cite {
+                    label: "p. 209".into(),
+                    source_id: "S1".into(),
+                    page: Some(241),
+                    quote: "the method of implicit differentiation".into()
+                },
+                Cite { label: "p. 210".into(), source_id: "S1".into(), page: Some(242), quote: String::new() },
+                Cite { label: "sheet".into(), source_id: "KEY".into(), page: None, quote: String::new() },
+            ]
+        );
         // a quote may hold brackets and parentheses
         let odd = r#"[p. 3](source:S1?page=5 "f(x) = [x]")"#;
         assert_eq!(citations(odd).unwrap()[0].quote, "f(x) = [x]");

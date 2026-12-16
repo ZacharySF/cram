@@ -457,6 +457,17 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "required": ["sections"]
             }),
         ),
+        "submit_notes" => (
+            "Deliver the unit's notes, whole, in CRAM's notes format: `## Title {goals N}` parts, citations with page \
+             and quote, and `:::` blocks.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "notes": { "type": "string", "description": "The whole notes, Markdown + KaTeX in the notes format." }
+                },
+                "required": ["notes"]
+            }),
+        ),
         "submit_grade" => (
             "Deliver the grade for the learner's answer.",
             json!({

@@ -682,6 +682,10 @@ export type Event =
 { type: "cramChanged"; courseId: string; sessionId: string } | 
 /**  The cram sheet was (re)written. */
 { type: "sheetChanged"; courseId: string } | 
+/**  A unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`. */
+{ type: "notesChanged"; courseId: string; unitId: string } | 
+/**  The writer of a unit's notes did something: one more line for its progress. */
+{ type: "notesProgress"; courseId: string; unitId: string; line: ProgressLine } | 
 /**
  *  Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
  *  `/api/auth/status` while one waits).
@@ -1284,6 +1288,37 @@ export type NextDue = {
 	good: number,
 	easy: number,
 };
+
+/**
+ *  What the checker found in the notes as stored: goals covered, quotes found on their pages, and what it still
+ *  found wrong after the writer's one fix.
+ */
+export type NotesCheck = {
+	/**  The unit's goals when the notes were written. */
+	goals: string[],
+	/**  The 1-based goals with a part. */
+	covered: number[],
+	/**  Quotes checked against the page they cite, and how many were there. */
+	quotes: number,
+	quotesFound: number,
+	/**  What was still wrong after the fix, one line each. */
+	misses: string[],
+	/**  The pages the writer was given, per book: "Stewart-Calculus.pdf pp. 208–215". */
+	read: string[],
+	/**
+	 *  Why quotes could not be checked against pages ('' when they could): a scan, a book without page numbers, no
+	 *  PDF tools on this computer.
+	 */
+	unchecked: string,
+};
+
+export type NotesStatus = 
+/**  Never written. */
+"missing" | 
+/**  The writer is at work; `progress` says what it is doing. */
+"writing" | "ready" | 
+/**  The last write failed (`error`); notes written before stay. */
+"failed";
 
 /**  An invite code you made that nobody used yet (the code itself is shown once, when made). */
 export type OpenInvite = {
@@ -2322,6 +2357,26 @@ export type UnitInput = {
 	weight: number,
 	module: string,
 	sourceRefs: SourceRef[],
+};
+
+/**  A unit's notes (`GET /units/:id/notes`; `POST` writes them). */
+export type UnitNotes = {
+	unitId: string,
+	status: NotesStatus,
+	/**  The Detailed notes in the block grammar (docs/notes.md); Interactive is these with reveals. '' when none. */
+	detailed: string,
+	/**  The Detailed notes shortened, same grammar; '' when none. */
+	summary: string,
+	/**  The checker's report on `detailed`. */
+	check: NotesCheck | null,
+	/**  Why the last write failed; '' otherwise. */
+	error: string,
+	/**  The writer's lines while it writes (and after it failed, until CRAM restarts). */
+	progress: ProgressLine[],
+	/**  When the write running now (or the last one) started. */
+	startedAt: number | null,
+	/**  When `detailed` was written. */
+	writtenAt: number | null,
 };
 
 /**  Absent fields stay unchanged. */

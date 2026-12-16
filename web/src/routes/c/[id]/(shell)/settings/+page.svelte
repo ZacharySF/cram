@@ -38,7 +38,7 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', flashcards: true, pretest: true, ...structuredClone($state.snapshot(init.settings)) });
 
 	const TYPES_HINT: Record<QuestionTypes, string> = {
 		multipleChoice: 'Pick one of four: quick, and what most college exams ask. A quiz can still ask other kinds when you choose them for it.',
@@ -175,6 +175,12 @@
 				<p class="dx-hint">{countdown(examAt).words}. Reviews are spaced so every card comes back in the 36 hours before it.</p>
 			{/if}
 			<Toggle bind:checked={noExam} label="No exam, just keep it fresh" hint="Plans a rolling two weeks instead of counting down." />
+		</fieldset>
+
+		<fieldset>
+			<legend>How you study</legend>
+			<Toggle bind:checked={s.flashcards} label="Flashcards" hint="Off: no card reviews. Your cards wait until you turn it back on." />
+			<Toggle bind:checked={s.pretest} label="Pretest" hint="Off: new units start with the lesson, not Find what you know." />
 		</fieldset>
 
 		<fieldset>

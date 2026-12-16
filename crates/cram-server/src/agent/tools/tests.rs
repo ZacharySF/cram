@@ -241,3 +241,122 @@ async fn a_tutor_without_a_unit_attaches_one_of_its_course_only() {
     }
     assert!(told, "the map hears of it");
 }
+
+/// The course with `settings` saved over its own.
+async fn set(app: &Arc<App>, course: &Course, settings: CourseSettings) -> Course {
+    let patch = CoursePatch {
+        title: None,
+        subject: None,
+        exam_at: None,
+        clear_exam: None,
+        exam_label: None,
+        visibility: None,
+        settings: Some(settings),
+    };
+    app.patch_course(course.id.clone(), patch).await.expect("settings")
+}
+
+fn tool_names(tools: &Value) -> Vec<&str> {
+    tools["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect()
+}
+
+fn quiz_kinds(tools: &Value) -> Vec<&str> {
+    let quiz = tools["tools"].as_array().expect("tools").iter().find(|t| t["name"] == "make_quiz").expect("make_quiz");
+    quiz["parameters"]["properties"]["kind"]["enum"]
+        .as_array()
+        .expect("kinds")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn tutor_prompt(course: &Course, unit: &Unit) -> String {
+    crate::agent::prompts::render(
+        crate::agent::prompts::Prompt::Chat(ChatRole::Tutor),
+        course,
+        &[unit],
+        &[],
+        None,
+        clock(),
+    )
+}
+
+#[tokio::test]
+async fn with_flashcards_off_agents_make_no_cards_and_turning_them_on_restores_it() {
+    let app = app("flashcards");
+    let (course, unit, q) = checkpoint(&app).await;
+    let ctx = Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
+    let card = || json!({ "unitId": unit.id, "cards": [{ "front": "d/dx sin x?", "back": "cos x" }] });
+    let out = run(&ctx, "add_cards", card()).await;
+    assert!(out.ok, "{}", out.text);
+    let on_prompt = tutor_prompt(&course, &unit);
+    for role in [ChatRole::Builder, ChatRole::Tutor, ChatRole::Guide] {
+        let tools = chat_tools(role, &course.settings);
+        let names = tool_names(&tools);
+        assert!(names.contains(&"add_cards") && names.contains(&"update_card"), "{role:?}");
+    }
+
+    let off = set(&app, &course, CourseSettings { flashcards: false, ..course.settings.clone() }).await;
+    for role in [ChatRole::Builder, ChatRole::Tutor, ChatRole::Guide] {
+        let tools = chat_tools(role, &off.settings);
+        let names = tool_names(&tools);
+        assert!(!names.contains(&"add_cards") && !names.contains(&"update_card"), "{role:?}: {names:?}");
+    }
+    assert_ne!(tutor_prompt(&off, &unit), on_prompt, "the tutor is told");
+    // An agent started before the switch still can't add one, and a sure miss on a quiz makes none.
+    let out = run(&ctx, "add_cards", card()).await;
+    assert!(!out.ok, "{}", out.text);
+    take(&app, &q.id, "q1", "2", Some(9), "").await;
+    for (id, pick) in [("q2", "0"), ("q3", "0"), ("q4", "0"), ("q5", "0")] {
+        take(&app, &q.id, id, pick, Some(5), "").await;
+    }
+    workers::finish(&app, q.id.clone()).await.expect("finish");
+    let id = unit.id.clone();
+    let cards = app.db.call(move |c| db::unit_cards(c, &id)).await.expect("cards");
+    assert_eq!(cards.len(), 1, "only the card made while they were on, kept: {cards:?}");
+
+    let on = set(&app, &off, CourseSettings { flashcards: true, ..off.settings.clone() }).await;
+    assert_eq!(tutor_prompt(&on, &unit), on_prompt);
+    let out = run(&ctx, "add_cards", card()).await;
+    assert!(out.ok, "{}", out.text);
+}
+
+#[tokio::test]
+async fn with_the_pretest_off_agents_never_place_or_pretest_and_turning_it_on_restores_it() {
+    let app = app("pretest");
+    let (course, unit, _) = checkpoint(&app).await;
+    let ctx = Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
+    let overview = |ctx: &Ctx| {
+        let app = Arc::clone(&ctx.app);
+        let course_id = ctx.course_id.clone();
+        async move {
+            let out = run(&Ctx { app, course_id }, "course_overview", json!({})).await;
+            serde_json::from_str::<Value>(&out.text).expect("json")
+        }
+    };
+    let on_prompt = tutor_prompt(&course, &unit);
+    for role in [ChatRole::Tutor, ChatRole::Guide] {
+        let tools = chat_tools(role, &course.settings);
+        let kinds = quiz_kinds(&tools);
+        assert!(kinds.contains(&"pretest") && kinds.contains(&"placement"), "{role:?}");
+    }
+    assert_eq!(overview(&ctx).await["course"]["priming"], "notStarted");
+
+    let off = set(&app, &course, CourseSettings { pretest: false, ..course.settings.clone() }).await;
+    for role in [ChatRole::Tutor, ChatRole::Guide] {
+        let tools = chat_tools(role, &off.settings);
+        let kinds = quiz_kinds(&tools);
+        assert!(!kinds.contains(&"pretest") && !kinds.contains(&"placement"), "{role:?}: {kinds:?}");
+        assert!(kinds.contains(&"checkpoint"));
+    }
+    assert_ne!(tutor_prompt(&off, &unit), on_prompt, "the tutor is told");
+    // The builder is not to offer Find what you know.
+    assert_ne!(overview(&ctx).await["course"]["priming"], "notStarted");
+    let placement = json!({ "kind": "placement", "unitIds": [unit.id] });
+    let out = run(&ctx, "make_quiz", placement).await;
+    assert!(!out.ok, "{}", out.text);
+
+    let on = set(&app, &off, CourseSettings { pretest: true, ..off.settings.clone() }).await;
+    assert_eq!(tutor_prompt(&on, &unit), on_prompt);
+    assert_eq!(overview(&ctx).await["course"]["priming"], "notStarted");
+}

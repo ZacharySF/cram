@@ -14,7 +14,7 @@ import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
 import { nextChatEffort } from './effort.svelte.ts';
-import { hasProgress, isOpen, primeMinutes, unproven } from './priming.ts';
+import { hasProgress, isOpen, primable, primeMinutes, unproven } from './priming.ts';
 import { ui } from './ui.svelte.ts';
 import { lessonFinished } from './tutorhome.ts';
 
@@ -325,7 +325,7 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 	store.plan.ensure();
 	const s = store.priming.value;
 	// an open session nobody answered in (opened by a stray click or key) never stands in front of the plan
-	if (isOpen(s) && s.answered > 0) return { label: 'Find what you know', detail: `${s.answered} answered`, run: () => void startPriming(store) };
+	if (isOpen(s) && s.answered > 0 && primable(g.course)) return { label: 'Find what you know', detail: `${s.answered} answered`, run: () => void startPriming(store) };
 	if (isCrunch(store.plan.value?.mode)) {
 		store.cram.ensure();
 		const c = store.cram.value;
@@ -444,7 +444,7 @@ export function resumeStep(store: CourseStore): Step | null {
 		case 'prime': {
 			store.priming.ensure();
 			const s = store.priming.value;
-			if (!isOpen(s)) return null;
+			if (!isOpen(s) || !primable(g.course)) return null;
 			const detail = s.status === 'preparing' ? 'questions being written' : s.mode === 'selfSort' ? 'sorting the units' : s.answered ? `${s.answered} answered` : 'pick up where you left off';
 			return { label: 'Find what you know', detail, run: () => void startPriming(store) };
 		}

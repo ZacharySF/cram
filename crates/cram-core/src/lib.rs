@@ -47,6 +47,14 @@ pub struct CourseView<'a> {
     pub weights: &'a fsrs::Weights,
 }
 
+impl<'a> CourseView<'a> {
+    /// The course as the learner studies it: while its flashcards are off, without its cards. They are kept as they
+    /// are and come back when flashcards are turned on again.
+    pub fn studied(&self) -> CourseView<'a> {
+        if self.course.settings.flashcards { *self } else { CourseView { cards: &[], ..*self } }
+    }
+}
+
 /// One finished checkpoint or placement quiz for a unit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CheckpointResult {

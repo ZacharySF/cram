@@ -12,6 +12,7 @@
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { QuizKind } from '#lib/api/bindings.ts';
 	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, maxQuizCount, unitChoices, unitTitle } from '#lib/model.ts';
+	import { quizKinds } from '#lib/options.ts';
 	import { blocker, quizForm, quizRequest, quizSummary, toggleQuestionKind, withKind } from '#lib/quizform.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -32,6 +33,9 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
+	// no pretest or placement while the course's pretest is off
+	const offered = $derived(quizKinds(QUIZ_KINDS.map((k) => k.value), g.course));
+	const kinds = $derived(QUIZ_KINDS.filter((k) => offered.includes(k.value)));
 	const countModes = [
 		{ value: 'auto', label: 'Auto' },
 		{ value: 'set', label: 'A number' }
@@ -81,7 +85,7 @@
 		<fieldset class="group">
 			<legend class="dx-label">Kind</legend>
 			<div class="picks">
-				{#each QUIZ_KINDS as k (k.value)}
+				{#each kinds as k (k.value)}
 					<label class="pick dx-dith" class:on={cfg.kind === k.value}>
 						<!-- svelte-ignore a11y_autofocus -->
 						<input type="radio" name={`${uid}-kind`} value={k.value} checked={cfg.kind === k.value} autofocus={k.value === start.kind} onchange={() => setKind(k.value)} />

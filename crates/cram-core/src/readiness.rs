@@ -300,6 +300,29 @@ mod tests {
     }
 
     #[test]
+    fn with_flashcards_off_cards_are_no_evidence() {
+        let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
+        units[0].started_at = Some(NOW - 5 * DAY);
+        let cards = [reviewed_card("a1", "a", 10.0, 1.0), reviewed_card("b1", "b", 10.0, 1.0)];
+        let quizzes = [quiz("q", NOW - DAY, &[("a", 0.5), ("a", 0.5)])];
+        let mut course = course(Some(NOW + 30 * DAY));
+        course.settings.flashcards = false;
+        let view =
+            CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[], weights: W };
+        let per: HashMap<_, _> =
+            super::units(&view, &quizzes, &[], clock()).into_iter().map(|u| (u.unit_id, (u.score, u.band))).collect();
+        // The quiz is the whole score; the cards' recall neither adds nor counts as evidence.
+        assert_eq!(per["a"], (0.5, Band::Shaky));
+        assert_eq!(per["b"], (0.0, Band::NotStarted));
+        assert_eq!(build(&view, &quizzes, &[], clock()), Readiness { ready: 0.25, units_total: 2, units_strong: 0 });
+        // On again, the same cards count as before.
+        course.settings.flashcards = true;
+        let view =
+            CourseView { course: &course, units: &units, prereqs: &[], cards: &cards, checkpoints: &[], weights: W };
+        assert!(build(&view, &quizzes, &[], clock()).ready > 0.25);
+    }
+
+    #[test]
     fn bands_at_their_boundaries() {
         assert_eq!(band_of(0.8, 3, true, false), Band::Strong);
         assert_eq!(band_of(0.6 + 0.2, 3, true, false), Band::Strong, "0.8000000000000002 rounds either way");

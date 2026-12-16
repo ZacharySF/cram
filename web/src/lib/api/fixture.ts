@@ -2399,7 +2399,8 @@ export function createFixture(): Api {
 		const order = topoOrder(us, pre);
 		for (const uid of order) {
 			const u = us.find((x) => x.id === uid)!;
-			const cs = db.cards.filter((x) => x.unitId === uid && !x.suspended);
+			// as cram-core: a course with its flashcards off counts no cards
+			const cs = c.settings.flashcards === false ? [] : db.cards.filter((x) => x.unitId === uid && !x.suspended);
 			const reviewed = cs.filter((x) => x.memory.phase !== 'new');
 			const r = reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, t), 0) / reviewed.length : null;
 			const rExam = c.examAt && reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, c.examAt!), 0) / reviewed.length : null;
@@ -2473,14 +2474,18 @@ export function createFixture(): Api {
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
+		// as cram-core: with flashcards off no card review of any kind is planned; with the pretest off, priors are left
+		// unused and nothing offers finding what you know
+		const flashcards = c.settings.flashcards !== false;
+		const pretest = c.settings.pretest !== false;
 		const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
 		const review = (i: number): PlanItem => {
 			const n = i === 0 ? dueNow : Math.max(3, 18 - i * 2 + (i % 3) * 4);
 			return { kind: 'review', unitId: null, title: `Review ${n} cards`, minutes: Math.ceil(n / 4), done: i === 0 && dueNow === 0 };
 		};
 		// as cram-core: the exam is over, reviews only
-		if (c.examAt !== null && c.examAt <= t) return { courseId: cid, generatedAt: t, days: [{ day: dayKey(today), items: dueNow ? [review(0)] : [], isExamDay: false }], pace: { kind: 'done' }, notes: [], mode: 'after' };
-		const levelOf = (u: Unit) => (levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
+		if (c.examAt !== null && c.examAt <= t) return { courseId: cid, generatedAt: t, days: [{ day: dayKey(today), items: flashcards && dueNow ? [review(0)] : [], isExamDay: false }], pace: { kind: 'done' }, notes: [], mode: 'after' };
+		const levelOf = (u: Unit) => (!pretest ? null : levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
 		const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
 		const toProve = us.filter((u) => !proven(u) && levelOf(u) === 'known');
 		const order = topoOrder(us, prereqsOf(cid)).filter(
@@ -2499,7 +2504,7 @@ export function createFixture(): Api {
 			rest -= q;
 		}
 		// as cram-core: offered until priming starts, while any unit is still unproven (progress or not)
-		const prime = c.priming === 'notStarted' && us.some((u) => !proven(u));
+		const prime = pretest && c.priming === 'notStarted' && us.some((u) => !proven(u));
 		const days: PlanDay[] = [];
 		let next = 0;
 		for (let d = today, i = 0; d <= last; d += DAY, i++) {
@@ -2507,7 +2512,7 @@ export function createFixture(): Api {
 			const daysLeft = Math.round((last - d) / DAY);
 			const items: PlanItem[] = [];
 			if (!isExam) {
-				items.push(review(i));
+				if (flashcards) items.push(review(i));
 				if (prime && i === 0) items.unshift({ kind: 'prime', unitId: null, title: 'Find what you know', minutes: 10, done: false });
 				if (toProve.length && i === 0) {
 					const one = toProve.length === 1 ? toProve[0] : null;
@@ -2520,7 +2525,7 @@ export function createFixture(): Api {
 					items.push({ kind: 'checkpoint', unitId: u.id, title: `Checkpoint: ${u.title}`, minutes: 10, done: false });
 				}
 				if (c.examAt && daysLeft === c.settings.mockExamDaysBefore) items.push({ kind: 'mock', unitId: null, title: 'Mock exam', minutes: 45, done: false });
-				if (c.examAt && daysLeft === 1) items.push({ kind: 'consolidate', unitId: null, title: 'Consolidate fading units', minutes: 30, done: false });
+				if (flashcards && c.examAt && daysLeft === 1) items.push({ kind: 'consolidate', unitId: null, title: 'Consolidate fading units', minutes: 30, done: false });
 			}
 			days.push({ day: dayKey(d), items, isExamDay: isExam });
 		}

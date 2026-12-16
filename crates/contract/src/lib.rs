@@ -91,6 +91,14 @@ pub struct CourseSettings {
     #[serde(default, deserialize_with = "lenient_look")]
     #[specta(type = Option<PaletteId>)]
     pub look: Option<PaletteId>,
+    /// Flashcards: reviews are planned and shown, and agents write cards. Off keeps every card and its history as it
+    /// is, out of sight, until it is turned on again. On for courses saved before the option existed.
+    #[serde(default = "allowed")]
+    pub flashcards: bool,
+    /// Pretest: "Find what you know" and Prove it are offered before learning. Off goes straight to learning and
+    /// leaves any answers already given unused. On for courses saved before the option existed.
+    #[serde(default = "allowed")]
+    pub pretest: bool,
 }
 
 /// The app's palettes (web/src/lib/dx/palettes.ts holds their colours).

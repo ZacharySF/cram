@@ -11,7 +11,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
-	import { LEVEL_WORD, isOpen } from '#lib/priming.ts';
+	import { LEVEL_WORD, isOpen, primable } from '#lib/priming.ts';
 	import { STATUS_WORD, topoOrder } from '#lib/model.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { pct } from '#lib/format.ts';
@@ -333,7 +333,7 @@
 	const builderBusy = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
 	/** A unit the learner said they know (not proven yet), or one that only needs a refresher. */
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
-		!u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
+		!primable(g.course) || !u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
 	/**
 	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
 	 * the accent, some of it in a3, new left plain, the one being asked marked; units outside it fade back.

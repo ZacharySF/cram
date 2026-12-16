@@ -167,6 +167,9 @@ pub fn render(
         Some(l) => text.replace("{{learner}}", &learner_block(l)),
         None => text.replace("{{learner}}\n\n", ""),
     };
+    if matches!(prompt, Prompt::Chat(_)) {
+        text.push_str(&how_studied(course));
+    }
     text.replace("{{course}}", &course.title)
         .replace("{{subject}}", &course.subject)
         .replace("{{exam}}", &exam_line(course, clock))
@@ -175,6 +178,27 @@ pub fn render(
         .replace("{{questions}}", questions)
         .replace("{{ask}}", ask)
         .replace("{{check_why}}", check_why)
+}
+
+/// What a chat is told about the course's study options it turned off ("" with both on); it overrides the role's
+/// steps about cards or finding what they know.
+fn how_studied(course: &Course) -> String {
+    let s = &course.settings;
+    let mut lines = Vec::new();
+    if !s.flashcards {
+        lines.push(
+            "- Flashcards are off: the learner studies from the lessons, notes and quizzes. There are no card tools; \
+             skip any step about seeding or adding cards, and never send them to card reviews.",
+        );
+    }
+    if !s.pretest {
+        lines.push(
+            "- No pretest: never quiz them to find their level before teaching (no pretest, placement, Prove it or \
+             Find what you know), whatever their learning type says. Start teaching; the lesson's own questions and the \
+             checkpoint check them.",
+        );
+    }
+    if lines.is_empty() { String::new() } else { format!("\n\n## How this course is studied\n\n{}", lines.join("\n")) }
 }
 
 #[cfg(test)]

@@ -98,7 +98,7 @@
 		try {
 			if (!made) {
 				busy = 'course';
-				made = await api.createCourse({
+				const c = await api.createCourse({
 					title: draft.title.trim(),
 					subject: draft.subject.trim(),
 					examAt,
@@ -106,6 +106,8 @@
 					settings: null,
 					visibility: draft.visibility
 				});
+				const changed = !draft.flashcards || !draft.pretest;
+				made = changed ? await api.patchCourse(c.id, { settings: { ...c.settings, flashcards: draft.flashcards, pretest: draft.pretest } }) : c;
 			}
 			const course = made;
 			busy = 'material';

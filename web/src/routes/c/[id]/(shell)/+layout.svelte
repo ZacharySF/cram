@@ -40,6 +40,7 @@
 	import { live } from '#lib/api/events.svelte.ts';
 	import { playStep, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { PRIME_KEY, primable } from '#lib/priming.ts';
+	import { places } from '#lib/options.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
@@ -94,7 +95,9 @@
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
 	// a unit's page is part of the map
 	const isOn = (href: string) => (href === '' ? here === '' || here === '/' || here.startsWith('/unit/') : here.startsWith(href));
-	const rest = NAV.filter((n) => !n.phone);
+	// without Cram and Review while the course's flashcards are off
+	const shown = $derived(places(NAV, g.course));
+	const rest = $derived(shown.filter((n) => !n.phone));
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
 
 	const dock = $derived(ui.dock.at(id));
@@ -296,7 +299,7 @@
 {/snippet}
 
 {#snippet links(group: (typeof GROUPS)[number])}
-	{#each NAV.filter((n) => n.group === group) as n (n.label)}
+	{#each shown.filter((n) => n.group === group) as n (n.label)}
 		{@const on = isOn(n.href)}
 		<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined}>
 			<n.icon aria-hidden="true" />
@@ -393,7 +396,7 @@
 	</div>
 
 	<nav class="tabbar dx-pane" aria-label="Course">
-		{#each NAV.filter((n) => n.phone) as n (n.label)}
+		{#each shown.filter((n) => n.phone) as n (n.label)}
 			{@const on = isOn(n.href) && !dockOpen}
 			<a href={`/c/${id}${n.href}`} class="dx-dith" class:on aria-current={on ? 'page' : undefined} onclick={() => ui.dock.close(id)}>
 				<n.icon aria-hidden="true" />

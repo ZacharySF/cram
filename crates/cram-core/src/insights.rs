@@ -17,6 +17,7 @@ const MAX_WEAK_OBJECTIVES: usize = 10;
 const MISTAKE_SCORE: f64 = 0.5;
 
 pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clock) -> Insights {
+    let view = &view.studied();
     let units: HashSet<&str> = view.units.iter().map(|u| u.id.as_str()).collect();
     let logs: Vec<&ReviewLog> = logs.iter().filter(|l| units.contains(l.unit_id.as_str())).collect();
     let quizzes: Vec<&Quiz> = quizzes.iter().filter(|q| q.course_id == view.course.id).collect();

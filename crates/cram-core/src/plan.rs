@@ -40,7 +40,31 @@ const MAX_SIMULATED_REVIEWS: usize = 200;
 
 /// The plan from now to the exam. With 4+ nights (or no exam date), the adaptive day-by-day plan; otherwise the
 /// time-aware plan of docs/crunch.md. The time-aware fields are filled in every mode.
+///
+/// The course's options filter what is planned: with flashcards off, no card review of any kind (and no review
+/// time); with the pretest off, no "Find what you know" or Prove it, and every unit is learned in full whatever its
+/// prior says. Nothing is changed: turning an option back on plans as before.
 pub fn build(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
+    let settings = &view.course.settings;
+    let unprimed: Vec<Unit>;
+    let studied = view.studied();
+    let view = if settings.pretest {
+        studied
+    } else {
+        unprimed = view.units.iter().map(|u| Unit { prior: None, ..u.clone() }).collect();
+        CourseView { units: &unprimed, ..studied }
+    };
+    let logs = if settings.flashcards { logs } else { &[] };
+    let mut p = planned(&view, logs, clock);
+    if !settings.flashcards {
+        for day in &mut p.days {
+            day.items.retain(|it| !reviews_cards(it.kind));
+        }
+    }
+    p
+}
+
+fn planned(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
     let h = crunch::horizon(view.course, clock);
     if !matches!(h.mode, PlanMode::Full | PlanMode::Open) {
         let mut p = crunch::build(view, &h, logs, clock);
@@ -177,7 +201,9 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
     for &(d, unit) in &slots {
         let start = if d == 0 { now } else { clock.start_of_day_number(today + d as i64) + 18 * HOUR };
         let unit_cards: Vec<_> = view.cards.iter().filter(|c| c.unit_id == unit.id && !c.suspended).collect();
-        let new_cards = if unit_cards.is_empty() {
+        let new_cards = if !settings.flashcards {
+            0
+        } else if unit_cards.is_empty() {
             ESTIMATED_CARDS_PER_UNIT
         } else {
             unit_cards.iter().filter(|c| c.memory.phase == Phase::New).count() as u32
@@ -242,7 +268,7 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
     // Never primed and something left to learn: suggest "Find what you know" first, even mid-course (a course from
     // before priming existed, or imported and then partly studied). Proven units stay out of its scope.
     let unproven = view.units.iter().any(|u| u.mastered_at.is_none() && !u.tested_out);
-    let prime = course.priming == PrimingStatus::NotStarted && unproven;
+    let prime = settings.pretest && course.priming == PrimingStatus::NotStarted && unproven;
     for (day, fixed) in days.iter_mut().zip(fixed) {
         day.items.extend(fixed);
     }
@@ -320,6 +346,12 @@ pub(crate) fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, m
 
 pub(crate) fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
+}
+
+/// A plan item done as a review of the course's cards (due reviews, recaps, warm-ups, the consolidation day): none
+/// is planned while the course's flashcards are off.
+pub fn reviews_cards(kind: PlanItemKind) -> bool {
+    matches!(kind, PlanItemKind::Review | PlanItemKind::Recap | PlanItemKind::Warmup | PlanItemKind::Consolidate)
 }
 
 fn learn_minutes(unit: &Unit) -> u16 {
@@ -955,5 +987,108 @@ mod tests {
             std::fs::write(path, &got).unwrap();
         }
         assert_eq!(got, std::fs::read_to_string(path).unwrap());
+    }
+
+    /// Card reviews of any kind in the plan: due reviews, recaps, warm-ups and the consolidation day.
+    fn reviewing(p: &Plan) -> usize {
+        p.days.iter().flat_map(|d| &d.items).filter(|it| reviews_cards(it.kind)).count()
+    }
+
+    #[test]
+    fn flashcards_off_plans_no_reviews_and_on_brings_them_back() {
+        let mut course = course(Some(NOW + 20 * DAY - HOUR));
+        course.priming = contract::PrimingStatus::Done;
+        let units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
+        let cards = [reviewed_card("k1", "a", 2.0, 3.0), reviewed_card("k2", "a", 5.0, 1.0), new_card("k3", "b")];
+        let on = plan(&course, &units, &[], &cards);
+        assert!(!items(&on, PlanItemKind::Review).is_empty());
+
+        course.settings.flashcards = false;
+        let off = plan(&course, &units, &[], &cards);
+        assert_eq!(reviewing(&off), 0);
+        assert!(!off.notes.iter().any(|n| n.contains("reviews only")));
+        // Learning and checkpoints are planned as before.
+        for id in ["a", "b"] {
+            assert!(!learn_days(&off, id).is_empty(), "{id}");
+            assert!(day_of_kind(&off, PlanItemKind::Checkpoint, Some(id)).is_some(), "{id}");
+        }
+        // Close to the exam (the time-aware plan) and its cram session, the same.
+        let near = Course { exam_at: Some(NOW + 2 * DAY), ..course.clone() };
+        let view = CourseView {
+            course: &near,
+            units: &units,
+            prereqs: &[],
+            cards: &cards,
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
+        let p = build(&view, &[], clock());
+        assert_ne!(p.mode, PlanMode::Full);
+        assert_eq!(reviewing(&p), 0);
+        assert!(crunch::session(&view, &p, 120, clock()).iter().all(|b| !reviews_cards(b.kind)));
+
+        course.settings.flashcards = true;
+        assert_eq!(plan(&course, &units, &[], &cards).days, on.days, "the same cards plan the same reviews");
+    }
+
+    #[test]
+    fn flashcards_off_hides_cards_from_unit_states_and_the_review_queue() {
+        let mut course = course(None);
+        let units = vec![unit("a", "M", 2, NOW)];
+        let cards = [reviewed_card("k1", "a", 2.0, 3.0), new_card("k2", "a")];
+        let q = crate::ReviewQuery { course_id: "c".into(), unit_ids: vec![], minutes: Some(20), extra: true };
+        let seen = |course: &Course| {
+            let view = CourseView {
+                course,
+                units: &units,
+                prereqs: &[],
+                cards: &cards,
+                checkpoints: &[],
+                weights: &crate::fsrs::DEFAULT_WEIGHTS,
+            };
+            let s = &unit_states(&view, clock())[0];
+            (s.cards_total, s.cards_due, crate::session::queue(&view, &q, 0, clock()).items.len())
+        };
+        let on = seen(&course);
+        assert_eq!((on.0, on.1), (2, 1));
+        assert!(on.2 > 0);
+        course.settings.flashcards = false;
+        assert_eq!(seen(&course), (0, 0, 0), "nothing due to announce, nothing to review");
+        course.settings.flashcards = true;
+        assert_eq!(seen(&course), on);
+    }
+
+    #[test]
+    fn pretest_off_goes_straight_to_learning_and_on_brings_it_back() {
+        let mut course = course(Some(NOW + 20 * DAY - HOUR));
+        assert_eq!(course.priming, contract::PrimingStatus::NotStarted);
+        let units = vec![
+            Unit { prior: prior(Familiarity::Known), ..unit("a", "M", 2, NOW) },
+            Unit { prior: prior(Familiarity::Partial), ..unit("b", "M", 2, NOW + 1) },
+            unit("c", "M", 2, NOW + 2),
+        ];
+        let on = plan(&course, &units, &[], &[]);
+        assert_eq!(on.days[0].items[0].kind, PlanItemKind::Prime);
+        assert_eq!(items(&on, PlanItemKind::ProveIt).len(), 1);
+
+        course.settings.pretest = false;
+        let off = plan(&course, &units, &[], &[]);
+        assert!(items(&off, PlanItemKind::Prime).is_empty());
+        assert!(items(&off, PlanItemKind::ProveIt).is_empty());
+        let first = off.days[0].items.iter().find(|it| !reviews_cards(it.kind)).map(|it| it.kind);
+        assert_eq!(first, Some(PlanItemKind::Learn), "the first thing to do is learning");
+        // Every unit is learned in full with its checkpoint, whatever was answered before.
+        assert_eq!(learn_total(&off), 3 * 45);
+        assert!(items(&off, PlanItemKind::Learn).iter().all(|(_, it)| it.title.starts_with("Learn: ")));
+        for id in ["a", "b", "c"] {
+            assert!(day_of_kind(&off, PlanItemKind::Checkpoint, Some(id)).is_some(), "{id}");
+        }
+        let near = Course { exam_at: Some(NOW + 2 * DAY), ..course.clone() };
+        let p = plan(&near, &units, &[], &[]);
+        assert!(items(&p, PlanItemKind::Prime).is_empty() && items(&p, PlanItemKind::ProveIt).is_empty());
+        assert!(p.units.iter().any(|u| u.unit_id == "a" && u.depth.is_some()), "the known unit is taught too");
+
+        course.settings.pretest = true;
+        assert_eq!(plan(&course, &units, &[], &[]).days, on.days, "the answers given count again");
     }
 }

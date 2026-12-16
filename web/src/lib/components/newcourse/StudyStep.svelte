@@ -7,8 +7,8 @@
 	/**
 	 * Step 5 (q11 A): one pane of settings rows, each a name, a one-line hint and its control. Videos: a switch and
 	 * the length (picking a length turns them on); they start off, because finding them searches the web and makes
-	 * the build longer. Quiz mix: the kinds of cards the builder writes. The exam date has its own
-	 * step before this one.
+	 * the build longer. Quiz mix: the kinds of cards the builder writes. Flashcards and Pretest: the course's study
+	 * options (Settings → How you study), on unless turned off here. The exam date has its own step before this one.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -63,6 +63,20 @@
 				<button type="button" class="dx-chip" aria-pressed={draft.kinds.includes(m.kind)} onclick={() => flip(m.kind)}>{m.label}</button>
 			{/each}
 		</span>
+	</li>
+	<li>
+		<span class="what">
+			<span class="h">Flashcards</span>
+			<span class="dx-faint">{draft.flashcards ? 'Cards come back for review.' : 'No cards: lessons, notes and quizzes.'}</span>
+		</span>
+		<span class="ctl"><Toggle bind:checked={draft.flashcards} label="Flashcards" /></span>
+	</li>
+	<li>
+		<span class="what">
+			<span class="h">Pretest</span>
+			<span class="dx-faint">{draft.pretest ? 'A short check first, so the plan skips what you know.' : 'Straight into the lessons.'}</span>
+		</span>
+		<span class="ctl"><Toggle bind:checked={draft.pretest} label="Pretest" /></span>
 	</li>
 </ul>
 

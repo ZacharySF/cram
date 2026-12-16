@@ -1025,7 +1025,8 @@ pub fn grade_prove_it(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<bool> {
 
 // ───────────────────────────── the question bank ─────────────────────────────
 
-/// After a Builder turn: a NotStarted course's bank is written in the background, so Start is instant.
+/// After a Builder turn: a NotStarted course's bank is written in the background, so Start is instant. Not while the
+/// course's pretest is off.
 pub fn after_builder_turn(app: &AppRef, chat_id: &str) {
     let app = Arc::clone(app);
     let chat_id = chat_id.to_owned();
@@ -1049,7 +1050,8 @@ pub fn after_builder_turn(app: &AppRef, chat_id: &str) {
             Ok(x) => x,
             Err(e) => return tracing::warn!("priming prefetch: {e}"),
         };
-        if role != ChatRole::Builder || course.priming != PrimingStatus::NotStarted || missing.is_empty() {
+        let offered = course.settings.pretest && course.priming == PrimingStatus::NotStarted;
+        if role != ChatRole::Builder || !offered || missing.is_empty() {
             return;
         }
         if app.agents.info(&app).await.available {

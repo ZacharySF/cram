@@ -129,6 +129,8 @@ impl SharedSettings {
             bedtime: "23:30".into(),
             wake: "07:30".into(),
             look: None,
+            flashcards: true,
+            pretest: true,
         }
     }
 }

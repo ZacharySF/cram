@@ -4577,6 +4577,12 @@ export function createFixture(): Api {
 			await tick();
 			return clone(db.chats.filter((c) => c.courseId === cid));
 		},
+		async lessons(cid) {
+			await tick();
+			const mine = new Set(db.chats.filter((c) => c.courseId === cid).map((c) => c.id));
+			const plans = new Map(db.messages.filter((m) => m.outline && mine.has(m.chatId)).map((m) => [m.chatId, m.outline!]));
+			return [...plans].map(([chatId, o]) => ({ chatId, current: o.current, steps: o.steps.length }));
+		},
 		async createChat(b) {
 			await tick();
 			const units = b.unitIds.map((u) => db.units.find((x) => x.id === u)?.title).filter(Boolean);

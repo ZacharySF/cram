@@ -1244,6 +1244,17 @@ pub struct OutlineStep {
     pub minutes: u16,
 }
 
+/// Where a chat's lesson stands, from its lesson plan (`set_outline`): the Tutor page's "Step 2 of 5" on each session.
+/// `GET /api/courses/{courseId}/lessons` answers one per chat that has a plan.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonProgress {
+    pub chat_id: Id,
+    /// The step being taught (0-based); `steps` once every step is done.
+    pub current: u16,
+    pub steps: u16,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct NewChat {
@@ -3029,6 +3040,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LessonResponse,
         LessonOutline,
         OutlineStep,
+        LessonProgress,
         FigureExpr,
         FigureKind,
         FigureColor,

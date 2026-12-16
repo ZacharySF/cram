@@ -2,13 +2,15 @@
    (layout.ts: dagre LR, ranksep 74, nodesep 26, module clusters padded 34/14), module bands with the map's former
    overlap rule, and the chat dots tethered under their units. Shared by TodayMap and RkMap. */
 
-import { CHAT_R, NODE_H, NODE_W, type Box, type Placed } from '#lib/components/map/layout.ts';
+import { NODE_H, NODE_W, type Box, type Placed } from '#lib/components/map/layout.ts';
 import { CHATS, EDGES, UNITS, type UnitStatus } from './data.ts';
 
 /** The mock's module band: the map's old dashed rectangle, label only where another band crosses it. */
 type Band = { module: string; box: Box; overlaps: boolean };
 
-export { CHAT_R, NODE_H, NODE_W };
+/** The old map's chat dot radius: the mocks still draw chats as dots under their units. */
+export const CHAT_R = 7;
+export { NODE_H, NODE_W };
 export { edgePath } from '#lib/components/map/layout.ts';
 
 /** Rank pitch: the node, dagre's 74px rank gap and the two clusters' 14px side padding. */

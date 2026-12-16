@@ -23,6 +23,7 @@
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import Library from '@lucide/svelte/icons/library';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { onMount, untrack } from 'svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
@@ -35,6 +36,7 @@
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
+	import { EDGE_BASE, edgeGlow } from '#lib/components/dock/edge.ts';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
@@ -174,10 +176,14 @@
 	// folded unless expanded with the button at its foot (or `[`); Study and Course show their sections on hover
 	const folded = $derived(strip);
 	// full-screen chat: the pointer at the left edge brings the sidebar back over it; it goes again once the pointer is
-	// past the sidebar (and its Study / Course panels), whichever way it got there
+	// past the sidebar (and its Study / Course panels), whichever way it got there, or the dock leaves full screen
+	const edgeOn = $derived(dockOpen && dock.size === 'full' && !ui.dock.phone);
 	let edgeHover = $state(false);
-	const edgePeek = $derived(edgeHover && dockOpen && dock.size === 'full' && !ui.dock.phone);
+	const edgePeek = $derived(edgeHover && edgeOn);
 	let railEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!edgeOn) edgeHover = false;
+	});
 	$effect(() => {
 		if (!edgePeek) return;
 		const away = (e: PointerEvent) => {
@@ -187,26 +193,37 @@
 		addEventListener('pointermove', away);
 		return () => removeEventListener('pointermove', away);
 	});
-	// and a hint that it is there: the accent glows along the left edge as the pointer nears it (`glow`, 0 to 1 within
-	// GLOW_PX), level with the pointer, gone once the pointer moves away or the sidebar is out
-	const GLOW_PX = 80;
-	let glow = $state({ near: 0, y: 0 });
+	// and a sign that it is there: a faint accent strip down the left edge the whole time the dock is full screen,
+	// brightening and swelling smoothly as the pointer nears it from EDGE_REACH px (`edgeGlow`), its bulge and handle
+	// level with the pointer; read once per frame
+	let glow = $state({ g: EDGE_BASE, y: 0 });
 	$effect(() => {
-		if (!dockOpen || dock.size !== 'full' || ui.dock.phone || edgePeek) {
-			glow = { near: 0, y: 0 };
-			return;
-		}
+		if (!edgeOn) return;
+		let x = Number.NaN;
+		let y = innerHeight / 2;
+		let frame = 0;
+		const show = () => {
+			frame = 0;
+			glow = { g: edgeGlow(x), y };
+		};
+		const ask = () => (frame ||= requestAnimationFrame(show));
 		const near = (e: PointerEvent) => {
 			if (e.pointerType === 'touch') return;
-			const n = Math.round(Math.max(0, 1 - e.clientX / GLOW_PX) * 20) / 20;
-			if (n !== glow.near || (n && Math.abs(e.clientY - glow.y) > 4)) glow = { near: n, y: e.clientY };
+			x = e.clientX;
+			y = e.clientY;
+			ask();
 		};
+		// the pointer left the window: back to the baseline, wherever it left
 		const gone = (e: PointerEvent) => {
-			if (!e.relatedTarget) glow = { near: 0, y: glow.y };
+			if (e.relatedTarget) return;
+			x = Number.NaN;
+			ask();
 		};
+		show();
 		addEventListener('pointermove', near);
 		addEventListener('pointerout', gone);
 		return () => {
+			cancelAnimationFrame(frame);
 			removeEventListener('pointermove', near);
 			removeEventListener('pointerout', gone);
 		};
@@ -298,8 +315,12 @@
 	{/each}
 {/snippet}
 
-{#if dockOpen && dock.size === 'full'}
-	<div class="edge-glow" aria-hidden="true" style:--near={glow.near} style:--y={`${glow.y}px`}></div>
+{#if edgeOn}
+	<div class="edge-glow" class:out={edgePeek} aria-hidden="true" style:--g={glow.g} style:--n={(glow.g - EDGE_BASE) / (1 - EDGE_BASE)} style:--y={`${glow.y}px`}>
+		<i class="edge-line"></i>
+		<i class="edge-bulge"></i>
+		<span class="edge-handle"><ChevronRight /></span>
+	</div>
 	<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>
 {/if}
 <div class="shell" class:strip class:folded class:edge-peek={edgePeek} class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
@@ -787,23 +808,77 @@
 			inset-inline-start: 0;
 			inline-size: 12px;
 		}
-		/* the hint at the left edge: the accent, brighter as the pointer nears and level with it; never takes a click */
+		/*
+		 * The sign that the sidebar is there: an accent strip down the left edge, faint at any distance (`--g`, from
+		 * edge.ts), and as the pointer comes near (`--n`, 0 far to 1 at the edge) a soft bulge and a handle swell out
+		 * of it level with the pointer (`--y`). Fades in with full screen; never takes a click.
+		 */
 		.edge-glow {
 			position: fixed;
 			z-index: 38;
 			inset-block: 0;
 			inset-inline-start: 0;
-			inline-size: 36px;
+			inline-size: 0;
 			pointer-events: none;
-			opacity: calc(var(--near) * 0.8);
+			animation: edge-in 600ms var(--dx-ease) both;
+		}
+		.edge-glow > * {
+			position: absolute;
+			inset-inline-start: 0;
+			transition:
+				opacity 160ms linear,
+				transform 160ms linear;
+		}
+		.edge-line {
+			inset-block: 0;
+			inline-size: 20px;
+			opacity: calc(0.4 + 0.6 * var(--g));
 			background:
-				linear-gradient(to right, var(--dx-accent) 0 2px, transparent 2px),
-				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 45%, transparent), transparent);
-			mask-image: radial-gradient(ellipse 100% 260px at 0 var(--y), black, transparent);
-			transition: opacity 0.15s var(--dx-ease);
+				linear-gradient(to right, var(--dx-accent) 0 3px, transparent 3px),
+				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 35%, transparent), transparent);
+			transform-origin: left;
+			transform: scaleX(calc(0.6 + 0.4 * var(--g)));
+		}
+		.edge-bulge {
+			inset-block-start: 0;
+			inline-size: 160px;
+			block-size: 420px;
+			background: radial-gradient(closest-side, color-mix(in oklch, var(--dx-accent) 50%, transparent), color-mix(in oklch, var(--dx-accent) 14%, transparent) 55%, transparent);
+			opacity: calc(var(--n) * 1.2);
+			transform: translate(-50%, calc(var(--y) - 50%)) scale(calc(0.3 + 0.7 * var(--n)), calc(0.6 + 0.4 * var(--n)));
+		}
+		.edge-handle {
+			inset-block-start: 0;
+			display: grid;
+			place-items: center;
+			inline-size: 18px;
+			block-size: 48px;
+			border: 1px solid var(--dx-accent);
+			border-inline-start: 0;
+			border-radius: 0 var(--dx-r) var(--dx-r) 0;
+			background: var(--dx-pane-2);
+			color: var(--dx-accent-ink);
+			opacity: calc(var(--n) * 2 - 0.4);
+			transform: translate(calc((var(--n) - 1) * 100%), calc(var(--y) - 50%));
+		}
+		.edge-handle :global(svg) {
+			inline-size: 14px;
+			block-size: 14px;
+		}
+		/* the sidebar is out: the strip stays, the bulge and handle go */
+		.edge-glow.out .edge-bulge,
+		.edge-glow.out .edge-handle {
+			opacity: 0;
+		}
+		@keyframes edge-in {
+			from {
+				opacity: 0;
+			}
 		}
 		@media (prefers-reduced-motion: reduce) {
-			.edge-glow {
+			.edge-glow,
+			.edge-glow > * {
+				animation: none;
 				transition: none;
 			}
 		}

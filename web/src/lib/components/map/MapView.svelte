@@ -12,21 +12,27 @@
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
 	import { LEVEL_WORD, isOpen } from '#lib/priming.ts';
-	import { ROLE_LABEL, STATUS_WORD } from '#lib/model.ts';
+	import { STATUS_WORD, topoOrder } from '#lib/model.ts';
+	import { lastSeen } from '#lib/last.svelte.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { CHAT_R, NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
+	import ChatStack from './ChatStack.svelte';
+	import { dockChats } from './chats.ts';
+	import { NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
+	import { studyRoute } from './route.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
 	import { glowSweep, moduleHues } from './hues.ts';
 	import { paintGlows, rgbOf, type GlowFrame } from './glow.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules as soft glows in the palette's hues with an ordered dither through them, chats as small round nodes
-	 * tethered under their units. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit
-	 * frames it. Click a unit to open its page, Shift-click to select several, drag to pin it, double-click to unpin,
-	 * Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete removes one. `from` is the
-	 * unit whose page you came back from: the map starts at it and marks it, its links lit.
+	 * modules as soft glows in the palette's hues with an ordered dither through them. A unit's chats hang from its card
+	 * as one tab; the chats about no unit sit in the Course chats tray in the corner. One accent path runs from the unit
+	 * you are on (You are here) to the one to study next (route.ts), or marks where to start. Scroll or drag the ground
+	 * to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open its page, Shift-click to
+	 * select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a prerequisite.
+	 * Edges are focusable: Delete removes one. `from` is the unit whose page you came back from: the map starts at it
+	 * and marks it, its links lit.
 	 */
 	let { store, from, onopen }: { store: CourseStore; from: string | null; onopen: (id: string) => void } = $props();
 
@@ -36,6 +42,31 @@
 	const ranked = $derived(rankLayout(g));
 	const L = $derived(computeLayout(g, moved, ranked));
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
+	// each chat on its unit's card, or in the Course chats tray
+	const docks = $derived(dockChats(g.chats, new Set(g.units.map((u) => u.id))));
+	/**
+	 * You are here and what is next (route.ts): the lesson last open, the plan's lessons in its order (the unit Begin
+	 * teaches first), learning order for the rest.
+	 */
+	const route = $derived.by(() => {
+		store.plan.ensure();
+		const last = lastSeen.of(store.id);
+		const lesson = last?.kind === 'chat' ? g.chats.find((c) => c.id === last.chatId && c.role === 'tutor') : undefined;
+		const byId = new Map(g.units.map((u) => [u.id, u]));
+		const units = topoOrder(g.units, g.prereqs).map((id) => ({ id, status: stateOf.get(id)?.status ?? 'ready', startedAt: byId.get(id)?.startedAt ?? null }));
+		const planned = (store.plan.value?.days ?? []).flatMap((d) => d.items.flatMap((i) => ((i.kind === 'learn' || i.kind === 'onceOver') && !i.done && i.unitId ? [i.unitId] : [])));
+		return studyRoute({ units, prereqs: g.prereqs, last: lesson?.unitIds ?? [], planned });
+	});
+	/** The route's edges in walking order, each marked when walked against its arrow (its motion runs backwards). */
+	const steps = $derived.by(() => {
+		let at = route.here;
+		return route.edges.map((key) => {
+			const [a, b] = key.split('>');
+			const back = a !== at;
+			at = back ? a : b;
+			return { key, a, b, back };
+		});
+	});
 	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
 	 * your accent when you picked one. The glows are baked, so they keep the chosen accent while the Cat tutor's rainbow
 	 * turns everything else. */
@@ -108,7 +139,9 @@
 			.map((s) => L.units.get(s.unitId))
 			.filter((p) => p !== undefined)
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
-		const v = startView(L.bounds, vw, vh, (from ? L.units.get(from) : undefined) ?? first ?? null, { w: NODE_W, h: NODE_H });
+		const mark = route.here ?? route.next;
+		const focus = (from ? L.units.get(from) : undefined) ?? (mark ? L.units.get(mark) : undefined) ?? first ?? null;
+		const v = startView(L.bounds, vw, vh, focus, { w: NODE_W, h: NODE_H });
 		animate = smooth && !reducedMotion();
 		k = v.k;
 		tx = v.tx;
@@ -351,6 +384,9 @@
 			: null
 	);
 	const levelTint = (l: Familiarity | null) => (l === 'known' ? ink.accent : l === 'partial' ? ink.a3 : ink.a2);
+	// the route steps aside while Find what you know colours the map
+	const hereId = $derived(cells ? null : route.here);
+	const nextId = $derived(cells ? null : route.next);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -408,9 +444,29 @@
 					/>
 				{/if}
 			{/each}
-			{#each L.chats as c (c.chat.id)}
-				{#if c.tether}<line class="tether" x1={c.tether.x} y1={c.tether.y} x2={c.x} y2={c.y} />{/if}
-			{/each}
+			<!-- the way from where you are to what is next, over the edges it walks (or straight, with none between) -->
+			{#if hereId && nextId}
+				{#each steps as s (s.key)}
+					{@const a = L.units.get(s.a)}
+					{@const b = L.units.get(s.b)}
+					{#if a && b}
+						{@const d = edgePath(a, b, L.ports.get(s.key))}
+						<path class="route-halo" {d} />
+						<path class="route" {d} />
+						<path class="route-flow" class:back={s.back} {d} />
+					{/if}
+				{/each}
+				{#if route.direct}
+					{@const h = L.units.get(hereId)}
+					{@const n = L.units.get(nextId)}
+					{#if h && n}
+						{@const d = h.y <= n.y ? edgePath(h, n) : edgePath(n, h)}
+						<path class="route-halo" {d} />
+						<path class="route direct" {d} />
+						<path class="route-flow" class:back={h.y > n.y} {d} />
+					{/if}
+				{/if}
+			{/if}
 			{#if link}
 				{@const a = L.units.get(link.from)}
 				{#if a}<line class="linking" x1={a.x} y1={a.y + NODE_H / 2} x2={link.x} y2={link.y} />{/if}
@@ -429,6 +485,8 @@
 					class:refresh={!cells && mark === 'refresh'}
 					class:outside={!!cells && !c}
 					class:from={from === u.id}
+					class:here={hereId === u.id}
+					class:next={nextId === u.id}
 					class:picked={ui.selected.includes(u.id)}
 					class:dragging={moved.has(u.id)}
 					data-unit={u.id}
@@ -441,7 +499,7 @@
 					aria-pressed={ui.selected.includes(u.id)}
 					aria-label={c
 						? `${u.title}: ${c.asking ? 'being asked now' : c.level ? LEVEL_WORD[c.level] : 'not known yet'}${c.inferred ? ', from your other answers' : ''}`
-						: `${u.title}: ${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
+						: `${u.title}: ${hereId === u.id ? 'you are here, ' : nextId === u.id ? (hereId ? 'next, ' : 'start here, ') : ''}${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards due' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -478,20 +536,24 @@
 			{/if}
 		{/each}
 
-		{#each L.chats as c (c.chat.id)}
-			<button
-				type="button"
-				class="chat {c.chat.status}"
-				class:on={ui.dock.activeChat(store.id) === c.chat.id}
-				data-chat={c.chat.id}
-				style:left={`${c.x - CHAT_R}px`}
-				style:top={`${c.y - CHAT_R}px`}
-				title={`${ROLE_LABEL[c.chat.role]}: ${c.chat.title}`}
-				aria-label={`Open the ${ROLE_LABEL[c.chat.role]} chat “${c.chat.title}”`}
-				onpointerdown={(e) => e.stopPropagation()}
-				onclick={() => ui.dock.open({ courseId: store.id, chatId: c.chat.id })}
-				in:dissolve={{ duration: 300 }}
-			></button>
+		<!-- a unit's chats hang from its card's bottom edge and move with it -->
+		{#each docks.byUnit as [uid, chats] (uid)}
+			{@const p = L.units.get(uid)}
+			{#if p}
+				<div class="tab" style:left={`${p.x - NODE_W / 2 + 10}px`} style:top={`${p.y + NODE_H / 2}px`} in:dissolve={{ duration: 300 }}>
+					<ChatStack {chats} courseId={store.id} zoom={k} />
+				</div>
+			{/if}
+		{/each}
+
+		<!-- where you are and what is next, on their cards -->
+		{#each [hereId, nextId] as id, i (i)}
+			{@const p = id ? L.units.get(id) : undefined}
+			{#if p}
+				<span class="pin" class:next={i === 1} style:left={`${p.x + NODE_W / 2 - 10}px`} style:top={`${p.y - NODE_H / 2}px`} aria-hidden="true">
+					{i === 0 ? 'You are here' : hereId ? 'Next' : 'Start here'}
+				</span>
+			{/if}
 		{/each}
 	</div>
 
@@ -507,13 +569,19 @@
 		<button type="button" class="dx-icon" aria-label="Fit all cards" title="Fit all cards (0)" onclick={() => ((touched = false), fitAll())}><Maximize /></button>
 	</div>
 
-	{#if cells}
-		<p class="legend dx-label" aria-hidden="true">
-			<span><i class="sw p-known"></i>known</span>
-			<span><i class="sw p-partial"></i>some of it</span>
-			<span><i class="sw p-new"></i>new</span>
-			<span><i class="sw p-asking"></i>asking now</span>
-		</p>
+	<!-- the map's foot: the chats about no unit in their own tray, and the legend while finding what you know -->
+	{#if docks.course.length || cells}
+		<div class="foot">
+			{#if docks.course.length}<ChatStack chats={docks.course} courseId={store.id} tray />{/if}
+			{#if cells}
+				<p class="legend dx-label" aria-hidden="true">
+					<span><i class="sw p-known"></i>known</span>
+					<span><i class="sw p-partial"></i>some of it</span>
+					<span><i class="sw p-new"></i>new</span>
+					<span><i class="sw p-asking"></i>asking now</span>
+				</p>
+			{/if}
+		</div>
 	{/if}
 
 	{#if linkError}
@@ -595,10 +663,43 @@
 	.hit[aria-pressed='true'] {
 		stroke: color-mix(in oklch, var(--dx-accent) 25%, transparent);
 	}
-	.tether {
-		stroke: var(--dx-line-3);
-		stroke-dasharray: 1 3;
-		stroke-width: 1;
+	/* the way from you are here to next: a soft halo, the accent line, and dots flowing along it toward next */
+	.route-halo,
+	.route,
+	.route-flow {
+		fill: none;
+		stroke-linecap: round;
+		pointer-events: none;
+	}
+	.route-halo {
+		stroke: color-mix(in oklch, var(--dx-accent) 22%, transparent);
+		stroke-width: 11;
+	}
+	.route {
+		stroke: var(--dx-accent);
+		stroke-width: 3;
+	}
+	.route.direct {
+		stroke-dasharray: 8 6;
+	}
+	.route-flow {
+		stroke: var(--dx-accent-ink);
+		stroke-width: 3;
+		stroke-dasharray: 2 22;
+		animation: route-flow 1.4s linear infinite;
+	}
+	.route-flow.back {
+		animation-direction: reverse;
+	}
+	@keyframes route-flow {
+		to {
+			stroke-dashoffset: -24;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.route-flow {
+			animation: none;
+		}
 	}
 	.linking {
 		stroke: var(--dx-accent);
@@ -637,6 +738,34 @@
 	.unit.from {
 		border-color: var(--dx-ink);
 		box-shadow: 0 0 0 1px var(--dx-ink);
+	}
+	.unit.here {
+		border-color: var(--dx-accent);
+		box-shadow:
+			0 0 0 2px var(--dx-accent),
+			0 0 28px -6px var(--dx-accent);
+	}
+	.unit.next {
+		border-color: var(--dx-accent);
+		box-shadow: 0 0 0 1px var(--dx-accent);
+	}
+	/* You are here / Next / Start here, over the card's top-right corner */
+	.pin {
+		position: absolute;
+		z-index: 3;
+		transform: translate(-100%, calc(-100% - 5px));
+		padding: 4px 8px;
+		border: 1px solid var(--dx-accent);
+		border-radius: var(--dx-r-sm);
+		background: var(--dx-accent);
+		color: var(--dx-ground);
+		font: 600 11px / 1 var(--dx-mono);
+		white-space: nowrap;
+		pointer-events: none;
+	}
+	.pin.next {
+		background: var(--dx-pane-solid);
+		color: var(--dx-accent-ink);
 	}
 	.unit.picked {
 		outline: 1px dashed var(--dx-ink);
@@ -727,25 +856,14 @@
 		block-size: 7px;
 		background: var(--dx-accent-ink);
 	}
-	.chat {
+	/* a card's chats, hanging from its bottom edge; over later cards when their list opens */
+	.tab {
 		position: absolute;
-		inline-size: calc(var(--r, 7px) * 2);
-		block-size: calc(var(--r, 7px) * 2);
-		padding: 0;
-		border-radius: 50%;
-		border: 1px solid var(--dx-ink-3);
-		background: var(--dx-pane-solid);
-		cursor: pointer;
+		z-index: 3;
 	}
-	.chat:hover,
-	.chat.on {
-		border-color: var(--dx-ink);
-		background: var(--dx-ink-3);
-	}
-	.chat.working,
-	.chat.asking {
-		border-color: var(--dx-accent-ink);
-		background: var(--dx-accent);
+	.tab:hover,
+	.tab:focus-within {
+		z-index: 5;
 	}
 	/* rows hidden above the top edge: a quiet cue at the top, under the corner actions when the map is narrow */
 	.above {
@@ -781,13 +899,27 @@
 		display: flex;
 		padding: 2px;
 	}
-	.legend {
+	.foot {
 		position: absolute;
-		inset-block-end: 12px;
-		inset-inline-start: 12px;
+		inset-block-end: 10px;
+		inset-inline-start: 10px;
+		inset-inline-end: 140px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+		pointer-events: none;
+	}
+	.foot > :global(*) {
+		pointer-events: auto;
+	}
+	.legend {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px 14px;
+		margin: 0;
+	}
+	.foot > .legend {
 		pointer-events: none;
 	}
 	.legend span {
@@ -827,7 +959,7 @@
 		color: var(--dx-accent-ink);
 	}
 	@media (max-width: 760px) {
-		.legend {
+		.foot {
 			inset-block-end: 58px;
 		}
 	}

@@ -652,7 +652,7 @@ async fn sending_never_publishes_on_its_own_and_keeps_the_note_private() {
     assert_eq!(posts[0].body, json!({ "to": "u2", "shareId": share.share_id, "note": "For Friday" }));
     assert_eq!(posts[1].body["to"], "u4");
     let bundle = mock.shares.lock().expect("mock")[&share.share_id].revisions.last().cloned().expect("bundle");
-    let unpacked = crate::bundle::read(&bundle).expect("bundle");
+    let unpacked = crate::bundle::read_bytes(&bundle).expect("bundle");
     assert!(!unpacked.bundle.manifest.note.contains("Friday"));
 
     // Published already: sent as is, no new revision.

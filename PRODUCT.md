@@ -31,7 +31,7 @@ Late-night and pre-exam sessions, often tired and anxious; long sessions on a la
 ## Capabilities and Constraints
 
 - Must just work: one screen to create a course; the map builds itself while you watch; one Begin for today.
-- Calm under pressure: no guilt counters, no due counts anywhere (not next to Review, Begin or What's next), no red for overdue, numbers only where they help a decision (days to exam, minutes today).
+- Calm under pressure: no guilt counters, no due counts anywhere (not next to Review, Begin or What's next), no red for overdue, numbers only where they help a decision (days to exam, what's left today); the plan never shows hours or minutes and adjusts by itself when a day goes long or short.
 - Every agent action visible as a quiet line; the learner can stop or redirect any agent.
 - Works without agents (manual units/cards, reviews, plan) when omp is unavailable.
 - Works without an account, offline, forever.

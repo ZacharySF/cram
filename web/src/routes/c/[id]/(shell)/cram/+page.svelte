@@ -122,7 +122,7 @@
 	}
 
 	const WHAT: Partial<Record<CramBlock['kind'], string>> = {
-		review: 'Cards that are due, so nothing slips while you learn new things.',
+		review: 'Cards ready to review, so nothing slips while you learn new things.',
 		recap: 'Quick recall of what this session covered, while it is fresh.',
 		warmup: 'Recall and a look at the cram sheet to wake it all up.',
 		lastLook: 'The cram sheet first, then rapid recall. No new topics.',
@@ -165,7 +165,7 @@
 			<p class="dx-soft">Begin asks how long you have and plans a session that fits.</p>
 			<div class="row">
 				<Button variant="primary" onclick={() => (ui.howLong = store.id)}>{#snippet icon()}<Play />{/snippet}Begin a session</Button>
-				<a href={`/c/${store.id}/plan`}>Open the plan</a>
+				<a href={`/c/${store.id}/progress`}>Open the plan</a>
 			</div>
 		</div>
 	{:else}
@@ -271,7 +271,7 @@
 						<div class="acts">
 							{#if crunch}<Button variant="primary" onclick={() => (ui.howLong = store.id)}>{#snippet icon()}<Play />{/snippet}Another session</Button>{/if}
 							<Button variant="secondary" onclick={() => goto(`/c/${store.id}/sheet`)}>{#snippet icon()}<ScrollText />{/snippet}Cram sheet</Button>
-							<a href={`/c/${store.id}/plan`}>Open the plan</a>
+							<a href={`/c/${store.id}/progress`}>Open the plan</a>
 						</div>
 					</article>
 				{/if}

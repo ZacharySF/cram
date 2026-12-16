@@ -2,6 +2,7 @@
 	import { untrack, type Snippet } from 'svelte';
 	import Layers from '@lucide/svelte/icons/layers';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
@@ -10,7 +11,7 @@
 	import Face from '#lib/components/account/Face.svelte';
 	import ImportPreviewCard from '#lib/components/share/ImportPreviewCard.svelte';
 	import { api } from '#lib/api/client.ts';
-	import { message } from '#lib/api/events.svelte.ts';
+	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { ImportPreview, InboxItem } from '#lib/api/bindings.ts';
 	import { reviewUnits } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -20,10 +21,11 @@
 	/**
 	 * The bell: whoever places it draws the button (`trigger`, given the unread count and the toggle), so it looks like
 	 * the icons beside it; this opens the inbox under it, or beside the pane it sits in (`side`, the course rail). The
-	 * inbox lists cards due per course (Begin reviews them), courses friends shared (Open shows the import preview, ×
-	 * dismisses), incoming friend requests (Open goes to Friends) and exams in the next three days (Plan). Opening it
-	 * reads everything; what was new stays marked until it closes. It reads again when it appears, when the window comes
-	 * back into focus and every five minutes.
+	 * inbox lists cards ready to review per course (Begin reviews them), newer revisions of courses from a share link
+	 * (Open shows the course with its Update line), courses friends shared (Open shows the import preview, × dismisses),
+	 * incoming friend requests (Open goes to Friends) and exams in the next three days (Plan). Opening it reads
+	 * everything; what was new stays marked until it closes. It reads again when it appears, when the window comes back
+	 * into focus and every five minutes.
 	 */
 	let { trigger, side = false }: { trigger: Snippet<[{ unread: number; open: boolean; toggle: (e: MouseEvent) => void }]>; side?: boolean } = $props();
 
@@ -139,10 +141,14 @@
 		close();
 		if (it.kind === 'due') reviewUnits(it.courseId);
 		else if (it.kind === 'friend') void goto('/friends');
-		else void goto(`/c/${it.courseId}/plan`);
+		else if (it.kind === 'update') {
+			// "Later" on the map's line is forgotten: the learner came for it
+			live.course(it.courseId).updateLater = 0;
+			void goto(`/c/${it.courseId}`);
+		} else void goto(`/c/${it.courseId}/progress`);
 	}
 
-	const VERB: Record<BellItem['kind'], string> = { due: 'Begin', share: 'Open', friend: 'Open', exam: 'Plan' };
+	const VERB: Record<BellItem['kind'], string> = { due: 'Begin', update: 'Open', share: 'Open', friend: 'Open', exam: 'Plan' };
 </script>
 
 {@render trigger({ unread: bell.unread, open, toggle })}
@@ -174,7 +180,7 @@
 								<Face person={it.request.person} size={34} />
 							{:else}
 								<span class="glyph" class:warm={it.kind === 'exam'} aria-hidden="true">
-									{#if it.kind === 'due'}<Layers />{:else}<CalendarClock />{/if}
+									{#if it.kind === 'due'}<Layers />{:else if it.kind === 'update'}<RefreshCw />{:else}<CalendarClock />{/if}
 								</span>
 							{/if}
 							<span class="what">
@@ -191,7 +197,7 @@
 					{/each}
 				</ul>
 			{:else}
-				<p class="empty dx-soft">All caught up. Cards coming due, courses friends send and exams this week show here.</p>
+				<p class="empty dx-soft">All caught up.</p>
 			{/if}
 		</div>
 	{/if}

@@ -41,6 +41,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
     include_str!("../migrations/023_learning_sessions.sql"),
+    include_str!("../migrations/027_no_daily_minutes.sql"),
+    include_str!("../migrations/029_update_check.sql"),
 ];
 
 #[derive(Clone)]
@@ -397,6 +399,20 @@ pub fn course_by_share(c: &Connection, share_id: &str) -> ApiResult<Option<Cours
 
 pub fn set_course_origin(c: &Connection, id: &str, origin: &CourseOrigin) -> ApiResult<()> {
     c.execute("UPDATE courses SET origin_json = ?2 WHERE id = ?1", params![id, to_json(origin)])?;
+    Ok(())
+}
+
+/// The last update check of an imported course, if it ever asked.
+pub fn update_check(c: &Connection, id: &str) -> ApiResult<Option<UpdateCheck>> {
+    let json: Option<String> = c
+        .query_row("SELECT update_check_json FROM courses WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| ApiErr::not_found("Course"))?;
+    Ok(opt_json(json)?)
+}
+
+pub fn set_update_check(c: &Connection, id: &str, check: &UpdateCheck) -> ApiResult<()> {
+    c.execute("UPDATE courses SET update_check_json = ?2 WHERE id = ?1", params![id, to_json(check)])?;
     Ok(())
 }
 
@@ -1260,6 +1276,26 @@ pub fn outline_message(c: &Connection, chat_id: &str) -> ApiResult<Option<ChatMe
     .optional()?)
 }
 
+/// Where each chat of the course with a lesson plan stands: its latest plan's step and length.
+pub fn lesson_progress(c: &Connection, course_id: &str) -> ApiResult<Vec<LessonProgress>> {
+    all(
+        c,
+        "SELECT m.chat_id, m.outline FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND m.seq = \
+         (SELECT MAX(seq) FROM chat_messages WHERE chat_id = m.chat_id AND outline IS NOT NULL) \
+         ORDER BY m.seq",
+        [course_id],
+        |r| {
+            let plan: LessonOutline = from_json(r.get("outline")?)?;
+            Ok(LessonProgress {
+                chat_id: r.get("chat_id")?,
+                current: plan.current,
+                steps: u16::try_from(plan.steps.len()).unwrap_or(u16::MAX),
+            })
+        },
+    )
+}
+
 pub fn insert_message(c: &Connection, m: &ChatMessage) -> ApiResult<()> {
     c.execute(
         "INSERT INTO chat_messages (id, chat_id, author, text, tool, widget, widget_id, at, entry_id, lesson, \
@@ -1319,29 +1355,26 @@ pub fn widget_key(c: &Connection, widget_id: &str) -> ApiResult<Option<(String, 
     Ok(row.filter(|(key, _)| !key.trim().is_empty()))
 }
 
+/// The course's tutor questions answered and graded (a choice with a kept key), once per unit their chat is on.
+pub fn tutor_checks(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core::TutorCheck>> {
+    let rows: Vec<(String, Option<Widget>)> = all(
+        c,
+        "SELECT ch.unit_ids, m.widget FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.course_id = ?1 AND m.widget IS NOT NULL ORDER BY m.seq",
+        [course_id],
+        |r| Ok((r.get(0)?, opt_json(r.get(1)?)?)),
+    )?;
+    let mut out = Vec::new();
+    for (unit_ids, widget) in rows {
+        let Some(correct) = widget.and_then(|w| w.reply).and_then(|r| r.correct) else { continue };
+        let unit_ids: Vec<Id> = serde_json::from_str(&unit_ids).unwrap_or_default();
+        out.extend(unit_ids.into_iter().map(|unit_id| cram_core::TutorCheck { unit_id, correct }));
+    }
+    Ok(out)
+}
+
 pub fn set_entry_id(c: &Connection, message_id: &str, entry_id: &str) -> ApiResult<()> {
     c.execute("UPDATE chat_messages SET entry_id=?2 WHERE id=?1", params![message_id, entry_id])?;
-    Ok(())
-}
-
-// ───────────────────────────── day overrides ─────────────────────────────
-
-pub fn overrides(c: &Connection, course_id: &str) -> ApiResult<Vec<DayOverride>> {
-    all(c, "SELECT day, minutes FROM day_overrides WHERE course_id = ?1 ORDER BY day", [course_id], |r| {
-        Ok(DayOverride { day: r.get(0)?, minutes: r.get(1)? })
-    })
-}
-
-pub fn replace_overrides(c: &mut Connection, course_id: &str, list: &[DayOverride]) -> ApiResult<()> {
-    let tx = c.transaction()?;
-    tx.execute("DELETE FROM day_overrides WHERE course_id = ?1", [course_id])?;
-    for o in list {
-        tx.execute(
-            "INSERT OR REPLACE INTO day_overrides (course_id, day, minutes) VALUES (?1, ?2, ?3)",
-            params![course_id, o.day, o.minutes],
-        )?;
-    }
-    tx.commit()?;
     Ok(())
 }
 

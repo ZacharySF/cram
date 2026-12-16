@@ -1,5 +1,6 @@
 <script lang="ts">
 	import X from '@lucide/svelte/icons/x';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { goto } from '$app/navigation';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
@@ -9,59 +10,65 @@
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { QuestionKind, QuizConfig, QuizKind } from '#lib/api/bindings.ts';
-	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, defaultQuizConfig, maxQuizCount, setQuizCount, unitChoices } from '#lib/model.ts';
+	import type { QuizKind } from '#lib/api/bindings.ts';
+	import { DIFFICULTIES, QUESTION_KINDS, QUIZ_KINDS, ancestors, maxQuizCount, unitChoices, unitTitle } from '#lib/model.ts';
+	import { quizKinds } from '#lib/options.ts';
+	import { blocker, quizForm, quizRequest, quizSummary, toggleQuestionKind, withKind } from '#lib/quizform.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import EffortSlider from '#lib/components/EffortSlider.svelte';
+	import EffortSlider, { EFFORT_LABEL, canThink } from '#lib/components/EffortSlider.svelte';
 
-	/** New quiz with every setting in view. An agent writes the questions; the quiz opens and waits for them. */
+	/**
+	 * New quiz, in the order people decide: the kind (each says what it is for), what it covers, how long and how
+	 * hard, question types, how it runs, a note for the writer. Each kind preselects its defaults; the rarely changed
+	 * settings sit under More, their values in its line. Beside Write, one line says what is about to be written. An
+	 * agent writes the questions; the quiz opens and waits for them.
+	 */
 	let { store }: { store: CourseStore } = $props();
 
+	const uid = $props.id();
 	const g = $derived(store.graph.value!);
 	const start = ui.quizSheet!.config;
-	let cfg = $state<QuizConfig>(structuredClone($state.snapshot(start)));
-	let limited = $state(start.timeLimitMin !== null);
-	let limit = $state(start.timeLimitMin ?? 20);
-	let effort = $state(start.effort ?? 'normal');
-	/** The number when it isn't Auto; kept while Auto is on, so switching back finds it. */
-	let fixed = $state(start.autoCount ? setQuizCount(start.kind) : start.count);
+	let form = $state(quizForm($state.snapshot(start)));
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
-	const kinds = QUIZ_KINDS.map((k) => ({ value: k.value, label: k.label }));
+	// no pretest or placement while the course's pretest is off
+	const offered = $derived(quizKinds(QUIZ_KINDS.map((k) => k.value), g.course));
+	const kinds = $derived(QUIZ_KINDS.filter((k) => offered.includes(k.value)));
 	const countModes = [
 		{ value: 'auto', label: 'Auto' },
 		{ value: 'set', label: 'A number' }
 	] as const;
-	const about = $derived(QUIZ_KINDS.find((k) => k.value === cfg.kind)?.about ?? '');
+	const feedbacks = [
+		{ value: 'immediate', label: 'After each' },
+		{ value: 'end', label: 'At the end' }
+	] as const;
+	const limits = [
+		{ value: 'none', label: 'None' },
+		{ value: 'set', label: 'Minutes' }
+	] as const;
+	const cfg = $derived(form.cfg);
 	const prereqCount = $derived(cfg.includePrereqs ? new Set(cfg.unitIds.flatMap((u) => ancestors(g.prereqs, u))).size : 0);
 	const agentOff = $derived(live.agent.value?.available === false);
-	const needsScope = $derived((cfg.kind === 'checkpoint' || cfg.kind === 'placement' || cfg.kind === 'pretest') && cfg.unitIds.length === 0);
-	const valid = $derived(cfg.kinds.length > 0 && !needsScope);
-
-	function toggleKind(k: QuestionKind) {
-		cfg.kinds = cfg.kinds.includes(k) ? cfg.kinds.filter((x) => x !== k) : [...cfg.kinds, k];
-	}
+	const missing = $derived(blocker(cfg));
+	const summary = $derived(quizSummary(form, (id) => unitTitle(g, id)));
+	const thinks = $derived(canThink(live.agent.value, g.course.settings.model));
+	const more = $derived(
+		[`Pass ${pct(cfg.passMark)}`, cfg.askConfidence && 'Asks how sure', cfg.shuffle ? 'Shuffled' : 'In order', thinks && `${EFFORT_LABEL[form.effort]} effort`].filter(Boolean).join(' · ')
+	);
 
 	function setKind(k: QuizKind) {
-		const keep = cfg.unitIds;
-		const d = defaultQuizConfig(k, keep, g.course);
-		cfg = { ...d, instructions: cfg.instructions };
-		fixed = setQuizCount(k);
-		limited = d.timeLimitMin !== null;
-		limit = d.timeLimitMin ?? limit;
+		form = withKind($state.snapshot(form), k, g.course);
 	}
 
 	async function create(e: SubmitEvent) {
 		e.preventDefault();
-		if (!valid || busy) return;
+		if (missing || busy) return;
 		busy = true;
 		error = null;
 		try {
-			// Auto: the writer plans as many as the units need, at most the kind's most.
-			const count = cfg.autoCount ? maxQuizCount(cfg.kind) : fixed;
-			const q = await api.createQuiz(store.id, { ...$state.snapshot(cfg), count, effort, timeLimitMin: limited ? Math.max(1, Math.round(limit)) : null });
+			const q = await api.createQuiz(store.id, quizRequest($state.snapshot(form)));
 			store.upsertQuiz(q);
 			ui.quizSheet = null;
 			await goto(`/c/${store.id}/quiz/${q.id}`);
@@ -73,20 +80,29 @@
 	}
 </script>
 
-<Sheet title="New quiz" {about} onclose={() => (ui.quizSheet = null)} width={720}>
+<Sheet title="New quiz" onclose={() => (ui.quizSheet = null)} width={720}>
 	<form id="quiz-form" class="form" onsubmit={create}>
-		<div class="dx-field">
-			<span class="dx-label">Kind</span>
-			<div class="wrap"><Segmented options={kinds} value={cfg.kind} onchange={setKind} label="Quiz kind" /></div>
-		</div>
+		<fieldset class="group">
+			<legend class="dx-label">Kind</legend>
+			<div class="picks">
+				{#each kinds as k (k.value)}
+					<label class="pick dx-dith" class:on={cfg.kind === k.value}>
+						<!-- svelte-ignore a11y_autofocus -->
+						<input type="radio" name={`${uid}-kind`} value={k.value} checked={cfg.kind === k.value} autofocus={k.value === start.kind} onchange={() => setKind(k.value)} />
+						<span class="name">{k.label}</span>
+						<span class="about">{k.about}</span>
+					</label>
+				{/each}
+			</div>
+		</fieldset>
 
-		<div class="dx-field">
-			<span class="dx-label">Scope</span>
+		<fieldset class="group">
+			<legend class="dx-label">Covers</legend>
 			<div class="chips">
 				{#each cfg.unitIds as id (id)}
 					<span class="dx-chip">
-						{g.units.find((u) => u.id === id)?.title ?? id}
-						<button type="button" class="x" aria-label="Remove from scope" onclick={() => (cfg.unitIds = cfg.unitIds.filter((x) => x !== id))}><X size={12} /></button>
+						{unitTitle(g, id)}
+						<button type="button" class="x" aria-label={`Remove ${unitTitle(g, id)}`} onclick={() => (form.cfg.unitIds = cfg.unitIds.filter((x) => x !== id))}><X size={12} /></button>
 					</span>
 				{:else}
 					<span class="dx-chip">Whole course</span>
@@ -98,98 +114,123 @@
 					placeholder="Add a unit"
 					label="Add a unit to the scope"
 					onchange={(v) => {
-						if (!cfg.unitIds.includes(v)) cfg.unitIds = [...cfg.unitIds, v];
+						if (!cfg.unitIds.includes(v)) form.cfg.unitIds = [...cfg.unitIds, v];
 					}}
 				/>
 			</div>
-			{#if needsScope}<p class="dx-hint">Pick the unit this quiz is for.</p>{/if}
 			<Toggle
-				bind:checked={cfg.includePrereqs}
+				bind:checked={form.cfg.includePrereqs}
 				label="Also ask about what it builds on"
-				hint={cfg.includePrereqs && prereqCount ? `About a quarter of the questions come from ${prereqCount} earlier unit${prereqCount === 1 ? '' : 's'}.` : 'Mixing in earlier units (interleaving) makes the memory stick.'}
+				hint={cfg.includePrereqs && prereqCount ? `About a quarter from ${prereqCount} earlier unit${prereqCount === 1 ? '' : 's'}.` : undefined}
 			/>
-		</div>
+		</fieldset>
 
-		<div class="grid">
+		<div class="two">
 			<div class="dx-field">
 				<span class="dx-label">Questions</span>
-				<div class="wrap"><Segmented options={countModes} value={cfg.autoCount ? 'auto' : 'set'} onchange={(v) => (cfg.autoCount = v === 'auto')} label="How many questions" /></div>
+				<div class="wrap"><Segmented options={countModes} value={cfg.autoCount ? 'auto' : 'set'} onchange={(v) => (form.cfg.autoCount = v === 'auto')} label="How many questions" /></div>
 				{#if cfg.autoCount}
-					<p class="dx-hint">As many as the units need, no repeats (at most {maxQuizCount(cfg.kind)}).</p>
+					<p class="dx-hint">As many as it needs, up to {maxQuizCount(cfg.kind)}.</p>
 				{:else}
-					<Slider bind:value={fixed} min={3} max={maxQuizCount(cfg.kind)} label="Number of questions" format={(v) => `${v}`} />
+					<Slider bind:value={form.fixed} min={3} max={maxQuizCount(cfg.kind)} label="Number of questions" format={(v) => `${v}`} />
 				{/if}
 			</div>
 			<div class="dx-field">
-				<span class="dx-label">Pass mark</span>
-				<Slider bind:value={cfg.passMark} min={0.5} max={1} step={0.05} label="Pass mark" format={pct} />
-				{#if cfg.kind === 'checkpoint'}<p class="dx-hint">Passing masters the unit and unlocks what depends on it.</p>{/if}
+				<span class="dx-label">Difficulty</span>
+				<div class="wrap"><Segmented options={DIFFICULTIES} bind:value={form.cfg.difficulty} label="Difficulty" /></div>
 			</div>
 		</div>
 
 		<div class="dx-field">
-			<span class="dx-label">Question types</span>
-			<div class="kinds" role="group" aria-label="Question types">
+			<span class="dx-label" id={`${uid}-types`}>Question types</span>
+			<div class="types" role="group" aria-labelledby={`${uid}-types`}>
 				{#each QUESTION_KINDS as k (k.value)}
-					<button type="button" class="kind dx-dith" class:on={cfg.kinds.includes(k.value)} aria-pressed={cfg.kinds.includes(k.value)} onclick={() => toggleKind(k.value)}>{k.label}</button>
+					<button
+						type="button"
+						class="type dx-dith"
+						class:on={cfg.kinds.includes(k.value)}
+						aria-pressed={cfg.kinds.includes(k.value)}
+						title={k.value === 'explain' || k.value === 'problem' ? 'Graded by an agent' : undefined}
+						onclick={() => (form.cfg.kinds = toggleQuestionKind(cfg.kinds, k.value))}>{k.label}</button
+					>
 				{/each}
 			</div>
-			<p class="dx-hint">{cfg.kinds.length ? 'Typed, number and written answers are checked as you go; explain and problem answers are graded by an agent.' : 'Pick at least one.'}</p>
 		</div>
 
-		<div class="grid">
-			<div class="dx-field">
-				<span class="dx-label">Difficulty</span>
-				<div class="wrap"><Segmented options={DIFFICULTIES} bind:value={cfg.difficulty} label="Difficulty" /></div>
-			</div>
+		<div class="two">
 			<div class="dx-field">
 				<span class="dx-label">Feedback</span>
-				<Segmented
-					options={[
-						{ value: 'immediate', label: 'After each question' },
-						{ value: 'end', label: 'At the end' }
-					]}
-					bind:value={cfg.feedback}
-					label="When to show feedback"
-				/>
+				<div class="wrap"><Segmented options={feedbacks} bind:value={form.cfg.feedback} label="When to show feedback" /></div>
+			</div>
+			<div class="dx-field">
+				<span class="dx-label">Time limit</span>
+				<div class="limit">
+					<Segmented options={limits} value={form.limited ? 'set' : 'none'} onchange={(v) => (form.limited = v === 'set')} label="Time limit" />
+					{#if form.limited}
+						<label class="mins"><input class="dx-input num" type="number" min="1" max="240" bind:value={form.limit} aria-label="Minutes" /> <span class="dx-soft">min</span></label>
+					{/if}
+				</div>
 			</div>
 		</div>
 
-		<div class="grid">
-			<div class="dx-field">
-				<Toggle bind:checked={limited} label="Time limit" hint={limited ? 'Finishes on its own when time runs out.' : 'Take as long as you need.'} />
-				{#if limited}
-					<label class="limit"><input class="dx-input num" type="number" min="1" max="240" bind:value={limit} aria-label="Minutes" /> <span class="dx-soft">minutes</span></label>
-				{/if}
+		<details class="more">
+			<summary>
+				<ChevronRight class="chev" aria-hidden="true" />
+				<span>More</span>
+				<span class="dx-hint vals">{more}</span>
+			</summary>
+			<div class="more-body">
+				<div class="two">
+					<div class="dx-field">
+						<span class="dx-label">Pass mark</span>
+						<Slider bind:value={form.cfg.passMark} min={0.5} max={1} step={0.05} label="Pass mark" format={pct} />
+					</div>
+					<div class="dx-field toggles">
+						<Toggle bind:checked={form.cfg.askConfidence} label="Ask how sure I am" />
+						<Toggle bind:checked={form.cfg.shuffle} label="Shuffle questions and choices" />
+					</div>
+				</div>
+				<EffortSlider bind:value={form.effort} model={g.course.settings.model} agent={live.agent.value} />
 			</div>
-			<div class="dx-field toggles">
-				<Toggle bind:checked={cfg.askConfidence} label="Ask how sure I am" hint="Sure-but-wrong answers get flagged and come back sooner." />
-				<Toggle bind:checked={cfg.shuffle} label="Shuffle questions and choices" />
-			</div>
-		</div>
+		</details>
 
 		<label class="dx-field">
-			<span class="dx-label">For the question writer <span class="dx-faint">(optional)</span></span>
-			<textarea class="dx-textarea" bind:value={cfg.instructions} rows="2" placeholder="Like the 2024 final. More proofs, fewer computations."></textarea>
+			<span class="dx-label">Note for the writer <span class="dx-faint">(optional)</span></span>
+			<textarea class="dx-textarea" bind:value={form.cfg.instructions} rows="2" placeholder="Like the 2024 final. More proofs, fewer computations."></textarea>
 		</label>
-
-		<EffortSlider bind:value={effort} model={g.course.settings.model} agent={live.agent.value} />
 
 		{#if error}<div class="dx-error" role="alert"><span>Couldn’t start the quiz: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	</form>
 	{#snippet footer()}
-		{#if agentOff}<span class="dx-hint off">Quizzes are written by an agent, and the agents are off.</span>{/if}
+		{#if agentOff}
+			<span class="dx-hint line">Quizzes are written by an agent, and the agents are off.</span>
+		{:else}
+			<span class="line" class:missing id={`${uid}-sum`}>{summary}</span>
+		{/if}
 		<Button variant="quiet" onclick={() => (ui.quizSheet = null)}>Cancel</Button>
-		<Button variant="primary" type="submit" form="quiz-form" disabled={!valid || agentOff} {busy}>Write the quiz</Button>
+		<Button variant="primary" type="submit" form="quiz-form" disabled={!!missing || agentOff} aria-describedby={agentOff ? undefined : `${uid}-sum`} {busy}>Write the quiz</Button>
 	{/snippet}
 </Sheet>
 
 <style>
 	.form {
 		display: grid;
-		gap: 20px;
+		gap: 14px;
 	}
-	.grid {
+	.group {
+		display: grid;
+		gap: 6px;
+		min-inline-size: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.group > legend {
+		/* a legend sits outside the fieldset's grid; this gives it a field label's gap */
+		padding: 0 0 6px;
+		color: var(--dx-ink-2);
+	}
+	.two {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: 20px;
@@ -197,6 +238,55 @@
 	.wrap :global(.seg) {
 		flex-wrap: wrap;
 	}
+
+	/* the kinds: one square choice each, its name and what it is for */
+	.picks {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+		gap: 6px;
+	}
+	.pick {
+		display: grid;
+		align-content: start;
+		gap: 2px;
+		padding: 8px 10px 10px;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r);
+		background: var(--dx-sunk);
+		cursor: pointer;
+	}
+	.pick:hover {
+		border-color: var(--dx-line-3);
+	}
+	.pick.on {
+		border-color: var(--dx-accent);
+	}
+	.pick:has(input:focus-visible) {
+		outline: 1px solid var(--dx-accent-ink);
+		outline-offset: 2px;
+	}
+	.pick input {
+		position: absolute;
+		inset: 0;
+		inline-size: 100%;
+		block-size: 100%;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.name {
+		font-size: 13.5px;
+		color: var(--dx-ink-2);
+	}
+	.on .name {
+		color: var(--dx-ink);
+	}
+	.about {
+		font-size: 11.5px;
+		line-height: 1.35;
+		color: var(--dx-ink-3);
+	}
+
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
@@ -212,25 +302,13 @@
 		color: var(--dx-ink-3);
 		cursor: pointer;
 	}
-	.limit {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-	.limit input {
-		inline-size: 90px;
-	}
-	.toggles {
-		gap: 10px;
-	}
-	.kinds {
+
+	.types {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
 	}
-	.kind {
-		position: relative;
-		isolation: isolate;
+	.type {
 		min-block-size: 32px;
 		padding: 0 12px;
 		border: 1px solid var(--dx-line-2);
@@ -241,16 +319,92 @@
 		font-size: 12px;
 		cursor: pointer;
 	}
-	.kind.on {
+	.type.on {
 		border-color: var(--dx-accent);
 		color: var(--dx-ink);
 	}
-	.off {
+
+	.limit {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 16px;
+	}
+	.mins {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.mins input {
+		inline-size: 80px;
+	}
+
+	/* the rarely changed settings: one click away, their values in the line */
+	.more {
+		border-block: 1px solid var(--dx-line);
+	}
+	.more summary {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-block-size: var(--dx-tap);
+		padding-block: 6px;
+		color: var(--dx-ink-2);
+		font-size: 13.5px;
+		cursor: pointer;
+		list-style: none;
+	}
+	.more summary::-webkit-details-marker {
+		display: none;
+	}
+	.more summary:hover {
+		color: var(--dx-ink);
+	}
+	.more summary:focus-visible {
+		outline: 1px solid var(--dx-accent);
+		outline-offset: 2px;
+	}
+	.more :global(.chev) {
+		flex: none;
+		inline-size: 16px;
+		block-size: 16px;
+		color: var(--dx-ink-3);
+		transition: rotate 140ms var(--dx-ease);
+	}
+	.more[open] :global(.chev) {
+		rotate: 90deg;
+	}
+	.vals {
+		min-inline-size: 0;
+	}
+	.more-body {
+		display: grid;
+		gap: 18px;
+		padding-block: 8px 18px;
+	}
+	.toggles {
+		gap: 4px;
+	}
+
+	.line {
+		flex: 1 1 260px;
+		min-inline-size: 0;
 		margin-inline-end: auto;
+		font-size: 12.5px;
+		text-wrap: balance;
+		line-height: 1.45;
+		color: var(--dx-ink-2);
+	}
+	.line.missing {
+		color: var(--dx-accent-ink);
 	}
 	@media (max-width: 600px) {
-		.grid {
+		.two {
 			grid-template-columns: 1fr;
+		}
+		/* the summary takes its own row; Cancel and Write share the next */
+		.line {
+			flex-basis: 100%;
 		}
 	}
 </style>

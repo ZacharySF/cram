@@ -627,13 +627,9 @@ pub async fn rate(app: &AppRef, session_id: String, input: SelfRating) -> ApiRes
     Ok(out)
 }
 
-/// The day of the plan's last unfinished learning step (Learn, Checkpoint or Prove it), when there's an exam and
-/// everything fits before it (an over-full plan has no "ready by" day).
+/// The day of the plan's last unfinished learning step (Learn, Checkpoint or Prove it), when there's an exam.
 fn ready_day(p: &Plan, course: &Course) -> Option<Day> {
     course.exam_at?;
-    if matches!(p.fit, PlanFit::Over { .. }) {
-        return None;
-    }
     p.days
         .iter()
         .rev()
@@ -646,9 +642,8 @@ fn ready_day(p: &Plan, course: &Course) -> Option<Day> {
 }
 
 fn plan_of(c: &Connection, s: &Snapshot) -> ApiResult<Plan> {
-    let overrides = db::overrides(c, &s.course.id)?;
     let logs = db::logs(c, &s.course.id)?;
-    Ok(plan::build(&s.view(), &overrides, &logs, clock()))
+    Ok(plan::build(&s.view(), &logs, clock()))
 }
 
 /// For a card of a unit that just became Known: the memory of one Good review now, if it was never reviewed.
@@ -1030,7 +1025,8 @@ pub fn grade_prove_it(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<bool> {
 
 // ───────────────────────────── the question bank ─────────────────────────────
 
-/// After a Builder turn: a NotStarted course's bank is written in the background, so Start is instant.
+/// After a Builder turn: a NotStarted course's bank is written in the background, so Start is instant. Not while the
+/// course's pretest is off.
 pub fn after_builder_turn(app: &AppRef, chat_id: &str) {
     let app = Arc::clone(app);
     let chat_id = chat_id.to_owned();
@@ -1054,7 +1050,8 @@ pub fn after_builder_turn(app: &AppRef, chat_id: &str) {
             Ok(x) => x,
             Err(e) => return tracing::warn!("priming prefetch: {e}"),
         };
-        if role != ChatRole::Builder || course.priming != PrimingStatus::NotStarted || missing.is_empty() {
+        let offered = course.settings.pretest && course.priming == PrimingStatus::NotStarted;
+        if role != ChatRole::Builder || !offered || missing.is_empty() {
             return;
         }
         if app.agents.info(&app).await.available {

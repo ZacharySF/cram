@@ -56,8 +56,6 @@ pub struct CourseSettings {
     /// FSRS desired retention, 0.70–0.97. Higher = more reviews.
     #[specta(type = Num)]
     pub target_retention: f64,
-    /// Minutes available per weekday, Monday first. 0 = rest day.
-    pub daily_minutes: [u16; 7],
     /// Score (0–1) a checkpoint quiz needs to mark its unit mastered.
     #[specta(type = Num)]
     pub mastery_threshold: f64,
@@ -93,6 +91,14 @@ pub struct CourseSettings {
     #[serde(default, deserialize_with = "lenient_look")]
     #[specta(type = Option<PaletteId>)]
     pub look: Option<PaletteId>,
+    /// Flashcards: reviews are planned and shown, and agents write cards. Off keeps every card and its history as it
+    /// is, out of sight, until it is turned on again. On for courses saved before the option existed.
+    #[serde(default = "allowed")]
+    pub flashcards: bool,
+    /// Pretest: "Find what you know" and Prove it are offered before learning. Off goes straight to learning and
+    /// leaves any answers already given unused. On for courses saved before the option existed.
+    #[serde(default = "allowed")]
+    pub pretest: bool,
 }
 
 /// The app's palettes (web/src/lib/dx/palettes.ts holds their colours).
@@ -278,7 +284,8 @@ pub struct UnitState {
     /// 0–1: checkpoint score blended with current card recall.
     #[specta(type = Num)]
     pub mastery: f64,
-    /// Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review.
+    /// Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. A card seeded by
+    /// Find what you know is not reviewed until it comes up and is graded.
     #[specta(type = Option<Num>)]
     pub recall: Option<f64>,
     /// Predicted recall on exam day if nothing else is reviewed; `None` without an exam or reviews.
@@ -302,6 +309,8 @@ pub struct CourseGraph {
     pub units: Vec<Unit>,
     pub prereqs: Vec<Prereq>,
     pub states: Vec<UnitState>,
+    /// How prepared the learner is for the exam, across all its units.
+    pub readiness: Readiness,
     /// Chats as map nodes, attached to units and to their parent chat.
     pub chats: Vec<Chat>,
 }
@@ -818,10 +827,11 @@ pub struct Plan {
     #[specta(type = Num)]
     pub generated_at: Ms,
     pub days: Vec<PlanDay>,
-    pub fit: PlanFit,
-    /// Plain-language notes: "Two units moved to the weekend", "Mock exam on Dec 12".
+    /// How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead.
+    pub pace: Option<PlanPace>,
+    /// Plain-language notes: "Mock exam on Dec 12".
     pub notes: Vec<String>,
-    /// The shape of the plan, chosen from usable minutes and nights left. Old clients may ignore it.
+    /// The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it.
     #[serde(default)]
     pub mode: PlanMode,
     /// Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam.
@@ -846,8 +856,6 @@ pub struct Plan {
 #[serde(rename_all = "camelCase")]
 pub struct PlanDay {
     pub day: Day,
-    /// Minutes available that day (from settings or a per-day override).
-    pub available: u16,
     pub items: Vec<PlanItem>,
     pub is_exam_day: bool,
     /// Sleep window that day, `HH:MM`, shown as the bedtime line.
@@ -897,25 +905,19 @@ pub enum PlanItemKind {
     Break,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+/// How the learner stands against the plan, counted in units. The plan always follows what is done: units left
+/// from earlier days roll forward and the days left are rebalanced, and finishing early moves the rest up.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
-pub enum PlanFit {
-    /// Everything fits with room to spare.
-    Comfortable,
-    /// Fits, using most available time.
-    Tight,
-    /// Does not fit; this many more minutes are needed. The plan still orders by exam weight.
-    Over { short_minutes: u32 },
-    /// No exam date: a rolling 14-day plan.
-    Open,
-}
-
-/// Per-day availability override (e.g. a day with another exam).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DayOverride {
-    pub day: Day,
-    pub minutes: u16,
+pub enum PlanPace {
+    /// Doing what the plan asks.
+    OnTrack,
+    /// This many units done beyond what the plan asked; the rest moved up.
+    Ahead { units: u32 },
+    /// This many units the plan asked for are not done; they are already spread over the days left.
+    Behind { units: u32 },
+    /// Nothing left to learn: reviews only (also once the exam is over).
+    Done,
 }
 
 // ───────────────────────────── insights ─────────────────────────────
@@ -987,6 +989,22 @@ pub struct ActivityPoint {
     pub day: Day,
     pub reviews: u32,
     pub minutes: u16,
+}
+
+// ───────────────────────────── readiness ─────────────────────────────
+
+/// How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
+/// weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Readiness {
+    /// 0–1: the exam-weighted mean proficiency over every unit on the exam; a unit not started counts as 0.
+    #[specta(type = Num)]
+    pub ready: f64,
+    /// Units on the exam.
+    pub units_total: u32,
+    /// Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered.
+    pub units_strong: u32,
 }
 
 // ───────────────────────────── agents ─────────────────────────────
@@ -1242,6 +1260,17 @@ pub struct OutlineStep {
     pub objective: String,
     /// The tutor's estimate.
     pub minutes: u16,
+}
+
+/// Where a chat's lesson stands, from its lesson plan (`set_outline`): the Tutor page's "Step 2 of 5" on each session.
+/// `GET /api/courses/{courseId}/lessons` answers one per chat that has a plan.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonProgress {
+    pub chat_id: Id,
+    /// The step being taught (0-based); `steps` once every step is done.
+    pub current: u16,
+    pub steps: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -1608,6 +1637,14 @@ pub enum Event {
     CourseChanged {
         course_id: Id,
     },
+    /// Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed).
+    ShareProgress {
+        course_id: Id,
+        #[specta(type = Num)]
+        sent: u64,
+        #[specta(type = Num)]
+        total: u64,
+    },
     /// A priming session changed (questions ready, answer recorded, finished).
     PrimingChanged {
         course_id: Id,
@@ -1971,8 +2008,6 @@ pub struct Heard {
     pub exam_day: Option<String>,
     /// Exam time, `HH:MM`.
     pub exam_time: Option<String>,
-    /// Minutes a day they can study.
-    pub minutes_per_day: Option<u16>,
     pub topics: Vec<String>,
     /// What the learner is worried about.
     pub worries: Vec<String>,
@@ -2009,6 +2044,59 @@ pub struct AgentInfo {
 pub struct BuildInfo {
     /// A hash over every file of the embedded web build.
     pub build: String,
+}
+
+// ───────────────────────────── design lab ─────────────────────────────
+
+/// Everything answered in the design lab (`GET`/`PUT /lab/responses`), kept as one JSON document at
+/// `<data>/design-lab/responses.json` for the coding agent to read.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabResponses {
+    /// When the server last stored it; 0 before the first save. The server sets it on every `PUT`.
+    #[specta(type = Num)]
+    pub updated_at: Ms,
+    /// The learner pressed "I'm done": every answer is ready to read.
+    pub done: bool,
+    /// Keyed `"<section id>/<question id>"`.
+    pub answers: std::collections::BTreeMap<String, LabAnswer>,
+}
+
+/// One question's answer in the design lab.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabAnswer {
+    /// The picked option ids ("A", "C"); several mean "a mix of these".
+    pub picked: Vec<String>,
+    /// Anything the learner added in words.
+    pub note: String,
+    /// "None of these, show me more".
+    pub more: bool,
+    /// When this answer last changed.
+    #[specta(type = Num)]
+    pub at: Ms,
+    /// The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
+    /// before comments existed read as none.
+    #[serde(default)]
+    pub comments: Vec<LabComment>,
+}
+
+/// One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LabComment {
+    /// The option id it is about ("B"); `None` for the question as a whole.
+    pub option: Option<String>,
+    /// Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right.
+    #[specta(type = Option<Num>)]
+    pub x: Option<f64>,
+    /// Where the pin sits down that box: 0 top, 1 bottom.
+    #[specta(type = Option<Num>)]
+    pub y: Option<f64>,
+    pub text: String,
+    /// When it was written or last edited.
+    #[specta(type = Num)]
+    pub at: Ms,
 }
 
 // ───────────────────────────── sharing ─────────────────────────────
@@ -2123,7 +2211,8 @@ pub struct ImportFromUrl {
     pub url: String,
 }
 
-/// Result of checking the origin share for a newer revision.
+/// Result of checking the origin share for a newer revision. The server keeps the last one and answers from it for a
+/// few hours, so asking on every open is cheap.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheck {
@@ -2134,6 +2223,9 @@ pub struct UpdateCheck {
     pub changes: Option<MergeReport>,
     /// Why it couldn't check (offline, share removed); empty when fine.
     pub error: String,
+    /// When the share service was last asked.
+    #[specta(type = Num)]
+    pub checked_at: Ms,
 }
 
 /// What an import update did (or would do). Your progress is always kept.
@@ -3004,14 +3096,14 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         PlanDay,
         PlanItem,
         PlanItemKind,
-        PlanFit,
-        DayOverride,
+        PlanPace,
         Insights,
         ForecastPoint,
         CalibrationBin,
         Mistake,
         WeakObjective,
         ActivityPoint,
+        Readiness,
         ChatRole,
         ChatStatus,
         Chat,
@@ -3029,6 +3121,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LessonResponse,
         LessonOutline,
         OutlineStep,
+        LessonProgress,
         FigureExpr,
         FigureKind,
         FigureColor,
@@ -3069,6 +3162,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         ApiError,
         AgentInfo,
         BuildInfo,
+        LabResponses,
+        LabAnswer,
+        LabComment,
         ShareOptions,
         CourseOrigin,
         ShareInfo,
@@ -3212,11 +3308,9 @@ pub enum PlanMode {
     OneNight,
     /// 2–3 nights.
     Short,
-    /// 4+ nights and it fits: the classic plan.
+    /// 4+ nights: the adaptive day-by-day plan.
     #[default]
     Full,
-    /// 4+ nights and it doesn't fit: classic rituals, triaged.
-    FullOver,
     /// No exam date: rolling plan.
     Open,
     /// The exam is over.

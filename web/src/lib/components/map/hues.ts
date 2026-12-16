@@ -1,12 +1,12 @@
 /**
- * One colour per module for the map's glows, taken from the palette's sweep (a1 → a2 → a3), led by your accent when
- * you picked one. Modules are spread evenly along the sweep's hue path; when it is too short to keep them apart
+ * One colour per module for the map's module names, taken from the palette's sweep (a1 → a2 → a3), led by your accent
+ * when you picked one. Modules are spread evenly along the sweep's hue path; when it is too short to keep them apart
  * (Ember's sweep spans ~70°), the path is extended past both ends by the same amount, so a big course still reads as
- * one family with distinct members. The glows are dithered through the same 8×8 Bayer matrix as everything else.
+ * one family with distinct members.
  */
 
 type Lch = { l: number; c: number; h: number };
-export type ModuleHue = { glow: string; label: string };
+export type ModuleHue = { label: string };
 
 /** least hue distance between neighbouring modules, in degrees */
 const STEP = 40;
@@ -18,11 +18,8 @@ const parse = (s: string): Lch => {
 	return m ? { l: +m[1], c: +m[2], h: +m[3] } : { l: 0.75, c: 0.1, h: 0 };
 };
 
-/** Map units (world px) per dither cell in a glow. */
-export const GLOW_CELL = 3;
-
-/** The sweep the glows walk: the world's own, or your accent first and then the world's stops at least 25° from it. */
-export function glowSweep(sweep: readonly string[], accent: string | null): string[] {
+/** The sweep the labels walk: the world's own, or your accent first and then the world's stops at least 25° from it. */
+export function labelSweep(sweep: readonly string[], accent: string | null): string[] {
 	if (!accent) return [...sweep];
 	const h = parse(accent).h;
 	return [accent, ...sweep.filter((c) => Math.abs(((parse(c).h - h + 540) % 360) - 180) > 25)];
@@ -54,8 +51,6 @@ export function moduleHues(n: number, sweep: readonly string[]): ModuleHue[] {
 	return Array.from({ length: n }, (_, i) => {
 		const p = at(n === 1 ? 0 : -extra + ((span + extra * 2) * i) / (n - 1));
 		const h = (((p.h % 360) + 360) % 360).toFixed(1);
-		// the sweep's pale ends (Tide's and Ember's a3) would glow grey, so every glow gets the same body
-		const c = Math.min(0.16, Math.max(0.1, p.c * 1.1)).toFixed(3);
-		return { glow: `oklch(0.72 ${c} ${h})`, label: `oklch(0.86 ${Math.min(0.1, Math.max(0.07, p.c)).toFixed(3)} ${h})` };
+		return { label: `oklch(0.86 ${Math.min(0.1, Math.max(0.07, p.c)).toFixed(3)} ${h})` };
 	});
 }

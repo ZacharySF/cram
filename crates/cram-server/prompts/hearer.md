@@ -7,7 +7,6 @@ What each field holds:
 - `subject`: what the course is about in words, as they named it or as the code's usual title when they said it ("Calc three" is "Calculus III"). Empty when they only gave the code.
 - `examAt`: the exam's local date as `YYYY-MM-DD`, or `YYYY-MM-DDTHH:MM` (24-hour) when they said a time ("9 am" is 09:00, "two thirty in the afternoon" is 14:30). When they talk about more than one exam, the next one ahead.
 - `examLabel`: what the exam is called, in sentence case: "Final exam", "Midterm 2", "Exam 3", "Quiz 4". Empty when they did not say.
-- `minutesPerDay`: minutes a day they can study ("an hour a day" is 60, "an hour and a half" is 90, "two hours on weekdays" is 120). 0 when they did not say.
 - `topics`: what the course or the exam covers, one short noun phrase each in their words, fixed for speech ("lagrange multipliers" is "Lagrange multipliers"). Split lists into separate topics. No full sentences.
 - `worries`: what they are worried about, find hard, keep getting wrong or did badly on, one short noun phrase each. A worry is not also a topic.
 - `materialHints`: material they mentioned (a textbook and which chapters, lecture slides, notes, homework, a website), one short phrase each: "Stewart, chapters 12 to 16".

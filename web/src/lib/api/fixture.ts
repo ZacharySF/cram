@@ -83,6 +83,7 @@ import type {
 	Quiz,
 	QuizConfig,
 	Rating,
+	Readiness,
 	ReviewItem,
 	ReviewLog,
 	SentCourse,
@@ -99,7 +100,7 @@ import type {
 	Widget,
 	Heard
 } from './bindings.ts';
-import { DAY, HOUR, MIN, dayKey, startOfToday, weekdayIndex } from '../format.ts';
+import { DAY, HOUR, MIN, dayKey, startOfToday } from '../format.ts';
 import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
 import { createTogether } from './fixture-together.ts';
 
@@ -233,7 +234,6 @@ function demoHear(text: string): Heard {
 			.filter((s) => s && s.split(/\s+/).length <= 6);
 	};
 	const label = /\b(midterm|final|exam|test)\s*(\d)?\b/i.exec(t);
-	const mins = /\b(\d{1,3})\s*(?:minutes|mins?)\s+(?:a|per|each|every)\s+(?:day|night)/i.exec(t) ?? (/\ban hour\s+(?:a|per|each|every)\s+(?:day|night)/i.test(t) ? ['', '60'] : null);
 	const book = /\b(?:we use|using|the textbook is|from)\s+([a-z][\w' ]{2,30}?(?:,?\s+chapters?\s+\d+(?:\s*(?:to|-|through)\s*\d+)?)?)(?=[,.;]|\s+(?:and|i|my)\b|$)/i.exec(t);
 	return {
 		course: code ? `${code[1].toUpperCase()} ${code[2]}` : '',
@@ -241,7 +241,6 @@ function demoHear(text: string): Heard {
 		examLabel: label ? (label[1].toLowerCase() === 'final' ? 'Final exam' : `${label[1][0].toUpperCase()}${label[1].slice(1).toLowerCase()}${label[2] ? ` ${label[2]}` : ''}`) : '',
 		examDay,
 		examTime,
-		minutesPerDay: mins ? Number(mins[1]) : null,
 		topics: list(/\b(?:covers|covering|topics are|topics include)\s+(.+)/i),
 		worries: list(/\b(?:worried about|scared of|struggle with|struggling with|don't understand)\s+(.+)/i),
 		materialHints: book ? [book[1].trim().replace(/^\w/, (c) => c.toUpperCase())] : []
@@ -250,7 +249,6 @@ function demoHear(text: string): Heard {
 
 const SETTINGS: CourseSettings = {
 	targetRetention: 0.9,
-	dailyMinutes: [75, 75, 60, 75, 45, 120, 120],
 	masteryThreshold: 0.8,
 	gating: 'strict',
 	newCardsPerDay: 20,
@@ -1127,7 +1125,6 @@ type Db = {
 	messages: ChatMessage[];
 	quizzes: Quiz[];
 	logs: ReviewLog[];
-	overrides: Map<string, Map<string, number>>;
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
 	/** Units whose priming questions are written, per course. */
 	banked: Map<string, Set<string>>;
@@ -1183,7 +1180,7 @@ function seed(): Db {
 		examAt: today + 17 * DAY + 13 * HOUR,
 		examLabel: 'Final exam',
 		// in its own colours, so Home and the course show a course's look
-		settings: { ...clone(SETTINGS), dailyMinutes: [45, 45, 45, 45, 30, 60, 60], look: 'tide' },
+		settings: { ...clone(SETTINGS), look: 'tide' },
 		createdAt: t - 30 * DAY,
 		origin: null,
 		// published for a study group a while ago and kept to himself since
@@ -2259,7 +2256,6 @@ function seed(): Db {
 		messages,
 		quizzes: [proveIt, ready, legacy, passed, done, missed, writing, failed, figNow, figEnd, figDone],
 		logs,
-		overrides: new Map(),
 		checkpoints: [
 			{ unitId: 'u_multi', score: 1, passed: true, at: t - 6 * DAY },
 			...['u_vec', 'u_cross', 'u_planes', 'u_curves'].map((u, i) => ({ unitId: u, score: 0.85 + i * 0.03, passed: true, at: t - (16 - i * 2) * DAY }))
@@ -2403,7 +2399,8 @@ export function createFixture(): Api {
 		const order = topoOrder(us, pre);
 		for (const uid of order) {
 			const u = us.find((x) => x.id === uid)!;
-			const cs = db.cards.filter((x) => x.unitId === uid && !x.suspended);
+			// as cram-core: a course with its flashcards off counts no cards
+			const cs = c.settings.flashcards === false ? [] : db.cards.filter((x) => x.unitId === uid && !x.suspended);
 			const reviewed = cs.filter((x) => x.memory.phase !== 'new');
 			const r = reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, t), 0) / reviewed.length : null;
 			const rExam = c.examAt && reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, c.examAt!), 0) / reviewed.length : null;
@@ -2434,13 +2431,27 @@ export function createFixture(): Api {
 		return us.map((u) => out.find((s) => s.unitId === u.id)!);
 	}
 
+	/** Like cram-core's readiness, with each unit's mastery standing in for its evidence. */
+	function readiness(cid: string, st: UnitState[]): Readiness {
+		const us = unitsOf(cid).filter((u) => u.flag !== 'excluded');
+		const total = us.reduce((n, u) => n + Math.max(1, u.weight), 0);
+		const of = (id: string) => st.find((s) => s.unitId === id);
+		return {
+			ready: total ? us.reduce((n, u) => n + Math.max(1, u.weight) * (of(u.id)?.mastery ?? 0), 0) / total : 0,
+			unitsTotal: us.length,
+			unitsStrong: us.filter((u) => of(u.id)?.status === 'mastered').length
+		};
+	}
+
 	function graph(cid: string): CourseGraph {
+		const st = states(cid);
 		return clone({
 			course: course(cid),
 			sources: db.sources.filter((s) => s.courseId === cid),
 			units: unitsOf(cid).map((u) => ({ ...u, struggling: unitStruggling(u.id) })),
 			prereqs: prereqsOf(cid),
-			states: states(cid),
+			states: st,
+			readiness: readiness(cid, st),
 			chats: db.chats.filter((x) => x.courseId === cid)
 		});
 	}
@@ -2463,88 +2474,71 @@ export function createFixture(): Api {
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
-		const levelOf = (u: Unit) => (levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
+		// as cram-core: with flashcards off no card review of any kind is planned; with the pretest off, priors are left
+		// unused and nothing offers finding what you know
+		const flashcards = c.settings.flashcards !== false;
+		const pretest = c.settings.pretest !== false;
+		const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
+		const review = (i: number): PlanItem => {
+			const n = i === 0 ? dueNow : Math.max(3, 18 - i * 2 + (i % 3) * 4);
+			return { kind: 'review', unitId: null, title: `Review ${n} cards`, minutes: Math.ceil(n / 4), done: i === 0 && dueNow === 0 };
+		};
+		// as cram-core: the exam is over, reviews only
+		if (c.examAt !== null && c.examAt <= t) return { courseId: cid, generatedAt: t, days: [{ day: dayKey(today), items: flashcards && dueNow ? [review(0)] : [], isExamDay: false }], pace: { kind: 'done' }, notes: [], mode: 'after' };
+		const levelOf = (u: Unit) => (!pretest ? null : levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
 		const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
 		const toProve = us.filter((u) => !proven(u) && levelOf(u) === 'known');
 		const order = topoOrder(us, prereqsOf(cid)).filter(
 			(id) => !['mastered', 'fading'].includes(st.find((s) => s.unitId === id)!.status) && !toProve.some((u) => u.id === id)
 		);
-		const ov = db.overrides.get(cid) ?? new Map<string, number>();
+		// as cram-core::plan: what is left spread evenly over the learning days left (none in the last two before the
+		// exam), or 2 a day without an exam
 		const last = c.examAt ? startOfToday(c.examAt) : today + 13 * DAY;
-		const days: PlanDay[] = [];
-		const queue = order.map((id) => {
-			const u = us.find((x) => x.id === id)!;
-			const refresh = levelOf(u) === 'partial';
-			return { id, left: refresh ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes, refresh, part: 0, parts: 1 };
-		});
-		// as cram-core: offered until priming starts, while any unit is still unproven (progress or not)
-		const prime = c.priming === 'notStarted' && us.some((u) => !proven(u));
-		let prove = toProve.length > 0;
-		const proveMinutes = Math.max(10, 5 * toProve.length);
-		let short = 0;
-		let used = 0;
-		let avail = 0;
-		for (let d = today, i = 0; d <= last; d += DAY, i++) {
-			const key = dayKey(d);
-			const isExam = c.examAt !== null && d === last;
-			const available = isExam ? 0 : (ov.get(key) ?? c.settings.dailyMinutes[weekdayIndex(d)]);
-			avail += available;
-			const items: PlanItem[] = [];
-			let room = available;
-			const daysLeft = Math.round((last - d) / DAY);
-			if (!isExam && available > 0) {
-				const rev = Math.max(5, 22 - i * 2 + (i % 3) * 4);
-				const dueNow = st.reduce((s, x) => s + x.cardsDue, 0);
-				items.push({ kind: 'review', unitId: null, title: i === 0 ? `Review ${dueNow} cards` : 'Review', minutes: Math.min(room, rev), done: i === 0 && dueNow === 0 });
-				room -= Math.min(room, rev);
-				if (prime && i === 0) items.unshift({ kind: 'prime', unitId: null, title: 'Find what you know', minutes: 0, done: false });
-				if (prove && i <= 1 && (room >= proveMinutes || i === 1)) {
-					const one = toProve.length === 1 ? toProve[0] : null;
-					items.push({ kind: 'proveIt', unitId: one?.id ?? null, title: one ? `Prove it: ${one.title}` : `Prove it: the ${toProve.length} units you know`, minutes: proveMinutes, done: false });
-					room -= Math.min(room, proveMinutes);
-					prove = false;
-				}
-				if (c.examAt && daysLeft === c.settings.mockExamDaysBefore && room >= 45) {
-					items.push({ kind: 'mock', unitId: null, title: 'Mock exam', minutes: 45, done: false });
-					room -= 45;
-				}
-				if (c.examAt && daysLeft === 1) {
-					items.push({ kind: 'consolidate', unitId: null, title: 'Consolidate fading units', minutes: Math.min(room, 40), done: false });
-					room = 0;
-				}
-				if (!c.examAt || daysLeft > 2) {
-					while (room >= 15 && queue.length) {
-						const q = queue[0];
-						const u = us.find((x) => x.id === q.id)!;
-						const take = Math.min(room, q.left);
-						q.part++;
-						const split = take < q.left || q.part > 1;
-						if (split && q.parts < q.part) q.parts = q.part;
-						const label = q.refresh ? 'Refresh' : 'Learn';
-						items.push({ kind: 'learn', unitId: q.id, title: `${label}: ${u.title}${split ? ` (${q.part})` : ''}`, minutes: take, done: false });
-						q.left -= take;
-						room -= take;
-						if (q.left <= 0) {
-							queue.shift();
-							if (room >= 10) {
-								items.push({ kind: 'checkpoint', unitId: q.id, title: `Checkpoint: ${u.title}`, minutes: 10, done: false });
-								room -= 10;
-							}
-						}
-					}
-				}
-			} else if (!isExam) items.push({ kind: 'rest', unitId: null, title: 'Rest', minutes: 0, done: false });
-			used += available - room;
-			days.push({ day: key, available, items, isExamDay: isExam });
+		const learnDays = c.examAt ? Math.max(1, Math.round((last - today) / DAY) - 2) : 14;
+		const share = (n: number, days: number) => (c.examAt ? Math.ceil(n / Math.max(1, days)) : Math.min(2, n));
+		const quota: number[] = [];
+		let rest = order.length;
+		for (let i = 0; i < learnDays; i++) {
+			const q = Math.min(rest, share(rest, learnDays - i));
+			quota.push(q);
+			rest -= q;
 		}
-		for (const q of queue) short += q.left;
-		const fit: Plan['fit'] = !c.examAt ? { kind: 'open' } : short > 0 ? { kind: 'over', shortMinutes: short } : used >= avail * 0.85 ? { kind: 'tight' } : { kind: 'comfortable' };
+		// as cram-core: offered until priming starts, while any unit is still unproven (progress or not)
+		const prime = pretest && c.priming === 'notStarted' && us.some((u) => !proven(u));
+		const days: PlanDay[] = [];
+		let next = 0;
+		for (let d = today, i = 0; d <= last; d += DAY, i++) {
+			const isExam = c.examAt !== null && d === last;
+			const daysLeft = Math.round((last - d) / DAY);
+			const items: PlanItem[] = [];
+			if (!isExam) {
+				if (flashcards) items.push(review(i));
+				if (prime && i === 0) items.unshift({ kind: 'prime', unitId: null, title: 'Find what you know', minutes: 10, done: false });
+				if (toProve.length && i === 0) {
+					const one = toProve.length === 1 ? toProve[0] : null;
+					items.push({ kind: 'proveIt', unitId: one?.id ?? null, title: one ? `Prove it: ${one.title}` : `Prove it: ${toProve.length} units`, minutes: Math.max(10, 5 * toProve.length), done: false });
+				}
+				for (let k = 0; k < (quota[i] ?? 0); k++, next++) {
+					const u = us.find((x) => x.id === order[next])!;
+					const refresh = levelOf(u) === 'partial';
+					items.push({ kind: 'learn', unitId: u.id, title: `${refresh ? 'Refresh' : 'Learn'}: ${u.title}`, minutes: refresh ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes, done: false });
+					items.push({ kind: 'checkpoint', unitId: u.id, title: `Checkpoint: ${u.title}`, minutes: 10, done: false });
+				}
+				if (c.examAt && daysLeft === c.settings.mockExamDaysBefore) items.push({ kind: 'mock', unitId: null, title: 'Mock exam', minutes: 45, done: false });
+				if (flashcards && c.examAt && daysLeft === 1) items.push({ kind: 'consolidate', unitId: null, title: 'Consolidate fading units', minutes: 30, done: false });
+			}
+			days.push({ day: dayKey(d), items, isExamDay: isExam });
+		}
+		// yesterday's share against what was finished yesterday
+		const doneYesterday = us.filter((u) => u.masteredAt !== null && u.masteredAt >= today - DAY && u.masteredAt < today).length;
+		const leftYesterday = order.length + doneYesterday;
+		const balance = c.createdAt < today ? doneYesterday - share(leftYesterday, learnDays + 1) : 0;
+		const pace: Plan['pace'] =
+			!order.length && !toProve.length ? { kind: 'done' } : balance > 0 ? { kind: 'ahead', units: balance } : balance < 0 ? { kind: 'behind', units: -balance } : { kind: 'onTrack' };
 		const notes: string[] = [];
 		const mock = days.find((d) => d.items.some((x) => x.kind === 'mock'));
-		if (mock) notes.push(`Mock exam on ${new Date(dayStartOf(mock.day)).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}, three days out, so there is time to fix what it finds.`);
-		if (c.examAt) notes.push('No new units in the last two days: only review and consolidation.');
-		if (fit.kind === 'over') notes.push('Lower-weight units are scheduled last; they are the ones that would be dropped.');
-		return { courseId: cid, generatedAt: t, days, fit, notes };
+		if (mock) notes.push(`Mock exam on ${new Date(dayStartOf(mock.day)).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}.`);
+		return { courseId: cid, generatedAt: t, days, pace, notes, mode: c.examAt ? 'full' : 'open' };
 	}
 	const dayStartOf = (day: string) => {
 		const [y, m, d] = day.split('-').map(Number);
@@ -2655,7 +2649,7 @@ export function createFixture(): Api {
 				if (w.minutes >= 120) items.unshift({ kind: 'warmup', unitId: null, title: 'Warm-up: recall and the cram sheet', minutes: 20, done: false, depth: null });
 				if (w.minutes >= 10) items.push({ kind: 'lastLook', unitId: null, title: 'Last look: the cram sheet', minutes: Math.min(w.minutes, 15), done: false, depth: null });
 			} else if (items.length) items.push({ kind: 'recap', unitId: null, title: i === 0 && new Date(t).getHours() >= 17 ? 'Recap: tonight’s units' : 'Recap: today’s units', minutes: 10, done: false, depth: null });
-			return { day: w.day, available: w.minutes, items, isExamDay: w.isExam, bedtime: w.isExam ? null : bedtime };
+			return { day: w.day, items, isExamDay: w.isExam, bedtime: w.isExam ? null : bedtime };
 		});
 		const n = units.filter((u) => u.depth).length;
 		const deeper = units.filter((u) => u.depth === 'condensed' || u.depth === 'full').length;
@@ -2665,7 +2659,6 @@ export function createFixture(): Api {
 		const headline = skip
 			? `You have about ${hours} before ${when}. Covering these ${n} units gets you the most; the other ${skip} you’ll skip.`
 			: `You have about ${hours} before ${when}. All ${n} units left get at least a once-over${deeper ? `, and the ${deeper} worth the most go deeper` : ''}.`;
-		const short = Math.max(0, left.reduce((s, u) => s + full(u), 0) - usable);
 		const notes: string[] = [];
 		if (c.settings.gating === 'auto') notes.push('Prerequisites now open up when time is short. Change it in Settings.');
 		notes.push(`Nothing is planned after ${bedtime}: sleep is part of the plan.`);
@@ -2673,7 +2666,7 @@ export function createFixture(): Api {
 			courseId: cid,
 			generatedAt: t,
 			days,
-			fit: short > 0 ? { kind: 'over', shortMinutes: short } : { kind: 'tight' },
+			pace: null,
 			notes,
 			mode,
 			usableMinutes: usable,
@@ -4564,11 +4557,6 @@ export function createFixture(): Api {
 			await tick();
 			return plan(cid);
 		},
-		async setOverrides(cid, list) {
-			await tick();
-			db.overrides.set(cid, new Map(list.map((o) => [o.day, o.minutes])));
-			return plan(cid);
-		},
 		async insights(cid) {
 			await wait(200);
 			return insights(cid);
@@ -4576,6 +4564,12 @@ export function createFixture(): Api {
 		async chats(cid) {
 			await tick();
 			return clone(db.chats.filter((c) => c.courseId === cid));
+		},
+		async lessons(cid) {
+			await tick();
+			const mine = new Set(db.chats.filter((c) => c.courseId === cid).map((c) => c.id));
+			const plans = new Map(db.messages.filter((m) => m.outline && mine.has(m.chatId)).map((m) => [m.chatId, m.outline!]));
+			return [...plans].map(([chatId, o]) => ({ chatId, current: o.current, steps: o.steps.length }));
 		},
 		async createChat(b) {
 			await tick();
@@ -4863,10 +4857,11 @@ export function createFixture(): Api {
 		async checkUpdate(cid) {
 			await wait(300);
 			const o = course(cid).origin;
-			if (!o?.shareId) return { available: false, current: o?.revision ?? 0, latest: o?.revision ?? 0, changes: null, error: 'This course didn’t come from a share link.' };
+			const checkedAt = Date.now();
+			if (!o?.shareId) return { available: false, current: o?.revision ?? 0, latest: o?.revision ?? 0, changes: null, error: 'This course didn’t come from a share link.', checkedAt };
 			const latest = o.shareId === ECEN_SHARE ? ECEN_REVISION : o.revision;
-			if (latest <= o.revision) return { available: false, current: o.revision, latest: o.revision, changes: null, error: '' };
-			return { available: true, current: o.revision, latest, changes: mergeEcen(cid, true), error: '' };
+			if (latest <= o.revision) return { available: false, current: o.revision, latest: o.revision, changes: null, error: '', checkedAt };
+			return { available: true, current: o.revision, latest, changes: mergeEcen(cid, true), error: '', checkedAt };
 		},
 		async applyUpdate(cid) {
 			await wait(700);

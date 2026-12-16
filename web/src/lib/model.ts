@@ -92,12 +92,13 @@ export function unitChoices(
 	);
 }
 
+/** The quiz kinds; `about` is said in a few words on the choice itself, in the New quiz sheet. */
 export const QUIZ_KINDS: readonly { value: QuizKind; label: string; about: string }[] = [
-	{ value: 'checkpoint', label: 'Checkpoint', about: 'Passing masters the unit and unlocks what depends on it.' },
-	{ value: 'pretest', label: 'Pretest', about: 'Before learning: shows what to notice. Score doesn’t count.' },
-	{ value: 'placement', label: 'Placement', about: 'Already know it? Passing tests the unit out.' },
-	{ value: 'practice', label: 'Practice', about: 'Any scope, any time.' },
-	{ value: 'mock', label: 'Mock exam', about: 'Cumulative and exam-like, weighted by what matters most.' }
+	{ value: 'checkpoint', label: 'Checkpoint', about: 'Pass to unlock what’s next' },
+	{ value: 'pretest', label: 'Pretest', about: 'Before learning, not scored' },
+	{ value: 'placement', label: 'Placement', about: 'Know it? Test out' },
+	{ value: 'practice', label: 'Practice', about: 'Any units, any time' },
+	{ value: 'mock', label: 'Mock exam', about: 'Like the real exam' }
 ];
 export const quizKindLabel = (k: QuizKind) => QUIZ_KINDS.find((q) => q.value === k)?.label ?? k;
 /** The most questions a quiz of each kind may have; mirrors `quiz::max_count` on the server. */
@@ -171,13 +172,12 @@ export const MODE_LABEL: Record<PlanMode, string> = {
 	oneNight: 'One night',
 	short: 'A few days',
 	full: 'Full plan',
-	fullOver: 'Full plan, triaged',
 	open: 'Rolling',
 	after: 'After the exam'
 };
 
 /** Plans shaped by the time left (docs/crunch.md § 5): the timeline view, Begin asks how long, sessions run. */
-export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short' || mode === 'fullOver';
+export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short';
 
 export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 
@@ -242,7 +242,7 @@ export function unitTitle(g: CourseGraph | undefined, id: string): string {
 	return g?.units.find((u) => u.id === id)?.title ?? 'a unit';
 }
 
-/** Default quiz settings for a kind; the sheet shows every field so any of it can change. Practice and mock exams
+/** Default quiz settings for a kind, preselected in the New quiz sheet, where any of it can change. Practice and mock exams
  * are Auto: as many questions as the units need, up to the kind's most (`count` is then that ceiling). */
 export function defaultQuizConfig(kind: QuizKind, unitIds: string[], course: Course): QuizConfig {
 	const learning = kind === 'pretest' || kind === 'practice';

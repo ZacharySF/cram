@@ -22,13 +22,53 @@ const md = new Marked({
 });
 
 /**
- * A code block, syntax highlighted: in its fence's language when highlight.js knows it, else in the language it looks
- * most like. highlight.js escapes the code itself, so markup in it still shows as text.
+ * A code block, syntax highlighted when it holds code (`codeLanguage`), else shown plain. highlight.js escapes the
+ * code itself, so markup in it still shows as text.
  */
 function highlight(text: string, lang?: string): string {
-	const name = lang?.trim().split(/\s+/)[0]?.toLowerCase();
-	const r = name && hljs.getLanguage(name) ? hljs.highlight(text, { language: name, ignoreIllegals: true }) : hljs.highlightAuto(text);
+	const name = codeLanguage(text, lang);
+	if (name === null) return `<pre><code class="hljs">${esc(text)}</code></pre>`;
+	const r = name === 'auto' ? hljs.highlightAuto(text) : hljs.highlight(text, { language: name, ignoreIllegals: true });
 	return `<pre><code class="hljs${r.language ? ` language-${esc(r.language)}` : ''}">${r.value}</code></pre>`;
+}
+
+/** Characters prose has no use for. */
+const CODE_CHAR = /[{}[\]=<>_*&|\\`$#@^~+;]/;
+/** What only code lines do: end in `;` `{` `}`, compare or assign, call, comment, or open with a declaration. */
+const CODE_LINE = [
+	/[;{}]\s*$/,
+	/==|!=|<=|>=|=>|->|::|&&|\|\||\+\+|[-+*/%]=/,
+	/^\s*[\w.[\]]+\s*=\s*\S/,
+	/[A-Za-z_][\w.]*\((?!e?s\))/,
+	/^\s*(\/\/|\/\*|#include|#define|#!)/,
+	/^\s*(def|class|import|from|fn|func|function|let|const|var|public|private|struct|enum|template|using|namespace|package)\s+[\w{]/
+];
+
+/**
+ * Whether a code block's text is code, line by line: a line is code when it does what only code does (`CODE_LINE`),
+ * prose when it is four or more words with nothing prose has no use for (`CODE_CHAR`); other lines don't count.
+ * The block is code when its code lines are at least as many as its prose lines, and there is at least one.
+ */
+function looksLikeCode(text: string): boolean {
+	let code = 0;
+	let prose = 0;
+	for (const line of text.split('\n')) {
+		if (CODE_LINE.some((r) => r.test(line))) code++;
+		else if ((line.match(/\p{L}{2,}/gu)?.length ?? 0) >= 4 && !CODE_CHAR.test(line)) prose++;
+	}
+	return code > 0 && code >= prose;
+}
+
+/**
+ * How a code block is coloured: in its fence's language when highlight.js knows it (`text` and `plaintext` colour
+ * nothing); otherwise, with no language, one highlight.js doesn't know, or an indented block (which is where quoted
+ * prose lands), guessed (`'auto'`) only when the text looks like code, and left plain (`null`) when it doesn't.
+ * Inline code spans are never coloured.
+ */
+export function codeLanguage(text: string, lang?: string): string | null {
+	const name = lang?.trim().split(/\s+/)[0]?.toLowerCase();
+	if (name && hljs.getLanguage(name)) return name;
+	return looksLikeCode(text) ? 'auto' : null;
 }
 
 /** An opening or closing code fence: its character, its length, and the info string after it. */

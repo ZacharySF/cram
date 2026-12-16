@@ -32,7 +32,6 @@ import type {
 	CoursePatch,
 	CramSession,
 	CramSheet,
-	DayOverride,
 	DuelAnswer,
 	Event,
 	GradeInput,
@@ -47,6 +46,7 @@ import type {
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	LessonProgress,
 	LessonResponse,
 	Friends,
 	HostRoom,
@@ -180,9 +180,10 @@ export interface Api {
 	finishQuiz(id: string): Promise<Quiz>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
-	setOverrides(courseId: string, body: DayOverride[]): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
 	chats(courseId: string): Promise<Chat[]>;
+	/** Where each chat's lesson plan stands, for the Tutor page. */
+	lessons(courseId: string): Promise<LessonProgress[]>;
 	createChat(body: NewChat): Promise<Chat>;
 	patchChat(id: string, body: ChatPatch): Promise<Chat>;
 	/** Deletes the chat with every branch under it; their agents stop. */
@@ -207,7 +208,8 @@ export interface Api {
 	/** Creates the share link the first time, else publishes a new revision. */
 	publish(courseId: string, body: ShareOptions): Promise<PublishResult>;
 	unpublish(courseId: string): Promise<void>;
-	checkUpdate(courseId: string): Promise<UpdateCheck>;
+	/** Whether the origin share has a newer revision; a check from the last few hours answers unless `force`. */
+	checkUpdate(courseId: string, force?: boolean): Promise<UpdateCheck>;
 	applyUpdate(courseId: string): Promise<MergeReport>;
 	/** What a `.cram` file, or a share link (page URL, bare id or direct `.cram` URL), contains. */
 	importPreview(from: File | string): Promise<ImportPreview>;
@@ -515,9 +517,9 @@ export const http: Api = {
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),
-	setOverrides: (courseId, b) => call('PUT', `/courses/${enc(courseId)}/overrides`, b),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
 	chats: (courseId) => call('GET', `/courses/${enc(courseId)}/chats`),
+	lessons: (courseId) => call('GET', `/courses/${enc(courseId)}/lessons`),
 	createChat: (b) => call('POST', '/chats', b),
 	patchChat: (id, b) => call('PATCH', `/chats/${enc(id)}`, b),
 	deleteChat: (id) => call('DELETE', `/chats/${enc(id)}`),
@@ -538,7 +540,7 @@ export const http: Api = {
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
 	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
 	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),
-	checkUpdate: (courseId) => call('GET', `/courses/${enc(courseId)}/update`),
+	checkUpdate: (courseId, force) => call('GET', `/courses/${enc(courseId)}/update${force ? '?force=true' : ''}`),
 	applyUpdate: (courseId) => call('POST', `/courses/${enc(courseId)}/update`),
 	importPreview(from) {
 		if (typeof from === 'string') return call('POST', '/import/preview', { url: from });

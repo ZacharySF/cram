@@ -25,13 +25,14 @@ use tokio_stream::wrappers::BroadcastStream;
 use crate::account;
 use crate::agent::{chat, workers};
 use crate::app::{AppRef, new_id, now_ms};
+use crate::bundle;
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::guard::{self, Guard};
 use crate::learning;
 use crate::priming;
 use crate::share;
-use crate::{chat_images, cram, quick, scheduler, sheet};
+use crate::{chat_images, cram, lab, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -80,7 +81,6 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/quizzes/{id}/reflect", post(reflect))
         .route("/quizzes/{id}/finish", post(finish_quiz))
         .route("/courses/{id}/plan", get(plan))
-        .route("/courses/{id}/overrides", axum::routing::put(overrides))
         .route("/courses/{id}/insights", get(insights))
         .route("/courses/{id}/priming", get(current_priming).post(start_priming))
         .route("/courses/{id}/priming/skip", post(skip_priming))
@@ -101,6 +101,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/cram/{id}/stop", post(stop_cram))
         .route("/courses/{id}/sheet", get(cram_sheet).post(regenerate_sheet))
         .route("/courses/{id}/chats", get(chats))
+        .route("/courses/{id}/lessons", get(lessons))
         .route("/chats", post(create_chat))
         .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
         .route(
@@ -162,6 +163,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/together/duel/rematch", post(rematch))
         .route("/together/duel/answer", post(duel_answer))
         .route("/events", get(events))
+        .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
@@ -632,10 +634,6 @@ async fn plan(State(app): S, Path(id): Path<String>) -> J<Plan> {
     Ok(Json(app.plan(id).await?))
 }
 
-async fn overrides(State(app): S, Path(id): Path<String>, Json(list): Json<Vec<DayOverride>>) -> J<Plan> {
-    Ok(Json(app.set_overrides(id, list).await?))
-}
-
 async fn insights(State(app): S, Path(id): Path<String>) -> J<Insights> {
     Ok(Json(app.insights(id).await?))
 }
@@ -740,6 +738,18 @@ async fn chats(State(app): S, Path(id): Path<String>) -> J<Vec<Chat>> {
         })
         .await?;
     Ok(Json(rows.into_iter().map(|r| r.chat).collect()))
+}
+
+/// `GET /courses/{id}/lessons`: where each chat's lesson plan stands, for the Tutor page's sessions.
+async fn lessons(State(app): S, Path(id): Path<String>) -> J<Vec<LessonProgress>> {
+    let progress = app
+        .db
+        .call(move |c| {
+            db::course(c, &id)?;
+            db::lesson_progress(c, &id)
+        })
+        .await?;
+    Ok(Json(progress))
 }
 
 async fn create_chat(State(app): S, Json(b): Json<NewChat>) -> J<Chat> {
@@ -884,14 +894,18 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+/// The `.cram` streams from disk; its file is unlinked once open, so it is gone when the response is.
 async fn export(State(app): S, Path(id): Path<String>, Json(o): Json<ShareOptions>) -> ApiResult<Response> {
-    let (title, bytes) = app.export_file(id, o).await?;
+    let (title, cram) = app.export_file(id, o).await?;
+    let file = tokio::fs::File::open(&cram.path).await?;
+    let len = cram.bytes;
+    drop(cram);
     let name = format!("{}.cram", title.trim().replace(['/', '\\'], "-"));
     Response::builder()
         .header(header::CONTENT_TYPE, "application/zip")
         .header(header::CONTENT_DISPOSITION, attachment(&name))
-        .header(header::CONTENT_LENGTH, bytes.len())
-        .body(Body::from(bytes))
+        .header(header::CONTENT_LENGTH, len)
+        .body(Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024)))
         .map_err(|e| ApiErr::internal(e.to_string()))
 }
 
@@ -904,8 +918,15 @@ async fn unpublish(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn check_update(State(app): S, Path(id): Path<String>) -> J<UpdateCheck> {
-    Ok(Json(app.check_update(id).await?))
+/// `?force=true`: ask the share service now ("Check now"); otherwise a recent check answers.
+#[derive(Deserialize)]
+struct UpdateQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn check_update(State(app): S, Path(id): Path<String>, Query(q): Query<UpdateQuery>) -> J<UpdateCheck> {
+    Ok(Json(app.check_update(id, q.force).await?))
 }
 
 async fn apply_update(State(app): S, Path(id): Path<String>) -> J<MergeReport> {
@@ -933,17 +954,18 @@ async fn import_preview(State(app): S, req: Request) -> J<ImportPreview> {
         if field.name() != Some("file") {
             continue;
         }
-        let mut bytes = Vec::new();
+        // Saved as it arrives (the file goes away with `cram` unless the preview takes it over).
+        let mut cram = app.temp_cram().await?;
+        let mut out = tokio::io::BufWriter::new(tokio::fs::File::create(&cram.path).await?);
         while let Some(chunk) = field.chunk().await.map_err(bad)? {
-            if (bytes.len() + chunk.len()) as u64 > MAX_BUNDLE_BYTES {
-                return Err(ApiErr::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "This file is over 50 MB; CRAM opens shared courses up to 50 MB.",
-                ));
+            cram.bytes += chunk.len() as u64;
+            if cram.bytes > MAX_BUNDLE_BYTES {
+                return Err(bundle::too_big_to_open(cram.bytes));
             }
-            bytes.extend_from_slice(&chunk);
+            out.write_all(&chunk).await?;
         }
-        return Ok(Json(app.preview_file(bytes).await?));
+        out.flush().await?;
+        return Ok(Json(app.preview_file(cram).await?));
     }
     Err(ApiErr::bad("Attach a .cram file (form field `file`)."))
 }
@@ -1222,6 +1244,16 @@ async fn version() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], Json(BuildInfo { build: build_id().to_owned() }))
 }
 
+// ───────────────────────────── design lab ─────────────────────────────
+
+async fn lab_responses(State(app): S) -> J<LabResponses> {
+    Ok(Json(lab::load(&app).await?))
+}
+
+async fn save_lab_responses(State(app): S, Json(b): Json<LabResponses>) -> J<LabResponses> {
+    Ok(Json(lab::save(&app, b).await?))
+}
+
 async fn spa(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let (file, name) = match Ui::get(path).filter(|_| !path.is_empty()) {
@@ -1289,6 +1321,95 @@ mod tests {
         assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
         let info: BuildInfo = res.json().await.expect("BuildInfo");
         assert_eq!(info.build, build_id());
+        std::fs::remove_dir_all(&app.data).ok();
+    }
+
+    /// The Tutor page's "Step 2 of 5": per chat of the course with a lesson plan, its latest plan; chats with no plan
+    /// and other courses' chats are left out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_lessons_route_answers_where_each_planned_chat_stands() {
+        let app = crate::share::tests::app("http://127.0.0.1:9", "api-lessons");
+        let course = |title: &str| NewCourse {
+            title: title.into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: None,
+            visibility: None,
+        };
+        let mine = app.create_course(course("C++")).await.expect("course");
+        let other = app.create_course(course("MATH 151")).await.expect("course");
+        let chat = |course_id: &str, title: &str| Chat {
+            id: new_id(),
+            course_id: course_id.into(),
+            title: title.into(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![],
+            parent_id: None,
+            excerpt: String::new(),
+            branch_message_id: None,
+            effort: Effort::Normal,
+            mode: None,
+            strictness: None,
+            status: ChatStatus::Idle,
+            error: String::new(),
+            created_at: 1,
+            updated_at: 1,
+        };
+        let plan = |current: u16, steps: usize| {
+            let step = OutlineStep { title: "Step".into(), objective: String::new(), minutes: 5 };
+            LessonOutline { steps: vec![step; steps], current }
+        };
+        let message = |chat_id: &str, at: i64, outline: Option<LessonOutline>| ChatMessage {
+            id: new_id(),
+            chat_id: chat_id.into(),
+            author: Author::Agent,
+            text: String::new(),
+            tool: None,
+            widget: None,
+            at,
+            entry_id: String::new(),
+            lesson: None,
+            outline,
+            images: vec![],
+        };
+        let (planned, replanned, unplanned, elsewhere) =
+            (chat(&mine.id, "Functions"), chat(&mine.id, "Pointers"), chat(&mine.id, "Ask"), chat(&other.id, "Limits"));
+        let seed = [
+            message(&planned.id, 2, Some(plan(1, 5))),
+            message(&planned.id, 3, None),
+            message(&replanned.id, 2, Some(plan(0, 3))),
+            message(&replanned.id, 4, Some(plan(3, 3))),
+            message(&unplanned.id, 2, None),
+            message(&elsewhere.id, 2, Some(plan(2, 4))),
+        ];
+        let (want_planned, want_replanned) = (planned.id.clone(), replanned.id.clone());
+        app.db
+            .call(move |c| {
+                for chat in [planned, replanned, unplanned, elsewhere] {
+                    db::insert_chat(c, &db::ChatRow { chat, session_file: String::new(), origin_key: None })?;
+                }
+                seed.iter().try_for_each(|m| db::insert_message(c, m))
+            })
+            .await
+            .expect("seed");
+
+        let (base, client) = crate::guard::tests::serve(&app).await;
+        let client = client.build().expect("client");
+        let res = client.get(format!("{base}/api/courses/{}/lessons", mine.id)).send().await.expect("get");
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let mut got: Vec<LessonProgress> = res.json().await.expect("LessonProgress list");
+        got.sort_by_key(|p| p.steps);
+        assert_eq!(
+            got,
+            vec![
+                LessonProgress { chat_id: want_replanned, current: 3, steps: 3 },
+                LessonProgress { chat_id: want_planned, current: 1, steps: 5 },
+            ],
+            "the latest plan of each planned chat, finished or not"
+        );
+        let gone = client.get(format!("{base}/api/courses/nope/lessons")).send().await.expect("get");
+        assert_eq!(gone.status(), reqwest::StatusCode::NOT_FOUND);
         std::fs::remove_dir_all(&app.data).ok();
     }
 }

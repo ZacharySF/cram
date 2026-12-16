@@ -2,11 +2,13 @@
 
 A course can be shared as a **`.cram` file** (send it anywhere) or a **share link** on the share service
 (`https://cram.songseeker.cc/s/<id>`). The person who opens it gets the map, cards and whatever else the sharer
-included, and starts with fresh progress. When the sharer publishes an update, people who imported the link see
-"An update is ready" and can apply it without losing their progress or their own edits.
+included, and starts with fresh progress. When the sharer publishes an update, people who imported the link are told
+by themselves (no button to press): an item in the bell's inbox and a line on the course's map with **Update**, which
+applies it without losing their progress or their own edits. Settings shows the status ("Up to date · checked 2 hours
+ago") with a Check now beside it.
 
 What is never shared: card memory (FSRS state), review logs, quiz attempts and answers, mastery, `started_at`,
-priors and struggling marks, plan overrides, agent session files, absolute file paths, the model setting.
+priors and struggling marks, agent session files, absolute file paths, the model setting.
 
 ## Bundle format (`.cram`, versions 1 and 2)
 
@@ -15,7 +17,7 @@ A ZIP (deflate) with:
 | Entry | Content |
 |---|---|
 | `manifest.json` | `{ format: "cram-course", version: 1 \| 2, revision, title, subject, author, note, createdAt, counts: {units, cards, quizzes, sources, chats}, includes: {quizzes, sources, chats, examDate}, modules: string[] }` |
-| `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`) |
+| `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`; `settings.dailyMinutes` is always the old default `[60,60,60,60,60,90,90]`, written only because older CRAM requires it, and ignored when read) |
 | `units.json` | `[{ key, title, summary, objectives, estMinutes, weight, module, sourceRefs: [{ sourceKey, locator }] }]` |
 | `prereqs.json` | `[{ from: key, to: key }]` (both ends in the shared set) |
 | `cards.json` | `[{ key, unitKey, kind, front, back, explanation, hint, sourceLocator, suspended, provenance? }]`; `provenance` = `{ sourceKey, page?, quote }`, only when the card has one and its source is shared (left out otherwise, so older readers and older hashes are unchanged) |
@@ -36,8 +38,11 @@ links), and the sheet lists them before publishing. On import every link is chec
 (docs/architecture.md "Links"): anything that isn't a public `http(s)` address is left out and counted, and the rest
 arrive not accepted, listed in the import preview with "Let the agents open these links".
 
-Limits: 50 MB per bundle, 2,000 units, 50,000 cards. Importers validate every JSON entry (serde), reject paths with
-`..` or absolute paths, and cap decompressed size at 200 MB (zip-bomb guard).
+Limits: 1 GB per bundle (`MAX_BUNDLE_BYTES` in `cram-core::share`, enough for a course with its textbooks), 2,000
+units, 50,000 cards. Importers validate every JSON entry (serde), reject paths with `..` or absolute paths, and cap
+decompressed size at 4 GB (`MAX_UNPACKED_BYTES`, the zip-bomb guard). Every message about size is worded from these
+constants. `.cram` files are written to and read from disk (the data folder's `imports/`, emptied at start), never
+held whole in memory: exports stream to the browser, imports stream from the upload or download to a file.
 
 ## Importing and updating (cram-core `share` module, pure)
 
@@ -63,6 +68,10 @@ one transaction. A first import is a merge into an empty course.
 |---|---|
 | `POST /v1/shares` | Body: bundle bytes (`application/zip`). Validates the manifest (version 1 or 2). → `201 { id, revision: 1, editToken, url }` |
 | `PUT /v1/shares/:id` | `Authorization: Bearer <editToken>`, body: bundle → `{ id, revision, url }` (revision + 1) |
+| `POST /v1/uploads` | A bundle over 50 MB, in parts: JSON `{ bytes }`, or `{ bytes, share }` with `Authorization: Bearer <editToken>` for a new revision → `201 { upload, token, partBytes, parts }` |
+| `PUT /v1/uploads/:upload/:n` | `Authorization: Bearer <token>`, body: part `n` (exactly `partBytes`, the last one the rest) → `{ part, etag }` |
+| `POST /v1/uploads/:upload/complete` | `Authorization: Bearer <token>`, JSON `{ parts: [{ part, etag }, …] }` → as `POST /v1/shares` (new share) or `PUT /v1/shares/:id` (revision) |
+| `DELETE /v1/uploads/:upload` | `Authorization: Bearer <token>` → 204; the parts are dropped |
 | `DELETE /v1/shares/:id` | `Authorization: Bearer <editToken>` → 204; the page then says the share was removed, and it comes off any profile |
 | `GET /v1/shares/:id` | → `{ id, revision, updatedAt, bytes, manifest }` |
 | `GET /v1/shares/:id/bundle[?revision=n]` | → the `.cram` file (`Content-Disposition: attachment`) |
@@ -74,9 +83,18 @@ one transaction. A first import is a merge into an empty course.
 
 - Ids: 10 chars of Crockford base32 (unguessable enough for unlisted links). Edit tokens: 32 random bytes,
   base64url; only the SHA-256 is stored.
-- R2 layout: `shares/<id>/meta.json` (`{ revision, updatedAt, tokenHash, manifest, bytes }`), `shares/<id>/<revision>.cram`;
-  the last 5 revisions are kept.
-- Abuse limits: 50 MB body; 20 creates/updates per address per minute (an IPv6 /64 counts as one address).
+- R2 layout: `shares/<id>/meta.json` (`{ revision, updatedAt, tokenHash, manifest, bytes, keys? }`),
+  `shares/<id>/<revision>.cram`, or `shares/<id>/upload-<upload>.cram` for a revision uploaded in parts (listed in
+  `keys`; R2 can't rename); the last 5 revisions are kept.
+- Uploads in parts: Cloudflare refuses request bodies over 100 MB, so a bundle over 50 MB (`MAX_PART_BYTES`) goes up as
+  an R2 multipart upload through the Worker. CRAM sends the parts one after another and reports `ShareProgress`
+  events (bytes up of the total) to the share sheet; any failure aborts the upload. The service reads the finished
+  bundle's zip directory a range at a time to validate it, so nothing large sits in its memory. Upload records
+  (`uploads/<upload>.json`) last a day. Every answer on `/v1/uploads` carries `X-Cram-Uploads: 1`: a 404 without it is
+  a service from before uploads in parts, and CRAM then says it doesn't take courses over 50 MB yet (smaller ones
+  still publish in one request).
+- Abuse limits: 50 MB per request, 1 GB per bundle; 20 creates, updates or upload starts per address per minute (an
+  IPv6 /64 counts as one address; the parts of an upload don't count).
 - CORS: `GET` open; writes are server-to-server from the local `cram` (no browser CORS needed).
 
 Accounts, rate limits and deploying are in [`share/README.md`](../share/README.md) and
@@ -87,9 +105,9 @@ Accounts, rate limits and deploying are in [`share/README.md`](../share/README.m
 | Method & path | Body → Response |
 |---|---|
 | POST `/courses/:id/export` | `ShareOptions` → the `.cram` file (`Content-Disposition: attachment; filename="<title>.cram"`) |
-| POST `/courses/:id/publish` | `ShareOptions` → `PublishResult` (creates the share the first time, else a new revision) |
+| POST `/courses/:id/publish` | `ShareOptions` → `PublishResult` (creates the share the first time, else a new revision; `ShareProgress` events while it uploads) |
 | DELETE `/courses/:id/publish` | → 204 (deletes the share on the service and clears `course.share`) |
-| GET `/courses/:id/update` | → `UpdateCheck` (asks the service for the origin share's latest revision and dry-runs the merge) |
+| GET `/courses/:id/update` | `?force=true` optional → `UpdateCheck` (asks the service for the origin share's latest revision and dry-runs the merge). Without `force` the last check, kept in `courses.update_check_json` (migration 029), answers for 3 hours (10 minutes after a failed one), adjusted to the revision applied since; `checkedAt` says when it asked |
 | POST `/courses/:id/update` | → `MergeReport` (downloads, merges, bumps `origin.revision`; emits GraphChanged/CardsChanged) |
 | POST `/import/preview` | multipart `file` (a `.cram`) **or** JSON `ImportFromUrl` → `ImportPreview` |
 | POST `/import/:token` | optional `ImportChoice { acceptLinks }` → `Course` (new course, or the updated existing one when `existing_course_id` was set; links are accepted only with `acceptLinks`) |

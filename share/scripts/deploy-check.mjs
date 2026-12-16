@@ -25,16 +25,20 @@ if (secrets.status !== 0) {
 	for (const name of SECRETS.filter((s) => !names.includes(s))) problems.push(`Secret ${name} is missing: \`pnpm exec wrangler secret put ${name}\`.`);
 }
 
-// 2. Lifecycle rules: each prefix in r2-lifecycle.json must have an expiry rule on the bucket.
-const wanted = JSON.parse(readFileSync(new URL('../r2-lifecycle.json', import.meta.url), 'utf8')).rules.map((r) => r.conditions.prefix);
+// 2. Lifecycle rules: each rule in r2-lifecycle.json must be on the bucket, by prefix and action (as wrangler words it).
+const wanted = JSON.parse(readFileSync(new URL('../r2-lifecycle.json', import.meta.url), 'utf8')).rules.map((r) => ({
+	prefix: r.conditions.prefix,
+	action: r.abortMultipartUploadsTransition ? 'Abort incomplete multipart uploads' : 'Expire objects',
+}));
 const rules = run('pnpm', ['exec', 'wrangler', 'r2', 'bucket', 'lifecycle', 'list', BUCKET]);
 if (rules.status !== 0) {
 	problems.push(`Couldn't list the lifecycle rules of ${BUCKET}:\n${rules.stderr.trim() || rules.stdout.trim()}`);
 } else {
 	const lines = rules.stdout.split('\n');
-	const missing = wanted.filter((prefix) => !lines.some((l) => l.includes(prefix) && l.includes('Expire objects')));
+	const missing = wanted.filter(({ prefix, action }) => !lines.some((l) => l.includes(prefix) && l.includes(action)));
 	if (missing.length) {
-		problems.push(`${BUCKET} has no expiry rule for ${missing.join(', ')}: \`pnpm exec wrangler r2 bucket lifecycle set ${BUCKET} --file r2-lifecycle.json\`.`);
+		const rules = missing.map(({ prefix, action }) => `${action.toLowerCase()} under ${prefix}`).join(', ');
+		problems.push(`${BUCKET} is missing the lifecycle rules to ${rules}: \`pnpm exec wrangler r2 bucket lifecycle set ${BUCKET} --file r2-lifecycle.json\`.`);
 	}
 }
 

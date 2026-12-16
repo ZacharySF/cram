@@ -19,7 +19,6 @@ pub fn course(exam_at: Option<Ms>) -> Course {
         exam_label: "Final exam".into(),
         settings: CourseSettings {
             target_retention: 0.9,
-            daily_minutes: [60; 7],
             mastery_threshold: 0.8,
             gating: Gating::Strict,
             new_cards_per_day: 20,
@@ -33,6 +32,8 @@ pub fn course(exam_at: Option<Ms>) -> Course {
             bedtime: "23:30".into(),
             wake: "07:30".into(),
             look: None,
+            flashcards: true,
+            pretest: true,
         },
         created_at: NOW - 30 * DAY,
         origin: None,

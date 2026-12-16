@@ -13,7 +13,7 @@ import { getContext, setContext } from 'svelte';
 import type { PaletteId } from '../api/bindings.ts';
 import { hexHue } from './colour.ts';
 import { levelTile, rampTile } from './dither.ts';
-import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
+import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, markStops, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
 
 /**
  * How a dithered fill draws its dots. `anchor`: every dot a fixed share of its cell (a visible mesh). `fine` (the
@@ -133,6 +133,8 @@ class Theme {
 	p = $derived(this.#resolve(this.course));
 	/** its neutrals as colours, for canvases */
 	neutrals = $derived(tones(this.p));
+	/** the logo mark's colours (Logo.svelte and the favicon): the palette's own, never the Cat tutor's rainbow */
+	mark = $derived(markStops(this.p));
 
 	/** your side of a chat: fill and readable text */
 	chatColour = $derived.by(() => {

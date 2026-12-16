@@ -394,6 +394,8 @@ export type CourseGraph = {
 	units: Unit[],
 	prereqs: Prereq[],
 	states: UnitState[],
+	/**  How prepared the learner is for the exam, across all its units. */
+	readiness: Readiness,
 	/**  Chats as map nodes, attached to units and to their parent chat. */
 	chats: Chat[],
 };
@@ -425,8 +427,6 @@ export type CoursePatch = {
 export type CourseSettings = {
 	/**  FSRS desired retention, 0.70–0.97. Higher = more reviews. */
 	targetRetention: number,
-	/**  Minutes available per weekday, Monday first. 0 = rest day. */
-	dailyMinutes: [number, number, number, number, number, number, number],
 	/**  Score (0–1) a checkpoint quiz needs to mark its unit mastered. */
 	masteryThreshold: number,
 	/**  Strict: a unit stays locked until every prerequisite is mastered. Soft: shown as "not ready" but openable. */
@@ -459,6 +459,16 @@ export type CourseSettings = {
 	 *  the app. A palette this build doesn't know (saved by a newer one) reads as none.
 	 */
 	look?: PaletteId | null,
+	/**
+	 *  Flashcards: reviews are planned and shown, and agents write cards. Off keeps every card and its history as it
+	 *  is, out of sight, until it is turned on again. On for courses saved before the option existed.
+	 */
+	flashcards?: boolean,
+	/**
+	 *  Pretest: "Find what you know" and Prove it are offered before learning. Off goes straight to learning and
+	 *  leaves any answers already given unused. On for courses saved before the option existed.
+	 */
+	pretest?: boolean,
 };
 
 export type CramBlock = {
@@ -496,12 +506,6 @@ export type CramSheet = {
 	/**  Some sections are being (re)written. */
 	updating: boolean,
 	updatedAt: number,
-};
-
-/**  Per-day availability override (e.g. a day with another exam). */
-export type DayOverride = {
-	day: string,
-	minutes: number,
 };
 
 export type Depth = 
@@ -670,6 +674,8 @@ export type Event =
 { type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | 
 /**  The agent writing a quiz did something: one more line for its progress log. */
 { type: "quizProgress"; courseId: string; quizId: string; line: ProgressLine } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
+/**  Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed). */
+{ type: "shareProgress"; courseId: string; sent: number; total: number } | 
 /**  A priming session changed (questions ready, answer recorded, finished). */
 { type: "primingChanged"; courseId: string; sessionId: string } | 
 /**  A cram session changed (started, block done, re-planned, stopped). */
@@ -893,8 +899,6 @@ export type Heard = {
 	examDay: string | null,
 	/**  Exam time, `HH:MM`. */
 	examTime: string | null,
-	/**  Minutes a day they can study. */
-	minutesPerDay: number | null,
 	topics: string[],
 	/**  What the learner is worried about. */
 	worries: string[],
@@ -993,6 +997,49 @@ export type JoinRoom = {
 	invite: string,
 };
 
+/**  One question's answer in the design lab. */
+export type LabAnswer = {
+	/**  The picked option ids ("A", "C"); several mean "a mix of these". */
+	picked: string[],
+	/**  Anything the learner added in words. */
+	note: string,
+	/**  "None of these, show me more". */
+	more: boolean,
+	/**  When this answer last changed. */
+	at: number,
+	/**
+	 *  The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
+	 *  before comments existed read as none.
+	 */
+	comments?: LabComment[],
+};
+
+/**  One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only. */
+export type LabComment = {
+	/**  The option id it is about ("B"); `None` for the question as a whole. */
+	option: string | null,
+	/**  Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right. */
+	x: number | null,
+	/**  Where the pin sits down that box: 0 top, 1 bottom. */
+	y: number | null,
+	text: string,
+	/**  When it was written or last edited. */
+	at: number,
+};
+
+/**
+ *  Everything answered in the design lab (`GET`/`PUT /lab/responses`), kept as one JSON document at
+ *  `<data>/design-lab/responses.json` for the coding agent to read.
+ */
+export type LabResponses = {
+	/**  When the server last stored it; 0 before the first save. The server sets it on every `PUT`. */
+	updatedAt: number,
+	/**  The learner pressed "I'm done": every answer is ready to read. */
+	done: boolean,
+	/**  Keyed `"<section id>/<question id>"`. */
+	answers: { [key in string]: LabAnswer },
+};
+
 /**
  *  `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
  *  them).
@@ -1049,6 +1096,17 @@ export type LessonOutline = {
 	steps: OutlineStep[],
 	/**  The step being taught (0-based); `steps.len()` once every step is done. */
 	current: number,
+};
+
+/**
+ *  Where a chat's lesson stands, from its lesson plan (`set_outline`): the Tutor page's "Step 2 of 5" on each session.
+ *  `GET /api/courses/{courseId}/lessons` answers one per chat that has a plan.
+ */
+export type LessonProgress = {
+	chatId: string,
+	/**  The step being taught (0-based); `steps` once every step is done. */
+	current: number,
+	steps: number,
 };
 
 /**  The learner's response to a lesson step: a control, or words typed while the step waited. */
@@ -1267,10 +1325,11 @@ export type Plan = {
 	courseId: string,
 	generatedAt: number,
 	days: PlanDay[],
-	fit: PlanFit,
-	/**  Plain-language notes: "Two units moved to the weekend", "Mock exam on Dec 12". */
+	/**  How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead. */
+	pace: PlanPace | null,
+	/**  Plain-language notes: "Mock exam on Dec 12". */
 	notes: string[],
-	/**  The shape of the plan, chosen from usable minutes and nights left. Old clients may ignore it. */
+	/**  The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it. */
 	mode?: PlanMode,
 	/**  Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam. */
 	usableMinutes?: number,
@@ -1286,23 +1345,11 @@ export type Plan = {
 
 export type PlanDay = {
 	day: string,
-	/**  Minutes available that day (from settings or a per-day override). */
-	available: number,
 	items: PlanItem[],
 	isExamDay: boolean,
 	/**  Sleep window that day, `HH:MM`, shown as the bedtime line. */
 	bedtime?: string | null,
 };
-
-export type PlanFit = 
-/**  Everything fits with room to spare. */
-{ kind: "comfortable" } | 
-/**  Fits, using most available time. */
-{ kind: "tight" } | 
-/**  Does not fit; this many more minutes are needed. The plan still orders by exam weight. */
-{ kind: "over"; shortMinutes: number } | 
-/**  No exam date: a rolling 14-day plan. */
-{ kind: "open" };
 
 export type PlanItem = {
 	kind: PlanItemKind,
@@ -1345,14 +1392,26 @@ export type PlanMode =
 "oneNight" | 
 /**  2–3 nights. */
 "short" | 
-/**  4+ nights and it fits: the classic plan. */
+/**  4+ nights: the adaptive day-by-day plan. */
 "full" | 
-/**  4+ nights and it doesn't fit: classic rituals, triaged. */
-"fullOver" | 
 /**  No exam date: rolling plan. */
 "open" | 
 /**  The exam is over. */
 "after";
+
+/**
+ *  How the learner stands against the plan, counted in units. The plan always follows what is done: units left
+ *  from earlier days roll forward and the days left are rebalanced, and finishing early moves the rest up.
+ */
+export type PlanPace = 
+/**  Doing what the plan asks. */
+{ kind: "onTrack" } | 
+/**  This many units done beyond what the plan asked; the rest moved up. */
+{ kind: "ahead"; units: number } | 
+/**  This many units the plan asked for are not done; they are already spread over the days left. */
+{ kind: "behind"; units: number } | 
+/**  Nothing left to learn: reviews only (also once the exam is over). */
+{ kind: "done" };
 
 /**  One point an Auto quiz tests, as the quiz writer planned it before writing: one question each. */
 export type PlannedQuestion = {
@@ -1724,6 +1783,19 @@ export type QuizStatus =
 
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";
+
+/**
+ *  How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
+ *  weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
+ */
+export type Readiness = {
+	/**  0–1: the exam-weighted mean proficiency over every unit on the exam; a unit not started counts as 0. */
+	ready: number,
+	/**  Units on the exam. */
+	unitsTotal: number,
+	/**  Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered. */
+	unitsStrong: number,
+};
 
 /**  `POST /api/friends/invites/redeem`. */
 export type RedeemInvite = {
@@ -2271,7 +2343,10 @@ export type UnitState = {
 	status: UnitStatus,
 	/**  0–1: checkpoint score blended with current card recall. */
 	mastery: number,
-	/**  Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. */
+	/**
+	 *  Mean predicted recall of the unit's reviewed cards right now, 0–1; `None` before any review. A card seeded by
+	 *  Find what you know is not reviewed until it comes up and is graded.
+	 */
 	recall: number | null,
 	/**  Predicted recall on exam day if nothing else is reviewed; `None` without an exam or reviews. */
 	recallAtExam: number | null,
@@ -2305,7 +2380,10 @@ export type UnitStruggling = {
 	struggling: boolean,
 };
 
-/**  Result of checking the origin share for a newer revision. */
+/**
+ *  Result of checking the origin share for a newer revision. The server keeps the last one and answers from it for a
+ *  few hours, so asking on every open is cheap.
+ */
 export type UpdateCheck = {
 	available: boolean,
 	current: number,
@@ -2314,6 +2392,8 @@ export type UpdateCheck = {
 	changes: MergeReport | null,
 	/**  Why it couldn't check (offline, share removed); empty when fine. */
 	error: string,
+	/**  When the share service was last asked. */
+	checkedAt: number,
 };
 
 export type Verdict = "correct" | "partial" | "incorrect";

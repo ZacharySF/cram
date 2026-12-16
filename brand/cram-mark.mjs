@@ -14,6 +14,9 @@
  * for their size: 64 units (64 device px and up), 32 (32 to 63) and 16 (below 32); the 16 snaps the fade to
  * solid / checkerboard / sparse.
  *
+ * Colours: a scheme, or `stops` (three colours, solid C to the end of the dissolve) in place of the scheme's, so the
+ * app can draw the mark in its theme (the element's `stops` property; drawMark's and svgMark's `stops` option).
+ *
  * Animation (progress p from 0 to 1, about 850 ms): a front runs along the C with an ease-out, cells switching on in
  * Bayer order around it; the jaw first lands denser and in coral, then resolves to its final density and Dusk colours;
  * then the dot lands in the mouth with a small overshoot. Reduced motion shows the last frame.
@@ -163,6 +166,9 @@
 	}
 	const capAt = (g, k, ox = 0, oy = 0) => [ox + (g.cx + g.R * Math.cos(rad(g.top))) * k, oy + (g.cy + g.R * Math.sin(rad(g.top))) * k, (g.w / 2) * k];
 
+	/** A scheme with `stops` (three colours) in place of its own, or the scheme itself. */
+	const withStops = (S, stops) => (stops && stops.length === 3 ? { ...S, stops } : S);
+
 	// ═════════════════ canvas ═════════════════
 	const newCanvas = (w, h) => {
 		if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
@@ -185,9 +191,9 @@
 	 * Draw the mark into `ctx` at (x, y) device pixels, `px` device pixels wide, at progress `p` (1 = at rest).
 	 * x, y and px are rounded so every cell lands on whole device pixels.
 	 */
-	function drawMark(ctx, { variant = 'mark', scheme = 'dark', px, x = 0, y = 0, p = 1, tile = true }) {
+	function drawMark(ctx, { variant = 'mark', scheme = 'dark', px, x = 0, y = 0, p = 1, tile = true, stops }) {
 		px = Math.round(px); x = Math.round(x); y = Math.round(y);
-		const S = SCHEMES[variant][scheme], prep = prepare(variant, px), { d, k, pitch } = prep, L = layerFor(variant, px);
+		const S = withStops(SCHEMES[variant][scheme], stops), prep = prepare(variant, px), { d, k, pitch } = prep, L = layerFor(variant, px);
 		if (variant === 'tile' && tile) {
 			ctx.fillStyle = S.tile;
 			ctx.beginPath();
@@ -230,8 +236,8 @@
 	 * The mark at rest (or at progress p) as SVG elements in device pixel coordinates, drawn `px` wide at (ox, oy).
 	 * `tile: false` leaves out the tile of the tile variant (for full-bleed icons).
 	 */
-	function svgBody({ variant = 'mark', scheme = 'dark', px, ox = 0, oy = 0, p = 1, tile = true }) {
-		const S = SCHEMES[variant][scheme], prep = prepare(variant, px), { d, k, pitch } = prep, id = 'cm' + ++uid;
+	function svgBody({ variant = 'mark', scheme = 'dark', px, ox = 0, oy = 0, p = 1, tile = true, stops }) {
+		const S = withStops(SCHEMES[variant][scheme], stops), prep = prepare(variant, px), { d, k, pitch } = prep, id = 'cm' + ++uid;
 		let out = '';
 		if (variant === 'tile' && tile) out += `<rect x="${ox}" y="${oy}" width="${px}" height="${px}" rx="${f3(d.tile * k)}" fill="${S.tile}"/>`;
 		const groups = [[], [], []];
@@ -299,7 +305,7 @@
 				super();
 				this.canvas = document.createElement('canvas');
 				this.canvas.setAttribute('aria-hidden', 'true');
-				this.p = 1; this.raf = 0; this.speed = 1; this.reducedMotion = null;
+				this.p = 1; this.raf = 0; this.speed = 1; this.reducedMotion = null; this.colours = null;
 			}
 			connectedCallback() {
 				if (!this.canvas.isConnected) this.append(this.canvas);
@@ -325,6 +331,9 @@
 				this.mq = root.matchMedia(`(resolution: ${root.devicePixelRatio || 1}dppx)`);
 				this.mq.addEventListener('change', this.onDpr);
 			}
+			/** Three colours in place of the scheme's (solid C to the end of the dissolve); null keeps the scheme's. */
+			get stops() { return this.colours; }
+			set stops(v) { this.colours = v; if (this.isConnected) this.draw(); }
 			get progress() { return this.p; }
 			set progress(p) { cancelAnimationFrame(this.raf); this.p = p; this.draw(); }
 			/** Play from the start; resolves when it rests. */
@@ -351,7 +360,7 @@
 				c.style.width = c.style.height = `${px / dpr}px`;
 				const ctx = c.getContext('2d');
 				ctx.clearRect(0, 0, px, px);
-				drawMark(ctx, { variant: this.getAttribute('variant') || 'mark', scheme: this.getAttribute('scheme') || 'dark', px, p: this.p });
+				drawMark(ctx, { variant: this.getAttribute('variant') || 'mark', scheme: this.getAttribute('scheme') || 'dark', px, p: this.p, stops: this.colours });
 			}
 		}
 		customElements.define('cram-mark', CramMarkElement);

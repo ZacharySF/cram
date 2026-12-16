@@ -7,9 +7,9 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import Field from '#lib/dx/Field.svelte';
+	import Sky from '#lib/dx/Sky.svelte';
+	import CramMark from '#lib/dx/cram-mark.mjs';
 	import Palette, { type PaletteItem } from '#lib/dx/Palette.svelte';
-	import Parallax from '#lib/dx/Parallax.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import ReloadBar from '#lib/components/ReloadBar.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
@@ -25,6 +25,7 @@
 	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { isOpenCram } from '#lib/crunch.ts';
 	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
+	import { studies } from '#lib/options.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -40,6 +41,11 @@
 	});
 	$effect(() => {
 		document.documentElement.dataset.motion = theme.motion;
+	});
+	// the tab's icon is the mark in the theme's colours too
+	$effect(() => {
+		const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
+		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, stops: theme.mark }))}`;
 	});
 	// the Cat tutor's rainbow turns while it is on; with motion reduced it stays a still rainbow
 	$effect(() => {
@@ -57,7 +63,7 @@
 		if (store && g) {
 			const s = store;
 			out.push(
-				{ id: 'cmd-review', kind: 'command', label: 'Begin review', hint: 'everything due', run: () => reviewUnits(s.id) },
+				...(studies(g.course).flashcards ? [{ id: 'cmd-review', kind: 'command' as const, label: 'Begin review', hint: 'everything ready', run: () => reviewUnits(s.id) }] : []),
 				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
 				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
@@ -69,7 +75,7 @@
 					keywords: 'tutor learn topic explain any no unit lesson',
 					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
 				},
-				{ id: 'cmd-plan', kind: 'command', label: 'Open the plan', run: () => void goto(`/c/${s.id}/plan`) },
+				{ id: 'cmd-plan', kind: 'command', label: 'Open plan & progress', keywords: 'plan insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
 				{
 					id: 'cmd-cram',
@@ -79,7 +85,6 @@
 					keywords: 'cram session begin how long timer',
 					run: () => (isOpenCram(s.cram.value) ? void goto(`/c/${s.id}/cram`) : void askHowLong(s.id))
 				},
-				{ id: 'cmd-insights', kind: 'command', label: 'Open insights', run: () => void goto(`/c/${s.id}/insights`) },
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
 			if (g.units.length && primable(g.course))
@@ -160,11 +165,9 @@
 <svelte:window onkeydown={key} />
 
 <div class="dx root" style={cssVars()}>
-	<Field />
+	<Sky />
 	<div class="app">
 		{@render children()}
-		<!-- making a course over any page keeps the depth behind the sheet; Home and the course screens draw their own, so this one waits -->
-		{#if ui.newCourse}<Parallax />{/if}
 	</div>
 	{#if demo}<p class="demo dx-label" title="Showing built-in demo data, not your courses. Remove ?fixture=1 (or open with ?fixture=0) to use the real server.">Demo data</p>{/if}
 	{#if theme.cat}<div class="rainbow" aria-hidden="true"></div>{/if}

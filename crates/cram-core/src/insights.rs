@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::graph::seeded;
 use crate::quiz::shown;
 use crate::{
     ActivityPoint, CalibrationBin, Card, Clock, Confidence, CourseView, DAY, ForecastPoint, HOUR, Insights, Mistake,
@@ -16,6 +17,7 @@ const MAX_WEAK_OBJECTIVES: usize = 10;
 const MISTAKE_SCORE: f64 = 0.5;
 
 pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clock) -> Insights {
+    let view = &view.studied();
     let units: HashSet<&str> = view.units.iter().map(|u| u.id.as_str()).collect();
     let logs: Vec<&ReviewLog> = logs.iter().filter(|l| units.contains(l.unit_id.as_str())).collect();
     let quizzes: Vec<&Quiz> = quizzes.iter().filter(|q| q.course_id == view.course.id).collect();
@@ -35,8 +37,15 @@ pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clo
 
 /// Mean predicted recall over reviewed cards for each day from today to the exam (or 30 days), with no further
 /// study. Today uses now, the exam day uses the exam time, other days use local noon. Empty before any review.
+/// Cards seeded by priming and not reviewed since are not reviewed (see [`seeded`]).
 fn forecast(view: &CourseView, clock: Clock) -> Vec<ForecastPoint> {
-    let reviewed: Vec<&Card> = view.cards.iter().filter(|c| !c.suspended && c.memory.phase != Phase::New).collect();
+    let units: HashMap<&str, &crate::Unit> = view.units.iter().map(|u| (u.id.as_str(), u)).collect();
+    let reviewed: Vec<&Card> = view
+        .cards
+        .iter()
+        .filter(|c| !c.suspended && c.memory.phase != Phase::New)
+        .filter(|c| units.get(c.unit_id.as_str()).is_none_or(|u| !seeded(u, c)))
+        .collect();
     if reviewed.is_empty() {
         return Vec::new();
     }
@@ -184,7 +193,7 @@ fn activity(logs: &[&ReviewLog], clock: Clock) -> Vec<ActivityPoint> {
 mod tests {
     use super::*;
     use crate::testutil::*;
-    use crate::{Answer, DAY, GradedBy, QuestionKind, QuizKind, QuizStatus, quiz::default_config};
+    use crate::{Answer, DAY, GradedBy, QuestionKind, QuizKind, QuizStatus, Unit, quiz::default_config};
 
     fn log(card: &str, at: i64, rating: Rating, confidence: Option<Confidence>, response: &str) -> ReviewLog {
         ReviewLog {
@@ -343,6 +352,38 @@ mod tests {
         assert_eq!(ins.forecast.len(), 30);
         // Just reviewed: FSRS-7 keeps every prediction inside [1e-5, 1 − 1e-5].
         assert!((ins.forecast[0].recall - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn forecast_leaves_out_cards_seeded_by_priming_until_reviewed() {
+        let course = course(None);
+        let known = contract::Prior {
+            level: contract::Familiarity::Known,
+            source: contract::PriorSource::Asked,
+            missed_objectives: vec![],
+            at: NOW,
+        };
+        let mut units = vec![Unit { prior: Some(known), ..unit("a", "M", 2, NOW) }];
+        let mut seeded = reviewed_card("seeded", "a", 2.3, 2.0);
+        seeded.memory.reps = 1;
+        let mut cards = vec![seeded];
+        let ins = |units: &[Unit], cards: &[Card]| {
+            let view = CourseView {
+                course: &course,
+                units,
+                prereqs: &[],
+                cards,
+                checkpoints: &[],
+                weights: &crate::fsrs::DEFAULT_WEIGHTS,
+            };
+            build(&view, &[], &[], clock())
+        };
+        assert!(ins(&units, &cards).forecast.is_empty(), "never reviewed: no recall to forecast");
+        // Started (a tutor session) without a review: still nothing.
+        units[0].started_at = Some(NOW - DAY);
+        assert!(ins(&units, &cards).forecast.is_empty());
+        cards[0].memory.reps = 2;
+        assert_eq!(ins(&units, &cards).forecast.len(), 30);
     }
 
     #[test]

@@ -916,3 +916,38 @@ fn validation_rejects_damaged_bundles() {
     b.course.settings.target_retention = 5.0;
     assert!(validate(&b).unwrap_err().contains("out of range"));
 }
+
+#[test]
+fn shared_settings_still_carry_daily_minutes_for_older_cram() {
+    // an older CRAM requires `dailyMinutes` to open a version 1 file, though the plan no longer has a time budget
+    let json = serde_json::to_value(SharedSettings::from_settings(&course(None).settings)).unwrap();
+    assert_eq!(json["dailyMinutes"], serde_json::json!(LEGACY_DAILY_MINUTES));
+    // files written without it (by this version's readers' peers, or hand-made) still open
+    let mut without = json.clone();
+    without.as_object_mut().unwrap().remove("dailyMinutes");
+    let back: SharedSettings = serde_json::from_value(without).unwrap();
+    assert_eq!(back.into_settings("m".into()).target_retention, course(None).settings.target_retention);
+}
+
+#[test]
+fn size_words_reads_like_the_limits() {
+    const MB: u64 = 1024 * 1024;
+    assert_eq!(size_words(MAX_BUNDLE_BYTES), "1 GB");
+    assert_eq!(size_words(MAX_UNPACKED_BYTES), "4 GB");
+    assert_eq!(size_words(MAX_PART_BYTES), "50 MB");
+    assert_eq!(size_words(194 * MB + MB / 2), "194.5 MB");
+    assert_eq!(size_words(MAX_BUNDLE_BYTES + MAX_BUNDLE_BYTES / 2), "1.5 GB");
+    assert_eq!(size_words(1023 * MB), "1023 MB");
+    assert_eq!(size_words(1536), "2 KB");
+    assert_eq!(size_words(0), "0 KB");
+}
+
+// The limits fit together (checked when this compiles): a real textbook fits; the zip-bomb guard still stops what
+// unpacks absurdly large; one request to the share service stays far under the 100 MB Cloudflare takes in a body,
+// and R2 takes parts that size (every part but the last at least 5 MiB).
+const _: () = {
+    assert!(MAX_BUNDLE_BYTES >= 1024 * 1024 * 1024);
+    assert!(MAX_UNPACKED_BYTES == 4 * MAX_BUNDLE_BYTES);
+    assert!(MAX_PART_BYTES < 100 * 1000 * 1000);
+    assert!(MAX_PART_BYTES >= 5 * 1024 * 1024);
+};

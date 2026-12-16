@@ -8,6 +8,7 @@ import { account } from '../account.svelte.ts';
 import { build } from '../build.svelte.ts';
 import { together } from '../components/together/room.svelte.ts';
 import { learning } from '../learning.svelte.ts';
+import type { ShareProgress } from '../share.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -19,6 +20,7 @@ import type {
 	CramSheet,
 	Event,
 	Insights,
+	MergeReport,
 	Plan,
 	PrimingResult,
 	PrimingSession,
@@ -26,9 +28,6 @@ import type {
 	Quiz,
 	UpdateCheck
 } from './bindings.ts';
-
-/** An imported course asks its share for a newer revision at most this often. */
-export const UPDATE_EVERY = 10 * 60_000;
 
 /** A value fetched from the server, with its error in place and a retry. */
 export class Resource<T> {
@@ -104,11 +103,13 @@ export class CourseStore {
 	readonly update: Resource<UpdateCheck>;
 	/** The update revision the learner chose "Later" for; the banner stays away until a newer one. */
 	updateLater = $state(0);
-	#updateAt = 0;
+	#forceUpdate = false;
 	/** "Find what you know": the course's open session (resumed after a reload), or the one just finished. */
 	readonly priming: Resource<PrimingSession | null>;
 	/** What the last finished session found, shown on the map until the learner moves on. */
 	primingResult = $state<PrimingResult | null>(null);
+	/** How far the publish in progress got (`shareProgress` events); null when none runs. */
+	shareProgress = $state<ShareProgress | null>(null);
 	/** The open cram session (resumed after a reload), or the one just finished, for its recap. */
 	readonly cram: Resource<CramSession | null>;
 	/** The cram sheet, loaded when it is opened. */
@@ -120,7 +121,11 @@ export class CourseStore {
 		this.quizzes = new Resource(() => api.quizzes(id));
 		this.plan = new Resource(() => api.plan(id));
 		this.insights = new Resource(() => api.insights(id));
-		this.update = new Resource(() => api.checkUpdate(id));
+		this.update = new Resource(() => {
+			const force = this.#forceUpdate;
+			this.#forceUpdate = false;
+			return api.checkUpdate(id, force);
+		});
 		this.priming = new Resource(() => api.openPriming(id));
 		this.cram = new Resource(() => api.openCram(id));
 		this.sheet = new Resource(() => api.sheet(id));
@@ -149,12 +154,25 @@ export class CourseStore {
 		this.priming.value = s;
 	}
 
-	/** Checks the origin share for an update, unless it was checked in the last ten minutes (or `force`). */
+	/**
+	 * Asks whether the share this course came from (callers check it came from one) has a newer revision. Cheap to
+	 * call on every open: the server answers from its last check for a few hours; `force` asks the share now.
+	 */
 	checkForUpdate(force = false): void {
-		if (!this.graph.value?.course.origin?.shareId) return;
-		if (!force && Date.now() - this.#updateAt < UPDATE_EVERY) return;
-		this.#updateAt = Date.now();
+		if (this.update.loading && !force) return;
+		this.#forceUpdate = force;
 		void this.update.load();
+	}
+
+	/** Applies the share's newer revision (Update on the map and in Settings) and reloads what it changed. */
+	async applyUpdate(): Promise<MergeReport> {
+		const report = await api.applyUpdate(this.id);
+		const c = this.update.value;
+		if (c) this.update.value = { ...c, available: false, current: c.latest, changes: null };
+		void this.graph.load();
+		void this.plan.load();
+		void live.courses.load();
+		return report;
 	}
 
 	get chats(): Chat[] {
@@ -297,6 +315,9 @@ export class CourseStore {
 			}
 			case 'planChanged':
 				if (this.plan.value || this.plan.loading) void this.plan.load();
+				break;
+			case 'shareProgress':
+				this.shareProgress = { sent: e.sent, total: e.total };
 				break;
 			case 'courseChanged':
 				void this.graph.load();

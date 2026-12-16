@@ -1,14 +1,15 @@
 /**
  * The map's geometry: units laid out top→bottom by dagre (what unlocks first at the top, prerequisites point down to
- * what they unlock), modules as clusters so each module's units sit together inside its own soft glow, pinned units
- * at their saved positions, and chats as small round nodes under their unit (branches beside their parent chat).
+ * what they unlock), modules as clusters so each module's units sit together inside its own soft glow, and pinned
+ * units at their saved positions. A unit's chats hang from its card's bottom edge as one tab (`TAB_H` tall).
  */
 import { Graph, layout } from '@dagrejs/dagre';
-import type { Chat, CourseGraph } from '../../api/bindings.ts';
+import type { CourseGraph } from '../../api/bindings.ts';
 
 export const NODE_W = 200;
 export const NODE_H = 104;
-export const CHAT_R = 7;
+/** How far a card's chat tab hangs below it. */
+export const TAB_H = 22;
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type Placed = { id: string; x: number; y: number };
@@ -17,10 +18,9 @@ export type Placed = { id: string; x: number; y: number };
  * baseline starts (over the top-left corner of its first unit, so the label rides just above its cards).
  */
 export type Band = { module: string; box: Box; units: Placed[]; label: { x: number; y: number } };
-export type ChatDot = { chat: Chat; x: number; y: number; tether: { x: number; y: number } | null };
 /** Horizontal offsets (px from the card's centre) where an edge leaves its prerequisite and enters its dependent. */
 export type Port = { out: number; in: number };
-export type MapLayout = { units: Map<string, Placed>; bands: Band[]; chats: ChatDot[]; ports: Map<string, Port>; bounds: Box };
+export type MapLayout = { units: Map<string, Placed>; bands: Band[]; ports: Map<string, Port>; bounds: Box };
 
 /**
  * Where dagre puts each unit. This is the expensive part, and it depends only on the units, their modules and the
@@ -30,7 +30,7 @@ export function rankLayout(g: CourseGraph): Map<string, { x: number; y: number }
 	const dg = new Graph({ compound: true, multigraph: false });
 	// The map is vertical by decision: prerequisites on top, what they unlock below. scripts/check-map-direction.mjs
 	// fails `pnpm check` if this stops being 'TB'. nodesep is the gap between cards in a rank, ranksep the vertical gap
-	// between ranks (room for the chat dots under a card and the arrows into the next rank).
+	// between ranks (room for the chat tab under a card and the arrows into the next rank).
 	dg.setGraph({ rankdir: 'TB', nodesep: 28, ranksep: 70, marginx: 24, marginy: 24 });
 	dg.setDefaultEdgeLabel(() => ({}));
 	const modules = [...new Set(g.units.map((u) => u.module || 'Unsorted'))];
@@ -74,44 +74,8 @@ export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: nu
 			bands.push({ module: m, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, units: mine, label });
 		}
 
-	// chats: roots in a row under their first unit; branches beside their parent; unattached ones in a row top-left
-	const chats: ChatDot[] = [];
-	const at = new Map<string, { x: number; y: number }>();
-	const roots = g.chats.filter((c) => !c.parentId || !g.chats.some((p) => p.id === c.parentId));
-	const perUnit = new Map<string, number>();
-	let loose = 0;
-	const minX = units.size ? Math.min(...[...units.values()].map((p) => p.x)) - NODE_W / 2 : 0;
-	const minY = units.size ? Math.min(...[...units.values()].map((p) => p.y)) - NODE_H / 2 : 0;
-	for (const c of [...roots].sort((a, b) => a.createdAt - b.createdAt)) {
-		const u = c.unitIds.map((id) => units.get(id)).find(Boolean);
-		if (u) {
-			const k = perUnit.get(u.id) ?? 0;
-			perUnit.set(u.id, k + 1);
-			const p = { x: u.x - NODE_W / 2 + 12 + k * 22, y: u.y + NODE_H / 2 + 16 };
-			at.set(c.id, p);
-			chats.push({ chat: c, ...p, tether: { x: p.x, y: u.y + NODE_H / 2 } });
-		} else {
-			const p = { x: minX + 10 + loose * 22, y: minY - (many ? 58 : 26) };
-			loose++;
-			at.set(c.id, p);
-			chats.push({ chat: c, ...p, tether: null });
-		}
-	}
-	const pending = g.chats.filter((c) => !at.has(c.id)).sort((a, b) => a.createdAt - b.createdAt);
-	for (let guard = 0; pending.length && guard < 50; guard++)
-		for (let i = 0; i < pending.length; i++) {
-			const c = pending[i];
-			const parent = c.parentId ? at.get(c.parentId) : undefined;
-			if (!parent) continue;
-			const sibs = chats.filter((d) => d.chat.parentId === c.parentId).length;
-			const p = { x: parent.x + 18 + sibs * 18, y: parent.y + 20 };
-			at.set(c.id, p);
-			chats.push({ chat: c, ...p, tether: parent });
-			pending.splice(i--, 1);
-		}
-
 	// spread several edges along a card's bottom (out) and top (in) edge, ordered by the other end's x so they don't
-	// cross; out-ports stay clear of the chat dots in the card's bottom-left corner
+	// cross; out-ports stay clear of the chat tab at the card's bottom-left
 	const ports = new Map<string, Port>();
 	const edges = g.prereqs.filter((p) => units.has(p.from) && units.has(p.to));
 	const spread = (list: { key: string; x: number }[], span: number, side: keyof Port) => {
@@ -128,10 +92,10 @@ export function computeLayout(g: CourseGraph, moved: ReadonlyMap<string, { x: nu
 		spread(edges.filter((p) => p.to === id).map((p) => ({ key: `${p.from}>${p.to}`, x: units.get(p.from)!.x })), 70, 'in');
 	}
 
-	const xs = [...units.values()].flatMap((p) => [p.x - NODE_W / 2, p.x + NODE_W / 2]).concat(bands.flatMap((b) => [b.box.x, b.box.x + b.box.w]), chats.map((c) => c.x));
-	const ys = [...units.values()].flatMap((p) => [p.y - NODE_H / 2, p.y + NODE_H / 2]).concat(bands.flatMap((b) => [b.box.y, b.box.y + b.box.h]), chats.map((c) => c.y + 10));
+	const xs = [...units.values()].flatMap((p) => [p.x - NODE_W / 2, p.x + NODE_W / 2]).concat(bands.flatMap((b) => [b.box.x, b.box.x + b.box.w]));
+	const ys = [...units.values()].flatMap((p) => [p.y - NODE_H / 2, p.y + NODE_H / 2 + TAB_H]).concat(bands.flatMap((b) => [b.box.y, b.box.y + b.box.h]));
 	const bounds = xs.length ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { x: 0, y: 0, w: 1, h: 1 };
-	return { units, bands, chats, ports, bounds };
+	return { units, bands, ports, bounds };
 }
 
 /** A top→bottom curve from the prerequisite's bottom edge to the dependent's top edge (shifted by `port`). */

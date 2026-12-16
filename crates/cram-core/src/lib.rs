@@ -12,6 +12,7 @@ pub mod lesson;
 pub mod plan;
 pub mod priming;
 pub mod quiz;
+pub mod readiness;
 pub mod session;
 pub mod share;
 
@@ -19,10 +20,10 @@ pub mod share;
 mod testutil;
 
 pub use contract::{
-    ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, DayOverride,
-    Difficulty, FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory,
-    Mistake, Ms, NextDue, Phase, Plan, PlanDay, PlanFit, PlanItem, PlanItemKind, Prereq, Question, QuestionKind, Quiz,
-    QuizConfig, QuizKind, QuizStatus, Rating, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit,
+    ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, Difficulty,
+    FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory, Mistake, Ms,
+    NextDue, Phase, Plan, PlanDay, PlanItem, PlanItemKind, PlanPace, Prereq, Question, QuestionKind, Quiz, QuizConfig,
+    QuizKind, QuizStatus, Rating, Readiness, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit,
     UnitState, UnitStatus, WeakObjective,
 };
 
@@ -46,6 +47,14 @@ pub struct CourseView<'a> {
     pub weights: &'a fsrs::Weights,
 }
 
+impl<'a> CourseView<'a> {
+    /// The course as the learner studies it: while its flashcards are off, without its cards. They are kept as they
+    /// are and come back when flashcards are turned on again.
+    pub fn studied(&self) -> CourseView<'a> {
+        if self.course.settings.flashcards { *self } else { CourseView { cards: &[], ..*self } }
+    }
+}
+
 /// One finished checkpoint or placement quiz for a unit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CheckpointResult {
@@ -53,6 +62,13 @@ pub struct CheckpointResult {
     pub score: f64,
     pub passed: bool,
     pub at: Ms,
+}
+
+/// One tutor question answered in a chat attached to `unit_id` that could be graded (a choice with a kept key).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TutorCheck {
+    pub unit_id: Id,
+    pub correct: bool,
 }
 
 /// Local-time helper: the server passes the local UTC offset (minutes east) for "today" math.

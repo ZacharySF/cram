@@ -112,7 +112,7 @@
 		text-wrap: balance;
 		color: var(--dx-ink);
 	}
-	/* one big pill with the field's grain across almost all of it, behind the words */
+	/* one big box, square like the panes and the chat composer, with the field's grain across almost all of it */
 	.field {
 		--inset: 7px;
 		position: relative;
@@ -122,11 +122,11 @@
 		block-size: 60px;
 		margin: 32px 0 0;
 		border: 1px solid var(--dx-line-2);
-		border-radius: 999px;
+		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 		transition: border-color 160ms var(--dx-ease);
 	}
-	/* the grain fades out only at the pill's ends */
+	/* the grain fades out only at the box's ends */
 	.grain {
 		position: absolute;
 		inset: 0 3%;
@@ -143,7 +143,7 @@
 		align-items: center;
 		gap: 12px;
 		block-size: 100%;
-		/* the Ask pill sits as far from the field's border on the right as on top and bottom */
+		/* the Ask key sits as far from the field's border on the right as on top and bottom */
 		padding: var(--inset) var(--inset) var(--inset) 24px;
 		color: var(--dx-ink-3);
 	}
@@ -154,7 +154,8 @@
 	}
 	.go :global(button) {
 		block-size: 100%;
-		border-radius: 999px;
+		/* a touch tighter than the box's corner, as keys sit inside it */
+		border-radius: var(--dx-r-sm);
 		padding-inline: 20px 22px;
 	}
 	.in > :global(svg) {

@@ -65,7 +65,12 @@ fn learn_in(c: &rusqlite::Connection, only: Option<&str>, at: Ms) -> ApiResult<b
         let (through, _) = db::learning_session(c, &chat.id)?.unwrap_or((0, 0));
         let after = through.max(p.since);
         let new: Vec<ChatMessage> = all.into_iter().filter(|m| m.at > after).collect();
-        let s = Session { chat_id: &chat.id, title: &chat.title, messages: &new, whys: db::why_branches(c, &chat.id, after)? };
+        let s = Session {
+            chat_id: &chat.id,
+            title: &chat.title,
+            messages: &new,
+            whys: db::why_branches(c, &chat.id, after)?,
+        };
         let said = !sessions::signals(&s).is_empty();
         moved |= !sessions::learn(&mut p, &s, at).is_empty();
         let through = if said { new.last().map_or(through, |m| m.at) } else { through };

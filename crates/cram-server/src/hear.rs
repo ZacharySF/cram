@@ -1,6 +1,6 @@
 //! "Tell omp about this course", the first step of New course: the learner talks (or types) about the class, and
 //! the hearer, an omp worker with one host tool (`submit_heard`, prompt `prompts/hearer.md`), picks out the course,
-//! the exam, the minutes a day, the topics, the worries and the material they mentioned. The web shows each as a
+//! the exam, the topics, the worries and the material they mentioned. The web shows each as a
 //! chip to keep, untick or fix. Without omp nothing is picked out (503) and New course goes straight to its steps.
 
 use std::sync::LazyLock;
@@ -63,7 +63,6 @@ struct HeardArg {
     subject: String,
     exam_at: String,
     exam_label: String,
-    minutes_per_day: u32,
     topics: Vec<String>,
     worries: Vec<String>,
     material_hints: Vec<String>,
@@ -125,9 +124,6 @@ fn exam_at(s: &str, clock: Clock) -> Result<(Option<String>, Option<String>), St
 
 fn validate(v: Value, clock: Clock) -> Result<Heard, String> {
     let a: HeardArg = args(TOOL, v)?;
-    if a.minutes_per_day > 600 {
-        return Err(format!("minutesPerDay is minutes a day, 0 to 600; {} is too many.", a.minutes_per_day));
-    }
     let (exam_day, exam_time) = exam_at(&a.exam_at, clock)?;
     let worries = items(&a.worries, &[]);
     Ok(Heard {
@@ -136,7 +132,6 @@ fn validate(v: Value, clock: Clock) -> Result<Heard, String> {
         exam_label: clean(&a.exam_label, 40),
         exam_day,
         exam_time,
-        minutes_per_day: u16::try_from(a.minutes_per_day).ok().filter(|m| *m > 0),
         topics: items(&a.topics, &worries),
         material_hints: items(&a.material_hints, &[]),
         worries,

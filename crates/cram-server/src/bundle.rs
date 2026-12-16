@@ -1,14 +1,15 @@
-//! `.cram` files: a deflate zip of the JSON entries in docs/sharing.md plus optional source files. Reading
-//! enforces the spec's limits (50 MB file, 200 MB unpacked), rejects unsafe paths and validates every entry.
+//! `.cram` files: a deflate zip of the JSON entries in docs/sharing.md plus optional source files, written to and
+//! read from disk (never whole in memory). Reading enforces the spec's limits (`MAX_BUNDLE_BYTES` per file,
+//! `MAX_UNPACKED_BYTES` unpacked), rejects unsafe paths and validates every entry.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read, Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use contract::SourceKind;
 use cram_core::share::{
     self, Bundle, MAX_BUNDLE_BYTES, MAX_UNPACKED_BYTES, Manifest, SharedCard, SharedChat, SharedCourse, SharedPrereq,
-    SharedQuiz, SharedSource, SharedUnit,
+    SharedQuiz, SharedSource, SharedUnit, size_words,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,7 +19,6 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::error::{ApiErr, ApiResult};
 use crate::links;
 
-const MB: u64 = 1024 * 1024;
 /// More entries than any real course could need (one per chat and source file plus the JSON).
 const MAX_ENTRIES: usize = 20_000;
 
@@ -39,15 +39,27 @@ pub struct Unpacked {
     pub links_left_out: u32,
 }
 
-fn mb(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / MB as f64)
-}
-
 fn too_big(bytes: u64, with_files: bool) -> ApiErr {
     let advice = if with_files { " Share it without the source files." } else { "" };
     ApiErr::new(
         axum::http::StatusCode::PAYLOAD_TOO_LARGE,
-        format!("This course comes to {} MB; a shared course can be at most 50 MB.{advice}", mb(bytes)),
+        format!(
+            "This course comes to {}; a shared course can be at most {}.{advice}",
+            size_words(bytes),
+            size_words(MAX_BUNDLE_BYTES)
+        ),
+    )
+}
+
+/// A `.cram` of `bytes` that is too big to open.
+pub fn too_big_to_open(bytes: u64) -> ApiErr {
+    ApiErr::new(
+        axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+        format!(
+            "This file is {}; CRAM opens shared courses up to {}.",
+            size_words(bytes),
+            size_words(MAX_BUNDLE_BYTES)
+        ),
     )
 }
 
@@ -58,14 +70,23 @@ fn entry_file_name(name: &str) -> String {
     if clean.is_empty() || clean == "." || clean == ".." { "file".to_owned() } else { clean }
 }
 
-/// Packs a bundle. Fails readably when it would exceed 50 MB.
-pub fn write(b: &Bundle, files: &[PackFile]) -> ApiResult<Vec<u8>> {
+/// Packs a bundle into `dest` (created or replaced) and answers its size. Fails readably when it would exceed
+/// `MAX_BUNDLE_BYTES`, and leaves no file behind when it fails.
+pub fn write(b: &Bundle, files: &[PackFile], dest: &Path) -> ApiResult<u64> {
     let raw: u64 = files.iter().map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(0)).sum();
     if raw > MAX_BUNDLE_BYTES {
         return Err(too_big(raw, true));
     }
+    let packed = pack(b, files, dest);
+    if packed.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    packed
+}
+
+fn pack(b: &Bundle, files: &[PackFile], dest: &Path) -> ApiResult<u64> {
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut zip = ZipWriter::new(std::io::BufWriter::new(std::fs::File::create(dest)?));
     put_json(&mut zip, "manifest.json", &b.manifest)?;
     put_json(&mut zip, "course.json", &b.course)?;
     put_json(&mut zip, "units.json", &b.units)?;
@@ -90,12 +111,12 @@ pub fn write(b: &Bundle, files: &[PackFile]) -> ApiResult<Vec<u8>> {
         let mut file = std::fs::File::open(&f.path)?;
         std::io::copy(&mut file, &mut zip)?;
     }
-    let out = zip.finish().map_err(pack_error)?.into_inner();
-    let len = out.len() as u64;
+    let file = zip.finish().map_err(pack_error)?.into_inner().map_err(|e| e.into_error())?;
+    let len = file.metadata()?.len();
     if len > MAX_BUNDLE_BYTES {
         return Err(too_big(len, !files.is_empty()));
     }
-    Ok(out)
+    Ok(len)
 }
 
 fn pack_error(e: zip::result::ZipError) -> ApiErr {
@@ -119,7 +140,7 @@ fn damaged(why: impl std::fmt::Display) -> ApiErr {
 }
 
 fn bomb() -> ApiErr {
-    ApiErr::bad("This file unpacks to more than 200 MB, so CRAM won't open it.")
+    ApiErr::bad(format!("This file unpacks to more than {}, so CRAM won't open it.", size_words(MAX_UNPACKED_BYTES)))
 }
 
 /// Rejects absolute paths, `..` components, backslashes and drive letters.
@@ -191,19 +212,24 @@ fn open<R: Read + Seek>(reader: R) -> ApiResult<ZipArchive<R>> {
     ZipArchive::new(reader).map_err(|_| not_cram("it isn't a zip archive"))
 }
 
-/// Reads and validates a `.cram` file.
-pub fn read(bytes: &[u8]) -> ApiResult<Unpacked> {
-    read_limited(bytes, MAX_UNPACKED_BYTES)
+/// Reads and validates the `.cram` file at `path`, streaming it from disk.
+pub fn read(path: &Path) -> ApiResult<Unpacked> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    read_limited(std::io::BufReader::new(file), len, MAX_UNPACKED_BYTES)
 }
 
-fn read_limited(bytes: &[u8], unpacked_limit: u64) -> ApiResult<Unpacked> {
-    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
-        return Err(ApiErr::new(
-            axum::http::StatusCode::PAYLOAD_TOO_LARGE,
-            format!("This file is {} MB; CRAM opens shared courses up to 50 MB.", mb(bytes.len() as u64)),
-        ));
+/// [`read`] for a `.cram` held in memory (the share tests' mock service keeps them so).
+#[cfg(test)]
+pub fn read_bytes(bytes: &[u8]) -> ApiResult<Unpacked> {
+    read_limited(std::io::Cursor::new(bytes), bytes.len() as u64, MAX_UNPACKED_BYTES)
+}
+
+fn read_limited<R: Read + Seek>(reader: R, len: u64, unpacked_limit: u64) -> ApiResult<Unpacked> {
+    if len > MAX_BUNDLE_BYTES {
+        return Err(too_big_to_open(len));
     }
-    let mut zip = open(Cursor::new(bytes))?;
+    let mut zip = open(reader)?;
     if zip.len() > MAX_ENTRIES {
         return Err(damaged("it has too many files inside"));
     }
@@ -363,7 +389,11 @@ pub fn extract_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cram_core::share::{Counts, Includes, SharedSettings};
+    use std::io::Cursor;
+
+    use cram_core::share::{Counts, Includes, MAX_PART_BYTES, SharedSettings};
+
+    const MB: u64 = 1024 * 1024;
 
     fn bundle() -> Bundle {
         Bundle {
@@ -429,19 +459,56 @@ mod tests {
         zip.finish().expect("zip").into_inner()
     }
 
+    /// A sparse file of `len` zero bytes: as big as asked on paper, nothing on disk.
+    fn sparse(path: &Path, len: u64) {
+        std::fs::File::create(path).expect("file").set_len(len).expect("sparse");
+    }
+
+    /// `len` bytes deflate can't shrink (xorshift), written in pieces.
+    fn noise(path: &Path, len: u64) {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(path).expect("file"));
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut left = len;
+        while left > 0 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let n = left.min(8) as usize;
+            out.write_all(&x.to_le_bytes()[..n]).expect("write");
+            left -= n as u64;
+        }
+        out.flush().expect("flush");
+    }
+
+    /// Whether two files hold the same bytes, compared a piece at a time.
+    fn same_file(a: &Path, b: &Path) -> bool {
+        let (mut a, mut b) = (std::fs::File::open(a).expect("a"), std::fs::File::open(b).expect("b"));
+        let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+        loop {
+            let n = a.read(&mut x).expect("read a");
+            if n == 0 {
+                return b.read(&mut y).expect("read b") == 0;
+            }
+            if b.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] {
+                return false;
+            }
+        }
+    }
+
     #[test]
     fn round_trip_with_a_source_file() {
         let dir = temp_dir("rt");
         let src = dir.join("notes.txt");
         std::fs::write(&src, b"hello").expect("source");
         let b = bundle();
-        let bytes = write(&b, &[PackFile { key: "s1".into(), name: "notes.txt".into(), path: src }]).expect("packed");
-        let un = read(&bytes).expect("read back");
+        let cram = dir.join("x.cram");
+        let len =
+            write(&b, &[PackFile { key: "s1".into(), name: "notes.txt".into(), path: src }], &cram).expect("packed");
+        assert_eq!(len, std::fs::metadata(&cram).expect("cram").len());
+        let un = read(&cram).expect("read back");
         assert_eq!(un.bundle, b);
         assert_eq!(un.files.get("s1").map(String::as_str), Some("sources/s1/notes.txt"));
 
-        let cram = dir.join("x.cram");
-        std::fs::write(&cram, &bytes).expect("cram");
         let out = dir.join("out");
         let got = extract_sources(&cram, &un.files, &out).expect("extracted");
         let (path, n) = &got["s1"];
@@ -455,19 +522,41 @@ mod tests {
     }
 
     #[test]
+    fn a_large_course_streams_through_files() {
+        // Bigger than one request to the share service and than the old 50 MB limit, and incompressible like a
+        // textbook PDF: packed straight to disk, read and extracted from disk.
+        let dir = temp_dir("large");
+        let src = dir.join("book.pdf");
+        noise(&src, MAX_PART_BYTES + 3 * MB + 17);
+        let cram = dir.join("big.cram");
+        let len = write(&bundle(), &[PackFile { key: "s1".into(), name: "book.pdf".into(), path: src.clone() }], &cram)
+            .expect("packed");
+        assert!(len > MAX_PART_BYTES, "{len}");
+        let un = read(&cram).expect("read back");
+        assert!(un.bundle.sources[0].included);
+        let got = extract_sources(&cram, &un.files, &dir.join("out")).expect("extracted");
+        let (path, n) = &got["s1"];
+        assert_eq!(*n, MAX_PART_BYTES + 3 * MB + 17);
+        assert!(same_file(&src, Path::new(path)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_missing_file_means_shared_by_name_only() {
-        let b = bundle();
-        let bytes = write(&b, &[]).expect("packed");
-        let un = read(&bytes).expect("read");
+        let dir = temp_dir("missing");
+        let cram = dir.join("x.cram");
+        write(&bundle(), &[], &cram).expect("packed");
+        let un = read(&cram).expect("read");
         assert!(!un.bundle.sources[0].included);
         assert!(un.files.is_empty());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
     fn rejects_what_is_not_a_course() {
-        let e = read(b"not a zip").unwrap_err();
+        let e = read_bytes(b"not a zip").unwrap_err();
         assert_eq!(e.message, "This file isn't a CRAM course (it isn't a zip archive).");
-        let e = read(&raw_zip(&[("units.json", b"[]")])).unwrap_err();
+        let e = read_bytes(&raw_zip(&[("units.json", b"[]")])).unwrap_err();
         assert_eq!(e.message, "This file isn't a CRAM course (no manifest.json).");
         // A damaged units.json.
         let manifest = serde_json::to_vec(&bundle().manifest).expect("json");
@@ -480,7 +569,7 @@ mod tests {
             ("cards.json", b"[]"),
             ("sources.json", b"[]"),
         ]);
-        let e = read(&bytes).unwrap_err();
+        let e = read_bytes(&bytes).unwrap_err();
         assert!(e.message.starts_with("This course file is damaged: units.json:"), "{}", e.message);
     }
 
@@ -488,7 +577,7 @@ mod tests {
     fn rejects_unsafe_paths() {
         let manifest = serde_json::to_vec(&bundle().manifest).expect("json");
         for evil in ["../evil.txt", "sources/s1/../../evil", "/etc/passwd", "C:/x", "a\\b"] {
-            let e = read(&raw_zip(&[("manifest.json", &manifest), (evil, b"x")])).unwrap_err();
+            let e = read_bytes(&raw_zip(&[("manifest.json", &manifest), (evil, b"x")])).unwrap_err();
             assert!(e.message.contains("unsafe path"), "{evil}: {}", e.message);
         }
     }
@@ -496,26 +585,48 @@ mod tests {
     #[test]
     fn rejects_zip_bombs() {
         // Highly compressible data past the unpacked limit (2 MB of zeros against a 1 MB limit; the real limit is
-        // 200 MB, the same code path).
+        // MAX_UNPACKED_BYTES, the same code path).
         let zeros = vec![0u8; 2 * MB as usize];
         let manifest = serde_json::to_vec(&bundle().manifest).expect("json");
         let bytes = raw_zip(&[("manifest.json", &manifest), ("sources/s1/zeros.bin", &zeros)]);
         assert!(bytes.len() < 64 * 1024, "deflated to {} bytes", bytes.len());
-        assert_eq!(read_limited(&bytes, MB).unwrap_err().message, bomb().message);
+        let limited = |bytes: &[u8]| read_limited(Cursor::new(bytes), bytes.len() as u64, MB);
+        assert_eq!(limited(&bytes).unwrap_err().message, bomb().message);
         // Many small entries add up too.
         let half = vec![0u8; (MB / 2 + 1) as usize];
         let bytes = raw_zip(&[("manifest.json", &manifest), ("sources/a/x", &half), ("sources/b/y", &half)]);
-        assert_eq!(read_limited(&bytes, MB).unwrap_err().message, bomb().message);
+        assert_eq!(limited(&bytes).unwrap_err().message, bomb().message);
+        assert!(bomb().message.contains(&share::size_words(MAX_UNPACKED_BYTES)), "{}", bomb().message);
     }
 
     #[test]
-    fn refuses_to_pack_over_50_mb() {
+    fn refuses_to_pack_over_the_limit() {
         let dir = temp_dir("big");
         let big = dir.join("big.pdf");
-        let f = std::fs::File::create(&big).expect("file");
-        f.set_len(51 * MB).expect("sparse");
-        let e = write(&bundle(), &[PackFile { key: "s1".into(), name: "big.pdf".into(), path: big }]).unwrap_err();
+        sparse(&big, MAX_BUNDLE_BYTES + 1);
+        let cram = dir.join("x.cram");
+        let e =
+            write(&bundle(), &[PackFile { key: "s1".into(), name: "big.pdf".into(), path: big }], &cram).unwrap_err();
+        assert_eq!(e.status, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(e.message.contains(&share::size_words(MAX_BUNDLE_BYTES)), "{}", e.message);
         assert!(e.message.contains("Share it without the source files."), "{}", e.message);
+        assert!(!cram.exists(), "a refused course leaves no file behind");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn opens_files_up_to_the_limit_and_no_further() {
+        let dir = temp_dir("open");
+        let over = dir.join("over.cram");
+        sparse(&over, MAX_BUNDLE_BYTES + 1);
+        let e = read(&over).unwrap_err();
+        assert_eq!(e.status, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(e.message, too_big_to_open(MAX_BUNDLE_BYTES + 1).message);
+        assert!(e.message.contains(&share::size_words(MAX_BUNDLE_BYTES)), "{}", e.message);
+        // Exactly at the limit the size is fine; these zeros just aren't a course.
+        let at = dir.join("at.cram");
+        sparse(&at, MAX_BUNDLE_BYTES);
+        assert_eq!(read(&at).unwrap_err().message, "This file isn't a CRAM course (it isn't a zip archive).");
         std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -106,7 +106,7 @@ fn confident_misses(c: &Connection, s: &Snapshot, units: &[Id]) -> ApiResult<Has
 
 fn load(c: &Connection, course_id: &str) -> ApiResult<Loaded> {
     let snap = Snapshot::load(c, course_id)?;
-    let p = plan::build(&snap.view(), &db::overrides(c, course_id)?, &db::logs(c, course_id)?, clock());
+    let p = plan::build(&snap.view(), &db::logs(c, course_id)?, clock());
     let units = sheet_units(&snap, &p);
     let misses = confident_misses(c, &snap, &units)?;
     Ok(Loaded { rows: db::sheet_rows(c, course_id)?, units, misses, snap })

@@ -106,8 +106,8 @@
 					settings: null,
 					visibility: draft.visibility
 				});
-				const daily = draft.dailyMinutes;
-				made = daily.some((x, i) => x !== c.settings.dailyMinutes[i]) ? await api.patchCourse(c.id, { settings: { ...c.settings, dailyMinutes: daily } }) : c;
+				const changed = !draft.flashcards || !draft.pretest;
+				made = changed ? await api.patchCourse(c.id, { settings: { ...c.settings, flashcards: draft.flashcards, pretest: draft.pretest } }) : c;
 			}
 			const course = made;
 			busy = 'material';

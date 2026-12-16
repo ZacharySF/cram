@@ -1,7 +1,6 @@
 {
   "days": [
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-07",
       "isExamDay": false,
@@ -29,19 +28,10 @@
           "minutes": 10,
           "title": "Checkpoint: Unit a",
           "unitId": "a"
-        },
-        {
-          "depth": null,
-          "done": false,
-          "kind": "learn",
-          "minutes": 19,
-          "title": "Learn: Unit b (1/2)",
-          "unitId": "b"
         }
       ]
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-08",
       "isExamDay": false,
@@ -58,8 +48,8 @@
           "depth": null,
           "done": false,
           "kind": "learn",
-          "minutes": 21,
-          "title": "Learn: Unit b (2/2)",
+          "minutes": 40,
+          "title": "Learn: Unit b",
           "unitId": "b"
         },
         {
@@ -69,19 +59,10 @@
           "minutes": 10,
           "title": "Checkpoint: Unit b",
           "unitId": "b"
-        },
-        {
-          "depth": null,
-          "done": false,
-          "kind": "learn",
-          "minutes": 25,
-          "title": "Learn: Unit e (1/2)",
-          "unitId": "e"
         }
       ]
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-09",
       "isExamDay": false,
@@ -90,16 +71,16 @@
           "depth": null,
           "done": false,
           "kind": "review",
-          "minutes": 9,
-          "title": "Review 33 cards",
+          "minutes": 5,
+          "title": "Review 17 cards",
           "unitId": null
         },
         {
           "depth": null,
           "done": false,
           "kind": "learn",
-          "minutes": 5,
-          "title": "Learn: Unit e (2/2)",
+          "minutes": 30,
+          "title": "Learn: Unit e",
           "unitId": "e"
         },
         {
@@ -109,6 +90,21 @@
           "minutes": 10,
           "title": "Checkpoint: Unit e",
           "unitId": "e"
+        }
+      ]
+    },
+    {
+      "bedtime": null,
+      "day": "2026-12-10",
+      "isExamDay": false,
+      "items": [
+        {
+          "depth": null,
+          "done": false,
+          "kind": "review",
+          "minutes": 4,
+          "title": "Review 16 cards",
+          "unitId": null
         },
         {
           "depth": null,
@@ -129,42 +125,30 @@
       ]
     },
     {
-      "available": 60,
-      "bedtime": null,
-      "day": "2026-12-10",
-      "isExamDay": false,
-      "items": []
-    },
-    {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-11",
       "isExamDay": false,
       "items": []
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-12",
       "isExamDay": false,
       "items": []
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-13",
       "isExamDay": false,
       "items": []
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-14",
       "isExamDay": false,
       "items": []
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-15",
       "isExamDay": false,
@@ -180,7 +164,6 @@
       ]
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-16",
       "isExamDay": false,
@@ -204,7 +187,6 @@
       ]
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-17",
       "isExamDay": false,
@@ -214,13 +196,12 @@
           "done": false,
           "kind": "review",
           "minutes": 2,
-          "title": "Review 8 cards",
+          "title": "Review 6 cards",
           "unitId": null
         }
       ]
     },
     {
-      "available": 60,
       "bedtime": null,
       "day": "2026-12-18",
       "isExamDay": false,
@@ -244,19 +225,18 @@
       ]
     },
     {
-      "available": 0,
       "bedtime": null,
       "day": "2026-12-19",
       "isExamDay": true,
       "items": []
     }
   ],
-  "fit": {
-    "kind": "comfortable"
-  },
   "notes": [
     "Mock exam on 2026-12-16, 3 days before the exam.",
     "2026-12-18 is a light consolidation day; no new learning in the last 2 days before the exam.",
-    "All 4 units are learned by 2026-12-09."
-  ]
+    "All 4 units are learned by 2026-12-10."
+  ],
+  "pace": {
+    "kind": "onTrack"
+  }
 }

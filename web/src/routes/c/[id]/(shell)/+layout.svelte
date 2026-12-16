@@ -7,7 +7,6 @@
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import Layers from '@lucide/svelte/icons/layers';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
-	import ChartLine from '@lucide/svelte/icons/chart-line';
 	import FileStack from '@lucide/svelte/icons/file-stack';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Timer from '@lucide/svelte/icons/timer';
@@ -23,10 +22,10 @@
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import BookOpen from '@lucide/svelte/icons/book-open';
 	import Library from '@lucide/svelte/icons/library';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { onMount, untrack } from 'svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
-	import Parallax from '#lib/dx/Parallax.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
@@ -35,11 +34,13 @@
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
+	import { EDGE_BASE, edgeGlow } from '#lib/components/dock/edge.ts';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { playStep, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { PRIME_KEY, primable } from '#lib/priming.ts';
+	import { places } from '#lib/options.ts';
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
@@ -82,11 +83,11 @@
 	type Place = { href: string; label: string; icon: typeof MapIcon; phone: boolean; group: 'Study' | 'Course' };
 	const NAV: Place[] = [
 		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
-		{ href: '/plan', label: 'Plan', icon: CalendarDays, phone: true, group: 'Study' },
+		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
 		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
-		{ href: '/insights', label: 'Insights', icon: ChartLine, phone: false, group: 'Course' },
+		{ href: '/progress', label: 'Plan & progress', icon: CalendarDays, phone: true, group: 'Course' },
 		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false, group: 'Course' },
 		{ href: '/settings', label: 'Settings', icon: Settings, phone: false, group: 'Course' }
 	];
@@ -94,7 +95,9 @@
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
 	// a unit's page is part of the map
 	const isOn = (href: string) => (href === '' ? here === '' || here === '/' || here.startsWith('/unit/') : here.startsWith(href));
-	const rest = NAV.filter((n) => !n.phone);
+	// without Cram and Review while the course's flashcards are off
+	const shown = $derived(places(NAV, g.course));
+	const rest = $derived(shown.filter((n) => !n.phone));
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
 
 	const dock = $derived(ui.dock.at(id));
@@ -103,7 +106,7 @@
 	const onScreen = $derived(dockOpen && ui.dock.activeChat(id) ? ui.dock.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
 	const play = $derived(playStep(store, onScreen));
 
-	// a chat link (`?chat=`, and old Tutor links as `?dock=1`) opens the dock; the address is tidied after
+	// a chat link (`?chat=`, or `?dock=1` for the dock alone) opens the dock; the address is tidied after
 	$effect(() => {
 		const q = page.url.searchParams;
 		const chat = q.get('chat');
@@ -174,10 +177,14 @@
 	// folded unless expanded with the button at its foot (or `[`); Study and Course show their sections on hover
 	const folded = $derived(strip);
 	// full-screen chat: the pointer at the left edge brings the sidebar back over it; it goes again once the pointer is
-	// past the sidebar (and its Study / Course panels), whichever way it got there
+	// past the sidebar (and its Study / Course panels), whichever way it got there, or the dock leaves full screen
+	const edgeOn = $derived(dockOpen && dock.size === 'full' && !ui.dock.phone);
 	let edgeHover = $state(false);
-	const edgePeek = $derived(edgeHover && dockOpen && dock.size === 'full' && !ui.dock.phone);
+	const edgePeek = $derived(edgeHover && edgeOn);
 	let railEl = $state<HTMLElement>();
+	$effect(() => {
+		if (!edgeOn) edgeHover = false;
+	});
 	$effect(() => {
 		if (!edgePeek) return;
 		const away = (e: PointerEvent) => {
@@ -187,26 +194,37 @@
 		addEventListener('pointermove', away);
 		return () => removeEventListener('pointermove', away);
 	});
-	// and a hint that it is there: the accent glows along the left edge as the pointer nears it (`glow`, 0 to 1 within
-	// GLOW_PX), level with the pointer, gone once the pointer moves away or the sidebar is out
-	const GLOW_PX = 80;
-	let glow = $state({ near: 0, y: 0 });
+	// and a sign that it is there: a faint accent strip down the left edge the whole time the dock is full screen,
+	// brightening and swelling smoothly as the pointer nears it from EDGE_REACH px (`edgeGlow`), its bulge and handle
+	// level with the pointer; read once per frame
+	let glow = $state({ g: EDGE_BASE, y: 0 });
 	$effect(() => {
-		if (!dockOpen || dock.size !== 'full' || ui.dock.phone || edgePeek) {
-			glow = { near: 0, y: 0 };
-			return;
-		}
+		if (!edgeOn) return;
+		let x = Number.NaN;
+		let y = innerHeight / 2;
+		let frame = 0;
+		const show = () => {
+			frame = 0;
+			glow = { g: edgeGlow(x), y };
+		};
+		const ask = () => (frame ||= requestAnimationFrame(show));
 		const near = (e: PointerEvent) => {
 			if (e.pointerType === 'touch') return;
-			const n = Math.round(Math.max(0, 1 - e.clientX / GLOW_PX) * 20) / 20;
-			if (n !== glow.near || (n && Math.abs(e.clientY - glow.y) > 4)) glow = { near: n, y: e.clientY };
+			x = e.clientX;
+			y = e.clientY;
+			ask();
 		};
+		// the pointer left the window: back to the baseline, wherever it left
 		const gone = (e: PointerEvent) => {
-			if (!e.relatedTarget) glow = { near: 0, y: glow.y };
+			if (e.relatedTarget) return;
+			x = Number.NaN;
+			ask();
 		};
+		show();
 		addEventListener('pointermove', near);
 		addEventListener('pointerout', gone);
 		return () => {
+			cancelAnimationFrame(frame);
 			removeEventListener('pointermove', near);
 			removeEventListener('pointerout', gone);
 		};
@@ -280,26 +298,22 @@
 	{/if}
 {/snippet}
 
-<Parallax />
 {#snippet links(group: (typeof GROUPS)[number])}
-	{#each NAV.filter((n) => n.group === group) as n, i (n.label)}
+	{#each shown.filter((n) => n.group === group) as n (n.label)}
 		{@const on = isOn(n.href)}
 		<a href={`/c/${id}${n.href}`} class="place dx-dith" class:on aria-current={on ? 'page' : undefined}>
 			<n.icon aria-hidden="true" />
 			<span class="label">{n.label}</span>
 		</a>
-		{#if group === 'Study' && i === 1}
-			<button type="button" class="place dx-dith" aria-pressed={dockOpen} title={dockOpen ? 'Close the tutor dock (/ opens it)' : 'Open the tutor dock (/)'} onclick={() => ui.dock.toggle(id)}>
-				<MessagesSquare aria-hidden="true" />
-				<span class="label">Tutor</span>
-				<kbd class="hint-key">/</kbd>
-			</button>
-		{/if}
 	{/each}
 {/snippet}
 
-{#if dockOpen && dock.size === 'full'}
-	<div class="edge-glow" aria-hidden="true" style:--near={glow.near} style:--y={`${glow.y}px`}></div>
+{#if edgeOn}
+	<div class="edge-glow" class:out={edgePeek} aria-hidden="true" style:--g={glow.g} style:--n={(glow.g - EDGE_BASE) / (1 - EDGE_BASE)} style:--y={`${glow.y}px`}>
+		<i class="edge-line"></i>
+		<i class="edge-bulge"></i>
+		<span class="edge-handle"><ChevronRight /></span>
+	</div>
 	<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>
 {/if}
 <div class="shell" class:strip class:folded class:edge-peek={edgePeek} class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
@@ -342,7 +356,7 @@
 		</div>
 		<!-- folded: one button per group, its sections in a panel beside it while pointed at (or focused) -->
 		<div class="mini" aria-hidden={!folded}>
-			{#each [{ group: 'Study', href: '', icon: BookOpen }, { group: 'Course', href: '/insights', icon: Library }] as const as m (m.group)}
+			{#each [{ group: 'Study', href: '', icon: BookOpen }, { group: 'Course', href: '/progress', icon: Library }] as const as m (m.group)}
 				<div class="fly">
 					<a href={`/c/${id}${m.href}`} class="place dx-dith" class:on={NAV.some((n) => n.group === m.group && isOn(n.href))} aria-haspopup="true"
 						><m.icon aria-hidden="true" /><span class="rail-label">{m.group}</span></a
@@ -382,18 +396,12 @@
 	</div>
 
 	<nav class="tabbar dx-pane" aria-label="Course">
-		{#each NAV.filter((n) => n.phone) as n, i (n.label)}
+		{#each shown.filter((n) => n.phone) as n (n.label)}
 			{@const on = isOn(n.href) && !dockOpen}
 			<a href={`/c/${id}${n.href}`} class="dx-dith" class:on aria-current={on ? 'page' : undefined} onclick={() => ui.dock.close(id)}>
 				<n.icon aria-hidden="true" />
 				<span>{n.label}</span>
 			</a>
-			{#if i === 1}
-				<button type="button" class="dx-dith" aria-pressed={dockOpen} onclick={() => ui.dock.toggle(id)}>
-					<MessagesSquare aria-hidden="true" />
-					<span>Tutor</span>
-				</button>
-			{/if}
 		{/each}
 		<button type="button" class="more-btn dx-dith" class:on={restOn && !dockOpen} aria-haspopup="menu" aria-expanded={more} onclick={() => (more = !more)}>
 			<Ellipsis aria-hidden="true" />
@@ -693,17 +701,8 @@
 		color: var(--dx-ink);
 		text-decoration: none;
 	}
-	.place.on,
-	.place[aria-pressed='true'] {
+	.place.on {
 		color: var(--dx-ink);
-	}
-	/* the Tutor row says the dock is open (a faint dither, its icon in the accent), not that it is the screen you're on */
-	.place[aria-pressed='true']::before {
-		background-image: var(--dx-dot-hover);
-		background-size: var(--dx-dot-hover-size);
-	}
-	.place[aria-pressed='true'] :global(svg) {
-		color: var(--dx-accent-ink);
 	}
 	.hint-key {
 		margin-inline-start: auto;
@@ -787,23 +786,77 @@
 			inset-inline-start: 0;
 			inline-size: 12px;
 		}
-		/* the hint at the left edge: the accent, brighter as the pointer nears and level with it; never takes a click */
+		/*
+		 * The sign that the sidebar is there: an accent strip down the left edge, faint at any distance (`--g`, from
+		 * edge.ts), and as the pointer comes near (`--n`, 0 far to 1 at the edge) a soft bulge and a handle swell out
+		 * of it level with the pointer (`--y`). Fades in with full screen; never takes a click.
+		 */
 		.edge-glow {
 			position: fixed;
 			z-index: 38;
 			inset-block: 0;
 			inset-inline-start: 0;
-			inline-size: 36px;
+			inline-size: 0;
 			pointer-events: none;
-			opacity: calc(var(--near) * 0.8);
+			animation: edge-in 600ms var(--dx-ease) both;
+		}
+		.edge-glow > * {
+			position: absolute;
+			inset-inline-start: 0;
+			transition:
+				opacity 160ms linear,
+				transform 160ms linear;
+		}
+		.edge-line {
+			inset-block: 0;
+			inline-size: 20px;
+			opacity: calc(0.4 + 0.6 * var(--g));
 			background:
-				linear-gradient(to right, var(--dx-accent) 0 2px, transparent 2px),
-				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 45%, transparent), transparent);
-			mask-image: radial-gradient(ellipse 100% 260px at 0 var(--y), black, transparent);
-			transition: opacity 0.15s var(--dx-ease);
+				linear-gradient(to right, var(--dx-accent) 0 3px, transparent 3px),
+				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 35%, transparent), transparent);
+			transform-origin: left;
+			transform: scaleX(calc(0.6 + 0.4 * var(--g)));
+		}
+		.edge-bulge {
+			inset-block-start: 0;
+			inline-size: 160px;
+			block-size: 420px;
+			background: radial-gradient(closest-side, color-mix(in oklch, var(--dx-accent) 50%, transparent), color-mix(in oklch, var(--dx-accent) 14%, transparent) 55%, transparent);
+			opacity: calc(var(--n) * 1.2);
+			transform: translate(-50%, calc(var(--y) - 50%)) scale(calc(0.3 + 0.7 * var(--n)), calc(0.6 + 0.4 * var(--n)));
+		}
+		.edge-handle {
+			inset-block-start: 0;
+			display: grid;
+			place-items: center;
+			inline-size: 18px;
+			block-size: 48px;
+			border: 1px solid var(--dx-accent);
+			border-inline-start: 0;
+			border-radius: 0 var(--dx-r) var(--dx-r) 0;
+			background: var(--dx-pane-2);
+			color: var(--dx-accent-ink);
+			opacity: calc(var(--n) * 2 - 0.4);
+			transform: translate(calc((var(--n) - 1) * 100%), calc(var(--y) - 50%));
+		}
+		.edge-handle :global(svg) {
+			inline-size: 14px;
+			block-size: 14px;
+		}
+		/* the sidebar is out: the strip stays, the bulge and handle go */
+		.edge-glow.out .edge-bulge,
+		.edge-glow.out .edge-handle {
+			opacity: 0;
+		}
+		@keyframes edge-in {
+			from {
+				opacity: 0;
+			}
 		}
 		@media (prefers-reduced-motion: reduce) {
-			.edge-glow {
+			.edge-glow,
+			.edge-glow > * {
+				animation: none;
 				transition: none;
 			}
 		}
@@ -1090,8 +1143,7 @@
 			inline-size: 20px;
 			block-size: 20px;
 		}
-		.tabbar > .on,
-		.tabbar > [aria-pressed='true'] {
+		.tabbar > .on {
 			color: var(--dx-ink);
 		}
 		.more {

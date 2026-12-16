@@ -413,7 +413,7 @@ async fn publish_import_update_round_trip() {
     assert!(!course_of(&alice, &s.course.id).await.share.expect("share").stale);
 
     // ── Bob checks and applies
-    let check = bob.check_update(course.id.clone()).await.expect("check");
+    let check = bob.check_update(course.id.clone(), false).await.expect("check");
     assert!(check.available, "{check:?}");
     assert_eq!((check.current, check.latest), (1, 2));
     let changes = check.changes.expect("changes");
@@ -440,7 +440,8 @@ async fn publish_import_update_round_trip() {
     assert!(graph.units.iter().any(|u| u.title == "Series"));
     assert_eq!(graph.sources.len(), 1, "sources are not duplicated");
 
-    let again = bob.check_update(course.id.clone()).await.expect("check again");
+    // Asked again soon after: the stored check answers, as of the revision now applied.
+    let again = bob.check_update(course.id.clone(), false).await.expect("check again");
     assert!(!again.available);
     assert_eq!(again.latest, 2);
 
@@ -476,9 +477,61 @@ async fn publish_import_update_round_trip() {
     alice.unpublish(s.course.id.clone()).await.expect("unpublish");
     assert!(course_of(&alice, &s.course.id).await.share.is_none());
     assert!(mock.shares.lock().expect("mock").values().all(|s| s.removed));
-    let gone = bob.check_update(course.id.clone()).await.expect("check after removal");
+    let gone = bob.check_update(course.id.clone(), true).await.expect("check after removal");
     assert!(!gone.available);
     assert_eq!(gone.error, "This share link was removed by the person who shared it.");
+
+    for a in [alice, bob] {
+        std::fs::remove_dir_all(&a.data).ok();
+    }
+}
+
+#[test]
+fn update_checks_wait_hours_between_asks() {
+    let at = 1_000_000_000_000;
+    let ok =
+        UpdateCheck { available: false, current: 1, latest: 1, changes: None, error: String::new(), checked_at: at };
+    let failed = UpdateCheck { error: "offline".into(), ..ok.clone() };
+    assert!(recheck(None, at), "never checked");
+    assert!(!recheck(Some(&ok), at + UPDATE_CHECK_EVERY - 1));
+    assert!(recheck(Some(&ok), at + UPDATE_CHECK_EVERY));
+    assert!(!recheck(Some(&failed), at + UPDATE_RETRY - 1), "a failed check isn't retried at once");
+    assert!(recheck(Some(&failed), at + UPDATE_RETRY), "but sooner than a good one");
+    assert!(!recheck(Some(&ok), at + UPDATE_RETRY), "a good check outlasts a failed one");
+    assert!(recheck(Some(&ok), at - 1), "a check from the future (clock moved back) is redone");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_check_is_kept_until_it_is_stale_or_forced() {
+    let (_, base) = spawn_mock().await;
+    let alice = app(&base, "alice-keep");
+    let bob = app(&base, "bob-keep");
+    let s = sharer_course(&alice).await;
+    let published = alice.publish(s.course.id.clone(), options()).await.expect("publish");
+    let preview = bob.preview_url(ImportFromUrl { url: published.share.url.clone() }).await.expect("preview");
+    let course = bob.import(preview.token, ImportChoice::default()).await.expect("import");
+
+    let first = bob.check_update(course.id.clone(), false).await.expect("check");
+    assert!(!first.available && first.error.is_empty(), "{first:?}");
+    assert!(first.checked_at > 0);
+
+    alice.create_unit(s.course.id.clone(), unit_input("Series")).await.expect("new unit");
+    alice.publish(s.course.id.clone(), options()).await.expect("publish update");
+
+    // Within the window the share service isn't asked again.
+    let kept = bob.check_update(course.id.clone(), false).await.expect("kept");
+    assert_eq!(kept, first);
+    // Once the stored check is old, opening the course asks again by itself.
+    let id = course.id.clone();
+    let old = UpdateCheck { checked_at: first.checked_at - UPDATE_CHECK_EVERY, ..first.clone() };
+    bob.db.call(move |c| db::set_update_check(c, &id, &old)).await.expect("age the check");
+    let fresh = bob.check_update(course.id.clone(), false).await.expect("fresh");
+    assert!(fresh.available, "{fresh:?}");
+    assert_eq!((fresh.current, fresh.latest), (1, 2));
+    assert!(fresh.checked_at >= first.checked_at);
+    // "Check now" always asks.
+    let forced = bob.check_update(course.id.clone(), true).await.expect("forced");
+    assert!(forced.available && forced.checked_at >= fresh.checked_at);
 
     for a in [alice, bob] {
         std::fs::remove_dir_all(&a.data).ok();
@@ -492,9 +545,11 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     let bob = app(&base, "bob-file");
     let s = sharer_course(&alice).await;
     let opts = ShareOptions { include_sources: false, include_exam_date: false, ..options() };
-    let (title, bytes) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
+    let (title, cram) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
     assert_eq!(title, "Calculus III");
-    let preview = bob.preview_file(bytes.clone()).await.expect("preview");
+    let mut copy = bob.temp_cram().await.expect("temp");
+    copy.bytes = std::fs::copy(&cram.path, &copy.path).expect("copy");
+    let preview = bob.preview_file(cram).await.expect("preview");
     assert_eq!(preview.exam_at, None);
     assert!(!preview.sources_included);
     let course = bob.import(preview.token, ImportChoice::default()).await.expect("import");
@@ -504,12 +559,12 @@ async fn file_export_without_sources_imports_as_a_new_course() {
     assert_eq!(graph.sources.len(), 1);
     assert!(graph.sources[0].path.is_empty(), "shared by name only");
     // A second file import is a separate course.
-    let preview = bob.preview_file(bytes).await.expect("preview again");
+    let preview = bob.preview_file(copy).await.expect("preview again");
     assert_eq!(preview.existing_course_id, None);
     bob.import(preview.token, ImportChoice::default()).await.expect("import again");
     assert_eq!(bob.db.call(|c| db::courses(c)).await.expect("courses").len(), 2);
     // Updates need a link.
-    let e = bob.check_update(course.id).await.unwrap_err();
+    let e = bob.check_update(course.id, false).await.unwrap_err();
     assert!(e.message.contains("imported from a file"));
     for a in [alice, bob] {
         std::fs::remove_dir_all(&a.data).ok();
@@ -522,8 +577,8 @@ async fn a_selection_shares_only_those_units() {
     let alice = app(&base, "alice-sel");
     let s = sharer_course(&alice).await;
     let opts = ShareOptions { unit_ids: vec![s.units[1].id.clone(), s.units[2].id.clone()], ..options() };
-    let (_, bytes) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
-    let un = bundle::read(&bytes).expect("read");
+    let (_, cram) = alice.export_file(s.course.id.clone(), opts).await.expect("export");
+    let un = bundle::read(&cram.path).expect("read");
     assert_eq!(un.bundle.units.len(), 2);
     assert_eq!(un.bundle.prereqs.len(), 1, "Limits → Derivatives crosses the selection");
     assert!(un.bundle.sources.is_empty(), "only Limits cites the notes");

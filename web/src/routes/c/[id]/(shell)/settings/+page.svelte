@@ -18,7 +18,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating, QuestionTypes } from '#lib/api/bindings.ts';
-	import { WEEKDAYS, countdown, fromInputs, minutes, pct, toDateInput, toTimeInput } from '#lib/format.ts';
+	import { countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
 	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -38,17 +38,7 @@
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
 	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', ...structuredClone($state.snapshot(init.settings)) });
-
-	// one number for every day, or (Different by weekday) the seven
-	let byDay = $state(new Set(init.settings.dailyMinutes).size > 1);
-	const everyDay = (m: number) => s.dailyMinutes.map(() => m) as CourseSettings['dailyMinutes'];
-	function sameEveryDay() {
-		const on = s.dailyMinutes.filter((m) => m > 0);
-		s.dailyMinutes = everyDay(on.length ? Math.round(on.reduce((a, b) => a + b, 0) / on.length / 5) * 5 : 60);
-		byDay = false;
-	}
-	const week = $derived(s.dailyMinutes.reduce((a, b) => a + Math.max(0, b || 0), 0));
+	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', flashcards: true, pretest: true, ...structuredClone($state.snapshot(init.settings)) });
 
 	const TYPES_HINT: Record<QuestionTypes, string> = {
 		multipleChoice: 'Pick one of four: quick, and what most college exams ask. A quiz can still ask other kinds when you choose them for it.',
@@ -110,7 +100,7 @@
 				subject: subject.trim(),
 				examLabel: examLabel.trim(),
 				...(noExam ? { clearExam: true } : { examAt }),
-				settings: { ...$state.snapshot(s), dailyMinutes: s.dailyMinutes.map((m) => Math.max(0, Math.round(m || 0))) as CourseSettings['dailyMinutes'] }
+				settings: $state.snapshot(s)
 			});
 			g.course = c;
 			baseline = sent;
@@ -188,41 +178,9 @@
 		</fieldset>
 
 		<fieldset>
-			<legend>Time each day</legend>
-			{#if byDay}
-				<div class="week">
-					{#each WEEKDAYS as d, i (d)}
-						<label class="day"><span class="dx-label">{d}</span><input class="dx-input num" type="number" min="0" max="720" step="5" bind:value={s.dailyMinutes[i]} aria-label={`${d}, minutes`} /></label>
-					{/each}
-				</div>
-				<p class="dx-hint">
-					Minutes each weekday, {minutes(week)} a week; 0 is a rest day. Change a single day from the Plan.
-					<button type="button" class="dx-link" onclick={sameEveryDay}>Same every day</button>
-				</p>
-			{:else}
-				<div class="daily">
-					<input
-						class="dx-input num"
-						type="number"
-						min="0"
-						max="720"
-						step="5"
-						aria-label="Minutes each day"
-						bind:value={() => s.dailyMinutes[0], (m) => (s.dailyMinutes = everyDay(m))}
-					/>
-					<span class="dx-soft">minutes a day</span>
-					<button type="button" class="dx-link" onclick={() => (byDay = true)}>Different by weekday</button>
-				</div>
-				<p class="dx-hint">What you can give it on a normal day. Change a single day from the Plan.</p>
-			{/if}
-		</fieldset>
-
-		<fieldset>
-			<legend>How you learn</legend>
-			<p class="dx-hint">
-				Your learning type sets how every tutor teaches you, in this course and the rest.
-				<a class="dx-link" href="/profile#learn">Set how you learn</a>
-			</p>
+			<legend>How you study</legend>
+			<Toggle bind:checked={s.flashcards} label="Flashcards" hint="Off: no card reviews. Your cards wait until you turn it back on." />
+			<Toggle bind:checked={s.pretest} label="Pretest" hint="Off: new units start with the lesson, not Find what you know." />
 		</fieldset>
 
 		<fieldset>
@@ -262,7 +220,7 @@
 						<label class="dx-field">
 							<span class="dx-label">One session, minutes</span>
 							<input class="dx-input num" type="number" min="5" max="180" step="5" bind:value={s.sessionMinutes} />
-							<span class="dx-hint">A review ends here with a clear stop, even if more is due.</span>
+							<span class="dx-hint">A review ends here with a clear stop, even if more cards are ready.</span>
 						</label>
 						<label class="dx-field">
 							<span class="dx-label">New cards a day</span>
@@ -450,32 +408,6 @@
 		grid-template-columns: 1.4fr 1fr 0.8fr;
 		gap: 10px;
 	}
-	.daily {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 12px;
-	}
-	.daily input {
-		inline-size: 88px;
-		text-align: center;
-	}
-	.daily .dx-link {
-		margin-inline-start: auto;
-	}
-	.week {
-		display: grid;
-		grid-template-columns: repeat(7, minmax(0, 1fr));
-		gap: 6px;
-	}
-	.day {
-		display: grid;
-		gap: 4px;
-	}
-	.day input {
-		text-align: center;
-		padding: 0 4px;
-	}
 	.more {
 		border-block-start: 1px solid var(--dx-line);
 	}
@@ -570,9 +502,6 @@
 		}
 		.three {
 			grid-template-columns: 1fr;
-		}
-		.week {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
 		}
 	}
 </style>

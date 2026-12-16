@@ -107,11 +107,6 @@ export class Material {
 	}
 }
 
-export type Week = [number, number, number, number, number, number, number];
-
-/** The most minutes a day New course offers (the slider's end). */
-export const MAX_MINUTES = 240;
-
 export class Draft extends Material {
 	/** What the learner said or typed on the first step, as sentences. */
 	transcript = $state('');
@@ -134,11 +129,10 @@ export class Draft extends Material {
 	examLabel = $state('Final exam');
 	/** Off until the learner asks: finding videos searches the web and makes the build longer. */
 	videos = $state<Videos>('off');
-	/** Minutes a day, every day. */
-	minutes = $state(60);
-	/** Minutes by weekday, Monday first, once the learner opens "Different by weekday"; null = `minutes` every day. */
-	week = $state<Week | null>(null);
 	kinds = $state<CardKind[]>(['basic', 'problem', 'explain', 'cloze']);
+	/** The course's study options (Settings → How you study), on unless turned off here. */
+	flashcards = $state(true);
+	pretest = $state(true);
 	/** How hard the builder thinks. */
 	effort = $state<Effort>('normal');
 	/** Anything else for the builder, typed on the last step. */
@@ -152,12 +146,6 @@ export class Draft extends Material {
 	#heardText = '';
 	/** The words changed while omp was still on the last ones. */
 	#again = false;
-
-	/** The plan's minutes for each weekday. */
-	get dailyMinutes(): Week {
-		const m = Math.max(0, Math.round(this.minutes));
-		return this.week ? (this.week.map((x) => Math.max(0, Math.round(x || 0))) as Week) : [m, m, m, m, m, m, m];
-	}
 
 	/**
 	 * Asks omp what it hears in the transcript. One request at a time: words that change meanwhile are heard once it
@@ -200,7 +188,6 @@ export class Draft extends Material {
 		if (h.course || this.fixed.course) main.push(chip('course', 'Course', h.course));
 		if (h.subject || this.fixed.subject) main.push(chip('subject', 'About', h.subject));
 		if (h.examDay || h.examLabel || this.fixed.exam) main.push(chip('exam', 'Exam', examWords(h)));
-		if (h.minutesPerDay || this.fixed.minutes) main.push(chip('minutes', 'Each day', h.minutesPerDay ? `${h.minutesPerDay} min` : ''));
 		return {
 			main,
 			topics: h.topics.map((t) => chip(`topic:${t}`, '', t)),
@@ -237,11 +224,6 @@ export class Draft extends Material {
 			if (day) set('examDay', day, () => ((this.examDay = day), (this.examOn = true)));
 			if (at) set('examTime', at, () => (this.examTime = at));
 			if (h.examLabel) set('examLabel', h.examLabel, () => (this.examLabel = h.examLabel));
-		}
-		const n = Number.parseInt(kept('minutes') ?? '', 10);
-		if (n > 0) {
-			const v = Math.min(MAX_MINUTES, Math.max(10, Math.round(n / 5) * 5));
-			set('minutes', String(v), () => ((this.minutes = v), (this.week = null)));
 		}
 	}
 

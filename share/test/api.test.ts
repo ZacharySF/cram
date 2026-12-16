@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:test';
 import { exports } from 'cloudflare:workers';
-import { strToU8, zipSync } from 'fflate';
+import { strToU8, zipSync, type Zippable } from 'fflate';
 import { describe, expect, it } from 'vitest';
+import { MAX_BUNDLE_BYTES, MAX_PART_BYTES } from '../src/bundle';
 
 const ORIGIN = 'https://cram.test';
 let nextIp = 1;
@@ -23,7 +24,7 @@ function manifest(overrides: Record<string, unknown> = {}) {
 	};
 }
 
-function bundle(m: unknown = manifest(), extra: Record<string, Uint8Array> = {}): Uint8Array {
+function bundle(m: unknown = manifest(), extra: Zippable = {}): Uint8Array {
 	return zipSync({
 		'manifest.json': strToU8(JSON.stringify(m)),
 		'course.json': strToU8(JSON.stringify({ title: 'MATH 251', subject: '', examLabel: 'Final', examAt: 1765900000000, settings: {} })),
@@ -115,7 +116,7 @@ describe('validation', () => {
 	});
 	it('rejects a manifest missing counts', () => rejects(bundle(manifest({ counts: undefined })), 400, /counts/));
 	it('rejects an empty body', () => rejects(new Uint8Array(), 400, /request body/));
-	it('rejects bundles over 50 MB', () => rejects(new Uint8Array(50 * 1024 * 1024 + 1), 413, /50 MB/));
+	it('takes at most one part in one request', () => rejects(new Uint8Array(MAX_PART_BYTES + 1), 413, /50 MB.*in parts/));
 });
 
 describe('update', () => {
@@ -126,7 +127,8 @@ describe('update', () => {
 		expect(missing.status).toBe(401);
 		expect((await missing.json<{ message: string }>()).message).toMatch(/edit token/);
 		expect((await put(call, share.id, 'not-the-token', bundle())).status).toBe(401);
-		expect((await put(call, share.id, share.editToken.slice(0, -1) + 'A', bundle())).status).toBe(401);
+		const typo = share.editToken.slice(0, -1) + (share.editToken.endsWith('A') ? 'B' : 'A');
+		expect((await put(call, share.id, typo, bundle())).status).toBe(401);
 		expect(await (await call(`/v1/shares/${share.id}`)).json()).toMatchObject({ revision: 1 });
 	});
 
@@ -279,5 +281,160 @@ describe('rate limit', () => {
 		expect(statuses[20]).toBe(429);
 		const elsewhere = await exports.default.fetch(new Request(`${ORIGIN}/v1/shares`, { method: 'POST', body, headers: { 'CF-Connecting-IP': '2001:db8:77:2::1' } }));
 		expect(elsewhere.status).toBe(201);
+	});
+});
+
+// ───────────────────────────── uploads in parts ─────────────────────────────
+
+type Started = { upload: string; token: string; partBytes: number };
+
+async function start(call: Call, bytes: number, share?: { id: string; token: string }): Promise<Response> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	if (share) headers.Authorization = `Bearer ${share.token}`;
+	return call('/v1/uploads', { method: 'POST', headers, body: JSON.stringify(share ? { bytes, share: share.id } : { bytes }) });
+}
+
+async function started(call: Call, bytes: number, share?: { id: string; token: string }): Promise<Started> {
+	const res = await start(call, bytes, share);
+	expect(res.status).toBe(201);
+	expect(res.headers.get('X-Cram-Uploads')).toBe('1');
+	return res.json();
+}
+
+const sendPart = (call: Call, up: Started, n: number, body: Uint8Array, token = up.token) =>
+	call(`/v1/uploads/${up.upload}/${n}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` }, body });
+
+const finish = (call: Call, up: Started, parts: { part: number; etag: string }[], token = up.token) =>
+	call(`/v1/uploads/${up.upload}/complete`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ parts }) });
+
+/** Uploads `body` in parts of the size the service asks for; answers the completing response. */
+async function uploadInParts(call: Call, body: Uint8Array, share?: { id: string; token: string }): Promise<Response> {
+	const up = await started(call, body.byteLength, share);
+	const parts: { part: number; etag: string }[] = [];
+	for (let n = 1, at = 0; at < body.byteLength; n++, at += up.partBytes) {
+		const res = await sendPart(call, up, n, body.subarray(at, at + up.partBytes));
+		expect(res.status).toBe(200);
+		parts.push(await res.json());
+	}
+	return finish(call, up, parts);
+}
+
+async function keys(id: string): Promise<string[]> {
+	return (await env.SHARES.list({ prefix: `shares/${id}/` })).objects.map((o) => o.key).sort();
+}
+
+describe('uploads in parts', () => {
+	it('puts a bundle bigger than one request together and serves it whole', async () => {
+		const call = client();
+		// A stored (uncompressed) "textbook" makes the bundle span two parts.
+		const body = bundle(manifest(), { 'sources/s1/book.pdf': [new Uint8Array(MAX_PART_BYTES + 1024 * 1024).fill(7), { level: 0 }] });
+		expect(body.byteLength).toBeGreaterThan(MAX_PART_BYTES);
+		const up = await started(call, body.byteLength);
+		expect(up.partBytes).toBe(MAX_PART_BYTES);
+		const first = await sendPart(call, up, 1, body.subarray(0, MAX_PART_BYTES));
+		const second = await sendPart(call, up, 2, body.subarray(MAX_PART_BYTES));
+		const parts = [await first.json<{ part: number; etag: string }>(), await second.json<{ part: number; etag: string }>()];
+		expect(parts.map((p) => p.part)).toEqual([1, 2]);
+		const done = await finish(call, up, parts);
+		expect(done.status).toBe(201);
+		const share = await done.json<Created>();
+		expect(share.revision).toBe(1);
+		expect(share.url).toBe(`${ORIGIN}/s/${share.id}`);
+
+		const info = await (await call(`/v1/shares/${share.id}`)).json<Record<string, unknown>>();
+		expect(info).toMatchObject({ revision: 1, bytes: body.byteLength, manifest: manifest() });
+		const file = await call(`/v1/shares/${share.id}/bundle`);
+		expect(file.headers.get('Content-Length')).toBe(String(body.byteLength));
+		expect(new Uint8Array(await file.arrayBuffer())).toEqual(body);
+		expect(await env.SHARES.head(`uploads/${up.upload}.json`)).toBeNull();
+	}, 60_000);
+
+	it('needs the upload token for parts, completing and aborting', async () => {
+		const call = client();
+		const up = await started(call, 100);
+		const wrong = await sendPart(call, up, 1, new Uint8Array(100), 'not-the-token');
+		expect(wrong.status).toBe(401);
+		expect(wrong.headers.get('X-Cram-Uploads')).toBe('1');
+		expect((await finish(call, up, [], 'not-the-token')).status).toBe(401);
+		const abort = await call(`/v1/uploads/${up.upload}`, { method: 'DELETE' });
+		expect(abort.status).toBe(401);
+	});
+
+	it('enforces the limits', async () => {
+		const call = client();
+		expect((await start(call, MAX_BUNDLE_BYTES + 1)).status).toBe(413);
+		expect((await start(call, 0)).status).toBe(400);
+		const up = await started(call, MAX_PART_BYTES + 10);
+		expect((await sendPart(call, up, 3, new Uint8Array(10))).status).toBe(400);
+		const short = await sendPart(call, up, 2, new Uint8Array(9));
+		expect(short.status).toBe(400);
+		expect((await short.json<{ message: string }>()).message).toMatch(/10 bytes/);
+		expect((await sendPart(call, up, 2, new Uint8Array(11))).status).toBe(400);
+		// Completing with parts missing: nothing is published.
+		const part = await (await sendPart(call, up, 2, new Uint8Array(10))).json<{ part: number; etag: string }>();
+		expect((await finish(call, up, [part])).status).toBe(400);
+	});
+
+	it('removes what it put together when it is not a CRAM bundle', async () => {
+		const call = client();
+		const body = strToU8('definitely not a zip file, just text');
+		const up = await started(call, body.byteLength);
+		const part = await (await sendPart(call, up, 1, body)).json<{ part: number; etag: string }>();
+		const res = await finish(call, up, [part]);
+		expect(res.status).toBe(400);
+		expect((await res.json<{ message: string }>()).message).toMatch(/not a ZIP/);
+		const left = await env.SHARES.list({ prefix: 'shares/' });
+		expect(left.objects.filter((o) => o.key.endsWith(`/upload-${up.upload}.cram`))).toEqual([]);
+		expect(await env.SHARES.head(`uploads/${up.upload}.json`)).toBeNull();
+	});
+
+	it('aborts, cleaning up, and forgets uploads that ran out of time', async () => {
+		const call = client();
+		const up = await started(call, 100);
+		expect((await sendPart(call, up, 1, new Uint8Array(100))).status).toBe(200);
+		const abort = await call(`/v1/uploads/${up.upload}`, { method: 'DELETE', headers: { Authorization: `Bearer ${up.token}` } });
+		expect(abort.status).toBe(204);
+		expect(await env.SHARES.head(`uploads/${up.upload}.json`)).toBeNull();
+		expect((await sendPart(call, up, 1, new Uint8Array(100))).status).toBe(404);
+
+		const old = await started(call, 100);
+		const record = await (await env.SHARES.get(`uploads/${old.upload}.json`))!.json<Record<string, unknown>>();
+		await env.SHARES.put(`uploads/${old.upload}.json`, JSON.stringify({ ...record, createdAt: 0 }));
+		expect((await sendPart(call, old, 1, new Uint8Array(100))).status).toBe(404);
+		expect(await env.SHARES.head(`uploads/${old.upload}.json`)).toBeNull();
+	});
+
+	it('publishes a new revision in parts with the edit token, and prunes and deletes it like any other', async () => {
+		const call = client();
+		const share = await create(call);
+		expect((await start(call, 100, { id: share.id, token: 'wrong' })).status).toBe(401);
+		const unknown = await start(call, 100, { id: 'zzzzzzzzzz', token: share.editToken });
+		expect(unknown.status).toBe(404);
+		expect(unknown.headers.get('X-Cram-Uploads')).toBe('1');
+
+		const body = bundle(manifest({ revision: 2 }));
+		const res = await uploadInParts(call, body, { id: share.id, token: share.editToken });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ id: share.id, revision: 2 });
+		const served = await call(`/v1/shares/${share.id}/bundle?revision=2`);
+		expect(new Uint8Array(await served.arrayBuffer())).toEqual(body);
+		expect((await call(`/v1/shares/${share.id}/bundle?revision=1`)).status).toBe(200);
+
+		// Five more revisions: the one uploaded in parts is pruned like a numbered one.
+		for (let r = 3; r <= 7; r++) expect((await put(call, share.id, share.editToken, bundle(manifest({ revision: r })))).status).toBe(200);
+		expect((await keys(share.id)).filter((k) => k.includes('/upload-'))).toEqual([]);
+		expect((await call(`/v1/shares/${share.id}/bundle?revision=2`)).status).toBe(404);
+
+		const again = await uploadInParts(call, bundle(manifest({ revision: 8 })), { id: share.id, token: share.editToken });
+		expect(again.status).toBe(200);
+		const removed = await call(`/v1/shares/${share.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${share.editToken}` } });
+		expect(removed.status).toBe(204);
+		expect(await keys(share.id)).toEqual([`shares/${share.id}/meta.json`]);
+	});
+
+	it('counts each start against the upload limit, not each part', async () => {
+		const call = client();
+		for (let i = 0; i < 20; i++) expect((await start(call, 100)).status).toBe(201);
+		expect((await start(call, 100)).status).toBe(429);
 	});
 });

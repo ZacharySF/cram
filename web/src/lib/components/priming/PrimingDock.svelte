@@ -180,7 +180,7 @@
 					onplan={() => {
 						store.primingResult = null;
 						close();
-						void goto(`/c/${store.id}/plan`);
+						void goto(`/c/${store.id}/progress`);
 					}}
 					onclose={close}
 				/>

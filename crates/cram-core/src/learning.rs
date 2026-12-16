@@ -190,7 +190,10 @@ pub fn dial_defs() -> Vec<DialDef> {
             DialId::Defend,
             "When you’re right",
             pole("Move on", "a right answer moves you straight to the next idea"),
-            pole("Defend it", "a right answer sometimes gets pushed back on (“are you sure? what about…?”) so you defend it"),
+            pole(
+                "Defend it",
+                "a right answer sometimes gets pushed back on (“are you sure? what about…?”) so you defend it",
+            ),
             "Defending a right answer under pressure separates understanding from a lucky guess.",
         ),
         dial_def(
@@ -683,7 +686,9 @@ fn how_to(d: &Dials) -> Vec<&'static str> {
         );
     }
     if high(DialId::Review) {
-        out.push("Every few questions, re-test an earlier part of the topic without warning; if they miss it, revisit it.");
+        out.push(
+            "Every few questions, re-test an earlier part of the topic without warning; if they miss it, revisit it.",
+        );
     }
     if high(DialId::Push) {
         out.push(

@@ -34,10 +34,9 @@ fn open_block(b: &CramBlock) -> bool {
 /// Tutor chat (so it reads "continue"), units in `skip` left out.
 fn blocks_for(c: &Connection, course_id: &str, minutes: u16, skip: &[Id]) -> ApiResult<Vec<CramBlock>> {
     let s = Snapshot::load(c, course_id)?;
-    let overrides = db::overrides(c, course_id)?;
     let logs = db::logs(c, course_id)?;
     let clk = clock();
-    let p = plan::build(&s.view(), &overrides, &logs, clk);
+    let p = plan::build(&s.view(), &logs, clk);
     let chats = db::chats(c, course_id)?;
     let mut blocks = crunch::session(&s.view(), &p, minutes, clk);
     blocks.retain(|b| b.unit_id.as_ref().is_none_or(|u| !skip.contains(u)));
@@ -143,8 +142,7 @@ pub async fn start_block(app: &AppRef, id: String, i: usize) -> ApiResult<CramSe
             let mut refreshers = Vec::new();
             if let Some(unit) = &b.unit_id {
                 let snap = Snapshot::load(c, &s.course_id)?;
-                let p =
-                    plan::build(&snap.view(), &db::overrides(c, &s.course_id)?, &db::logs(c, &s.course_id)?, clock());
+                let p = plan::build(&snap.view(), &db::logs(c, &s.course_id)?, clock());
                 if let Some(cov) = p.units.iter().find(|x| &x.unit_id == unit) {
                     refreshers = cov.refreshers.iter().filter_map(|r| snap.unit(r)).map(|u| u.title.clone()).collect();
                 }

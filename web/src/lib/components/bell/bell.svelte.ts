@@ -1,8 +1,10 @@
 /**
- * What the bell lists, shared by every bell on screen (Home's header, the course rail): the courses with their due
- * cards and exam dates from the live stores, the shares friends sent and incoming friend requests (signed in only),
- * and the read marks, kept in localStorage (`cram.bell.read`). `refresh` reads it all again; the bell calls it when
- * it appears, when the window comes back into focus and every five minutes, since the share service has no push.
+ * What the bell lists, shared by every bell on screen (Home's header, the course rail): the courses with their cards
+ * to review, exam dates and share updates from the live stores, the shares friends sent and incoming friend requests
+ * (signed in only), and the read marks, kept in localStorage (`cram.bell.read`). `refresh` reads it all again and
+ * asks each course from a share link whether it has an update (the server answers from its last check for a few
+ * hours); the bell calls it when it appears, when the window comes back into focus and every five minutes, since the
+ * share service has no push.
  */
 import { api } from '#lib/api/client.ts';
 import { live } from '#lib/api/events.svelte.ts';
@@ -26,7 +28,7 @@ class BellStore {
 	shares = $state<InboxItem[]>([]);
 	requests = $state<FriendRequest[]>([]);
 	read = $state<ReadMarks>(typeof localStorage === 'undefined' ? {} : saved());
-	/** Bumped by `refresh`, so an item's age and the day's due ids follow the clock. */
+	/** Bumped by `refresh`, so an item's age and the day's to-review ids follow the clock. */
 	now = $state(Date.now());
 
 	// each course's store made here and not in `items`: state a derived creates is not tracked by that derived, so
@@ -39,7 +41,8 @@ class BellStore {
 				title: c.title,
 				examAt: c.examAt,
 				examLabel: c.examLabel,
-				due: store.graph.value?.states.reduce((s, x) => s + x.cardsDue, 0) ?? 0
+				due: store.graph.value?.states.reduce((s, x) => s + x.cardsDue, 0) ?? 0,
+				update: store.update.value?.available ? { latest: store.update.value.latest, from: c.origin?.author ?? '' } : null
 			})),
 			shares: this.shares,
 			requests: this.requests,
@@ -58,7 +61,11 @@ class BellStore {
 		this.now = Date.now();
 		await account.load();
 		await live.courses.load();
-		for (const c of live.courses.value ?? []) void live.course(c.id).graph.load();
+		for (const c of live.courses.value ?? []) {
+			const store = live.course(c.id);
+			void store.graph.load();
+			if (c.origin?.shareId) store.checkForUpdate();
+		}
 		if (!account.current?.signedIn) {
 			this.shares = [];
 			this.requests = [];

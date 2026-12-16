@@ -44,42 +44,40 @@ fn assert_lessons_match(p: &Plan) {
             .sum();
         assert_eq!(planned, if u.depth.is_some() { u.minutes } else { 0 }, "{}", u.unit_id);
     }
-    for d in &p.days {
+    for d in p.days.iter().filter(|d| !d.is_exam_day) {
         let used: u32 = d.items.iter().map(|it| u32::from(it.minutes)).sum();
-        assert!(used <= u32::from(d.available), "{} uses {used} of {}", d.day, d.available);
+        assert!(used <= CRAM_DAY_MINUTES, "{} uses {used} of {CRAM_DAY_MINUTES}", d.day);
     }
 }
 
 #[test]
 fn horizon_counts_windows_sleep_and_caps() {
-    // Monday 10:00, exam Wednesday 08:00, bed 23:30, wake 07:30, 60 min a day.
+    // Monday 10:00, exam Wednesday 08:00, bed 23:30, wake 07:30: a cram day's worth on each full day.
     let course = course(Some(NOW + 46 * HOUR));
-    let h = horizon(&course, &[], clock());
+    let h = horizon(&course, clock());
     assert_eq!(h.nights, 2);
     assert_eq!(h.mode, PlanMode::Short);
     let days: Vec<(&str, u32, bool)> = h.days.iter().map(|d| (d.day.as_str(), d.minutes, d.exam_day)).collect();
-    // Exam morning: up at 06:45 (75 min before), study until the 15-minute buffer.
-    assert_eq!(days, [("2026-12-07", 60, false), ("2026-12-08", 60, false), ("2026-12-09", 60, true)]);
-    assert_eq!(h.usable_minutes, 180);
+    // Exam morning: up at 06:45 (75 min before), study until the 15-minute buffer, not capped.
+    assert_eq!(days, [("2026-12-07", 240, false), ("2026-12-08", 240, false), ("2026-12-09", 60, true)]);
+    assert_eq!(h.usable_minutes, 540);
     // The night before keeps 7 hours: bed by 23:45 at the latest, so the usual 23:30 holds.
     assert_eq!(hhmm(h.days[1].bedtime.unwrap(), clock(), true), "23:30");
-    // A day override replaces the cap.
-    let o = [DayOverride { day: "2026-12-08".into(), minutes: 300 }];
-    assert_eq!(horizon(&course, &o, clock()).days[1].minutes, 300);
+    // Monday 21:30: only the two hours before bed are left tonight.
+    assert_eq!(horizon(&course, at(NOW + 11 * HOUR + 30 * 60_000)).days[0].minutes, 120);
     // A late bedtime is pulled in to protect the night before.
     let mut late = course.clone();
     late.settings.bedtime = "01:30".into();
-    let h = horizon(&late, &o, clock());
+    let h = horizon(&late, clock());
     assert_eq!(hhmm(h.days[1].bedtime.unwrap(), clock(), true), "23:45");
-    assert_eq!(h.days[1].minutes, 300);
     // No exam: Open. A passed exam: After.
-    assert_eq!(horizon(&crate::testutil::course(None), &[], clock()).mode, PlanMode::Open);
-    assert_eq!(horizon(&crate::testutil::course(Some(NOW - HOUR)), &[], clock()).mode, PlanMode::After);
+    assert_eq!(horizon(&crate::testutil::course(None), clock()).mode, PlanMode::Open);
+    assert_eq!(horizon(&crate::testutil::course(Some(NOW - HOUR)), clock()).mode, PlanMode::After);
 }
 
 #[test]
 fn modes_follow_nights_and_minutes() {
-    let mode = |exam: Ms, now: Ms| horizon(&course(Some(exam)), &[], at(now)).mode;
+    let mode = |exam: Ms, now: Ms| horizon(&course(Some(exam)), at(now)).mode;
     // Exam at 17:00 today, 10:00 now: no night left.
     assert_eq!(mode(NOW + 7 * HOUR, NOW), PlanMode::Sprint);
     // Within 90 minutes, or under an hour of study: last look.
@@ -96,7 +94,7 @@ fn modes_follow_nights_and_minutes() {
 fn last_look_plans_no_new_topics() {
     let course = primed(course(Some(NOW + 80 * 60_000)));
     let us = units(5);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert_eq!(p.mode, PlanMode::LastLook);
     assert_eq!(kinds(&p, 0), [PlanItemKind::LastLook, PlanItemKind::Review]);
     assert_eq!(p.days[0].items[0].minutes, 20);
@@ -115,7 +113,7 @@ fn sprint_covers_everything_then_recap_and_last_look() {
     // 10:00, exam 17:00 today: 6 h 45 of study, uncapped on exam day.
     let course = primed(course(Some(NOW + 7 * HOUR)));
     let us = units(6);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert_eq!(p.mode, PlanMode::Sprint);
     assert_eq!(p.days.len(), 1);
     assert!(p.days[0].is_exam_day);
@@ -132,15 +130,13 @@ fn sprint_covers_everything_then_recap_and_last_look() {
 fn one_night_ends_with_bedtime_recall_and_warms_up() {
     // Monday 21:30 (UTC), exam Tuesday 08:00.
     let now = NOW + 11 * HOUR + 30 * 60_000;
-    let mut course = primed(course(Some(NOW + 22 * HOUR)));
-    course.settings.daily_minutes = [180; 7];
+    let course = primed(course(Some(NOW + 22 * HOUR)));
     let us = units(8);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], at(now));
+    let p = plan::build(&view(&course, &us, &[]), &[], at(now));
     assert_eq!(p.mode, PlanMode::OneNight);
     assert_eq!(p.days.len(), 2);
     let tonight = &p.days[0];
     assert_eq!(tonight.bedtime.as_deref(), Some("23:30"));
-    assert_eq!(tonight.available, 120);
     let last = tonight.items.last().unwrap();
     assert_eq!((last.kind, last.title.as_str()), (PlanItemKind::Recap, "Recall tonight's units before bed"));
     assert_eq!(kinds(&p, 1), [PlanItemKind::Warmup]);
@@ -152,15 +148,13 @@ fn one_night_ends_with_bedtime_recall_and_warms_up() {
 fn the_floor_covers_all_26_units_with_one_night_left() {
     // Monday 21:30, exam Tuesday 08:00: 2 h tonight, warm-up in the morning.
     let now = NOW + 11 * HOUR + 30 * 60_000;
-    let mut course = primed(course(Some(NOW + 22 * HOUR)));
-    course.settings.daily_minutes = [180; 7];
+    let course = primed(course(Some(NOW + 22 * HOUR)));
     let us = units(26);
     let prereqs: Vec<Prereq> = (1..26).map(|i| edge(&format!("u{:02}", i - 1), &format!("u{i:02}"))).collect();
-    let p = plan::build(&view(&course, &us, &prereqs), &[], &[], at(now));
+    let p = plan::build(&view(&course, &us, &prereqs), &[], at(now));
     assert_eq!(p.mode, PlanMode::OneNight);
     assert_eq!(p.units.len(), 26);
     assert!(p.units.iter().all(|u| u.depth == Some(Depth::OnceOver)), "{:?}", p.units);
-    assert!(matches!(p.fit, PlanFit::Tight | PlanFit::Comfortable));
     assert!(p.headline.contains("Every one of the 26 units gets a once-over"), "{}", p.headline);
     // Prerequisite order holds.
     let order: Vec<&str> = p.units.iter().map(|u| u.unit_id.as_str()).collect();
@@ -178,7 +172,7 @@ fn units_are_skipped_only_when_the_floor_does_not_fit() {
     us[0].flag = Some(UnitFlag::Pinned);
     us[1].flag = Some(UnitFlag::Excluded);
     let v = view(&course, &us, &[]);
-    let p = plan::build(&v, &[], &[], clock());
+    let p = plan::build(&v, &[], clock());
     assert_eq!(p.mode, PlanMode::Sprint);
     assert_eq!(p.units.len(), 25, "excluded units never appear");
     assert!(!p.units.iter().any(|u| u.unit_id == "u01"));
@@ -192,43 +186,41 @@ fn units_are_skipped_only_when_the_floor_does_not_fit() {
     assert!(us.iter().filter(|u| u.weight == 3).all(|u| depth_of(&p, &u.id).is_some()));
     let light = covered.iter().any(|u| u.unit_id != "u00" && weight(&u.unit_id) == 1);
     assert!(!light || us.iter().filter(|u| u.weight == 2 && u.id != "u01").all(|u| depth_of(&p, &u.id).is_some()));
-    assert!(matches!(p.fit, PlanFit::Over { short_minutes } if short_minutes > 0));
     assert!(p.headline.contains("you'll skip"), "{}", p.headline);
     assert!(p.one_more_hour.is_some());
     // Skipped units' cards wait until after the exam.
-    let scope = review_scope_for(&v, &[], clock()).unwrap();
+    let scope = review_scope_for(&v, clock()).unwrap();
     assert!(scope.contains(&"u00".to_string()) && !scope.contains(&"u01".to_string()));
     assert_eq!(scope.len(), covered.len());
     assert_lessons_match(&p);
 
     // With the whole day it fits: nothing skipped.
     let course = primed(crate::testutil::course(Some(NOW + 9 * HOUR)));
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert!(p.units.iter().all(|u| u.depth.is_some()));
 }
 
 #[test]
 fn pins_are_deepened_first() {
-    let mut course = primed(course(Some(NOW + 46 * HOUR)));
-    course.settings.daily_minutes = [120; 7];
-    let mut us = units(10);
+    let course = primed(course(Some(NOW + 46 * HOUR)));
+    // More units than two cram days deepen: the rest stay once-overs.
+    let mut us = units(40);
     // A weight-1 unit nobody depends on: last by density, first when pinned.
     us[0].flag = Some(UnitFlag::Pinned);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert!(depth_of(&p, "u00") > Some(Depth::OnceOver), "{:?}", p.units);
     assert!(p.units.iter().find(|u| u.unit_id == "u00").unwrap().pinned);
     us[0].flag = None;
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert_eq!(depth_of(&p, "u00"), Some(Depth::OnceOver));
 }
 
 #[test]
 fn short_mode_spaces_reviews_and_gates_the_mini_mock() {
-    let mut course = primed(course(Some(NOW + 46 * HOUR)));
-    course.settings.daily_minutes = [300; 7];
+    let course = primed(course(Some(NOW + 46 * HOUR)));
     // Few units, lots of time: most are learned in depth, so the mini mock runs.
     let us = units(4);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert_eq!(p.mode, PlanMode::Short);
     assert!(kinds(&p, 1).contains(&PlanItemKind::MiniMock));
     assert_eq!(p.days[1].items[0].title, "Spaced review: earlier days' units");
@@ -236,28 +228,11 @@ fn short_mode_spaces_reviews_and_gates_the_mini_mock() {
     assert_eq!(kinds(&p, 2), [PlanItemKind::Warmup]);
     assert!(p.units.iter().all(|u| u.depth > Some(Depth::OnceOver)));
     assert_lessons_match(&p);
-    // Many units, little time: mostly once-overs, no mini mock.
-    course.settings.daily_minutes = [60; 7];
-    let us = units(20);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    // Many units for the time: mostly once-overs, no mini mock.
+    let us = units(60);
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert!(!all_items(&p).any(|it| it.kind == PlanItemKind::MiniMock));
     assert!(p.notes.iter().any(|n| n.starts_with("No mini mock")));
-    assert_lessons_match(&p);
-}
-
-#[test]
-fn full_over_keeps_rituals_and_triages() {
-    // 10 days, 60 minutes a day, 20 units of 45 minutes: the classic plan does not fit.
-    let mut course = primed(course(Some(NOW + 10 * DAY - 2 * HOUR)));
-    course.settings.daily_minutes = [60; 7];
-    let us = units(20);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
-    assert_eq!(p.mode, PlanMode::FullOver);
-    assert!(all_items(&p).any(|it| it.kind == PlanItemKind::Mock));
-    let eve = &p.days[p.days.len() - 2];
-    assert!(eve.items.iter().any(|it| it.kind == PlanItemKind::Consolidate));
-    assert!(p.days.last().unwrap().is_exam_day);
-    assert!(p.units.iter().all(|u| u.depth.is_some()), "every unit still gets a once-over");
     assert_lessons_match(&p);
 }
 
@@ -265,13 +240,12 @@ fn full_over_keeps_rituals_and_triages() {
 fn full_and_open_keep_the_classic_plan_and_describe_it() {
     let course = primed(course(Some(NOW + 20 * DAY)));
     let us = units(3);
-    let p = plan::build(&view(&course, &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&course, &us, &[]), &[], clock());
     assert_eq!(p.mode, PlanMode::Full);
     assert_eq!(p.coverage, 1.0);
     assert_eq!(p.units.len(), 3);
-    assert!(p.headline.contains("every unit fits"), "{}", p.headline);
     assert!(p.usable_minutes > 0);
-    let p = plan::build(&view(&primed(course_open()), &us, &[]), &[], &[], clock());
+    let p = plan::build(&view(&primed(course_open()), &us, &[]), &[], clock());
     assert_eq!(p.mode, PlanMode::Open);
     assert_eq!(p.days.len(), 14);
 }
@@ -293,12 +267,12 @@ fn after_the_exam_plans_reviews_only() {
         checkpoints: &[],
         weights: &crate::fsrs::DEFAULT_WEIGHTS,
     };
-    let p = plan::build(&v, &[], &[], clock());
+    let p = plan::build(&v, &[], clock());
     assert_eq!(p.mode, PlanMode::After);
     assert_eq!(p.days.len(), 1);
     assert_eq!(kinds(&p, 0), [PlanItemKind::Review]);
     assert!(p.units.is_empty());
-    assert_eq!(review_scope_for(&v, &[], clock()), None);
+    assert_eq!(review_scope_for(&v, clock()), None);
 }
 
 #[test]
@@ -316,9 +290,8 @@ fn auto_gating_opens_covered_units_when_time_is_short() {
     // Plenty of time: Auto is Strict.
     assert_eq!(status(Gating::Auto, NOW + 20 * DAY), [UnitStatus::Ready, UnitStatus::Locked, UnitStatus::Locked]);
     // Deepened units fold their unmet prerequisites in as refreshers.
-    let mut course = primed(course(Some(soon)));
-    course.settings.daily_minutes = [90; 7];
-    let p = plan::build(&view(&course, &us, &prereqs), &[], &[], clock());
+    let course = primed(course(Some(soon)));
+    let p = plan::build(&view(&course, &us, &prereqs), &[], clock());
     let deep: Vec<&UnitCoverage> = p.units.iter().filter(|u| u.depth > Some(Depth::OnceOver)).collect();
     assert!(!deep.is_empty());
     for u in deep {
@@ -330,11 +303,10 @@ fn auto_gating_opens_covered_units_when_time_is_short() {
 
 #[test]
 fn a_session_follows_the_plan_with_recall_breaks_and_recap() {
-    let mut course = primed(course(Some(NOW + 46 * HOUR)));
-    course.settings.daily_minutes = [240; 7];
+    let course = primed(course(Some(NOW + 46 * HOUR)));
     let us = units(12);
     let v = view(&course, &us, &[]);
-    let p = plan::build(&v, &[], &[], clock());
+    let p = plan::build(&v, &[], clock());
     let blocks = session(&v, &p, 120, clock());
     let total: u16 = blocks.iter().map(|b| b.minutes).sum();
     assert_eq!(total, 120);
@@ -361,7 +333,6 @@ fn a_session_follows_the_plan_with_recall_breaks_and_recap() {
 #[serde(rename_all = "camelCase")]
 struct Fixture {
     exam_at: Ms,
-    daily_minutes: [u16; 7],
     mock_exam_days_before: u8,
     units: Vec<FixtureUnit>,
     prereqs: Vec<(String, String)>,
@@ -385,7 +356,6 @@ fn math151() -> (Course, Vec<Unit>, Vec<Prereq>) {
     let f: Fixture = serde_json::from_str(include_str!("../../tests/fixtures/math151.json")).unwrap();
     let mut course = primed(course(Some(f.exam_at)));
     course.title = "MATH 151".into();
-    course.settings.daily_minutes = f.daily_minutes;
     course.settings.mock_exam_days_before = f.mock_exam_days_before;
     course.settings.gating = Gating::Auto;
     let units = f
@@ -424,7 +394,7 @@ fn math151_tuesday_night() {
     let clock = tuesday_night();
     assert_eq!(clock.today(), "2026-12-08");
     let v = view(&course, &units, &prereqs);
-    let p = plan::build(&v, &[], &[], clock);
+    let p = plan::build(&v, &[], clock);
 
     eprintln!(
         "{}\nmode {:?}, usable {} min, coverage {:.0}%",
@@ -435,9 +405,8 @@ fn math151_tuesday_night() {
     );
     for d in &p.days {
         eprintln!(
-            "{} ({} min{}{})",
+            "{}{}{}",
             d.day,
-            d.available,
             d.bedtime.as_ref().map_or(String::new(), |b| format!(", bed {b}")),
             if d.is_exam_day { ", exam" } else { "" }
         );
@@ -496,7 +465,7 @@ fn math151_sessions_tonight_fill_the_time_in_plan_order() {
     let (course, units, prereqs) = math151();
     let clock = tuesday_night();
     let v = view(&course, &units, &prereqs);
-    let p = plan::build(&v, &[], &[], clock);
+    let p = plan::build(&v, &[], clock);
     // Lessons not yet done, in plan order (tonight first, then Wednesday). Nothing was practiced today, so tonight
     // starts with the plan's first item: Computing limits and the Squeeze Theorem.
     let tonight: Vec<&str> = all_items(&p)
@@ -529,7 +498,7 @@ fn math151_sessions_tonight_fill_the_time_in_plan_order() {
     card.memory.last_review = Some(clock.now - 30 * 60_000);
     let cards = [card];
     let v = CourseView { cards: &cards, ..v };
-    let p = plan::build(&v, &[], &[], clock);
+    let p = plan::build(&v, &[], clock);
     let first = all_items(&p).find(|it| it.unit_id.as_deref() == Some("01M982F70KT46GWETTYDNJTD8G")).unwrap();
     assert!(first.done);
     let blocks = session(&v, &p, 30, clock);

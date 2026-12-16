@@ -104,7 +104,6 @@ async fn the_hearer_picks_out_the_chips_from_what_was_said() {
             "subject": "Calculus III",
             "examAt": format!("{exam}T09:00"),
             "examLabel": "Final exam",
-            "minutesPerDay": 45,
             "topics": ["Vectors", "Partial derivatives", "partial derivatives", "The chain rule.", "", "Lagrange multipliers"],
             "worries": ["Lagrange multipliers"],
             "materialHints": ["Stewart, chapters 12 to 16"]
@@ -119,7 +118,6 @@ async fn the_hearer_picks_out_the_chips_from_what_was_said() {
             exam_label: "Final exam".into(),
             exam_day: Some(exam),
             exam_time: Some("09:00".into()),
-            minutes_per_day: Some(45),
             // said once each, no empty ones, and a worry is not also a topic
             topics: vec!["Vectors".into(), "Partial derivatives".into(), "The chain rule".into()],
             worries: vec!["Lagrange multipliers".into()],
@@ -145,17 +143,13 @@ async fn a_date_in_the_past_goes_back_to_the_hearer_to_fix() {
     let (yesterday, ahead) = (day_in(-1), day_in(20));
     let (app, bin) = stubbed(
         "past",
-        &[
-            json!({ "course": "PHYS 206", "examAt": yesterday, "minutesPerDay": 0 }),
-            json!({ "course": "PHYS 206", "examAt": ahead, "minutesPerDay": 0 }),
-        ],
+        &[json!({ "course": "PHYS 206", "examAt": yesterday }), json!({ "course": "PHYS 206", "examAt": ahead })],
     );
     let heard = hear(&app, "phys 206 exam is the 3rd").await.expect("heard");
     assert_eq!(
         (heard.course.as_str(), heard.exam_day.as_deref(), heard.exam_time),
         ("PHYS 206", Some(ahead.as_str()), None)
     );
-    assert_eq!(heard.minutes_per_day, None, "0 is not said");
     let sent = read(&bin, "in.jsonl");
     assert!(sent.contains(r#""isError":true"#) && sent.contains("before today"), "{sent}");
     std::fs::remove_dir_all(&app.data).ok();
@@ -197,8 +191,6 @@ fn the_exam_day_and_time_are_read_strictly() {
     for wrong in ["Dec 18", "2026-13-01", "2026-12-18T9am", "18/12/2026"] {
         assert!(at(wrong).unwrap_err().contains("YYYY-MM-DD"), "{wrong}");
     }
-    let too_many = validate(json!({ "minutesPerDay": 900 }), clock).unwrap_err();
-    assert!(too_many.contains("0 to 600"), "{too_many}");
     let long = validate(json!({ "course": "x".repeat(100), "topics": vec!["t"; 20] }), clock).expect("valid");
     assert_eq!(
         (long.course.chars().count(), long.topics.len()),

@@ -494,12 +494,11 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                         "subject": { "type": "string", "description": "What the course is about in words (\"Calculus III\"). Empty if not said." },
                         "examAt": { "type": "string", "description": "Local date of the exam, \"YYYY-MM-DD\", or with the time \"YYYY-MM-DDTHH:MM\" (24-hour). Today or later. Empty if no date was said." },
                         "examLabel": { "type": "string", "description": "What the exam is called: \"Final exam\", \"Midterm 2\", \"Exam 3\". Empty if not said." },
-                        "minutesPerDay": { "type": "integer", "minimum": 0, "maximum": 600, "description": "Minutes a day they can study; 0 if not said." },
                         "topics": list("Topics the course or exam covers, each a short noun phrase in their words."),
                         "worries": list("What they are worried about or struggle with, each a short noun phrase."),
                         "materialHints": list("Material they mentioned (a textbook and its chapters, slides, notes, a website), each a short phrase.")
                     },
-                    "required": ["course", "subject", "examAt", "examLabel", "minutesPerDay", "topics", "worries", "materialHints"]
+                    "required": ["course", "subject", "examAt", "examLabel", "topics", "worries", "materialHints"]
                 }),
             )
         }
@@ -523,6 +522,32 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
         })
         .collect();
     json!({ "tools": tools })
+}
+
+/// The card tools, which a course with its flashcards off doesn't give its chats.
+const CARD_TOOLS: &[&str] = &["add_cards", "update_card"];
+
+/// A chat's `set_host_tools` definitions: its role's tools, less what the course's options turn off. With flashcards
+/// off it gets no card tools; with the pretest off `make_quiz` makes no pretest or placement.
+pub fn chat_tools(role: ChatRole, settings: &CourseSettings) -> Value {
+    let names: Vec<&str> =
+        role_tools(role).iter().copied().filter(|n| settings.flashcards || !CARD_TOOLS.contains(n)).collect();
+    let mut tools = definitions(&names, settings.question_types);
+    if !settings.pretest
+        && let Some(list) = tools["tools"].as_array_mut()
+    {
+        for t in list.iter_mut().filter(|t| t["name"] == "make_quiz") {
+            if let Some(kinds) = t.pointer_mut("/parameters/properties/kind/enum").and_then(Value::as_array_mut) {
+                kinds.retain(|k| !placing(k.as_str()));
+            }
+        }
+    }
+    tools
+}
+
+/// A pretest or placement: what a course with its pretest off never makes.
+fn placing(kind: Option<&str>) -> bool {
+    matches!(kind, Some("pretest" | "placement"))
 }
 
 pub fn args<T: DeserializeOwned>(tool: &str, v: Value) -> Result<T, String> {
@@ -604,9 +629,20 @@ fn failure_line(tool: &str) -> String {
     format!("Tried to {what}, but it didn't work")
 }
 
+/// The course as its agents see it: without its cards while its flashcards are off, and without what Find what you
+/// know found while its pretest is off. Both are kept, and seen again once the option is back on.
 async fn snapshot(ctx: &Ctx) -> Result<Snapshot, String> {
     let id = ctx.course_id.clone();
-    ctx.app.db.call(move |c| Snapshot::load(c, &id)).await.map_err(api)
+    let mut s = ctx.app.db.call(move |c| Snapshot::load(c, &id)).await.map_err(api)?;
+    if !s.course.settings.flashcards {
+        s.cards.clear();
+    }
+    if !s.course.settings.pretest {
+        for u in &mut s.units {
+            u.prior = None;
+        }
+    }
+    Ok(s)
 }
 
 fn resolve<'a>(s: &'a Snapshot, key: &str) -> Result<&'a Unit, String> {
@@ -662,7 +698,8 @@ async fn course_overview(ctx: &Ctx) -> Result<Outcome, String> {
             "title": c.title, "subject": c.subject, "exam": exam_line(c, clk),
             "examAt": c.exam_at.map(day_text), "daysLeft": days_left(c, clk),
             "targetRetention": c.settings.target_retention, "masteryThreshold": c.settings.mastery_threshold,
-            "gating": enc(&c.settings.gating), "priming": enc(&c.priming),
+            "gating": enc(&c.settings.gating),
+            "priming": if c.settings.pretest { json!(enc(&c.priming)) } else { json!("off") },
         },
         "today": clk.today(),
         "units": units,
@@ -683,7 +720,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let unit = resolve(&s, &a.unit_id)?.clone();
     let (id, uid) = (ctx.course_id.clone(), unit.id.clone());
-    let (logs, overrides, primed, struggling) = ctx
+    let (logs, primed, struggling) = ctx
         .app
         .db
         .call(move |c| {
@@ -700,10 +737,11 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                 .filter(|r| r.struggling && r.question.unit_id == uid)
                 .map(|r| r.question)
                 .collect();
-            Ok((db::logs(c, &id)?, db::overrides(c, &id)?, primed, struggling))
+            Ok((db::logs(c, &id)?, primed, struggling))
         })
         .await
         .map_err(api)?;
+    let (primed, struggling) = if s.course.settings.pretest { (primed, struggling) } else { (Vec::new(), Vec::new()) };
     let struggling: Vec<Value> = struggling
         .iter()
         .map(|q| {
@@ -759,7 +797,7 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         })
         .collect();
     // The depth, minute budget and refreshers the plan gives this unit, when it is in the plan.
-    let crunch = plan::build(&s.view(), &overrides, &logs, clk)
+    let crunch = plan::build(&s.view(), &logs, clk)
         .units
         .into_iter()
         .find(|x| x.unit_id == unit.id && x.depth.is_some())
@@ -826,12 +864,11 @@ fn latest_quiz(q: &Quiz, unit_id: &str) -> Value {
 async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let id = ctx.course_id.clone();
-    let (logs, overrides) =
-        ctx.app.db.call(move |c| Ok((db::logs(c, &id)?, db::overrides(c, &id)?))).await.map_err(api)?;
+    let logs = ctx.app.db.call(move |c| db::logs(c, &id)).await.map_err(api)?;
     let clk = clock();
     let view = s.view();
     let ins = insights::build(&view, &logs, &s.quizzes, clk);
-    let p = plan::build(&view, &overrides, &logs, clk);
+    let p = plan::build(&view, &logs, clk);
     let titles: HashMap<&str, &str> = s.units.iter().map(|u| (u.id.as_str(), u.title.as_str())).collect();
     let states = graph::unit_states(&view, clk);
     let due: Vec<Value> = states
@@ -852,7 +889,7 @@ async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
         "leeches": leeches,
         "dueNow": due,
         "today": p.days.first(),
-        "planFit": p.fit,
+        "planPace": p.pace,
         "planNotes": p.notes,
     });
     Ok(Outcome::ok(out, "Checked your progress"))
@@ -1222,6 +1259,9 @@ struct MakeQuizArg {
 async fn make_quiz(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let a: MakeQuizArg = args("make_quiz", v)?;
     let s = snapshot(ctx).await?;
+    if !s.course.settings.pretest && matches!(a.kind, QuizKind::Pretest | QuizKind::Placement) {
+        return Err("This course has its pretest turned off: make a checkpoint or practice quiz instead.".to_owned());
+    }
     let unit_ids = a.unit_ids.iter().map(|k| resolve(&s, k).map(|u| u.id.clone())).collect::<Result<Vec<_>, _>>()?;
     let mut config = quiz::default_config(a.kind, unit_ids, &s.course);
     if let Some(n) = a.count {

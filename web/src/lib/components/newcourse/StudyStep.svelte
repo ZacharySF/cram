@@ -1,18 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
-	import { dissolve } from '#lib/dx/dither.ts';
 	import type { CardKind } from '#lib/api/bindings.ts';
-	import { WEEKDAYS, minutes } from '#lib/format.ts';
-	import { MAX_MINUTES, MIX, type Draft, type Week } from './draft.svelte.ts';
+	import { MIX, type Draft } from './draft.svelte.ts';
 
 	/**
 	 * Step 5 (q11 A): one pane of settings rows, each a name, a one-line hint and its control. Videos: a switch and
 	 * the length (picking a length turns them on); they start off, because finding them searches the web and makes
-	 * the build longer. Minutes a day: the dithered slider with the number large beside it, and a quiet "Different by
-	 * weekday" that opens the seven days. Quiz mix: the kinds of cards the builder writes. The exam date has its own
-	 * step before this one.
+	 * the build longer. Quiz mix: the kinds of cards the builder writes. Flashcards and Pretest: the course's study
+	 * options (Settings → How you study), on unless turned off here. The exam date has its own step before this one.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -32,7 +28,6 @@
 	}
 
 	const on = $derived(draft.videos !== 'off');
-	const perWeek = $derived(draft.week ? draft.week.reduce((a, b) => a + (b || 0), 0) : draft.minutes * 7);
 </script>
 
 <ul class="list dx-pane">
@@ -58,35 +53,6 @@
 			<Toggle checked={on} label="Videos" onchange={(v) => (draft.videos = v ? length : 'off')} />
 		</span>
 	</li>
-	<li class="minutes">
-		<span class="what">
-			<span class="h">Minutes a day</span>
-			<span class="dx-faint">
-				{#if draft.week}
-					0 is a rest day. {minutes(perWeek)} a week.
-				{:else}
-					Each day’s plan fits in this. Change it any day.
-				{/if}
-			</span>
-		</span>
-		{#if draft.week}
-			{@const week = draft.week}
-			<div class="week" transition:dissolve={{ duration: 160 }}>
-				{#each WEEKDAYS as d, i (d)}
-					<label class="day">
-						<span class="dx-label">{d}</span>
-						<input class="dx-input num" type="number" inputmode="numeric" min="0" max="600" step="5" value={week[i]} oninput={(e) => (week[i] = e.currentTarget.valueAsNumber || 0)} aria-label={`${d}, minutes`} />
-					</label>
-				{/each}
-				<button type="button" class="dx-link more" onclick={() => (draft.week = null)}>Same every day</button>
-			</div>
-		{:else}
-			<span class="ctl slider">
-				<Slider bind:value={draft.minutes} min={10} max={MAX_MINUTES} step={5} label="Minutes a day" format={(v) => `${v} min`} />
-			</span>
-			<button type="button" class="dx-link more" onclick={() => (draft.week = Array.from({ length: 7 }, () => draft.minutes) as Week)}>Different by weekday</button>
-		{/if}
-	</li>
 	<li>
 		<span class="what">
 			<span class="h">Quiz mix</span>
@@ -97,6 +63,20 @@
 				<button type="button" class="dx-chip" aria-pressed={draft.kinds.includes(m.kind)} onclick={() => flip(m.kind)}>{m.label}</button>
 			{/each}
 		</span>
+	</li>
+	<li>
+		<span class="what">
+			<span class="h">Flashcards</span>
+			<span class="dx-faint">{draft.flashcards ? 'Cards come back for review.' : 'No cards: lessons, notes and quizzes.'}</span>
+		</span>
+		<span class="ctl"><Toggle bind:checked={draft.flashcards} label="Flashcards" /></span>
+	</li>
+	<li>
+		<span class="what">
+			<span class="h">Pretest</span>
+			<span class="dx-faint">{draft.pretest ? 'A short check first, so the plan skips what you know.' : 'Straight into the lessons.'}</span>
+		</span>
+		<span class="ctl"><Toggle bind:checked={draft.pretest} label="Pretest" /></span>
 	</li>
 </ul>
 
@@ -159,39 +139,6 @@
 	.chips.off .dx-chip {
 		opacity: 0.55;
 	}
-	.slider {
-		inline-size: 380px;
-	}
-	.slider :global(.slider) {
-		flex: 1;
-		gap: 18px;
-	}
-	/* the number large beside the rail */
-	.slider :global(output) {
-		min-inline-size: 4.2ch;
-		font: 300 22px / 1 var(--dx-sans);
-		color: var(--dx-ink);
-		font-variant-numeric: tabular-nums;
-	}
-	.more {
-		grid-column: 1 / -1;
-		justify-self: end;
-	}
-	.week {
-		grid-column: 1 / -1;
-		display: grid;
-		grid-template-columns: repeat(7, minmax(0, 1fr));
-		gap: 8px;
-	}
-	.day {
-		display: grid;
-		gap: 4px;
-	}
-	.day input {
-		padding: 0 6px;
-		text-align: center;
-		font-variant-numeric: tabular-nums;
-	}
 	@media (max-width: 600px) {
 		.list {
 			padding: 0 14px;
@@ -206,15 +153,6 @@
 		}
 		.chips {
 			justify-content: flex-start;
-		}
-		.slider {
-			inline-size: 100%;
-		}
-		.more {
-			justify-self: start;
-		}
-		.week {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
 		}
 	}
 </style>

@@ -2,33 +2,120 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Globe from '@lucide/svelte/icons/globe';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import Video from '@lucide/svelte/icons/video';
+	import ArrowDownUp from '@lucide/svelte/icons/arrow-down-up';
+	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import CalendarRange from '@lucide/svelte/icons/calendar-range';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Flag from '@lucide/svelte/icons/flag';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Select from '#lib/dx/Select.svelte';
+	import Segmented from '#lib/dx/Segmented.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { api, type Upload as UploadFile } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Source } from '#lib/api/bindings.ts';
 	import { SOURCE_KINDS, guessKind, sourceKindLabel } from '#lib/model.ts';
-	import { bytes, date } from '#lib/format.ts';
+	import { bytes, date, dayKey } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { pastedName } from '#lib/components/newcourse/pasted.ts';
+	import {
+		SORTS,
+		addedOn,
+		fileType,
+		filterOptions,
+		filterSources,
+		parseArrangement,
+		rangeSelect,
+		sortSources,
+		toggled,
+		withAll,
+		type Arrangement
+	} from '#lib/components/sources/arrange.ts';
 
 	/**
 	 * The course's material: open, add (files, or a web page or video by its address), remove, and rebuild the map
 	 * from it. A link that came in an imported course stays closed to the agents until it is allowed here. Any source
 	 * can be flagged as a priority (listed first, and the agents use it first) and carry a comment for the agents.
+	 * The list sorts and filters (by file type or label), remembered per course on this device; rows can be selected
+	 * (a click, shift-click for a run, all shown, or everything added on, before or after a day) and removed together.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const agentOff = $derived(live.agent.value?.available === false);
-	// priorities first, otherwise in the order they were added
-	const listed = $derived([...g.sources].sort((a, b) => Number(b.priority ?? false) - Number(a.priority ?? false)));
+
+	// how the list is sorted and filtered: per course, on this device (`cram.sources.<courseId>`)
+	const SAVED = 'cram.sources.';
+	function saved(courseId: string): Arrangement {
+		try {
+			return parseArrangement(localStorage.getItem(SAVED + courseId));
+		} catch {
+			return parseArrangement(null);
+		}
+	}
+	let arranged = $derived(saved(store.id));
+	function arrange(next: Partial<Arrangement>) {
+		if (next.filter !== undefined && next.filter !== arranged.filter) selected = new Set();
+		arranged = { ...arranged, ...next };
+		try {
+			localStorage.setItem(SAVED + store.id, JSON.stringify(arranged));
+		} catch {
+			// not kept; fine for this visit
+		}
+	}
+	const filters = $derived(filterOptions(g.sources));
+	// a saved filter whose last match was removed shows everything
+	const filter = $derived(filters.some((f) => f.value === arranged.filter) ? arranged.filter : 'all');
+	const listed = $derived(sortSources(filterSources(g.sources, filter), arranged.sort));
+
+	// the selected rows; only the shown ones count, and changing the filter clears it
+	let selected = $state<Set<string>>(new Set());
+	let anchor: string | null = null;
+	let confirmMany = $state(false);
+	const chosen = $derived(listed.filter((s) => selected.has(s.id)));
+	function pick(s: Source, shift: boolean) {
+		selected = shift ? rangeSelect(listed.map((x) => x.id), selected, anchor, s.id) : toggled(selected, s.id);
+		anchor = s.id;
+		confirmMany = false;
+	}
+	function pickBatch(ids: string[]) {
+		selected = withAll(selected, ids);
+		confirmMany = false;
+	}
+	function pickAll() {
+		selected = chosen.length === listed.length ? new Set() : new Set(listed.map((s) => s.id));
+		confirmMany = false;
+	}
+	// a click on a row's empty space selects it too; its links, buttons and fields keep their own clicks
+	const OWN_CLICK = 'a, button, input, textarea, select, label, [role="combobox"], .comment';
+	function rowClick(e: MouseEvent, s: Source) {
+		if ((e.target as Element).closest(OWN_CLICK) || window.getSelection()?.toString()) return;
+		pick(s, e.shiftKey);
+	}
+	async function removeMany() {
+		const gone = chosen;
+		const ids = new Set(gone.map((s) => s.id));
+		confirmMany = false;
+		selected = new Set();
+		g.sources = g.sources.filter((s) => !ids.has(s.id));
+		const out = await Promise.allSettled(gone.map((s) => api.deleteSource(s.id)));
+		const failed = gone.filter((_, i) => out[i].status === 'rejected');
+		if (!failed.length) return;
+		g.sources.push(...failed);
+		const why = out.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+		ui.say(`Couldn’t remove ${failed.length === 1 ? failed[0].name : `${failed.length} of them`}: ${message(why.reason)}`);
+	}
+
+	// select by the day they were added
+	let dating = $state(false);
+	let when = $state<'on' | 'before' | 'after'>('on');
+	let day = $state(dayKey(Date.now()));
+	const onDay = $derived(addedOn(listed, when, day));
 
 	let pending = $state<(UploadFile & { key: number })[]>([]);
 	let dragging = $state(false);
@@ -184,16 +271,84 @@
 		<p class="dx-soft">What the agents read. Each unit points back to where it’s taught.</p>
 	</header>
 
-	<ul class="list">
+	{#if g.sources.length}
+		<div class="tools">
+			<input
+				type="checkbox"
+				class="pick"
+				checked={chosen.length > 0 && chosen.length === listed.length}
+				indeterminate={chosen.length > 0 && chosen.length < listed.length}
+				aria-label="Select all shown"
+				title="Select all shown"
+				onclick={pickAll}
+			/>
+			<Select look="chip" options={SORTS} value={arranged.sort} label="Sort" title="Sort" onchange={(v) => arrange({ sort: v })}>
+				{#snippet icon()}<ArrowDownUp size={12} aria-hidden="true" />{/snippet}
+			</Select>
+			<Select look="chip" options={filters.map((f) => ({ ...f, label: `${f.label} · ${f.count}` }))} value={filter} label="Show" title="Show" onchange={(v) => arrange({ filter: v })}>
+				{#snippet icon()}<ListFilter size={12} aria-hidden="true" />{/snippet}
+			</Select>
+			<button type="button" class="dx-chip" aria-pressed={dating} aria-expanded={dating} title="Select by the day they were added" onclick={() => (dating = !dating)}
+				><CalendarRange size={12} aria-hidden="true" /><span>By date</span></button
+			>
+			{#if chosen.length}
+				<span class="picked" role="status">
+					<span class="dx-label">{chosen.length} selected</span>
+					{#if confirmMany}
+						<button type="button" class="dx-link warn" onclick={removeMany}>Remove {chosen.length === 1 ? '1 source' : `${chosen.length} sources`}</button>
+						<button type="button" class="dx-link" onclick={() => (confirmMany = false)}>Keep</button>
+					{:else}
+						<button type="button" class="dx-link" onclick={() => (confirmMany = true)}>Remove</button>
+						<button type="button" class="dx-link" onclick={() => (selected = new Set())}>Clear</button>
+					{/if}
+				</span>
+			{/if}
+		</div>
+		{#if dating}
+			<div class="dates">
+				<Segmented
+					options={[
+						{ value: 'on', label: 'On' },
+						{ value: 'before', label: 'Before' },
+						{ value: 'after', label: 'After' }
+					]}
+					bind:value={when}
+					label="Added"
+				/>
+				<input class="dx-input" type="date" bind:value={day} aria-label="Day added" />
+				<Button variant="secondary" disabled={!onDay.length} onclick={() => pickBatch(onDay)}>Select {onDay.length}</Button>
+			</div>
+		{/if}
+	{/if}
+
+	<ul class="list" class:selecting={chosen.length > 0}>
 		{#each listed as s (s.id)}
-			<li class:priority={s.priority}>
-				{#if s.kind === 'link'}<Globe size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
+			{@const type = fileType(s)}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<li
+				class:priority={s.priority}
+				class:selected={selected.has(s.id)}
+				onclick={(e) => rowClick(e, s)}
+				onmousedown={(e) => {
+					// a shift-click picks a run of rows, not a run of text
+					if (e.shiftKey && !(e.target as Element).closest(OWN_CLICK)) e.preventDefault();
+				}}
+			>
+				<span class="lead">
+					<span class="kind">
+						{#if type === 'link'}<Globe size={16} aria-hidden="true" />{:else if type === 'video'}<Video size={16} aria-hidden="true" />{:else if type === 'image'}<ImageIcon size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
+					</span>
+					<input type="checkbox" class="pick" checked={selected.has(s.id)} aria-label={`Select ${s.name}`} onclick={(e) => pick(s, e.shiftKey)} />
+				</span>
 				<span class="main">
 					<span class="title">
 						<a href="/c/{store.id}/sources/{s.id}" class="name" title="Open it in the reader">{s.name}</a>
 						<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="raw" title={s.kind === 'link' ? 'Open the page in a new tab' : 'Open the file in a new tab'} aria-label={`Open ${s.name} in a new tab`}><ExternalLink size={11} aria-hidden="true" /></a>
 					</span>
-					<span class="dx-label">{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added {date(s.addedAt)}</span>
+					<span class="dx-label"
+						>{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added
+						<button type="button" class="day" title="Select all added this day" onclick={() => pickBatch(addedOn(listed, 'on', dayKey(s.addedAt)))}>{date(s.addedAt)}</button></span
+					>
 					{#if s.note && commenting !== s.id}<span class="note">{s.note}</span>{/if}
 				</span>
 				<button
@@ -349,6 +504,102 @@
 	/* a priority source: the accent down its edge */
 	.list li.priority {
 		box-shadow: inset 2px 0 0 var(--dx-accent);
+	}
+	/* a selected row: a faint accent wash */
+	.list li.selected {
+		background: color-mix(in oklch, var(--dx-accent) 10%, transparent);
+	}
+	.tools,
+	.dates {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		max-inline-size: 900px;
+		margin-block-end: -8px;
+		/* lines the select-all box up with the rows' boxes */
+		padding-inline-start: 14px;
+	}
+	.picked {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		margin-inline-start: auto;
+	}
+	.dates .dx-input {
+		flex: none;
+		inline-size: auto;
+	}
+	/* a square box like dx Check's: checked fills with the accent, part of the shown selected shows a bar */
+	.pick {
+		appearance: none;
+		flex: none;
+		inline-size: 15px;
+		block-size: 15px;
+		margin: 0;
+		border: 1px solid var(--dx-line-2);
+		border-radius: var(--dx-r-sm);
+		background: var(--dx-sunk);
+		cursor: pointer;
+	}
+	.pick:hover {
+		border-color: var(--dx-line-3);
+	}
+	.pick:checked {
+		border-color: var(--dx-accent);
+		background: var(--dx-accent);
+		box-shadow: inset 0 0 0 2px var(--dx-sunk);
+	}
+	.pick:indeterminate {
+		border-color: var(--dx-accent);
+		background: linear-gradient(var(--dx-accent), var(--dx-accent)) center / 7px 2px no-repeat var(--dx-sunk);
+	}
+	.pick:focus-visible {
+		outline: 1px solid var(--dx-accent-ink);
+		outline-offset: 1px;
+	}
+	/* a row's type icon gives way to its box on hover, on focus, once anything is selected, or when it is */
+	.lead {
+		display: grid;
+		place-items: center;
+		flex: none;
+		inline-size: 16px;
+	}
+	/* faded, it would still take the box's clicks (opacity lifts it above) */
+	.lead .kind {
+		pointer-events: none;
+	}
+	.lead > * {
+		grid-area: 1 / 1;
+		display: grid;
+	}
+	.lead .pick {
+		opacity: 0;
+	}
+	.list li:hover .pick,
+	.list li:focus-within .pick,
+	.list.selecting .pick {
+		opacity: 1;
+	}
+	.list li:hover .kind,
+	.list li:focus-within .kind,
+	.list.selecting .kind {
+		opacity: 0;
+	}
+	.day {
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		letter-spacing: inherit;
+		text-transform: inherit;
+		color: inherit;
+		cursor: pointer;
+	}
+	.day:hover {
+		color: var(--dx-ink);
+		text-decoration: underline dotted;
+		text-underline-offset: 0.25em;
 	}
 	.note {
 		color: var(--dx-ink-2);

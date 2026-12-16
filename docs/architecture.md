@@ -135,13 +135,18 @@ pub mod quiz {
 }
 
 pub mod plan {
-    /// Day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
+    /// Adaptive day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
     /// See "Planner" below.
-    pub fn build(view: &CourseView, overrides: &[DayOverride], logs: &[ReviewLog], clock: Clock) -> Plan;
+    pub fn build(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan;
 }
 
 pub mod insights {
     pub fn build(view: &CourseView, logs: &[ReviewLog], quizzes: &[Quiz], clock: Clock) -> Insights;
+}
+
+pub mod readiness {
+    /// Exam-weighted mean proficiency over every unit on the exam (not started = 0); the formula is in the module docs.
+    pub fn build(view: &CourseView, quizzes: &[Quiz], checks: &[TutorCheck], clock: Clock) -> Readiness;
 }
 
 pub mod learning {
@@ -177,6 +182,8 @@ pub mod learning {
 - Else `started_at` set or any card reviewed → Learning; else Ready.
 - `mastery` = 0.6 × best checkpoint score (0 if none) + 0.4 × mean recall of reviewed cards (0 if none); Mastered with
   no cards = checkpoint score.
+- Cards seeded by priming are not reviews: in a unit Known and not yet proven, a card still at its seeded single Good
+  review counts toward no recall (or mastery) until it is reviewed again.
 
 ### FSRS
 FSRS-7 (34 weights), ported to `f64` from the open-spaced-repetition reference, the `fsrs` crate 7.0.0
@@ -205,19 +212,25 @@ logs, New cards stay New and priming-seeded Known cards are seeded again at thei
 modified.
 
 ### Planner
-1. Days: today … exam day. Available minutes per day = override or `daily_minutes[weekday]`; exam day = 0, marked.
-2. Fixed slots: a **Mock** exam (`mock_exam_days_before` days out, 45 min), the day before the exam **Consolidate**
+There is no time budget: the plan counts units, not minutes, and is computed from what is done every time it is asked
+for, so it adapts by itself.
+1. Days: today … exam day (marked, nothing planned), or a rolling 14 days without an exam date.
+2. Fixed slots: a **Mock** exam (`mock_exam_days_before` days out), the day before the exam **Consolidate**
    (fading/weak units, light), no new learning in the last 2 days.
 3. Reviews: forecast by simulating each reviewed card's due dates under Good grades (FSRS with the exam cap), plus cards
-   of units planned to be learned (their `cards_new`, or 8 per unit estimated if none yet), 15 s each; Review item per day.
-4. Learn: units not Mastered in `topo_order`, each `est_minutes` (default 45), followed by a **Checkpoint** (10 min) the
-   same day if it fits, else next day. A unit's Learn may not precede its prerequisites' Learn days. Packed greedily
-   into remaining minutes; a unit longer than a day's room splits across days ("Learn: Divergence (2/2)").
-5. If learning does not finish before the no-new-learning window: `Over { short_minutes }`, and low-weight units move
-   last (they are the ones dropped). Otherwise `Tight` when ≥ 85% of available minutes are used, else `Comfortable`.
-6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started today and has a
-   passed checkpoint or Learning status changed; Checkpoint done when passed today.
-7. `notes`: plain sentences about the important decisions.
+   of units planned to be learned (their `cards_new`, or 8 per unit estimated if none yet); a "Review N cards" item a day.
+4. Learn: units not Mastered in `topo_order` (touched today, then struggling, first), each one **Learn** and its
+   **Checkpoint** on the same day, never split. Today gets its share of the units left this morning,
+   `ceil(left / learning days left)` (without an exam a steady 2 a day); units finished today count toward it and stay
+   on today, done. The rest is spread evenly over the learning days after today, larger shares first. So unfinished
+   units roll forward and the days left rebalance, and finishing early pulls the next ones up; nothing is dropped.
+5. `pace`: yesterday's share (from the units left yesterday morning, by `mastered_at`) against the units finished
+   yesterday, plus any finished today beyond today's share: `OnTrack`, `Ahead { units }` or `Behind { units }`
+   (already absorbed by step 4); `Done` when nothing is left to learn or prove, and after the exam. `None` in the
+   time-aware modes of [crunch.md](crunch.md).
+6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
+   Checkpoint done when passed today (or the unit mastered today).
+7. `notes`: plain sentences about the important decisions (for agents; the plan page shows only the pace line).
 
 ## HTTP API (`/api`, JSON; errors are `ApiError` with 4xx/5xx)
 
@@ -229,7 +242,7 @@ modified.
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
 | DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
 | POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
-| GET `/courses/:id/graph` | → `CourseGraph` |
+| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`, the Home pane's Ready meter) |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
@@ -237,7 +250,7 @@ modified.
 | PATCH `/sources/:id` | `SourcePatch` `{priority?, note?}` → `Source` (the learner flags it as a priority or comments on it; both reach every agent's source list, and stay local: never shared) |
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
-| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, minutes a day, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
+| POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
 | POST `/tts` | `TtsRequest` → `audio/wav`: the Cat tutor's words in Piper's voice (`tts.rs`: `PIPER_BIN` or `piper` on PATH, voice `CRAM_VOICE` or the first `.onnx` in `<data>/voices/`; at most 2000 characters; recent clips cached in memory); 503 without Piper or a voice, and the stage falls back to the browser's voice |
 | GET `/transcribe` | `Transcriber`: whether voice (New course, the chat composer's mic) can be heard on this computer (`transcribe.rs`): `ready`, `missing` (whisper.cpp or ffmpeg isn't installed, or `CRAM_WHISPER_MODEL` names nothing; `message` says how to fix it), `noModel`, `downloading` (`done` of `total` bytes) or `failed`; never starts a download |
 | POST `/transcribe/model` | Starts fetching the speech model once (`CRAM_WHISPER_MODEL` as a name, else `ggml-base.en.bin`, from whisper.cpp's Hugging Face repo into `<data>/models/` via a `.part` file, kept only when it starts with ggml's magic) → `Transcriber` |
@@ -270,13 +283,13 @@ modified.
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
 | GET `/courses/:id/plan` | → `Plan` |
-| PUT `/courses/:id/overrides` | `DayOverride[]` → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
 | PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
+| GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
 | PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, mode?, strictness?, clearTeaching?}` → `Chat` (`mode`: a learning type id this chat teaches like; `strictness` 0–100 over the profile's push dial; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
@@ -398,10 +411,22 @@ encrypts it, which is why its address comes first.
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. Its Full screen button also asks the browser for real fullscreen (the
   Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
-  keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, which glows in the
-  accent as the pointer nears it. `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
+  keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, where a faint accent
+  strip always shows it is there; from about 240 px away it brightens and swells smoothly with a handle level with the
+  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
   into the box (`lib/speech/`, shared with New course). Screens open things there with `ui.dock.open(…)`; on phones
   every open size is a full-screen layer. Quick cram lands in it.
+- **Map** (`components/map/`): the units top to bottom by prerequisites, modules as glows. A unit's chats hang from
+  its card as one tab (titles on hover, a click opens the newest); chats about no unit sit in the **Course chats**
+  tray in the corner (`chats.ts`). One accent path runs from **You are here** (the lesson last open, else the unit
+  started most recently) to **Next** (the plan's next lesson, the unit Begin teaches), or marks **Start here**
+  (`route.ts`); it steps aside while Find what you know asks in the dock.
+- **Tutor page** (`routes/c/[id]/(shell)/tutor`, grouping in `lib/tutorhome.ts`): the sidebar's Tutor. Topics are the
+  units with tutor or guide chats, in map order under their module (no headings with one module), plus Whole course
+  for chats on no unit; builder chats stay in the dock's All chats. A topic lists its sessions newest first, with
+  where each lesson stopped (`/courses/:id/lessons`) and whether it is finished (as Begin judges it); a session opens
+  in the dock. New session per topic, a filter and Continue last session on top; on phones the topics and one topic's
+  sessions take turns (`?topic=`).
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
   still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
   (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the
@@ -411,6 +436,13 @@ encrypts it, which is why its address comes first.
   **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
   checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
   the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
+- **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
+  material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
+  type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on
+  this computer (`cram.sources.<courseId>`). Rows select with their box (shown on hover and focus) or a click on
+  their empty space, Shift-click for a run, the top box for all shown, a row's date for everything added that day,
+  or By date (on, before, after a day). "N selected · Remove" asks once with the count and removes them through
+  `DELETE /sources/:id` each; changing the filter clears the selection.
 - **Source reader** (`routes/c/[id]/(shell)/sources/[sid]`, `components/sources/`): every name on the Sources page
   opens it. A source picker and pager on top; the source on the left: a PDF as scrolling pages (pdf.js, drawn only
   near the view, dark paper, with its text layer), a text file as one sheet, a picture as itself, a link as an Open
@@ -421,6 +453,13 @@ encrypts it, which is why its address comes first.
 - **Question types** (`CourseSettings.questionTypes`): Multiple choice (the default) or Mixed (typed, numeric, cloze,
   explain and problem questions too). Quizzes, the tutor and Find what you know follow it; the quiz sheet's type
   picker offers what Mixed allows.
+- **How you study** (`CourseSettings.flashcards`, `CourseSettings.pretest`, both on by default; Settings and the new
+  course's study step; `lib/options.ts`): with flashcards off, `CourseView::studied` leaves the cards out of unit
+  states, the review queue, insights, readiness and the plan (no review, recap, warm-up or consolidation items),
+  agents get no card tools and quiz sure misses make no card; the sidebar drops Cram and Review and the unit page its
+  cards. With the pretest off the plan ignores priors (every unit learned in full) and offers no Find what you know or
+  Prove it, agents can't make pretest or placement quizzes, and nothing in the app offers them. Nothing is deleted:
+  turning an option back on restores everything.
 - **How you learn** (`components/learning/live/HowYouLearn.svelte` on You, `#learn`; arithmetic in `lib/learning.ts`):
   the one place to see and set the learning type. The type card (nearest type with its share, a streak of the second,
   "Your tutor will" as the server wrote it from the current dials, the lineage) beside the twelve dials in the

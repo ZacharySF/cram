@@ -1,7 +1,7 @@
 //! Domain operations shared by the HTTP API and the agents' host tools. Each persists, then emits its events.
 
 use contract::*;
-use cram_core::{crunch, fsrs, graph, insights, plan, quiz, session};
+use cram_core::{crunch, fsrs, graph, insights, plan, quiz, readiness, session};
 use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
@@ -21,7 +21,6 @@ pub const QUOTE_MAX: usize = 300;
 pub fn default_settings() -> CourseSettings {
     CourseSettings {
         target_retention: 0.9,
-        daily_minutes: [60, 60, 60, 60, 60, 90, 90],
         mastery_threshold: 0.8,
         gating: Gating::Auto,
         new_cards_per_day: 20,
@@ -35,6 +34,8 @@ pub fn default_settings() -> CourseSettings {
         bedtime: "23:30".to_owned(),
         wake: "07:30".to_owned(),
         look: None,
+        flashcards: true,
+        pretest: true,
     }
 }
 
@@ -165,10 +166,13 @@ impl App {
         self.db
             .call(move |c| {
                 let s = Snapshot::load(c, &course_id)?;
-                let states = graph::unit_states(&s.view(), clock());
+                let clk = clock();
+                let states = graph::unit_states(&s.view(), clk);
+                let readiness = readiness::build(&s.view(), &s.quizzes, &db::tutor_checks(c, &course_id)?, clk);
                 Ok(CourseGraph {
                     sources: db::sources(c, &course_id)?,
                     states,
+                    readiness,
                     chats: db::chats(c, &course_id)?.into_iter().map(|r| r.chat).collect(),
                     course: share::course_out(c, s.course)?,
                     units: s.units,
@@ -377,6 +381,9 @@ impl App {
             .db
             .call(move |c| {
                 let unit = db::unit(c, &unit_id)?;
+                if !db::course(c, &unit.course_id)?.settings.flashcards {
+                    return Err(ApiErr::conflict("Flashcards are off for this course. Turn them on in its settings."));
+                }
                 let tx = c.transaction()?;
                 let mut out = Vec::with_capacity(inputs.len());
                 for i in inputs {
@@ -466,10 +473,9 @@ impl App {
             .call(move |c| {
                 let s = Snapshot::load(c, &q.course_id)?;
                 let logs = db::logs(c, &q.course_id)?;
-                let overrides = db::overrides(c, &q.course_id)?;
                 let clk = clock();
                 // During a crunch only covered units' cards are scheduled before the exam.
-                let scoped: Vec<Card> = match crunch::review_scope_for(&s.view(), &overrides, clk) {
+                let scoped: Vec<Card> = match crunch::review_scope_for(&s.view(), clk) {
                     Some(units) => s.cards.iter().filter(|c| units.contains(&c.unit_id)).cloned().collect(),
                     None => s.cards.clone(),
                 };
@@ -515,25 +521,6 @@ impl App {
 
     pub async fn plan(&self, course_id: String) -> ApiResult<Plan> {
         self.db.call(move |c| plan_in(c, &course_id)).await
-    }
-
-    pub async fn set_overrides(&self, course_id: String, list: Vec<DayOverride>) -> ApiResult<Plan> {
-        for o in &list {
-            if chrono::NaiveDate::parse_from_str(&o.day, "%Y-%m-%d").is_err() {
-                return Err(ApiErr::bad(format!("“{}” is not a YYYY-MM-DD day.", o.day)));
-            }
-        }
-        let id = course_id.clone();
-        let plan = self
-            .db
-            .call(move |c| {
-                db::course(c, &id)?;
-                db::replace_overrides(c, &id, &list)?;
-                plan_in(c, &id)
-            })
-            .await?;
-        self.emit(Event::PlanChanged { course_id });
-        Ok(plan)
     }
 
     pub async fn insights(&self, course_id: String) -> ApiResult<Insights> {
@@ -661,10 +648,9 @@ pub fn link_in(c: &Connection, p: &Prereq) -> ApiResult<String> {
 /// The course's plan, with the one-time gating notice for a week after the migration moved it to Auto.
 pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let s = Snapshot::load(c, course_id)?;
-    let overrides = db::overrides(c, course_id)?;
     let logs = db::logs(c, course_id)?;
     let clk = clock();
-    let mut p = plan::build(&s.view(), &overrides, &logs, clk);
+    let mut p = plan::build(&s.view(), &logs, clk);
     if s.course.settings.gating == Gating::Auto
         && db::gating_auto_at(c, course_id)?.is_some_and(|at| clk.now - at < GATING_NOTICE_MS)
     {
@@ -718,13 +704,17 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
 /// "You were sure about this one; it comes back soon": each sure miss becomes a card of its unit, made by the tutor
 /// (`Origin::Agent`) with the question's choices on it, scheduled like a confident error in review (due within a
 /// day), so it comes back even in a mastered unit. The card's id goes on the answer, which is how the results and the
-/// tutor know which misses already are cards. Deleted units are skipped.
+/// tutor know which misses already are cards. Deleted units are skipped, and nothing is made while the course's
+/// flashcards are off.
 fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
     let misses: Vec<Question> = quiz::sure_misses(q).into_iter().cloned().collect();
     if misses.is_empty() {
         return Ok(());
     }
     let course = db::course(c, &q.course_id)?;
+    if !course.settings.flashcards {
+        return Ok(());
+    }
     let params = fsrs::Params::with_weights(db::weights(c)?, course.settings.target_retention);
     for question in &misses {
         match db::unit(c, &question.unit_id) {

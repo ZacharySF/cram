@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 use super::lesson::{self, Guard};
 use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, classify, text_of};
-use super::tools::{self, Ctx, definitions, role_tools};
+use super::tools::{self, Ctx, chat_tools};
 use crate::app::{AppRef, clock, new_id, now_ms};
 use crate::chat_images;
 use crate::db::{self, ChatRow, enc};
@@ -190,7 +190,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
         let spec = app.agents.spawn_spec(app, &course, &file, resume, false, row.chat.effort)?;
         let (omp, rx) = Omp::spawn(spec, app.agents.running()).await?;
         app.agents.track(&omp);
-        let tools = definitions(role_tools(row.chat.role), course.settings.question_types);
+        let tools = chat_tools(row.chat.role, &course.settings);
         omp.request("set_host_tools", tools, COMMAND_TIMEOUT).await?;
         let state = omp.request("get_state", json!({}), COMMAND_TIMEOUT).await?;
         Ok::<_, String>((omp, rx, state))
@@ -1347,8 +1347,19 @@ fn store_reply(
 
 pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -> ApiResult<()> {
     let reply = lesson::rated(reply).map_err(ApiErr::bad)?;
-    let (m, correct) = app.db.call(move |c| store_reply(c, &widget_id, reply)).await?;
+    let (m, correct, course_id) = app
+        .db
+        .call(move |c| {
+            let (m, correct) = store_reply(c, &widget_id, reply)?;
+            let course_id = db::chat(c, &m.chat_id)?.chat.course_id;
+            Ok((m, correct, course_id))
+        })
+        .await?;
     app.emit(Event::ChatMessage { message: m.clone() });
+    if correct.is_some() {
+        // A graded check is evidence for its units' readiness, which the graph carries.
+        app.emit(Event::GraphChanged { course_id });
+    }
     let Some(widget) = m.widget else { return Ok(()) };
     let Some(reply) = widget.reply.clone() else { return Ok(()) };
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();

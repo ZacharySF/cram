@@ -930,12 +930,12 @@ fn size_words_reads_like_the_limits() {
     assert_eq!(size_words(0), "0 KB");
 }
 
-#[test]
-fn the_limits_fit_together() {
-    // A real textbook fits; the zip-bomb guard still stops what unpacks absurdly large; one request to the share
-    // service stays far under the 100 MB Cloudflare takes in a request body.
+// The limits fit together (checked when this compiles): a real textbook fits; the zip-bomb guard still stops what
+// unpacks absurdly large; one request to the share service stays far under the 100 MB Cloudflare takes in a body,
+// and R2 takes parts that size (every part but the last at least 5 MiB).
+const _: () = {
     assert!(MAX_BUNDLE_BYTES >= 1024 * 1024 * 1024);
-    assert_eq!(MAX_UNPACKED_BYTES, 4 * MAX_BUNDLE_BYTES);
+    assert!(MAX_UNPACKED_BYTES == 4 * MAX_BUNDLE_BYTES);
     assert!(MAX_PART_BYTES < 100 * 1000 * 1000);
-    assert!(MAX_PART_BYTES >= 5 * 1024 * 1024, "R2 parts other than the last are at least 5 MiB");
-}
+    assert!(MAX_PART_BYTES >= 5 * 1024 * 1024);
+};

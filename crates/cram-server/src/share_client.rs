@@ -763,7 +763,10 @@ mod tests {
         path
     }
 
-    fn recorder() -> (Arc<Mutex<Vec<(u64, u64)>>>, impl Fn(u64, u64) + Send + Sync) {
+    /// Each (sent, total) a publish reported.
+    type Seen = Arc<Mutex<Vec<(u64, u64)>>>;
+
+    fn recorder() -> (Seen, impl Fn(u64, u64) + Send + Sync) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
         (seen, move |sent, total| sink.lock().expect("progress").push((sent, total)))

@@ -43,7 +43,11 @@ pub fn size_words(bytes: u64) -> String {
         _ => return format!("{} KB", (bytes + KB / 2) / KB),
     };
     let tenths = (bytes * 10 + unit / 2) / unit;
-    if tenths % 10 == 0 { format!("{} {name}", tenths / 10) } else { format!("{}.{} {name}", tenths / 10, tenths % 10) }
+    if tenths.is_multiple_of(10) {
+        format!("{} {name}", tenths / 10)
+    } else {
+        format!("{}.{} {name}", tenths / 10, tenths % 10)
+    }
 }
 
 // ───────────────────────────── bundle entries ─────────────────────────────

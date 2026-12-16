@@ -3,7 +3,7 @@
 //! `MAX_UNPACKED_BYTES` unpacked), rejects unsafe paths and validates every entry.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read, Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use contract::SourceKind;
@@ -222,7 +222,7 @@ pub fn read(path: &Path) -> ApiResult<Unpacked> {
 /// [`read`] for a `.cram` held in memory (the share tests' mock service keeps them so).
 #[cfg(test)]
 pub fn read_bytes(bytes: &[u8]) -> ApiResult<Unpacked> {
-    read_limited(Cursor::new(bytes), bytes.len() as u64, MAX_UNPACKED_BYTES)
+    read_limited(std::io::Cursor::new(bytes), bytes.len() as u64, MAX_UNPACKED_BYTES)
 }
 
 fn read_limited<R: Read + Seek>(reader: R, len: u64, unpacked_limit: u64) -> ApiResult<Unpacked> {
@@ -389,6 +389,8 @@ pub fn extract_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
+
     use cram_core::share::{Counts, Includes, MAX_PART_BYTES, SharedSettings};
 
     const MB: u64 = 1024 * 1024;

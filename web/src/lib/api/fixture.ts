@@ -2439,7 +2439,12 @@ export function createFixture(): Api {
 		return {
 			ready: total ? us.reduce((n, u) => n + Math.max(1, u.weight) * (of(u.id)?.mastery ?? 0), 0) / total : 0,
 			unitsTotal: us.length,
-			unitsStrong: us.filter((u) => of(u.id)?.status === 'mastered').length
+			unitsStrong: us.filter((u) => of(u.id)?.status === 'mastered').length,
+			units: us.map((u) => {
+				const s = of(u.id);
+				const band = s?.status === 'mastered' ? 'strong' : s && (s.status === 'learning' || s.status === 'fading' || s.mastery > 0) ? 'shaky' : 'notStarted';
+				return { unitId: u.id, score: s?.mastery ?? 0, band };
+			})
 		};
 	}
 

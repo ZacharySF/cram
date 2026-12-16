@@ -10,6 +10,9 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod exam_prep;
+pub use exam_prep::*;
+
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
 pub type Id = String;
@@ -933,7 +936,7 @@ pub struct Insights {
     pub calibration: Vec<CalibrationBin>,
     /// Recent mistakes, confident errors first.
     pub mistakes: Vec<Mistake>,
-    /// Objectives with the lowest quiz scores.
+    /// Every objective with graded quiz answers, the lowest mean score first.
     pub weak_objectives: Vec<WeakObjective>,
     /// Reviews per day over the last 30 days.
     pub activity: Vec<ActivityPoint>,
@@ -1005,6 +1008,8 @@ pub struct Readiness {
     pub units_total: u32,
     /// Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered.
     pub units_strong: u32,
+    /// Every unit on the exam, in map order.
+    pub units: Vec<UnitReadiness>,
 }
 
 // ───────────────────────────── agents ─────────────────────────────
@@ -3102,6 +3107,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CalibrationBin,
         Mistake,
         WeakObjective,
+        UnitReadiness,
+        ReadinessBand,
         ActivityPoint,
         Readiness,
         ChatRole,

@@ -976,7 +976,7 @@ export type Insights = {
 	calibration: CalibrationBin[],
 	/**  Recent mistakes, confident errors first. */
 	mistakes: Mistake[],
-	/**  Objectives with the lowest quiz scores. */
+	/**  Every objective with graded quiz answers, the lowest mean score first. */
 	weakObjectives: WeakObjective[],
 	/**  Reviews per day over the last 30 days. */
 	activity: ActivityPoint[],
@@ -1795,7 +1795,17 @@ export type Readiness = {
 	unitsTotal: number,
 	/**  Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered. */
 	unitsStrong: number,
+	/**  Every unit on the exam, in map order. */
+	units: UnitReadiness[],
 };
+
+export type ReadinessBand = 
+/**  80% or better on at least three pieces of evidence, or mastered. */
+"strong" | 
+/**  Started or tried, not yet strong. */
+"shaky" | 
+/**  No evidence and never studied. */
+"notStarted";
 
 /**  `POST /api/friends/invites/redeem`. */
 export type RedeemInvite = {
@@ -2336,6 +2346,14 @@ export type UnitPatch = {
 	pos?: Pos | null,
 	/**  Returns the unit to automatic layout. */
 	clearPos?: boolean | null,
+};
+
+/**  One unit on the exam as readiness sees it (cram-core's `readiness` module states the rules). */
+export type UnitReadiness = {
+	unitId: string,
+	/**  0–1: the unit's proficiency, its evidence blended; 0 with none. */
+	score: number,
+	band: ReadinessBand,
 };
 
 export type UnitState = {

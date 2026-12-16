@@ -831,13 +831,13 @@
 		}
 		.edge-line {
 			inset-block: 0;
-			inline-size: 16px;
-			opacity: calc(0.25 + 0.75 * var(--g));
+			inline-size: 20px;
+			opacity: calc(0.4 + 0.6 * var(--g));
 			background:
-				linear-gradient(to right, var(--dx-accent) 0 2px, transparent 2px),
-				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 40%, transparent), transparent);
+				linear-gradient(to right, var(--dx-accent) 0 3px, transparent 3px),
+				linear-gradient(to right, color-mix(in oklch, var(--dx-accent) 35%, transparent), transparent);
 			transform-origin: left;
-			transform: scaleX(calc(0.5 + 0.5 * var(--g)));
+			transform: scaleX(calc(0.6 + 0.4 * var(--g)));
 		}
 		.edge-bulge {
 			inset-block-start: 0;

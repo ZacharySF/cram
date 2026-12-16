@@ -398,10 +398,16 @@ encrypts it, which is why its address comes first.
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. Its Full screen button also asks the browser for real fullscreen (the
   Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
-  keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, which glows in the
-  accent as the pointer nears it. `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
+  keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, where a faint accent
+  strip always shows it is there; from about 240 px away it brightens and swells smoothly with a handle level with the
+  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
   into the box (`lib/speech/`, shared with New course). Screens open things there with `ui.dock.open(…)`; on phones
   every open size is a full-screen layer. Quick cram lands in it.
+- **Map** (`components/map/`): the units top to bottom by prerequisites, modules as glows. A unit's chats hang from
+  its card as one tab (titles on hover, a click opens the newest); chats about no unit sit in the **Course chats**
+  tray in the corner (`chats.ts`). One accent path runs from **You are here** (the lesson last open, else the unit
+  started most recently) to **Next** (the plan's next lesson, the unit Begin teaches), or marks **Start here**
+  (`route.ts`); it steps aside while Find what you know asks in the dock.
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
   still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
   (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the

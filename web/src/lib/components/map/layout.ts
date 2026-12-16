@@ -9,7 +9,7 @@ import type { CourseGraph } from '../../api/bindings.ts';
 export const NODE_W = 200;
 export const NODE_H = 104;
 /** How far a card's chat tab hangs below it. */
-export const TAB_H = 20;
+export const TAB_H = 22;
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type Placed = { id: string; x: number; y: number };

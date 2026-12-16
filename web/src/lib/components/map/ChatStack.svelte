@@ -26,7 +26,8 @@
 		aria-label={chats.length === 1 ? `Open the ${name(chats[0])}` : `${tray ? 'Course chats' : 'Chats'}: ${chats.length}. Open the newest, ${name(chats[0])}`}
 		onclick={() => open(chats[0])}
 	>
-		{#if tray}<MessagesSquare aria-hidden="true" /><span class="dx-label">Course chats</span>{/if}
+		<MessagesSquare aria-hidden="true" />
+		{#if tray}<span class="dx-label">Course chats</span>{/if}
 		<span class="dots" aria-hidden="true">
 			{#each chats.slice(0, 3) as c (c.id)}<i class="dot {c.status}" class:on={c.id === active}></i>{/each}
 		</span>
@@ -53,20 +54,24 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		block-size: 20px;
-		padding: 0 7px;
-		border: 1px solid var(--dx-line-2);
+		block-size: 22px;
+		padding: 0 8px;
+		border: 1px solid var(--dx-line-3);
 		border-block-start: 0;
 		border-radius: 0 0 var(--dx-r) var(--dx-r);
 		background: var(--dx-pane-solid);
 		color: var(--dx-ink-2);
-		font: 500 11px / 1 var(--dx-mono);
+		font: 500 12px / 1 var(--dx-mono);
 		cursor: pointer;
+	}
+	.face :global(svg) {
+		inline-size: 13px;
+		block-size: 13px;
 	}
 	.face:hover,
 	.face:focus-visible,
 	.face.on {
-		border-color: var(--dx-line-3);
+		border-color: var(--dx-ink-3);
 		color: var(--dx-ink);
 	}
 	.face:focus-visible {

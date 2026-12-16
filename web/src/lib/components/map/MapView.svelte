@@ -16,6 +16,7 @@
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { viewTab } from '#lib/dock.svelte.ts';
 	import ChatStack from './ChatStack.svelte';
 	import { dockChats } from './chats.ts';
 	import { NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
@@ -384,9 +385,10 @@
 			: null
 	);
 	const levelTint = (l: Familiarity | null) => (l === 'known' ? ink.accent : l === 'partial' ? ink.a3 : ink.a2);
-	// the route steps aside while Find what you know colours the map
-	const hereId = $derived(cells ? null : route.here);
-	const nextId = $derived(cells ? null : route.next);
+	// the route steps aside while Find what you know is on screen in the dock, asking about units
+	const asked = $derived(!!cells && ui.dock.isOpen(store.id) && ui.dock.at(store.id).active === viewTab('priming'));
+	const hereId = $derived(asked ? null : route.here);
+	const nextId = $derived(asked ? null : route.next);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -749,11 +751,11 @@
 		border-color: var(--dx-accent);
 		box-shadow: 0 0 0 1px var(--dx-accent);
 	}
-	/* You are here / Next / Start here, over the card's top-right corner */
+	/* You are here / Next / Start here, on the card's top edge at its right */
 	.pin {
 		position: absolute;
 		z-index: 3;
-		transform: translate(-100%, calc(-100% - 5px));
+		transform: translate(-100%, -50%);
 		padding: 4px 8px;
 		border: 1px solid var(--dx-accent);
 		border-radius: var(--dx-r-sm);
@@ -855,6 +857,11 @@
 		inline-size: 7px;
 		block-size: 7px;
 		background: var(--dx-accent-ink);
+	}
+	/* under a You are here / Next pin: the bottom corner */
+	.unit.here .due,
+	.unit.next .due {
+		inset-block: auto 8px;
 	}
 	/* a card's chats, hanging from its bottom edge; over later cards when their list opens */
 	.tab {

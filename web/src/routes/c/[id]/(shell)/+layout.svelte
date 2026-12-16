@@ -27,7 +27,6 @@
 	import { onMount, untrack } from 'svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
-	import Parallax from '#lib/dx/Parallax.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
@@ -298,7 +297,6 @@
 	{/if}
 {/snippet}
 
-<Parallax />
 {#snippet links(group: (typeof GROUPS)[number])}
 	{#each NAV.filter((n) => n.group === group) as n (n.label)}
 		{@const on = isOn(n.href)}

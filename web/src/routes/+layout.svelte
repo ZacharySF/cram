@@ -7,9 +7,9 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import Field from '#lib/dx/Field.svelte';
+	import Sky from '#lib/dx/Sky.svelte';
+	import CramMark from '#lib/dx/cram-mark.mjs';
 	import Palette, { type PaletteItem } from '#lib/dx/Palette.svelte';
-	import Parallax from '#lib/dx/Parallax.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import ReloadBar from '#lib/components/ReloadBar.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
@@ -40,6 +40,11 @@
 	});
 	$effect(() => {
 		document.documentElement.dataset.motion = theme.motion;
+	});
+	// the tab's icon is the mark in the theme's colours too
+	$effect(() => {
+		const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
+		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, stops: theme.mark }))}`;
 	});
 	// the Cat tutor's rainbow turns while it is on; with motion reduced it stays a still rainbow
 	$effect(() => {
@@ -160,11 +165,9 @@
 <svelte:window onkeydown={key} />
 
 <div class="dx root" style={cssVars()}>
-	<Field />
+	<Sky />
 	<div class="app">
 		{@render children()}
-		<!-- making a course over any page keeps the depth behind the sheet; Home and the course screens draw their own, so this one waits -->
-		{#if ui.newCourse}<Parallax />{/if}
 	</div>
 	{#if demo}<p class="demo dx-label" title="Showing built-in demo data, not your courses. Remove ?fixture=1 (or open with ?fixture=0) to use the real server.">Demo data</p>{/if}
 	{#if theme.cat}<div class="rainbow" aria-hidden="true"></div>{/if}

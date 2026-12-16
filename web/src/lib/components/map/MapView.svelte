@@ -22,18 +22,16 @@
 	import { NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
 	import { studyRoute } from './route.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
-	import { glowSweep, moduleHues } from './hues.ts';
-	import { paintGlows, rgbOf, type GlowFrame } from './glow.ts';
+	import { labelSweep, moduleHues } from './hues.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules as soft glows in the palette's hues with an ordered dither through them. A unit's chats hang from its card
-	 * as one tab; the chats about no unit sit in the Course chats tray in the corner. One accent path runs from the unit
-	 * you are on (You are here) to the one to study next (route.ts), or marks where to start. Scroll or drag the ground
-	 * to pan, zoom with Ctrl+wheel, pinch, or the buttons; Fit frames it. Click a unit to open its page, Shift-click to
-	 * select several, drag to pin it, double-click to unpin, Shift-drag from one unit to another to add a prerequisite.
-	 * Edges are focusable: Delete removes one. `from` is the unit whose page you came back from: the map starts at it
-	 * and marks it, its links lit.
+	 * modules named in the palette's hues. A unit's chats hang from its card as one tab; the chats about no unit sit in
+	 * the Course chats tray in the corner. One accent path runs from the unit you are on (You are here) to the one to
+	 * study next (route.ts), or marks where to start. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or
+	 * the buttons; Fit frames it. Click a unit to open its page, Shift-click to select several, drag to pin it,
+	 * double-click to unpin, Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete
+	 * removes one. `from` is the unit whose page you came back from: the map starts at it and marks it, its links lit.
 	 */
 	let { store, from, onopen }: { store: CourseStore; from: string | null; onopen: (id: string) => void } = $props();
 
@@ -68,46 +66,9 @@
 			return { key, a, b, back };
 		});
 	});
-	/** One glow colour per module, in the order modules first appear, so dragging units never swaps them; the first in
-	 * your accent when you picked one. The glows are baked, so they keep the chosen accent while the Cat tutor's rainbow
-	 * turns everything else. */
-	const bandCount = $derived(L.bands.length);
-	const hues = $derived(moduleHues(bandCount, glowSweep(ink.sweep, theme.ownAccent ? theme.p.accent : null)));
-	// the glows are baked into two bitmaps whenever the layout or colours change; panning and zooming only move them.
-	// A worker paints them on the transferred canvases, so a drag never waits on a repaint.
-	const glowColors = $derived(hues.map((h) => rgbOf(h.glow)));
-	let hazeCanvas = $state<HTMLCanvasElement>();
-	let dotCanvas = $state<HTMLCanvasElement>();
-	let glowAt = $state<GlowFrame | null>(null);
-	let glowWorker = $state<Worker | null>(null);
-	$effect(() => {
-		const haze = hazeCanvas;
-		const dots = dotCanvas;
-		if (!haze || !dots || !('transferControlToOffscreen' in haze)) return;
-		const w = new Worker(new URL('./glow.worker.ts', import.meta.url), { type: 'module' });
-		const a = haze.transferControlToOffscreen();
-		const b = dots.transferControlToOffscreen();
-		w.postMessage({ canvases: [a, b] }, [a, b]);
-		w.onmessage = (e: MessageEvent<GlowFrame>) => (glowAt = e.data);
-		glowWorker = w;
-		return () => {
-			w.terminate();
-			glowWorker = null;
-		};
-	});
-	$effect(() => {
-		const job = { bands: L.bands, colors: glowColors, bounds: L.bounds };
-		if (glowWorker) {
-			glowWorker.postMessage(job);
-			return;
-		}
-		// no OffscreenCanvas: paint here, once per frame at most
-		const haze = hazeCanvas;
-		const dots = dotCanvas;
-		if (!haze || !dots) return;
-		const id = requestAnimationFrame(() => (glowAt = paintGlows(haze, dots, job.bands, job.colors, job.bounds)));
-		return () => cancelAnimationFrame(id);
-	});
+	/** One label colour per module, in the order modules first appear, so dragging units never swaps them; the first in
+	 * your accent when you picked one. */
+	const hues = $derived(moduleHues(L.bands.length, labelSweep(ink.sweep, theme.ownAccent ? theme.p.accent : null)));
 
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
@@ -406,8 +367,6 @@
 	tabindex="0"
 >
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
-		<canvas class="glow" aria-hidden="true" bind:this={hazeCanvas} style:left={`${glowAt?.x ?? 0}px`} style:top={`${glowAt?.y ?? 0}px`} style:width={`${glowAt?.w ?? 0}px`} style:height={`${glowAt?.h ?? 0}px`}></canvas>
-		<canvas class="glow dots" aria-hidden="true" bind:this={dotCanvas} style:left={`${glowAt?.x ?? 0}px`} style:top={`${glowAt?.y ?? 0}px`} style:width={`${glowAt?.w ?? 0}px`} style:height={`${glowAt?.h ?? 0}px`}></canvas>
 		<svg class="lines" style:left={`${L.bounds.x - 40}px`} style:top={`${L.bounds.y - 40}px`} width={L.bounds.w + 80} height={L.bounds.h + 80} viewBox={`${L.bounds.x - 40} ${L.bounds.y - 40} ${L.bounds.w + 80} ${L.bounds.h + 80}`}>
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
@@ -624,13 +583,6 @@
 	.lines {
 		position: absolute;
 		overflow: visible;
-	}
-	.glow {
-		position: absolute;
-		pointer-events: none;
-	}
-	.glow.dots {
-		image-rendering: pixelated;
 	}
 	.module {
 		font-family: var(--dx-sans);

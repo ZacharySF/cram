@@ -23,7 +23,8 @@
 
 	$effect(() => {
 		const back = document.activeElement as HTMLElement | null;
-		const first = box?.querySelector<HTMLElement>('[autofocus], input, textarea, select, button:not(.close)');
+		// an [autofocus] control wins wherever it sits; else the first field or button
+		const first = box?.querySelector<HTMLElement>('[autofocus]') ?? box?.querySelector<HTMLElement>('input, textarea, select, button:not(.close)');
 		(first ?? box)?.focus();
 		return () => back?.focus?.();
 	});

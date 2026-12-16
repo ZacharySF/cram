@@ -12,7 +12,7 @@
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
 	import { LEVEL_WORD, isOpen, primable } from '#lib/priming.ts';
-	import { STATUS_WORD, topoOrder } from '#lib/model.ts';
+	import { STATUS_WORD, studiesUnit, topoOrder } from '#lib/model.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -53,7 +53,7 @@
 		const lesson = last?.kind === 'chat' ? g.chats.find((c) => c.id === last.chatId && c.role === 'tutor') : undefined;
 		const byId = new Map(g.units.map((u) => [u.id, u]));
 		const units = topoOrder(g.units, g.prereqs).map((id) => ({ id, status: stateOf.get(id)?.status ?? 'ready', startedAt: byId.get(id)?.startedAt ?? null }));
-		const planned = (store.plan.value?.days ?? []).flatMap((d) => d.items.flatMap((i) => ((i.kind === 'learn' || i.kind === 'onceOver') && !i.done && i.unitId ? [i.unitId] : [])));
+		const planned = (store.plan.value?.days ?? []).flatMap((d) => d.items.flatMap((i) => (studiesUnit(i.kind) && !i.done && i.unitId ? [i.unitId] : [])));
 		return studyRoute({ units, prereqs: g.prereqs, last: lesson?.unitIds ?? [], planned });
 	});
 	/** The route's edges in walking order, each marked when walked against its arrow (its motion runs backwards). */

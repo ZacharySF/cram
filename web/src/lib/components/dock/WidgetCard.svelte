@@ -10,7 +10,7 @@
 	import Thinking from '#lib/components/study/Thinking.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
-	import JustTellMe from '#lib/components/learning/live/JustTellMe.svelte';
+	import JustTellMe from './JustTellMe.svelte';
 	import type { StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**

@@ -10,15 +10,15 @@
 	import { KIND_ICON as ICON } from '#lib/components/crunch/kinds.ts';
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { PlanDay, PlanItem, PlanItemKind } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, openProveIt, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, openNotes, openProveIt, practice, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { dayStart, shortDate, time, weekday } from '#lib/format.ts';
 	import { PLAN_KIND_LABEL, isCrunch } from '#lib/model.ts';
 	import { examLine, sections, status } from '#lib/plan.ts';
 
 	/**
 	 * Plan & progress: the plan, which follows what is done by itself (one status line, then today, the next day and,
-	 * on request, every day to the exam), and below it how memory is holding (InsightsContent). Learn, Checkpoint,
-	 * today's Review and the rituals can be started from here.
+	 * on request, every day to the exam), and below it how memory is holding (InsightsContent). Learn, Notes,
+	 * practice quizzes, Checkpoint, today's Review and the rituals can be started from here.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -44,6 +44,8 @@
 	function act(item: PlanItem, i: number) {
 		if (item.kind === 'learn' && item.unitId) void learnWithTutor(store, item.unitId);
 		else if (item.kind === 'checkpoint' && item.unitId) newQuiz(store, 'checkpoint', [item.unitId]);
+		else if (item.kind === 'notes' && item.unitId) openNotes(store, item.unitId);
+		else if (item.kind === 'practice') practice(store, item.unitId, item.difficulty);
 		else if (item.kind === 'mock') newQuiz(store, 'mock', []);
 		else if (item.kind === 'review' && i === 0) reviewUnits(store.id);
 		else if (item.kind === 'consolidate') reviewUnits(store.id, g.states.filter((s) => s.status === 'fading').map((s) => s.unitId), true);
@@ -54,6 +56,8 @@
 		!item.done &&
 		((item.kind === 'learn' && !!item.unitId) ||
 			(item.kind === 'checkpoint' && !!item.unitId) ||
+			(item.kind === 'notes' && !!item.unitId) ||
+			item.kind === 'practice' ||
 			item.kind === 'mock' ||
 			item.kind === 'consolidate' ||
 			item.kind === 'prime' ||

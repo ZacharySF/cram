@@ -46,6 +46,8 @@ import type {
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	RecipeSuggestion,
+	SuggestionAnswer,
 	LessonProgress,
 	LessonResponse,
 	Friends,
@@ -97,9 +99,6 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	TtsRequest,
-	TuneAnswer,
-	TuneQuestion,
-	TuneResult,
 	Transcriber,
 	Transcript,
 	SourcePatch,
@@ -275,15 +274,16 @@ export interface Api {
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
 	localProfile(): Promise<LocalProfile | null>;
 	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
-	/** The twelve dials, their groups and the named learning types (the one copy). */
+	/** The recipes, chat styles and comfort settings (the one copy). */
 	learningCatalog(): Promise<LearningCatalog>;
-	/** The learner's learning type, after the dials learned from any finished tutor session; `null` until they set a dial or start from a type. */
+	/** How the learner learns; `null` until they pick a recipe. */
 	learning(): Promise<LearningProfile | null>;
-	/** Turns dials (one `DialMove` each), loads a named type's dials, or undoes a move; the promises follow the dials. */
+	/** Any part of the profile; the first patch makes it. A new recipe brings its own tweaks. */
 	patchLearning(body: LearningPatch): Promise<LearningProfile>;
-	/** The one tuning question after this tutor chat, or `null` (nothing to ask, or already asked). */
-	tuneQuestion(chatId: string): Promise<TuneQuestion | null>;
-	answerTune(body: TuneAnswer): Promise<TuneResult>;
+	/** The one recipe switch CRAM suggests now, with why; `null` when nothing holds. */
+	learningSuggestion(): Promise<RecipeSuggestion | null>;
+	/** Switch to the suggested recipe, or Keep (that suggestion stays quiet for two weeks). */
+	answerSuggestion(body: SuggestionAnswer): Promise<LearningProfile>;
 	/**
 	 * Uploads the profile photo (PNG, JPEG or WebP, at most 5 MB) in place of the last one; `onProgress` hears the
 	 * share sent so far (0–1). Signed in without a profile on this computer, one is made from the online account.
@@ -586,8 +586,8 @@ export const http: Api = {
 	learningCatalog: () => call('GET', '/learning/catalog'),
 	learning: () => call('GET', '/learning'),
 	patchLearning: (b) => call('PATCH', '/learning', b),
-	tuneQuestion: (chatId) => call('GET', `/learning/tune?chat=${enc(chatId)}`),
-	answerTune: (b) => call('POST', '/learning/tune', b),
+	learningSuggestion: () => call('GET', '/learning/suggestion'),
+	answerSuggestion: (b) => call('POST', '/learning/suggestion', b),
 	putLocalPhoto: (photo, onProgress) => upload('PUT', '/profile/local/photo', photo, onProgress),
 	deleteLocalPhoto: () => call('DELETE', '/profile/local/photo'),
 	patchMe: (b) => call('PATCH', '/account/me', b),

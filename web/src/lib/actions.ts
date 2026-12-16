@@ -8,7 +8,9 @@ import { page } from '$app/state';
 import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
 import { live, message } from './api/events.svelte.ts';
-import type { Chat, ChatRole, CramSession, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
+import type { Chat, ChatRole, CramSession, Difficulty, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
+import { unitHref } from './components/unit/unit.ts';
+import { learning } from './learning.svelte.ts';
 import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { minutes, pct } from './format.ts';
@@ -120,10 +122,22 @@ export function reviewUnits(courseId: string, unitIds: string[] = [], extra = fa
 	void goto(`/c/${courseId}/review${s ? `?${s}` : ''}`);
 }
 
-export function newQuiz(store: CourseStore, kind: QuizKind, unitIds: string[]): void {
+export function newQuiz(store: CourseStore, kind: QuizKind, unitIds: string[], difficulty?: Difficulty): void {
 	const course = store.graph.value?.course;
 	if (!course) return;
-	ui.quizSheet = { courseId: store.id, config: defaultQuizConfig(kind, unitIds, course) };
+	const config = defaultQuizConfig(kind, unitIds, course);
+	ui.quizSheet = { courseId: store.id, config: difficulty ? { ...config, difficulty } : config };
+}
+
+/** A plan's Notes step: the unit page at its notes; the unit counts as started, so the step is done. */
+export function openNotes(store: CourseStore, unitId: string): void {
+	api.startUnit(unitId).catch((e: unknown) => ui.say(`Couldn’t mark the unit started: ${message(e)}`));
+	void goto(`${unitHref(store.id, unitId)}#notes`);
+}
+
+/** A plan's Practice step: a practice quiz on its unit (or what has been learned), as hard as the step says. */
+export function practice(store: CourseStore, unitId: string | null, difficulty?: Difficulty | null): void {
+	newQuiz(store, 'practice', unitId ? [unitId] : [], difficulty ?? undefined);
 }
 
 /**
@@ -280,6 +294,12 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 		case 'checkpoint':
 			if (b.unitId) newQuiz(store, 'checkpoint', [b.unitId]);
 			break;
+		case 'notes':
+			if (b.unitId) openNotes(store, b.unitId);
+			break;
+		case 'practice':
+			practice(store, b.unitId, null);
+			break;
 		case 'proveIt':
 			void openProveIt(store);
 			break;
@@ -353,6 +373,11 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 				if (uid && !g.chats.some((c) => c.id === here && c.role === 'tutor' && c.unitIds.includes(uid)))
 					return { label: `Learn: ${title(uid)}`, detail: `about ${minutes(item.minutes)} with the tutor`, run: () => void learnWithTutor(store, uid), unitIds: [uid] };
 				break;
+			case 'notes':
+				if (uid) return { label: `Notes: ${title(uid)}`, detail: `about ${minutes(item.minutes)}`, run: () => openNotes(store, uid), unitIds: [uid] };
+				break;
+			case 'practice':
+				return { label: item.title, detail: `about ${minutes(item.minutes)}`, run: () => practice(store, uid, item.difficulty) };
 			case 'review':
 			case 'recap':
 			case 'warmup':
@@ -413,6 +438,8 @@ export function resumeStep(store: CourseStore): Step | null {
 		case 'chat': {
 			const c = g.chats.find((x) => x.id === last.chatId);
 			if (!c) return null;
+			// a recipe without the tutor never sends Continue into a chat
+			if (c.role === 'tutor' && learning.profile?.tweaks.chat === false) return null;
 			const log = store.messagesOf(c.id).value;
 			const label = `${ROLE_LABEL[c.role]}: ${c.title}`;
 			if (c.role !== 'tutor') {

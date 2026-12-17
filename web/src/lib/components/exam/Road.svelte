@@ -7,7 +7,7 @@
 	import { KIND_ICON as ICON } from '#lib/components/crunch/kinds.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Plan, PlanItem, PlanItemKind } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, openNotes, openProveIt, practice, reviewUnits, startPriming } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, openNotes, openProveIt, openShaky, practice, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { reducedMotion } from '#lib/dx/dither.ts';
 	import { dayStart, shortDate, time, weekday } from '#lib/format.ts';
 	import { PLAN_KIND_LABEL } from '#lib/model.ts';
@@ -77,7 +77,8 @@
 	function act(item: PlanItem, i: number) {
 		if (item.kind === 'learn' && item.unitId) void learnWithTutor(store, item.unitId);
 		else if (item.kind === 'checkpoint' && item.unitId) newQuiz(store, 'checkpoint', [item.unitId]);
-		else if (item.kind === 'notes' && item.unitId) openNotes(store, item.unitId);
+		else if (item.kind === 'notes' && item.unitId) void openNotes(store, item.unitId);
+		else if (item.kind === 'shaky' && item.unitId) openShaky(store, item.unitId);
 		else if (item.kind === 'practice') practice(store, item.unitId, item.difficulty);
 		else if (item.kind === 'mock') newQuiz(store, 'mock', []);
 		else if (item.kind === 'review' && i === 0) reviewUnits(store.id);
@@ -89,7 +90,7 @@
 		!item.done &&
 		((item.kind === 'learn' && !!item.unitId) ||
 			(item.kind === 'checkpoint' && !!item.unitId) ||
-			(item.kind === 'notes' && !!item.unitId) ||
+			((item.kind === 'notes' || item.kind === 'shaky') && !!item.unitId) ||
 			item.kind === 'practice' ||
 			item.kind === 'mock' ||
 			item.kind === 'consolidate' ||

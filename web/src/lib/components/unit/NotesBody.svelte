@@ -1,14 +1,16 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import Figure from '#lib/components/figure/Figure.svelte';
 	import NotesExample from './NotesExample.svelte';
-	import { linkCitations, partAnchor, type Form, type Notes } from './notes.ts';
+	import { linkCitations, partAnchor, type Form, type Notes, type Part } from './notes.ts';
 
 	/**
 	 * A unit's notes in one form, part by part. Every block reads in full; in Interactive notes worked examples reveal a
-	 * step at a time. Citations open the reader at their page, their quote as the link's tip.
+	 * step at a time. Citations open the reader at their page, their quote as the link's tip. `partFoot` closes each
+	 * part (Got it / Shaky).
 	 */
-	let { notes, form, courseId }: { notes: Notes; form: Form; courseId: string } = $props();
+	let { notes, form, courseId, partFoot }: { notes: Notes; form: Form; courseId: string; partFoot?: Snippet<[Part, number]> } = $props();
 
 	const md = (s: string) => linkCitations(s, courseId);
 	const fenced = (lang: string, code: string) => `\`\`\`${lang}\n${code}\n\`\`\``;
@@ -53,6 +55,7 @@
 					</div>
 				{/if}
 			{/each}
+			{@render partFoot?.(p, i)}
 		</section>
 	{/each}
 </div>

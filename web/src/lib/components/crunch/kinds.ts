@@ -18,6 +18,7 @@ import FileCheck from '@lucide/svelte/icons/file-check';
 import Coffee from '@lucide/svelte/icons/coffee';
 import BookOpen from '@lucide/svelte/icons/book-open';
 import PencilLine from '@lucide/svelte/icons/pencil-line';
+import BookAlert from '@lucide/svelte/icons/book-alert';
 import type { PlanItemKind } from '#lib/api/bindings.ts';
 
 export const KIND_ICON = {
@@ -36,5 +37,6 @@ export const KIND_ICON = {
 	lastLook: ScrollText,
 	warmup: Sunrise,
 	miniMock: FileCheck,
-	break: Coffee
+	break: Coffee,
+	shaky: BookAlert
 } satisfies Record<PlanItemKind, unknown>;

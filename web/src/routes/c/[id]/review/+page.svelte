@@ -357,7 +357,6 @@
 										disabled={needSure}
 										aria-label="Your answer"
 									></textarea>
-									{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
 								</div>
 							{/if}
 						{/snippet}
@@ -367,6 +366,14 @@
 								<div class="question"><Markdown text={clozeShow(card.front)} /></div>
 							{:else}
 								<div class="asked"><Markdown text={card.front} /></div>
+							{/if}
+							<!-- a check turns the card over even when it fails, so its error is said here, on the side in view -->
+							{#if checkError}
+								<div class="dx-error" role="alert">
+									<span>Couldn’t check it: {checkError}</span>
+									<button type="button" class="dx-link" disabled={checking} onclick={runCheck}>{checking ? 'Checking…' : 'Try again'}</button>
+									<button type="button" class="dx-link" onclick={() => (checkError = null)}>Grade it myself</button>
+								</div>
 							{/if}
 							{#if check}
 								<p class="verdict {check.verdict}">

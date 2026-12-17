@@ -17,7 +17,6 @@ export const SECTIONS = [
 	{ id: 'unlocking', name: 'Unlocking', save: true },
 	{ id: 'agents', name: 'Agents', save: true },
 	{ id: 'device', name: 'This device', save: false },
-	{ id: 'account', name: 'Account', save: false },
 	{ id: 'delete', name: 'Delete course', save: false }
 ] as const satisfies readonly { id: string; name: string; save: boolean; more?: boolean }[];
 

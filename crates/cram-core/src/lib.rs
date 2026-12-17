@@ -2,6 +2,7 @@
 //!
 //! No IO, no clock (time is a parameter), no randomness (fuzz is hashed from ids).
 
+pub mod bank;
 pub mod crunch;
 pub mod figure;
 pub mod fsrs;

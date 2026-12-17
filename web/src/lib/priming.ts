@@ -77,22 +77,3 @@ export function readyLine(before: string | null, after: string | null): string |
 	return `Ready by ${day(after)} instead of ${day(before)}.`;
 }
 
-/** What a unit's prior means, in one sentence, plus the objectives a refresher teaches. */
-export function priorWords(u: Unit): { text: string; objectives: string[] } | null {
-	const p = u.prior;
-	if (!p) return null;
-	switch (p.level) {
-		case 'known':
-			if (u.testedOut || p.source === 'proven') return { text: 'You proved you know this. No lesson needed.', objectives: [] };
-			if (p.source === 'inferred') return { text: 'You likely know this: you knew what builds on it. A short Prove it check confirms it.', objectives: [] };
-			return { text: 'You knew this. No lesson; a short Prove it check confirms it.', objectives: [] };
-		case 'partial':
-			return p.missedObjectives.length
-				? { text: 'You knew most of this; the refresher covers:', objectives: p.missedObjectives }
-				: { text: 'You knew some of this, so the refresher is shorter than the full lesson.', objectives: [] };
-		case 'new':
-			if (p.source === 'unreached') return { text: 'Not reached when you checked, so it’s planned as new.', objectives: [] };
-			if (p.source === 'inferred') return { text: 'New to you: it builds on something you haven’t learned yet.', objectives: [] };
-			return { text: 'New to you. The full lesson is planned.', objectives: [] };
-	}
-}

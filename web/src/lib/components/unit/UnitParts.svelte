@@ -11,7 +11,17 @@
 	 * and kept in sight, since on a narrow screen the pills scroll sideways in one row. At the end, Narrow / Wide: the
 	 * page's width on this device (`theme.width`, also in Settings › This device).
 	 */
-	let { parts, cards }: { parts: { id: string; title: string }[]; /** `null` with flashcards off */ cards: number | null } = $props();
+	let {
+		parts,
+		cards,
+		oncards
+	}: {
+		parts: { id: string; title: string }[];
+		/** `null` with flashcards off */
+		cards: number | null;
+		/** the Cards pill was picked: the page opens its folded cards before the jump lands */
+		oncards?: () => void;
+	} = $props();
 
 	let pills = $state<HTMLElement>();
 	let current = $state<string | null>(null);
@@ -46,7 +56,16 @@
 		{:else}
 			<a href="#notes" class="pill" class:cur={current === 'notes'} aria-current={current === 'notes' ? 'location' : undefined} onclick={jump}>Notes</a>
 		{/if}
-		{#if cards !== null}<a href="#cards" class="pill" class:cur={current === 'cards'} aria-current={current === 'cards' ? 'location' : undefined} onclick={jump}>Cards · {cards}</a>{/if}
+		{#if cards !== null}<a
+				href="#cards"
+				class="pill"
+				class:cur={current === 'cards'}
+				aria-current={current === 'cards' ? 'location' : undefined}
+				onclick={(e) => {
+					oncards?.();
+					jump(e);
+				}}>Cards · {cards}</a
+			>{/if}
 	</nav>
 	<button type="button" class="width" title={narrow ? 'Wide' : 'Narrow'} aria-label={narrow ? 'Wide' : 'Narrow'} onclick={toggle}>
 		{#if narrow}<UnfoldHorizontal aria-hidden="true" />{:else}<FoldHorizontal aria-hidden="true" />{/if}

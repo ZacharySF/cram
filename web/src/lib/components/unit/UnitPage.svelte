@@ -19,41 +19,36 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Route from '@lucide/svelte/icons/route';
 	import Button from '#lib/dx/Button.svelte';
-	import Meter from '#lib/dx/Meter.svelte';
-	import Segmented from '#lib/dx/Segmented.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
-	import { ink, theme } from '#lib/dx/theme.svelte.ts';
+	import { theme } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Familiarity, UnitStatus } from '#lib/api/bindings.ts';
+	import type { UnitStatus } from '#lib/api/bindings.ts';
 	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
 	import { ancestors } from '#lib/model.ts';
-	import { pct, recallWords } from '#lib/format.ts';
-	import { LEVELS, priorWords } from '#lib/priming.ts';
 	import { studies } from '#lib/options.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import UnitMenu, { type Icon, type MenuItem } from './UnitMenu.svelte';
 	import UnitCards from './UnitCards.svelte';
 	import UnitForm from './UnitForm.svelte';
 	import UnitLinks from './UnitLinks.svelte';
-	import SourceMark from './SourceMark.svelte';
 	import UnitNotes from './UnitNotes.svelte';
 	import UnitGoals from './UnitGoals.svelte';
 	import UnitParts from './UnitParts.svelte';
 	import LevelChip from './LevelChip.svelte';
-	import UnitMistakes from './UnitMistakes.svelte';
 	import { parseNotes, partAnchor, type Form } from './notes.ts';
+	import { foldOpen } from './fold.ts';
 	import { goalRows, nextStep, type Next } from './goals.ts';
 	import Staircase from '#lib/components/levels/Staircase.svelte';
-	import { aboutLine, recallNote, unitHref } from './unit.ts';
+	import { aboutLine, unitHref } from './unit.ts';
 
 	/**
 	 * A unit's own page. A short head: its level as a chip (which opens the staircase under the head), its title, one
 	 * line about it, the one step to take now and More (the other steps, every other way to study it, and changing the
 	 * unit itself). Then its summary cut to two lines, its goals folded under one line, a bar of the notes' parts that
-	 * stays on top, the notes (`#notes`) and its cards (`#cards`); at the end your recall, what you knew before, its
-	 * sources and the pages the notes were written from, and its place on the map. Wide, or a centred readable column (`theme.width`). The route keys it on the unit, so another unit starts fresh.
+	 * stays on top, the notes (`#notes`) and its cards (`#cards`). Wide, or a centred readable column (`theme.width`).
+	 * The route keys it on the unit, so another unit starts fresh.
 	 */
 	let { store, unitId }: { store: CourseStore; unitId: string } = $props();
 	const hid = $props.id();
@@ -64,22 +59,21 @@
 	const status = $derived<UnitStatus>(st?.status ?? 'ready');
 	const blockers = $derived(st?.blockedBy ?? []);
 	const agentOff = $derived(live.agent.value?.available === false);
-	const exam = $derived(g.course.examAt !== null);
 	const quick = $derived(g.course.quick ?? false);
 	const opts = $derived(studies(g.course));
 	// what you knew before, and checking or proving it: not on a quick cram, nor with the pretest off
 	const placing = $derived(!quick && opts.pretest);
 	const proven = $derived(!!unit && (unit.testedOut || unit.masteredAt !== null));
 	const knewIt = $derived(placing && !proven && unit?.prior?.level === 'known');
-	const prior = $derived(unit ? priorWords(unit) : null);
 	const branch = $derived(ancestors(g.prereqs, unitId));
-	const needs = $derived(g.prereqs.filter((p) => p.to === unitId).map((p) => p.from));
-	const unlocks = $derived(g.prereqs.filter((p) => p.from === unitId).map((p) => p.to));
 	// a lesson on it was started: Learn goes back to it
 	const tutorChat = $derived(g.chats.some((c) => c.role === 'tutor' && c.parentId === null && c.unitIds.includes(unitId)));
 	const started = $derived(status === 'learning' || tutorChat);
-	const refs = $derived((unit?.sourceRefs ?? []).map((r) => ({ ...r, source: g.sources.find((s) => s.id === r.sourceId) })));
-	const target = $derived(g.course.settings.targetRetention);
+
+	// its cards, folded under one line unless this device kept them open; the Cards pill and Add a card open them
+	const CARDS_KEY = 'cram.unit.cards';
+	let cardsOpen = $state(foldOpen(localStorage.getItem(CARDS_KEY)));
+	$effect(() => localStorage.setItem(CARDS_KEY, cardsOpen ? 'open' : 'folded'));
 
 	// ── its notes: the form read last is kept for every unit ──
 	const FORM_KEY = 'cram.notes.form';
@@ -265,21 +259,6 @@
 		}
 	}
 
-	let priorBusy = $state(false);
-	async function setPrior(level: Familiarity) {
-		if (!unit) return;
-		priorBusy = true;
-		try {
-			const u = await api.patchPrior(unit.id, { level });
-			const i = g.units.findIndex((x) => x.id === u.id);
-			if (i >= 0) g.units[i] = u;
-		} catch (err) {
-			ui.say(`Couldn’t change it: ${message(err)}`);
-		} finally {
-			priorBusy = false;
-		}
-	}
-
 	let removing = $state(false);
 	async function removeUnit() {
 		if (!unit) return;
@@ -298,8 +277,8 @@
 
 </script>
 
-{#snippet unitLinks(ids: string[], waitingOn: string[] = [])}
-	{#each ids as id, i (id)}{i > 0 ? (i === ids.length - 1 ? ' and ' : ', ') : ''}<a href={unitHref(store.id, id)} class:waiting={waitingOn.includes(id)} title={waitingOn.includes(id) ? 'Not mastered yet' : undefined}>{title(id)}</a>{/each}
+{#snippet unitLinks(ids: string[])}
+	{#each ids as id, i (id)}{i > 0 ? (i === ids.length - 1 ? ' and ' : ', ') : ''}<a href={unitHref(store.id, id)}>{title(id)}</a>{/each}
 {/snippet}
 
 <section class="screen dx-pane" class:narrow={theme.width === 'narrow'} aria-label={unit ? `Unit: ${unit.title}` : 'Unit'}>
@@ -367,96 +346,11 @@
 		{/if}
 
 		{#if goals.length}<UnitGoals rows={goals} />{/if}
-		<UnitParts {parts} cards={cardCount} />
+		<UnitParts {parts} cards={cardCount} oncards={() => (cardsOpen = true)} />
 
 		<UnitNotes {store} {unitId} {notes} {parsed} bind:form {agentOff} />
 
-		{#if opts.flashcards}<div id="cards"><UnitCards {store} {unit} bind:adding /></div>{/if}
-
-		<div class="info">
-			{#if opts.flashcards}
-				<section class="recall" aria-labelledby={`${hid}-recall`}>
-					<h2 id={`${hid}-recall`} class="dx-label">Your recall</h2>
-					<div class="figure-row">
-						<span class="dx-figure">{st?.recall != null ? pct(st.recall) : '–'}</span>
-						<span class="dx-soft">{recallWords(st?.recall)}</span>
-					</div>
-					<Meter
-						value={st?.recall ?? 0}
-						mark={target}
-						color={status === 'fading' ? ink.a2 : undefined}
-						label={`Recall ${st?.recall != null ? pct(st.recall) : 'not measured yet'}, target ${pct(target)}`}
-					/>
-					<p class="dx-faint small">{recallNote(st, exam)}</p>
-				</section>
-			{/if}
-
-			<UnitMistakes {store} {unitId} />
-
-			{#if placing}
-				<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>
-					<h2 id={`${hid}-prior`} class="dx-label">What you knew before</h2>
-					{#if prior}
-						<p class="small dx-soft">{prior.text}</p>
-						{#if prior.objectives.length}
-							<ul class="missed small">
-								{#each prior.objectives as o, i (i)}<li><Markdown text={o} inline /></li>{/each}
-							</ul>
-						{/if}
-					{:else}
-						<p class="small dx-soft">Not checked yet. <button type="button" class="dx-link" onclick={() => void check([unitId])}>Find what you know</button> asks a few questions about it.</p>
-					{/if}
-					{#if unit.prior && !proven}
-						<div class="change" aria-busy={priorBusy || undefined}>
-							<Segmented options={LEVELS} value={unit.prior.level} onchange={setPrior} label="What you know of this unit" />
-						</div>
-					{/if}
-				</section>
-			{/if}
-
-			{#if notes?.check?.read.length}
-				<section class="block" aria-labelledby={`${hid}-read`}>
-					<h2 id={`${hid}-read`} class="dx-label">Notes written from</h2>
-					<ul class="read">
-						{#each notes.check.read as r, i (i)}<li>{r}</li>{/each}
-					</ul>
-				</section>
-			{/if}
-
-			<section class="block" aria-labelledby={`${hid}-sources`}>
-				<h2 id={`${hid}-sources`} class="dx-label">Sources</h2>
-				{#if refs.length}
-					<ul class="refs">
-						{#each refs as r, i (i)}
-							<li>
-								<a class="ref dx-dith" href={api.sourceUrl(r.sourceId)} target="_blank" rel="noreferrer">
-									<span class="icon"><SourceMark source={r.source} /></span>
-									<span class="where">
-										<span class="src">{r.source?.name ?? 'A removed source'}</span>
-										{#if r.locator}<span class="dx-faint small">{r.locator}</span>{/if}
-									</span>
-								</a>
-							</li>
-						{/each}
-					</ul>
-				{:else}
-					<p class="small dx-faint">No sources linked to it.</p>
-				{/if}
-			</section>
-
-			{#if g.units.length > 1}
-				<section class="block" aria-labelledby={`${hid}-map`}>
-					<div class="label-row">
-						<h2 id={`${hid}-map`} class="dx-label">On the map</h2>
-						<button type="button" class="dx-link change-links" onclick={() => (linking = true)}>Change</button>
-					</div>
-					<p class="dx-soft small">
-						{#if needs.length}Needs <b>{@render unitLinks(needs, blockers)}</b> first.{:else}Nothing needs to come first.{/if}
-						{#if unlocks.length}Unlocks <b>{@render unitLinks(unlocks)}</b>.{:else}It unlocks nothing yet.{/if}
-					</p>
-				</section>
-			{/if}
-		</div>
+		{#if opts.flashcards}<div id="cards"><UnitCards {store} {unit} bind:adding bind:open={cardsOpen} /></div>{/if}
 	{/if}
 </section>
 
@@ -564,11 +458,6 @@
 		align-items: center;
 		gap: 8px;
 	}
-	.block {
-		display: grid;
-		gap: 10px;
-		align-content: start;
-	}
 	.sum {
 		display: grid;
 		justify-items: start;
@@ -591,26 +480,6 @@
 	.more {
 		font-size: 12px;
 	}
-	/* the facts about it, side by side at the end */
-	.info {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-		align-items: start;
-		gap: 32px 40px;
-		margin-block-start: 20px;
-		padding-block-start: 32px;
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.read {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 4px;
-		font: 12px var(--dx-mono);
-		color: var(--dx-accent-ink);
-		overflow-wrap: anywhere;
-	}
 	.why {
 		display: grid;
 		gap: 4px;
@@ -625,96 +494,6 @@
 		vertical-align: -2px;
 		margin-inline-end: 6px;
 		color: var(--dx-ink-3);
-	}
-	.recall {
-		display: grid;
-		gap: 12px;
-		padding: 18px 20px 20px;
-		background: var(--dx-sunk);
-		border: 1px solid var(--dx-line);
-	}
-	.figure-row {
-		display: flex;
-		align-items: baseline;
-		gap: 12px;
-	}
-	.small {
-		margin: 0;
-		font-size: 13px;
-		line-height: 1.5;
-	}
-	.missed {
-		padding-inline-start: 1.1em;
-		color: var(--dx-ink-2);
-	}
-	.prior.known .change,
-	.prior.partial .change {
-		margin-block-start: 2px;
-	}
-	.change[aria-busy='true'] {
-		opacity: 0.6;
-		pointer-events: none;
-	}
-	.refs {
-		list-style: none;
-		margin: 0 -8px;
-		padding: 0;
-		display: grid;
-		gap: 2px;
-	}
-	.ref {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 5px 8px;
-		border-radius: var(--dx-r);
-		color: inherit;
-	}
-	.ref:hover {
-		text-decoration: none;
-	}
-	.icon {
-		position: relative;
-		flex: none;
-		inline-size: 48px;
-		block-size: 36px;
-		overflow: hidden;
-		border: 1px solid var(--dx-line);
-	}
-	.where {
-		display: grid;
-		min-inline-size: 0;
-	}
-	.src {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: 14px;
-		color: var(--dx-ink);
-	}
-	.label-row {
-		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 12px;
-	}
-	.change-links {
-		font-size: 11px;
-	}
-	b {
-		font-weight: 600;
-		color: var(--dx-ink);
-	}
-	b a {
-		color: var(--dx-ink);
-		text-decoration: underline dotted var(--dx-line-3);
-		text-underline-offset: 0.25em;
-	}
-	b a:hover {
-		color: var(--dx-accent-ink);
-	}
-	a.waiting {
-		text-decoration-color: var(--dx-a2);
 	}
 	@container (max-width: 1180px) {
 		.screen {

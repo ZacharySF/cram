@@ -165,7 +165,6 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
         .merge(crate::levels::routes())
-        .merge(crate::habits::routes())
         .merge(crate::notes_study::routes())
         .merge(crate::flags::routes())
         .fallback(|| async { ApiErr::not_found("API route") });

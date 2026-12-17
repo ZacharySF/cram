@@ -34,7 +34,7 @@
 	import { time } from '#lib/format.ts';
 	import { ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import { activityRuns } from './activity.ts';
+	import { activityRuns, quizLink } from './activity.ts';
 	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
@@ -237,6 +237,13 @@
 				{/if}
 				{#if m.author === 'system' && runs.has(m.id) && !opened.has(runs.get(m.id)?.head ?? '')}
 					<!-- folded into its run's line -->
+				{:else if m.author === 'system' && quizLink(m.text)}
+					{@const q = quizLink(m.text)!}
+					<a class="quiz-tile" href={q.href}>
+						<span class="tt">{q.title}</span>
+						<span class="ts">A quiz the chat made</span>
+						<span class="tg">Start ›</span>
+					</a>
 				{:else if m.author === 'system'}
 					<p class="tool" class:bad={m.tool ? !m.tool.ok : false}>
 						{#if !m.tool || m.tool.ok}<Wrench size={12} aria-hidden="true" />{:else}<CircleAlert size={12} aria-hidden="true" />{/if}
@@ -439,6 +446,47 @@
 	.msg > .agent {
 		padding-inline-start: 14px;
 		border-inline-start: 2px solid var(--role);
+	}
+	/* a quiz the chat made: a big tile with Start, a dithered band of the accents along its foot */
+	.quiz-tile {
+		position: relative;
+		isolation: isolate;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 2px 12px;
+		padding: 14px 14px 18px;
+		background: var(--dx-pane-2);
+		border: 1px solid var(--dx-line-2);
+		color: var(--dx-ink);
+		text-decoration: none;
+	}
+	.quiz-tile::after {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 62% 0 0;
+		background-image: var(--dx-dot-hover);
+		background-size: var(--dx-dot-hover-size);
+		image-rendering: pixelated;
+		opacity: 0.7;
+	}
+	.quiz-tile:hover {
+		border-color: var(--dx-chat);
+	}
+	.quiz-tile .tt {
+		font: 18px/1.2 var(--dx-pixel);
+	}
+	.quiz-tile .ts {
+		grid-row: 2;
+		font: 11.5px/1.4 var(--dx-mono);
+		color: var(--dx-ink-2);
+	}
+	.quiz-tile .tg {
+		grid-row: 1 / 3;
+		grid-column: 2;
+		align-self: center;
+		font: 600 13px var(--dx-mono);
+		color: var(--dx-chat);
 	}
 	.msg.folded {
 		display: none;

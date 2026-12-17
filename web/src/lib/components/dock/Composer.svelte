@@ -220,7 +220,7 @@
 	}
 	.prompt {
 		align-self: flex-end;
-		padding: 0 2px 7px 6px;
+		padding: 0 2px 11px 6px;
 		font: 600 17px/1 var(--dx-mono);
 		color: var(--dx-chat);
 		user-select: none;

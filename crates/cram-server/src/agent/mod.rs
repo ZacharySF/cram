@@ -463,4 +463,49 @@ mod tests {
         let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.effort).expect("spec");
         assert!(spec.args.windows(2).any(|w| w == ["--thinking", "low"]));
     }
+
+    #[tokio::test]
+    async fn an_empty_chat_changes_role_in_place_but_one_with_messages_cannot() {
+        let (app, _) = app();
+        let course = course(&app, Effort::Normal).await;
+        let new = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Guide,
+            unit_ids: vec![],
+            message: String::new(),
+            effort: None,
+        };
+        let chat = chat::create(&app, new).await.expect("chat");
+        assert_eq!(chat.title, "Questions");
+        let to = |role| contract::ChatPatch { role: Some(role), ..Default::default() };
+        let builder = chat::patch(&app, chat.id.clone(), to(ChatRole::Builder)).await.expect("switched");
+        assert_eq!(builder.role, ChatRole::Builder);
+        assert_eq!(builder.title, "Building the map", "named for its new role");
+
+        let id = chat.id.clone();
+        app.db
+            .call(move |c| {
+                let m = contract::ChatMessage {
+                    id: crate::app::new_id(),
+                    chat_id: id,
+                    author: contract::Author::Learner,
+                    text: "Split the first unit".into(),
+                    tool: None,
+                    widget: None,
+                    at: crate::app::now_ms(),
+                    entry_id: String::new(),
+                    lesson: None,
+                    outline: None,
+                    images: Vec::new(),
+                };
+                crate::db::insert_message(c, &m)
+            })
+            .await
+            .expect("message");
+        let err = chat::patch(&app, chat.id.clone(), to(ChatRole::Tutor)).await.expect_err("mid-conversation");
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        let id = chat.id.clone();
+        let stored = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("stored");
+        assert_eq!(stored.chat.role, ChatRole::Builder, "unchanged");
+    }
 }

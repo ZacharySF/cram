@@ -156,7 +156,22 @@ export function markColours(p: Palette, chat: string): { stops: [string, string,
 	return { stops: [p.accent, p.accent, chat], dot: chat };
 }
 
+/**
+ * Words and icons on an accent fill (Send, a chosen key): a near-black of the palette, dark enough for 4.5:1 or more
+ * against any accent or chat colour on offer (all of them light, at 0.72 lightness or more).
+ */
+export const onAccent = (p: Palette) => neutral(p, 0.17, 2);
+
 /** The palette as `--dx-*` variables: lab.css derives every neutral token from `--dx-h` and `--dx-c` on a `.dx`. */
 export function paletteVars(p: Palette, accent = p.accent, accentInk = p.accentInk): string[] {
-	return [`--dx-h: ${p.h}`, `--dx-c: ${p.c}`, `--dx-a1: ${p.a1}`, `--dx-a2: ${p.a2}`, `--dx-a3: ${p.a3}`, `--dx-accent: ${accent}`, `--dx-accent-ink: ${accentInk}`];
+	return [
+		`--dx-h: ${p.h}`,
+		`--dx-c: ${p.c}`,
+		`--dx-a1: ${p.a1}`,
+		`--dx-a2: ${p.a2}`,
+		`--dx-a3: ${p.a3}`,
+		`--dx-accent: ${accent}`,
+		`--dx-accent-ink: ${accentInk}`,
+		`--dx-on-accent: ${onAccent(p)}`
+	];
 }

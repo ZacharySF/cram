@@ -14,9 +14,11 @@ const md = new Marked({
 			if (lang === 'mermaid') return `<div class="mermaid" data-src="${esc(text)}"><pre><code>${esc(text)}</code></pre></div>`;
 			return highlight(text, lang);
 		},
-		link({ href, text }: Tokens.Link) {
+		link({ href, title, text }: Tokens.Link) {
 			const external = /^https?:/i.test(href);
-			return `<a href="${esc(href)}"${external ? ' target="_blank" rel="noreferrer"' : ''}>${text}</a>`;
+			// a notes citation's title is the quote from its page
+			const tip = title ? ` title="${esc(title)}"` : '';
+			return `<a href="${esc(href)}"${tip}${external ? ' target="_blank" rel="noreferrer"' : ''}>${text}</a>`;
 		}
 	}
 });

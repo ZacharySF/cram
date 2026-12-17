@@ -101,6 +101,29 @@ fn a_mistake_reads_its_choice_answers_as_text_and_clips_long_parts() {
     assert_eq!(remember(&q, "0", "You dropped y′.").why, "You dropped y′.", "the grader's feedback wins");
 }
 
+#[test]
+fn a_clipped_part_never_ends_inside_math() {
+    let q = Question {
+        id: "q".into(),
+        unit_id: "u".into(),
+        kind: QuestionKind::Short,
+        prompt: "p".into(),
+        choices: vec![],
+        answer: "a".into(),
+        tolerance: 0.01,
+        explanation: String::new(),
+        objective: "o".into(),
+        difficulty: 1,
+    };
+    for open in ["$", "$$"] {
+        let explanation = format!("{} {open}\\frac{{a}}{{b}} = {}{open} more", "word ".repeat(30), "x".repeat(200));
+        let why = remember(&Question { explanation, ..q.clone() }, "", "").why;
+        assert!(why.ends_with('…') && why.chars().count() <= CLIP + 1, "{why}");
+        let blocks = why.matches("$$").count();
+        assert_eq!((blocks % 2, why.replace("$$", "").matches('$').count() % 2), (0, 0), "no math left open: {why}");
+    }
+}
+
 // ───────────────────────────── the final mixed test ─────────────────────────────
 
 #[test]

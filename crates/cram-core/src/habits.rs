@@ -41,14 +41,14 @@ pub fn clean(habits: &[Habit]) -> Vec<Habit> {
 pub fn habit_def(id: Habit) -> HabitDef {
     let (name, does) = match id {
         Habit::AskFirst => ("Ask before teaching", "Quick answer or a lesson: you say"),
-        Habit::CheckFirst => ("Check what you know first", "A few questions before any teaching"),
-        Habit::OneQuestion => ("One question at a time", "Each message ends on one question"),
+        Habit::CheckFirst => ("Check what you know first", "Questions before any teaching"),
+        Habit::OneQuestion => ("One question at a time", "One question, then it stops"),
         Habit::FiveKinds => ("Five kinds of questions", "Predict, why, flaw, apply, connect"),
         Habit::NewAngle => ("Re-test from a new angle", "Asked again another way after a fix"),
         Habit::SurpriseReview => ("Surprise review", "An older unit drops in now and then"),
         Habit::TeachBack => ("Level 5: teach it back", "Edge case, then explain it back"),
         Habit::MixedTest => ("Final mixed test", "Checkpoints: one per part + a joiner"),
-        Habit::MistakeMemory => ("MistakeNote memory", "Starts from what you got wrong"),
+        Habit::MistakeMemory => ("Mistake memory", "Starts from what you got wrong"),
         Habit::NoFlattery => ("No flattery", "“Not quite” and the gap, no praise"),
     };
     HabitDef { id, name: name.into(), does: does.into() }
@@ -142,12 +142,28 @@ pub const MAX_MISTAKES: usize = 5;
 /// A mistake's question and why are clipped to this many characters.
 pub const CLIP: usize = 200;
 
+/// `s` on one line, at most [`CLIP`] characters and "…"; a cut inside `$…$` or `$$…$$` math goes back to before it,
+/// so the rest still renders.
 fn clip(s: &str) -> String {
     let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= CLIP {
         return flat;
     }
     let mut cut: String = flat.chars().take(CLIP).collect();
+    let (mut open, mut block, mut from) = (None, false, 0);
+    while let Some(i) = cut[from..].find('$').map(|i| from + i) {
+        let double = cut[i..].starts_with("$$");
+        match open {
+            None => (open, block) = (Some(i), double),
+            Some(_) if double == block => open = None,
+            Some(_) => {}
+        }
+        from = i + if double { 2 } else { 1 };
+    }
+    if let Some(i) = open {
+        cut.truncate(i);
+        cut.truncate(cut.trim_end().len());
+    }
     cut.push('…');
     cut
 }
@@ -173,7 +189,7 @@ pub fn remember(q: &Question, said: &str, feedback: &str) -> MistakeNote {
 /// What a teaching chat is told when it starts, each part already gated by its habit.
 #[derive(Debug, Clone, Default)]
 pub struct Session<'a> {
-    /// MistakeNote memory: per unit of the chat, its title and remembered misses.
+    /// Mistake memory: per unit of the chat, its title and remembered misses.
     pub mistakes: Vec<(&'a str, &'a [MistakeNote])>,
     /// Surprise review.
     pub surprise: Option<Surprise<'a>>,
@@ -188,7 +204,7 @@ pub fn session_block(s: &Session) -> String {
     let mut out: Vec<String> = Vec::new();
     for (title, ms) in s.mistakes.iter().filter(|(_, ms)| !ms.is_empty()) {
         out.push(format!(
-            "MistakeNote memory for “{title}”: they got these wrong before. Start from them: early on, check each with a \
+            "Mistake memory for “{title}”: they got these wrong before. Start from them: early on, check each with a \
              fresh question in a new form, and name it if it shows up again."
         ));
         for m in *ms {

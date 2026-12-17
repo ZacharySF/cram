@@ -160,9 +160,7 @@ pub fn session(
 // ───────────────────────────── the API ─────────────────────────────
 
 pub fn routes() -> Router<AppRef> {
-    Router::new()
-        .route("/units/{id}/mistakes", get(unit_mistakes))
-        .route("/mistakes/{id}", delete(forget))
+    Router::new().route("/units/{id}/mistakes", get(unit_mistakes)).route("/mistakes/{id}", delete(forget))
 }
 
 async fn unit_mistakes(State(app): State<AppRef>, Path(id): Path<String>) -> ApiResult<Json<Vec<MistakeNote>>> {

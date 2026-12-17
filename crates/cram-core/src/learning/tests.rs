@@ -1,6 +1,6 @@
 use super::*;
-use contract::Habit;
 use crate::testutil::NOW;
+use contract::Habit;
 
 // ───────────────────────────── catalog and profile ─────────────────────────────
 

@@ -124,7 +124,9 @@ async fn listed(app: &Arc<App>, unit: &Unit) -> Vec<MistakeNote> {
 }
 
 async fn habits_on(app: &Arc<App>, habits: Vec<Habit>) {
-    crate::learning::patch(app, LearningPatch { habits: Some(habits), ..LearningPatch::default() }).await.expect("patch");
+    crate::learning::patch(app, LearningPatch { habits: Some(habits), ..LearningPatch::default() })
+        .await
+        .expect("patch");
 }
 
 fn without(h: Habit) -> Vec<Habit> {
@@ -139,7 +141,10 @@ async fn a_quiz_miss_is_remembered_with_both_answers_and_can_be_deleted() {
         .await;
     let ms = listed(&app, &units[0]).await;
     assert_eq!(ms.len(), 1, "only the miss");
-    assert_eq!((ms[0].prompt.as_str(), ms[0].said.as_str(), ms[0].right.as_str()), ("d/dx of $y^2$?", "$2y$", "$2yy'$"));
+    assert_eq!(
+        (ms[0].prompt.as_str(), ms[0].said.as_str(), ms[0].right.as_str()),
+        ("d/dx of $y^2$?", "$2y$", "$2yy'$")
+    );
     assert!(listed(&app, &units[1]).await.is_empty(), "per unit");
 
     let gone = forget(State(Arc::clone(&app)), Path(ms[0].id.clone())).await.expect("deleted");
@@ -194,7 +199,13 @@ async fn a_twin_answered_right_fixes_the_miss_out_of_memory() {
 }
 
 async fn tutor_chat(app: &Arc<App>, course: &Course, unit: &Unit) -> ChatRow {
-    let row = chat::new_row(&course.id, format!("Learning {}", unit.title), ChatRole::Tutor, vec![unit.id.clone()], Effort::Normal);
+    let row = chat::new_row(
+        &course.id,
+        format!("Learning {}", unit.title),
+        ChatRole::Tutor,
+        vec![unit.id.clone()],
+        Effort::Normal,
+    );
     let copy = row.clone();
     app.db.call(move |c| db::insert_chat(c, &copy)).await.expect("chat");
     row
@@ -301,7 +312,9 @@ async fn a_surprise_question_counts_on_its_older_unit_and_a_miss_drops_it() {
         .db
         .call(move |c| {
             let count = |u: &str| -> rusqlite::Result<i64> {
-                c.query_row("SELECT COUNT(*) FROM level_tries WHERE unit_id = ?1 AND source = 'chat'", [u], |r| r.get(0))
+                c.query_row("SELECT COUNT(*) FROM level_tries WHERE unit_id = ?1 AND source = 'chat'", [u], |r| {
+                    r.get(0)
+                })
             };
             let level = c.query_row("SELECT level FROM unit_levels WHERE unit_id = ?1", [&oid], |r| r.get(0))?;
             Ok((count(&oid)?, count(&cuid)?, level))

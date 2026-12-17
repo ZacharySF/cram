@@ -143,8 +143,8 @@ const LEARNING_CATALOG: LearningCatalog = {
 	],
 	habits: [
 		{ id: 'askFirst', name: 'Ask before teaching', does: 'Quick answer or a lesson: you say' },
-		{ id: 'checkFirst', name: 'Check what you know first', does: 'A few questions before any teaching' },
-		{ id: 'oneQuestion', name: 'One question at a time', does: 'Each message ends on one question' },
+		{ id: 'checkFirst', name: 'Check what you know first', does: 'Questions before any teaching' },
+		{ id: 'oneQuestion', name: 'One question at a time', does: 'One question, then it stops' },
 		{ id: 'fiveKinds', name: 'Five kinds of questions', does: 'Predict, why, flaw, apply, connect' },
 		{ id: 'newAngle', name: 'Re-test from a new angle', does: 'Asked again another way after a fix' },
 		{ id: 'surpriseReview', name: 'Surprise review', does: 'An older unit drops in now and then' },

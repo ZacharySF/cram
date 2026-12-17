@@ -123,7 +123,9 @@
 		author: author.trim(),
 		note: note.trim()
 	});
-	const key = (o: ShareOptions) => JSON.stringify({ ...o, includeProbes: !!o.includeProbes, unitIds: [...o.unitIds].sort() });
+	// field by field: the server's options come back in another order
+	const key = (o: ShareOptions) =>
+		JSON.stringify([[...o.unitIds].sort(), o.includeQuizzes, o.includeSources, o.includeChats, o.includeExamDate, !!o.includeProbes, o.author, o.note]);
 	const changed = $derived(!!share && key(options) !== key(share.options));
 	const needsUpdate = $derived(!!share && (share.stale || changed));
 	// what goes in, as the options stand now

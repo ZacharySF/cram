@@ -287,9 +287,9 @@
 
 <style>
 	.chat {
-		--col: 760px;
+		--col: 1180px;
 		--top: 28px;
-		/* the reading column, centred: side padding grows with the pane */
+		/* a wide column: text and tables use most of a full-screen dock; side padding grows past it */
 		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
 		grid-template-rows: minmax(0, 1fr) auto;

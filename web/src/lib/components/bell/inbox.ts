@@ -7,7 +7,7 @@
  * "due" and no card counts (PRODUCT.md): this is studying, not homework; about how long it takes is what helps.
  */
 import type { FriendRequest, InboxItem } from '../../api/bindings.ts';
-import { DAY, ago, dateTime, dayKey, daysUntil, minutes } from '../../format.ts';
+import { DAY, ago, dateTime, dayKey, daysUntil, minutes, weekday } from '../../format.ts';
 
 /** About how long a card takes to review; cram-core's review queue counts 15 s for one (session.rs). */
 const REVIEW_SECONDS = 15;
@@ -40,7 +40,20 @@ export type ReadMarks = Record<string, number>;
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
 /** The inbox in its order: to review (most first), updates, shares (newest first), friend requests, exams (soonest first). */
-export function buildInbox({ courses, shares, requests, now }: { courses: readonly BellCourse[]; shares: readonly InboxItem[]; requests: readonly FriendRequest[]; now: number }): BellItem[] {
+/** `calm` (Calm mode): exam reminders name the day instead of counting down to it. */
+export function buildInbox({
+	courses,
+	shares,
+	requests,
+	now,
+	calm = false
+}: {
+	courses: readonly BellCourse[];
+	shares: readonly InboxItem[];
+	requests: readonly FriendRequest[];
+	now: number;
+	calm?: boolean;
+}): BellItem[] {
 	const today = dayKey(now);
 	const due: BellItem[] = courses
 		.filter((c) => c.due > 0)
@@ -78,7 +91,7 @@ export function buildInbox({ courses, shares, requests, now }: { courses: readon
 		.sort((a, b) => a.examAt - b.examAt)
 		.map((c) => {
 			const days = daysUntil(c.examAt, now);
-			const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+			const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : calm ? `on ${weekday(c.examAt)}` : `in ${days} days`;
 			return {
 				id: `exam:${c.id}:${c.examAt}`,
 				kind: 'exam',

@@ -1,12 +1,14 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Flag from '@lucide/svelte/icons/flag';
+	import type { LikeWay } from '#lib/api/bindings.ts';
 
 	/**
-	 * The ⋯ on a question: "New one like this" (same step) or "Harder one" (the next step), and with `onflag` "Flag:
-	 * wrong or unclear" (or "Unflag" once `flagged`). `pick` starts a new one; those two are off while one is being made
-	 * (`busy`) or when there's no agent (`off`, its reason as the title), and gone for a flagged question. Without
-	 * `pick` the menu only flags.
+	 * The ⋯ on a question: a new one made one of four ways (docs/levels.md § New one like this), and with `onflag`
+	 * "Flag: wrong or unclear" (or "Unflag" once `flagged`). `pick` starts a new one; those are off while one is being
+	 * made (`busy`) or when there's no agent (`off`, its reason as the title), and gone for a flagged question. Without
+	 * `pick` the menu only flags. Once an item is chosen or the menu is closed with Escape, the keyboard is the
+	 * question's again (Enter checks or goes on), not the ⋯'s.
 	 */
 	let {
 		pick,
@@ -14,20 +16,33 @@
 		off,
 		flagged = false,
 		onflag
-	}: { pick?: (harder: boolean) => void; busy?: boolean; off?: string; flagged?: boolean; onflag?: (flagged: boolean) => void } = $props();
+	}: { pick?: (way: LikeWay) => void; busy?: boolean; off?: string; flagged?: boolean; onflag?: (flagged: boolean) => void } = $props();
+
+	const WAYS: { way: LikeWay; label: string }[] = [
+		{ way: 'same', label: 'New one like this' },
+		{ way: 'harder', label: 'Harder one' },
+		{ way: 'combo', label: 'Combine with another unit' },
+		{ way: 'exam', label: 'Exam style' }
+	];
 
 	let open = $state(false);
 	let root: HTMLElement | undefined = $state();
 	const likes = $derived(!!pick && !flagged);
 	const likeOff = $derived(busy || !!off);
 
-	function choose(harder: boolean) {
+	/** Closes the menu and gives the keyboard back to the question: nothing inside the ⋯ keeps the focus. */
+	function close() {
 		open = false;
-		pick?.(harder);
+		if (root?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+	}
+
+	function choose(way: LikeWay) {
+		close();
+		pick?.(way);
 	}
 
 	function flag() {
-		open = false;
+		close();
 		onflag?.(!flagged);
 	}
 
@@ -36,7 +51,7 @@
 	}
 </script>
 
-<svelte:window onpointerdown={outside} onkeydown={(e) => open && e.key === 'Escape' && (open = false)} />
+<svelte:window onpointerdown={outside} onkeydown={(e) => open && e.key === 'Escape' && close()} />
 
 <!-- keys pressed on the menu are the menu's, not the question's (Enter there would check the answer) -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -45,7 +60,7 @@
 	bind:this={root}
 	onkeydown={(e) => {
 		e.stopPropagation();
-		if (e.key === 'Escape') open = false;
+		if (e.key === 'Escape') close();
 	}}
 >
 	<button
@@ -64,8 +79,9 @@
 	{#if open}
 		<span class="menu" role="menu">
 			{#if likes}
-				<button type="button" role="menuitem" disabled={likeOff} title={off} onclick={() => choose(false)}>New one like this</button>
-				<button type="button" role="menuitem" disabled={likeOff} title={off} onclick={() => choose(true)}>Harder one</button>
+				{#each WAYS as w (w.way)}
+					<button type="button" role="menuitem" disabled={likeOff} title={off} onclick={() => choose(w.way)}>{w.label}</button>
+				{/each}
 			{/if}
 			{#if onflag}
 				<button type="button" role="menuitem" onclick={flag}>{flagged ? 'Unflag' : 'Flag: wrong or unclear'}</button>

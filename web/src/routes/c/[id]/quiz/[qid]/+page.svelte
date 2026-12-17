@@ -23,9 +23,10 @@
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { touched } from '#lib/levels.ts';
 	import { nextOpen, tally } from '#lib/quizflags.ts';
+	import { byObjective, weakest } from '#lib/habits.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Answer, AnswerPass, MadeQuestion, Question } from '#lib/api/bindings.ts';
+	import type { Answer, AnswerPass, LikeWay, MadeQuestion, Question } from '#lib/api/bindings.ts';
 	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
 	import { studies } from '#lib/options.ts';
 	import { minutes, pct } from '#lib/format.ts';
@@ -33,6 +34,11 @@
 	import { chooseNext, learnWithTutor } from '#lib/actions.ts';
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import Compass from '@lucide/svelte/icons/compass';
+	import TypedChoice from '#lib/components/comfort/TypedChoice.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
+	import { matchTyped, matchTypedAll } from '#lib/comfort/typed.ts';
+	import { quizOutcome, verdictWord } from '#lib/comfort/calm.ts';
 
 	/**
 	 * Take a quiz, one question per page, then read the results. A choice question: click a choice or press 1–9 to
@@ -42,9 +48,15 @@
 	 * With feedback at the end it is saved and the next question comes. "Not sure" (N) and "I don't know" (0) answer
 	 * as wrong without a pick or a how-sure. Typed, number, fill-in, explain and problem questions (from a quiz with
 	 * mixed types) take a text box and Ctrl Enter. The ⋯ flags a question as wrong or unclear: it stays in place, marked,
-	 * doesn't count and isn't asked again, and the flag comes off until the quiz is finished.
+	 * doesn't count and isn't asked again, and the flag comes off until the quiz is finished. Comfort settings: Typed
+	 * answers turn choice questions into a text box
+	 * matched to the choices (an answer that can't be matched for sure goes to the grader); No timers and Calm mode
+	 * take the time limit away; Short bursts break between questions; Focus mode leaves only the question and the way
+	 * out (Esc).
 	 */
 	const courseId = $derived(page.params.id ?? '');
+	/** Opened from the four-step path through this unit: the result leads back to it. */
+	const pathUnit = $derived(page.url.searchParams.get('path'));
 	const qid = $derived(page.params.qid ?? '');
 	const store = $derived(live.course(courseId));
 	const g = $derived(store.graph.value!);
@@ -71,6 +83,9 @@
 	const q = $derived(quiz?.questions[idx] as Question | undefined);
 	const single = $derived(q?.kind === 'mcq' || q?.kind === 'trueFalse');
 	const multi = $derived(q?.kind === 'multiSelect');
+	/** Typed answers: a choice question answered in a text box */
+	const typing = $derived(comfort.typedAnswers && (single || multi));
+	const focused = $derived(comfort.focusing(`quiz:${qid}`));
 	const immediate = $derived(cfg?.feedback === 'immediate');
 	const askSure = $derived(!!cfg?.askConfidence);
 	const feedback = $derived(feedbackFor ? answers.get(feedbackFor) : undefined);
@@ -79,13 +94,13 @@
 	/** The next question after this one neither answered nor flagged (an older quiz can have answered ones ahead), or -1. */
 	const ahead = $derived(quiz ? nextOpen(quiz, idx) : -1);
 	const last = $derived(ahead < 0);
-	const response = $derived(single ? (picked === null ? '' : String(picked)) : multi ? [...picks].sort((a, b) => a - b).join(',') : typed.trim());
+	const response = $derived(typing ? typed.trim() : single ? (picked === null ? '' : String(picked)) : multi ? [...picks].sort((a, b) => a - b).join(',') : typed.trim());
 	const ready = $derived(response !== '' && (!askSure || sure !== null));
 	const hint = $derived.by(() => {
 		if (!q) return '';
-		if (response === '') return single ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : multi ? 'Pick every one that fits' : 'Type your answer';
+		if (response === '') return typing ? (multi ? 'Type every one that fits, split with ;' : 'Type the answer') : single ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : multi ? 'Pick every one that fits' : 'Type your answer';
 		if (askSure && sure === null) return 'Now set how sure you are (← →)';
-		return single ? 'Enter checks' : 'Ctrl Enter checks';
+		return single || typing ? 'Enter checks' : 'Ctrl Enter checks';
 	});
 
 	// resume at the first question neither answered nor flagged; with every one done (left before "See results"), past
@@ -102,8 +117,9 @@
 		}
 	});
 
-	// the clock, when the quiz has a limit
-	const endsAt = $derived(cfg?.timeLimitMin && quiz?.startedAt ? quiz.startedAt + cfg.timeLimitMin * 60_000 : null);
+	// the clock, when the quiz has a limit (never with No timers or Calm mode)
+	const limit = $derived(comfort.noTimers ? null : (cfg?.timeLimitMin ?? null));
+	const endsAt = $derived(limit && quiz?.startedAt ? quiz.startedAt + limit * 60_000 : null);
 	const left = $derived(endsAt === null ? null : Math.max(0, endsAt - now));
 	$effect(() => {
 		if (endsAt === null || quiz?.status !== 'inProgress') return;
@@ -194,6 +210,18 @@
 	}
 
 	/**
+	 * What is sent for the answer on screen. Typed: the choice (or choices) it matched for sure, as if picked, else
+	 * the words typed, for the grader.
+	 */
+	function sent(question: Question): { response: string; typed: boolean } {
+		if (!typing) return { response, typed: false };
+		const all = question.kind === 'multiSelect' ? matchTypedAll(response, question.choices) : null;
+		if (all) return { response: all.join(','), typed: false };
+		const one = question.kind === 'multiSelect' ? null : matchTyped(response, question.choices);
+		return one?.kind === 'pick' ? { response: String(one.index), typed: false } : { response, typed: true };
+	}
+
+	/**
 	 * Saves the answer on screen, with how sure. The question is taken here, not read back from state after the
 	 * request: what is stored is exactly what was picked.
 	 */
@@ -205,12 +233,14 @@
 		error = null;
 		passed = p;
 		try {
+			const given = p ? { response: '', typed: false } : sent(question);
 			const a = await api.answer(qid, {
 				questionId: question.id,
-				response: p ? '' : response,
+				response: given.response,
 				elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt),
 				sure: p ? null : sure,
-				pass: p
+				pass: p,
+				typed: given.typed
 			});
 			const list = res.value?.answers;
 			if (list) {
@@ -253,8 +283,14 @@
 		else {
 			idx = ahead;
 			clear();
+			bursts.stop();
 		}
 	}
+
+	// Short bursts: answering counts as study
+	$effect(() => {
+		if (comfort.shortBursts && quiz?.status === 'inProgress') return bursts.study();
+	});
 
 	// ── New one like this (the ⋯ on each question) ──
 	/** The question a new one is being made from; its progress shows under it, then where the new one went. */
@@ -270,18 +306,19 @@
 			() => {}
 		);
 	});
+	const MADE: Record<LikeWay, string> = { same: 'New', harder: 'Harder', combo: 'Combo', exam: 'Exam style' };
 	const tag = (qq: Question) => {
 		const m = made.find((x) => x.questionId === qq.id);
-		return m ? `${m.twin ? 'Twin' : 'New'} · Level ${m.level} · checked` : '';
+		return m ? `${m.twin ? 'Twin' : MADE[m.way]} · Level ${m.level} · checked` : '';
 	};
-	async function like(harder: boolean) {
+	async function like(way: LikeWay) {
 		const from = q?.id;
 		if (!from || making) return;
 		making = from;
 		madeNote = null;
 		void store.progressOf(qid).load();
 		try {
-			await api.likeQuestion(qid, from, { harder });
+			await api.likeQuestion(qid, from, { way });
 			await res.load();
 			madeNote = { from, text: 'Added as the next question', failed: false };
 		} catch (e) {
@@ -307,6 +344,12 @@
 	}
 
 	function key(e: KeyboardEvent) {
+		// Focus mode's one way out
+		if (focused && e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]')) {
+			e.preventDefault();
+			void goto(`/c/${courseId}/quizzes`);
+			return;
+		}
 		if (quiz?.status !== 'inProgress' || !q) return;
 		const t = e.target as HTMLElement;
 		const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable;
@@ -341,14 +384,16 @@
 			return;
 		}
 		const n = Number(e.key);
-		if ((single || multi) && n >= 1 && n <= Math.min(9, q.choices.length)) {
+		if ((single || multi) && !typing && n >= 1 && n <= Math.min(9, q.choices.length)) {
 			e.preventDefault();
 			if (single) picked = n - 1;
 			else toggle(n - 1);
 		}
 	}
 
-	const show = (qq: Question, r: string) => {
+	/** What was answered, in words; a typed answer the grader judges (`gradedBy` not auto) as typed. */
+	const show = (qq: Question, r: string, a?: Answer) => {
+		if (a && a.gradedBy !== 'auto') return r;
 		if (qq.kind === 'mcq' || qq.kind === 'trueFalse') return qq.choices[Number(r)] ?? r;
 		if (qq.kind === 'multiSelect')
 			return r
@@ -373,7 +418,7 @@
 							? 'Right'
 							: a.score > 0
 								? 'Partly right'
-								: 'Not quite';
+								: verdictWord(false, comfort.calm);
 	const sureWords = (a: Answer | undefined) => {
 		if (!a?.sure) return '';
 		const z = ZONES.find((x) => a.sure! >= x.from && a.sure! <= x.to);
@@ -383,20 +428,8 @@
 	// ── results ──
 	const tallied = $derived(quiz ? tally(quiz) : { counted: [], misses: [], flagged: 0 });
 	const pending = $derived(quiz?.answers.filter((a) => a.gradedBy === 'pending').length ?? 0);
-	const objectives = $derived.by(() => {
-		const m = new Map<string, { sum: number; n: number; graded: number }>();
-		for (const qq of tallied.counted) {
-			const a = answers.get(qq.id);
-			const o = m.get(qq.objective) ?? { sum: 0, n: 0, graded: 0 };
-			o.n++;
-			if (a?.score !== null && a?.score !== undefined) {
-				o.sum += a.score;
-				o.graded++;
-			} else if (!a) o.graded++;
-			m.set(qq.objective, o);
-		}
-		return [...m.entries()].map(([objective, o]) => ({ objective, score: o.graded ? o.sum / o.graded : null, n: o.n }));
-	});
+	const objectives = $derived(byObjective(tallied.counted, answers));
+	const weak = $derived(weakest(objectives));
 	const unlocked = $derived.by(() => {
 		if (!quiz?.passed || !(quiz.config.kind === 'checkpoint' || quiz.config.kind === 'placement')) return [];
 		const scope = new Set(quiz.config.unitIds);
@@ -489,7 +522,7 @@
 <svelte:window onkeydown={key} />
 <svelte:head><title>{quiz?.title ?? 'Quiz'} · CRAM</title></svelte:head>
 
-<div class="focus">
+<div class="focus" class:focused>
 	<div class="progress" aria-hidden="true">
 		{#if quiz && quiz.status === 'inProgress'}
 			<div class="bar" style:inline-size={`${(quiz.questions.filter((x) => answers.has(x.id) || flagged.has(x.id)).length / Math.max(1, quiz.questions.length)) * 100}%`}><DitherFill ramp="right" from={0.3} to={1} cell={2} colors={ink.sweep} /></div>
@@ -497,7 +530,7 @@
 	</div>
 	<header class="top">
 		<a class="dx-icon" href={`/c/${courseId}/quizzes`} aria-label="Leave the quiz" title="Leave"><X /></a>
-		<span class="dx-label">{quiz ? `${quizKindLabel(quiz.config.kind)} · ${quiz.title}` : 'Quiz'}</span>
+		{#if focused}<span class="dx-label">Esc leaves</span>{:else}<span class="dx-label">{quiz ? `${quizKindLabel(quiz.config.kind)} · ${quiz.title}` : 'Quiz'}</span>{/if}
 		<span class="grow"></span>
 		{#if left !== null && quiz?.status === 'inProgress'}
 			<span class="timer num" class:low={left < 60_000} role="timer" aria-label="Time left"><Timer size={13} aria-hidden="true" /> {clock(left)}</span>
@@ -542,7 +575,7 @@
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
 				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>{quiz.questions.length ? `Writing ${quiz.questions.length} of ${cfg.count} questions` : `Writing ${cfg.count} questions`}{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
 				<p class="dx-hint">
-					<span class="num">{clock(writingFor)}</span> so far. There’s no time limit: {cfg.count > 20
+					{#if !comfort.calm}<span class="num">{clock(writingFor)}</span> so far.{/if} There’s no time limit: {cfg.count > 20
 						? `a quiz this long is written in ${Math.ceil(cfg.count / 15)} parts of about 15 questions, and at high effort can take 20 minutes or more.`
 						: 'a short quiz takes a minute or two, longer at high effort.'} It opens here by itself.
 				</p>
@@ -565,7 +598,7 @@
 				<h1 class="dx-title">{quiz.title}</h1>
 				<ul class="facts">
 					<li><strong class="num">{quiz.questions.length}</strong> questions</li>
-					<li>{cfg.timeLimitMin ? `${minutes(cfg.timeLimitMin)} on the clock` : 'No time limit'}</li>
+					<li>{limit ? `${minutes(limit)} on the clock` : 'No time limit'}</li>
 					<li>Pass mark <strong class="num">{pct(cfg.passMark)}</strong></li>
 					<li>{cfg.feedback === 'immediate' ? 'Feedback after each question' : 'Feedback at the end, like the exam'}</li>
 					{#if askSure}<li>Before each answer is checked, you say how sure you are</li>{/if}
@@ -587,8 +620,10 @@
 					{#if feedback}
 						{@const a = feedback}
 						{#if single}
-							<ChoiceList choices={q.choices} picked={a.pass ? null : Number(a.response)} right={Number(q.answer)} revealed />
+							{#if a.gradedBy !== 'auto'}<div class="given"><span class="dx-label">You</span><Markdown text={a.response} /></div>{/if}
+							<ChoiceList choices={q.choices} picked={a.pass || a.gradedBy !== 'auto' ? null : Number(a.response)} right={Number(q.answer)} revealed />
 						{:else if multi}
+							{#if a.gradedBy !== 'auto'}<div class="given"><span class="dx-label">You</span><Markdown text={a.response} /></div>{/if}
 							<ChoiceList choices={q.choices} right={null} revealed />
 						{:else}
 							<div class="given"><span class="dx-label">You</span><Markdown text={a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(q) ? asCode(a.response) : a.response} /></div>
@@ -609,7 +644,9 @@
 							</label>
 						</div>
 					{:else if !isFlagged}
-						{#if single}
+						{#if typing}
+							<TypedChoice choices={q.choices} bind:value={typed} disabled={busy} onenter={() => void next()} />
+						{:else if single}
 							<ChoiceList choices={q.choices} bind:picked disabled={busy} label="Pick one" />
 						{:else if multi}
 							<div class="choices" role="group" aria-label="Pick every one that fits">
@@ -671,19 +708,21 @@
 						{:else if quiz.passed === false && (cfg.kind === 'checkpoint' || cfg.kind === 'placement')}
 							<p><strong>Not yet.</strong> Learn what you missed with the tutor, then retake it.</p>
 						{:else}
-							<p>{quiz.score !== null && quiz.score >= cfg.passMark ? 'Above the pass mark.' : 'Below the pass mark this time. The misses below show where.'}</p>
+							<p>{quizOutcome(quiz.score !== null && quiz.score >= cfg.passMark, comfort.calm)}</p>
 						{/if}
 					</div>
 					{#if !pending}
 						<div class="row">
-							{#if quiz.passed === false && missUnit}
+							{#if pathUnit}
+								<Button variant="primary" size="lg" onclick={() => void goto(`/c/${courseId}/unit/${encodeURIComponent(pathUnit)}/path`)}>Back to the path →</Button>
+							{:else if quiz.passed === false && missUnit}
 								<Button variant="primary" size="lg" busy={tutoring} disabled={live.agent.value?.available === false} onclick={tutor}>{#snippet icon()}<GraduationCap />{/snippet}Learn what you missed with the tutor</Button>
 							{:else}
 								<Button variant="primary" size="lg" onclick={() => void chooseNext(courseId)}>{#snippet icon()}<Compass />{/snippet}Choose what’s next</Button>
 							{/if}
 						</div>
 					{/if}
-					{#if quiz.passed === false && missUnit}<p class="dx-hint">The tutor starts from this quiz and teaches {title(missUnit)} where you missed it, then you pick what’s next.</p>{/if}
+					{#if quiz.passed === false && missUnit && !pathUnit}<p class="dx-hint">The tutor starts from this quiz and teaches {title(missUnit)} where you missed it, then you pick what’s next.</p>{/if}
 					<div class="row quiet">
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
@@ -703,9 +742,9 @@
 
 				{#if objectives.length > 1}
 					<section class="objs dx-pane">
-						<h2 class="dx-label">By objective</h2>
+						<h2 class="dx-label">By objective · weakest first</h2>
 						{#each objectives as o (o.objective)}
-							<div class="obj">
+							<div class="obj" class:weak={weak.has(o.objective)}>
 								<span class="otext"><Markdown text={o.objective} inline /></span>
 								<Meter value={o.score ?? 0} label={`${o.objective}: ${o.score === null ? 'grading' : pct(o.score)}`} />
 								<span class="dx-label num">{o.score === null ? '…' : pct(o.score)}</span>
@@ -725,7 +764,7 @@
 							</p>
 							<div class="prompt small"><Markdown text={qq.prompt} /></div>
 							<div class="pair">
-								<div><span class="dx-label">You</span><Markdown text={!a ? '—' : a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(qq) ? asCode(a.response) : show(qq, a.response)} /></div>
+								<div><span class="dx-label">You</span><Markdown text={!a ? '—' : a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(qq) ? asCode(a.response) : show(qq, a.response, a)} /></div>
 								<div><span class="dx-label">Answer</span><Markdown text={show(qq, qq.answer)} /></div>
 							</div>
 							{#if a?.feedback}<div class="note"><span class="dx-label">Feedback</span><Markdown text={a.feedback} /></div>{/if}
@@ -788,6 +827,14 @@
 		align-content: start;
 		gap: 16px;
 		padding: 5vh 16px 64px;
+	}
+	/* Focus mode: the question alone, in the middle of the screen */
+	.focused .stage {
+		align-content: center;
+		padding-block-start: 0;
+	}
+	.focused .question {
+		border-color: var(--dx-line-3);
 	}
 	.intro {
 		inline-size: min(620px, 100%);
@@ -1107,6 +1154,11 @@
 		align-items: center;
 		gap: 12px;
 		font-size: 13.5px;
+	}
+	.obj.weak .otext {
+		padding-inline-start: 8px;
+		border-inline-start: 2px solid var(--dx-accent);
+		color: var(--dx-accent-ink);
 	}
 	.review {
 		list-style: none;

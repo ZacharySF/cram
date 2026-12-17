@@ -158,6 +158,7 @@ pub(crate) fn options() -> ShareOptions {
         include_exam_date: true,
         author: "Michael".into(),
         note: "Everything for the final".into(),
+        include_probes: false,
     }
 }
 
@@ -586,5 +587,195 @@ async fn a_selection_shares_only_those_units() {
     let none = ShareOptions { unit_ids: vec!["nope".into()], ..options() };
     let e = alice.export_file(s.course.id.clone(), none).await.unwrap_err();
     assert!(e.message.starts_with("There's nothing to share yet"));
+    std::fs::remove_dir_all(&alice.data).ok();
+}
+
+// ───────────────────────────── for people without AI ─────────────────────────────
+
+/// Writes a Find what you know bank for each unit the way a writer agent would (a Recall and a Core question,
+/// multiple choice, the second choice right), stamped with the unit's content as it is now.
+async fn bake(app: &Arc<App>, units: &[Unit]) {
+    let units = units.to_vec();
+    app.db
+        .call(move |c| {
+            for u in &units {
+                let u = db::unit(c, &u.id)?;
+                for tier in [PrimingTier::Recall, PrimingTier::Core] {
+                    let q = cram_core::priming::BankQuestion {
+                        id: new_id(),
+                        unit_id: u.id.clone(),
+                        tier,
+                        kind: QuestionKind::Mcq,
+                        prompt: format!("{tier:?} question on {}", u.title),
+                        choices: vec!["wrong".into(), "right".into(), "also wrong".into()],
+                        answer: "1".into(),
+                        tolerance: 0.0,
+                        explanation: format!("Because of {}.", u.title),
+                        objective: u.objectives[0].clone(),
+                    };
+                    db::insert_bank_question(c, &u.course_id, &q, &crate::priming::content_hash(&u), now_ms())?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .expect("bank");
+}
+
+/// Exports `options` from alice's course and previews the file on bob's side.
+async fn hand_over(alice: &Arc<App>, bob: &Arc<App>, course_id: &str, opts: ShareOptions) -> ImportPreview {
+    let (_, cram) = alice.export_file(course_id.to_owned(), opts).await.expect("export");
+    let mut copy = bob.temp_cram().await.expect("temp");
+    copy.bytes = std::fs::copy(&cram.path, &copy.path).expect("copy");
+    bob.preview_file(copy).await.expect("preview")
+}
+
+fn choice(mode: ImportMode) -> ImportChoice {
+    ImportChoice { accept_links: false, mode }
+}
+
+async fn sessions(app: &Arc<App>, course_id: &str) -> Vec<db::SessionRow> {
+    let id = course_id.to_owned();
+    app.db.call(move |c| db::open_sessions(c, &id)).await.expect("sessions")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taken_as_it_is_a_course_with_its_questions_is_placed_without_any_agent() {
+    let (_, base) = spawn_mock().await;
+    let alice = app(&base, "alice-asis");
+    // bob has no omp at all (`Agents::new(None)`): nothing below may need an agent
+    let bob = app(&base, "bob-asis");
+    let s = sharer_course(&alice).await;
+    bake(&alice, &s.units).await;
+    // Integrals is edited after its questions were written: they no longer fit it, so they stay behind
+    let id = s.units[2].id.clone();
+    alice
+        .db
+        .call(move |c| {
+            let mut u = db::unit(c, &id)?;
+            u.objectives = vec!["Integrate by parts".into()];
+            db::update_unit(c, &u)
+        })
+        .await
+        .expect("edit");
+
+    let preview = hand_over(&alice, &bob, &s.course.id, ShareOptions { include_probes: true, ..options() }).await;
+    assert_eq!(preview.probe_units, 2);
+    let course = bob.import(preview.token, choice(ImportMode::AsIs)).await.expect("import");
+    assert_eq!(course.priming, PrimingStatus::NotStarted, "Find what you know is offered: it needs no agent");
+    assert!(sessions(&bob, &course.id).await.is_empty(), "nothing started by itself");
+    let cid = course.id.clone();
+    let bank = bob.db.call(move |c| db::bank(c, &cid)).await.expect("bank");
+    assert_eq!(bank.len(), 4);
+    let units = bob.graph(course.id.clone()).await.expect("graph").units;
+    let limits = units.iter().find(|u| u.title == "Limits").expect("Limits");
+    assert!(bank.iter().any(|q| q.unit_id == limits.id && q.tier == PrimingTier::Core && q.answer == "1"));
+    assert!(!bank.iter().any(|q| s.units.iter().any(|u| u.id == q.unit_id)), "on bob's units, not alice's ids");
+
+    // Find what you know runs from the baked questions and checks answers against their keys
+    let session = crate::priming::start(&bob, course.id.clone(), StartPriming::default()).await.expect("start");
+    assert_eq!((session.mode, session.status), (PrimingMode::Questions, PrimingSessionStatus::Ready));
+    let q = session.current.expect("a question to answer");
+    let key = bank.iter().find(|b| b.id == q.id).expect("from the baked bank").answer.clone();
+    let wrong = if key == "0" { "2" } else { "0" };
+    let answer = |response: &str| PrimingAnswer {
+        question_id: q.id.clone(),
+        response: response.into(),
+        sure: Some(9),
+        dont_know: false,
+        not_sure: false,
+        elapsed_ms: 1000,
+    };
+    let after = crate::priming::answer(&bob, session.id.clone(), answer(&key)).await.expect("answer");
+    let feedback = after.feedback.expect("graded at once");
+    assert!(feedback.correct);
+    assert_eq!(feedback.answer, key);
+    assert_eq!(
+        feedback.explanation,
+        format!("Because of {}.", units.iter().find(|u| u.id == q.unit_id).expect("unit").title)
+    );
+    let next =
+        crate::priming::next(&bob, session.id.clone(), PrimingNext { question_id: q.id.clone(), note: String::new() })
+            .await
+            .expect("next");
+    assert_eq!(next.answered, 1);
+    // a wrong pick on the next question is graded wrong, still with no agent
+    if let Some(q2) = next.current {
+        let after = crate::priming::answer(
+            &bob,
+            session.id.clone(),
+            PrimingAnswer { question_id: q2.id.clone(), ..answer(wrong) },
+        )
+        .await
+        .expect("answer");
+        assert!(!after.feedback.expect("graded").correct);
+    }
+    for a in [alice, bob] {
+        std::fs::remove_dir_all(&a.data).ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taken_as_it_is_without_questions_it_skips_find_what_you_know() {
+    let (_, base) = spawn_mock().await;
+    let alice = app(&base, "alice-asis-plain");
+    let bob = app(&base, "bob-asis-plain");
+    let s = sharer_course(&alice).await;
+    bake(&alice, &s.units).await;
+    // the sharer left the questions out
+    let preview = hand_over(&alice, &bob, &s.course.id, options()).await;
+    assert_eq!(preview.probe_units, 0);
+    let course = bob.import(preview.token, choice(ImportMode::AsIs)).await.expect("import");
+    assert_eq!(course.priming, PrimingStatus::Skipped, "as it is: the plan teaches every unit, no AI asked for");
+    assert!(sessions(&bob, &course.id).await.is_empty());
+    let cid = course.id.clone();
+    assert!(bob.db.call(move |c| db::bank(c, &cid)).await.expect("bank").is_empty());
+    let graph = bob.graph(course.id.clone()).await.expect("graph");
+    assert_eq!((graph.units.len(), graph.prereqs.len()), (3, 2), "the sharer's map as it was");
+    for a in [alice, bob] {
+        std::fs::remove_dir_all(&a.data).ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn edit_it_for_me_starts_find_what_you_know_at_once() {
+    let (_, base) = spawn_mock().await;
+    let alice = app(&base, "alice-tailor");
+    let bob = app(&base, "bob-tailor");
+    let s = sharer_course(&alice).await;
+    bake(&alice, &s.units).await;
+
+    // with the sharer's questions: asked from them
+    let preview = hand_over(&alice, &bob, &s.course.id, ShareOptions { include_probes: true, ..options() }).await;
+    let course = bob.import(preview.token, choice(ImportMode::Tailor)).await.expect("import");
+    assert_eq!(course.priming, PrimingStatus::InProgress);
+    let open = sessions(&bob, &course.id).await;
+    assert_eq!(open.len(), 1);
+    assert_eq!((open[0].mode, open[0].unit_ids.len()), (PrimingMode::Questions, 3));
+    assert!(open[0].current_id.is_some(), "the first question is ready");
+    // pressing Find what you know resumes that session
+    let resumed = crate::priming::start(&bob, course.id.clone(), StartPriming::default()).await.expect("resume");
+    assert_eq!(resumed.id, open[0].id);
+
+    // without them, and with no omp to write any: the learner sorts the units
+    let preview = hand_over(&alice, &bob, &s.course.id, options()).await;
+    let course = bob.import(preview.token, choice(ImportMode::Tailor)).await.expect("import");
+    let open = sessions(&bob, &course.id).await;
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].mode, PrimingMode::SelfSort);
+    for a in [alice, bob] {
+        std::fs::remove_dir_all(&a.data).ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_questions_make_a_share_with_them_stale() {
+    let (_, base) = spawn_mock().await;
+    let alice = app(&base, "alice-stale");
+    let s = sharer_course(&alice).await;
+    alice.publish(s.course.id.clone(), ShareOptions { include_probes: true, ..options() }).await.expect("publish");
+    assert!(!course_of(&alice, &s.course.id).await.share.expect("share").stale);
+    bake(&alice, &s.units).await;
+    assert!(course_of(&alice, &s.course.id).await.share.expect("share").stale, "Publish update sends them");
     std::fs::remove_dir_all(&alice.data).ok();
 }

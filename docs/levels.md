@@ -21,8 +21,9 @@ page and on a finished quiz's results, one per unit the quiz touched.
   count one step higher. A mock exam's questions count one more again. A "Quiz me" quiz counts at the step it was
   written for, and a question CRAM made counts at the step it was made at.
 - **Chat question cards.** A card with a key counts once, on each unit its chat is on (a card CRAM made counts on its
-  own unit only). A choice card counts at step 1, a typed card at step 2. Explain-back and stuck replies can't be
-  graded, so they don't count.
+  own unit only, and the tutor's surprise review question on its older unit; see "Tutor habits" in
+  docs/architecture.md). A choice card counts at step 1, a typed card at step 2. Explain-back and stuck replies can't
+  be graded, so they don't count.
 - **Card reviews.** The first review of a card on a given day counts, at step 1 (a problem card at step 2). Any grade but
   Again is right. A missed review needs no twin, because FSRS brings the card back by itself.
 - **Right** means fully right. Half right, partly right, "Not sure" and "I don't know" count as not yet.
@@ -62,12 +63,29 @@ three twins per miss; after that, *Move up anyway* is the way on.
 
 ## New one like this
 
-The ⋯ on every quiz question and every chat question card offers **New one like this** (same step) and **Harder one**
-(the next step's demand). The question maker (`levels/maker.rs`, prompts `question_maker.md` and `solver.md`) works in
-four steps:
+The ⋯ on every quiz question and every chat question card offers four ways to make a new one:
 
-1. A writer drafts one question with `submit_question`. It sees the unit, the step, the question it is made from and
-   the unit's seen list.
+| Way | Step it asks | What it is |
+|---|---|---|
+| **New one like this** | the question's own | The same skill with new numbers or a new setting |
+| **Harder one** | the next | The next step's demand |
+| **Combine with another unit** | the next | One problem that needs this unit and a unit joined to it on the map |
+| **Exam style** | 4, or 5 from a step-4 question on | Asked the way the course's past exam asks |
+
+The step of each way is `cram_core::bank::level_for`.
+
+**The combo's partner** (`bank::partner`) is a unit joined to this one on the map, either one it builds on or one it
+leads to. Units the learner has started come first, then the ones it builds on, then by title, so the pick is the same
+every time. A unit joined to none can't be combined; the menu says so.
+
+**Exam style** (`bank::exam_model`) reads the course's sources tagged Past exam (MATH 151's `kang final.pdf`, say).
+Without a past exam on this machine, it follows the end-of-section exercises of the sections the unit cites, and
+without those, the step's own description.
+
+The question maker (`levels/maker.rs`, prompts `question_maker.md` and `solver.md`) works in four steps:
+
+1. A writer drafts one question with `submit_question`. It sees the unit, the step, the question it is made from (or
+   none, for a spare), the partner unit or the exam model, and the unit's seen list with its waiting spares.
 2. The seen list turns away a repeat: the same words and numbers, or a rewording that keeps the numbers
    (`levels::repeats`). The writer gets one chance to fix that.
 3. A second agent solves the draft with `submit_solution`, seeing only the question and choices. CRAM compares the
@@ -76,5 +94,32 @@ four steps:
    more. If the second draft fails too, no question is made.
 
 In a quiz the new question goes right after the one it was made from, and the progress shows under that question. In
-a chat it is asked as a new card, under a note that is updated in place. Answers to a made chat card go to CRAM, not
-the tutor. Every question a unit shows (written quizzes, made questions) goes on its seen list.
+a chat it is asked as a new card; one made on the spot comes under a note that is updated in place. Answers to a made
+chat card go to CRAM, not the tutor (unless the tutor asked it, below). Every question a unit shows (written quizzes,
+made questions, spares once asked) goes on its seen list.
+
+## Spares
+
+Spares make New one like this and Harder one instant. A spare is a checked multiple-choice question on a unit at one
+step, made fresh from the unit's objectives (`levels/bank.rs`, migration `036_bank.sql`, rules in `cram_core::bank`).
+Multiple choice is the kind every course allows and every choice card can show.
+
+- **Which units.** A unit keeps spares while it is started, not mastered or tested out, and touched in the last 14
+  days (a first try, or a tutor or guide message in a chat on it). At most 3 units keep spares at once, the ones
+  touched most recently. Spares use the learner's agent usage, so only units being studied get them.
+- **How many.** 2 at the unit's working step (its level + 1) and 1 at the step above.
+- **When they are made.** In the background, one at a time, after the waiting twins: when the server starts, a quiz
+  settles, a chat question is answered, the level moves, or a spare is used. The pool is full at its target. A step
+  whose spare could not be made waits a day before it is tried again.
+- **Serving.** New one like this and Harder one take the oldest spare at the step asked, when its kind fits (a
+  multiple-choice question or choice card). A spare the learner has seen since it was made is thrown away. With no
+  spare, or for a combo or exam-style question, the question is made on the spot. Spares left at a step the unit has
+  passed stay usable.
+
+## The tutor's button
+
+The tutor has the same button: `new_question {unitId, harder?}` asks a checked question as a chat question card, at
+the unit's working step or the next. It is a spare when one fits, else made on the spot, like the last keyed question
+in the chat (or fresh). The tutor waits for the answer as with `ask_learner`, and the answer counts at the step it was
+made for. Its prompt says to use it to re-test after a correction, then `harder` once the answer is right. It is held
+back, like `ask_learner`, while the learner is owed teaching. The card's ⋯ works like any other.

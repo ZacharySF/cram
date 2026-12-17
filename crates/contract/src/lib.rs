@@ -12,14 +12,26 @@ use specta::Type;
 
 mod answer_marks;
 pub use answer_marks::*;
+mod bank;
+pub use bank::*;
 mod exam_prep;
 pub use exam_prep::*;
+mod habits;
+pub use habits::*;
 mod levels;
 pub use levels::*;
 mod notes;
 pub use notes::*;
+mod notes_blocks;
+pub use notes_blocks::*;
+mod notes_study;
+pub use notes_study::*;
 mod recipes;
 pub use recipes::*;
+mod share_extras;
+pub use share_extras::*;
+mod voice;
+pub use voice::*;
 
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
@@ -821,6 +833,11 @@ pub struct AnswerInput {
     #[serde(default)]
     #[specta(optional)]
     pub pass: Option<AnswerPass>,
+    /// Typed answers (a comfort setting): `response` is what was typed for a choice question that the client could
+    /// not match to one choice, so the grader judges it instead of reading it as a pick.
+    #[serde(default)]
+    #[specta(optional)]
+    pub typed: bool,
 }
 
 /// What the learner adds on the feedback after an answer (`POST /quizzes/{id}/reflect`).
@@ -926,6 +943,8 @@ pub enum PlanItemKind {
     /// A short mock over the covered units, the evening before.
     MiniMock,
     Break,
+    /// Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part).
+    Shaky,
 }
 
 /// How the learner stands against the plan, counted in units. The plan always follows what is done: units left
@@ -1708,6 +1727,11 @@ pub enum Event {
     },
     /// How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`.
     LearningChanged,
+    /// A course's voice card started, finished or failed being written, was edited or turned off: refetch
+    /// `/api/courses/:id/voice`.
+    VoiceChanged {
+        course_id: Id,
+    },
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -2157,6 +2181,10 @@ pub struct ShareOptions {
     pub author: String,
     /// Optional note shown on the share page and import preview.
     pub note: String,
+    /// "Works without AI": the course's Find what you know questions go in with their answer keys (`probes.json`),
+    /// so whoever adds it is placed without an agent. Off in options saved before it existed.
+    #[serde(default)]
+    pub include_probes: bool,
 }
 
 /// This course was imported from a share; updates come from there.
@@ -2222,6 +2250,9 @@ pub struct ImportPreview {
     /// Links left out because they aren't public web addresses (a file path, this computer, a private network).
     #[serde(default)]
     pub links_left_out: u32,
+    /// Units with ready-made Find what you know questions inside (checked here, no agent needed); 0 for none.
+    #[serde(default)]
+    pub probe_units: u32,
 }
 
 /// A web link in a course being imported.
@@ -2240,6 +2271,8 @@ pub struct PreviewLink {
 pub struct ImportChoice {
     /// Let agents open the course's web links.
     pub accept_links: bool,
+    /// Take it as it is, or have it tailored. Only a new course reads it; an update never touches priming.
+    pub mode: ImportMode,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -2946,6 +2979,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         UnitNotes,
         NotesStatus,
         NotesCheck,
+        SourcePage,
+        ExplainInput,
+        ExplainResult,
         NewCourse,
         NewQuickCram,
         QuickCram,
@@ -3034,6 +3070,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LearningPatch,
         RecipeSuggestion,
         SuggestionAnswer,
+        Habit,
+        HabitDef,
+        MistakeNote,
         ProfileOffer,
         AuthStart,
         SignInState,
@@ -3055,6 +3094,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         SentCourse,
         PreviewLink,
         ImportChoice,
+        ImportMode,
+        ProbeBank,
         TogetherState,
         RoomRole,
         RoomView,
@@ -3081,6 +3122,18 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LevelMove,
         LikeThis,
         MadeQuestion,
+        LikeWay,
+        PartMark,
+        NotesMark,
+        MarkPart,
+        NotesHighlight,
+        NewHighlight,
+        NotesStudy,
+        UnitPath,
+        CourseVoice,
+        VoiceStatus,
+        VoiceStart,
+        VoicePatch,
         QuestionFlag,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)

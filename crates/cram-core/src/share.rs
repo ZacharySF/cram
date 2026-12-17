@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use contract::{
     Author, Card, CardKind, Chat, ChatMessage, ChatRole, Course, CourseSettings, Difficulty, FeedbackTiming, Gating,
-    Id, MergeReport, Ms, Prereq, QuestionKind, Quiz, QuizKind, QuizStatus, ShareOptions, Source, SourceKind, ToolNote,
-    Unit, Widget,
+    Id, MergeReport, Ms, Prereq, PrimingTier, QuestionKind, Quiz, QuizKind, QuizStatus, ShareOptions, Source,
+    SourceKind, ToolNote, Unit, Widget,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::priming::BankQuestion;
 use crate::{CheckpointResult, graph, lesson};
 
 /// `manifest.json` `format`.
@@ -85,6 +86,9 @@ pub struct Includes {
     pub sources: bool,
     pub chats: bool,
     pub exam_date: bool,
+    /// `probes.json` holds ready-made Find what you know questions (absent in bundles from before it existed).
+    #[serde(default)]
+    pub probes: bool,
 }
 
 /// `course.json`.
@@ -291,6 +295,23 @@ pub struct SharedMessage {
     pub at: Ms,
 }
 
+/// `probes.json`: a Find what you know question with its answer key, so whoever adds the course is placed with no
+/// agent (graded instantly: multiple choice, true/false or a number).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedProbe {
+    pub unit_key: String,
+    pub tier: PrimingTier,
+    pub kind: QuestionKind,
+    pub prompt: String,
+    pub choices: Vec<String>,
+    /// Multiple choice and true/false: the right choice's index as text; a number question: the number.
+    pub answer: String,
+    pub tolerance: f64,
+    pub explanation: String,
+    pub objective: String,
+}
+
 /// Every JSON entry of a bundle (source files stay in the zip).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bundle {
@@ -302,6 +323,7 @@ pub struct Bundle {
     pub quizzes: Vec<SharedQuiz>,
     pub sources: Vec<SharedSource>,
     pub chats: Vec<SharedChat>,
+    pub probes: Vec<SharedProbe>,
 }
 
 // ───────────────────────────── origins and hashes ─────────────────────────────
@@ -373,14 +395,21 @@ pub fn content_hash(b: &Bundle) -> String {
     }
     let mut prereqs: Vec<&SharedPrereq> = b.prereqs.iter().collect();
     prereqs.sort();
-    hash_json(&(
+    let content = (
         sorted(&b.units, |u| &u.key),
         prereqs,
         sorted(&b.cards, |c| &c.key),
         sorted(&b.quizzes, |q| &q.key),
         sorted(&b.sources, |s| &s.key),
         sorted(&b.chats, |c| &c.key),
-    ))
+    );
+    // Baked questions count only when there are some, so shares published before them hash as they did.
+    if b.probes.is_empty() {
+        return hash_json(&content);
+    }
+    let mut probes: Vec<&SharedProbe> = b.probes.iter().collect();
+    probes.sort_by(|x, y| (&x.unit_key, &x.prompt, &x.answer).cmp(&(&y.unit_key, &y.prompt, &y.answer)));
+    hash_json(&(content, probes))
 }
 
 /// A unit as it would be shared (source refs by source key).
@@ -435,6 +464,8 @@ pub struct CourseContent<'a> {
     /// Each chat with its messages (only read when `include_chats`).
     pub chats: &'a [(Chat, Vec<ChatMessage>)],
     pub origins: &'a Origins,
+    /// The Find what you know questions that still fit their units (only read when `include_probes`).
+    pub probes: &'a [BankQuestion],
 }
 
 /// Builds the bundle for `options`. Keys are origin keys for imported entities, else local ids. Prerequisites
@@ -514,6 +545,27 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
     let chats: Vec<SharedChat> =
         if options.include_chats { export_chats(content, &selected, whole, o) } else { Vec::new() };
 
+    let probes: Vec<SharedProbe> = if options.include_probes {
+        content
+            .probes
+            .iter()
+            .filter(|q| selected.contains(q.unit_id.as_str()))
+            .map(|q| SharedProbe {
+                unit_key: key_of(o, &q.unit_id),
+                tier: q.tier,
+                kind: q.kind,
+                prompt: q.prompt.clone(),
+                choices: q.choices.clone(),
+                answer: q.answer.clone(),
+                tolerance: q.tolerance,
+                explanation: q.explanation.clone(),
+                objective: q.objective.clone(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let mut modules: Vec<String> = Vec::new();
     for u in &shared_units {
         if !u.module.trim().is_empty() && !modules.contains(&u.module) {
@@ -543,6 +595,7 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
                 sources: options.include_sources,
                 chats: options.include_chats,
                 exam_date: options.include_exam_date,
+                probes: !probes.is_empty(),
             },
             modules,
         },
@@ -559,6 +612,7 @@ pub fn export(content: &CourseContent, options: &ShareOptions, revision: u32, no
         quizzes,
         sources,
         chats,
+        probes,
     }
 }
 
@@ -753,7 +807,47 @@ pub fn validate(b: &Bundle) -> Result<(), String> {
             return Err(format!("This course file is damaged: chat “{}” doesn't match the units.", c.title));
         }
     }
+    for p in &b.probes {
+        if !units.contains(p.unit_key.as_str()) || !checkable(p) {
+            return Err("This course file is damaged: a ready-made question can't be checked.".to_owned());
+        }
+    }
     Ok(())
+}
+
+/// A baked question has a prompt and an answer key it can be graded against instantly.
+fn checkable(p: &SharedProbe) -> bool {
+    if p.prompt.trim().is_empty() {
+        return false;
+    }
+    match p.kind {
+        QuestionKind::Mcq | QuestionKind::TrueFalse => {
+            p.choices.len() >= 2 && p.answer.trim().parse::<usize>().is_ok_and(|i| i < p.choices.len())
+        }
+        QuestionKind::Numeric => p.answer.trim().parse::<f64>().is_ok_and(f64::is_finite),
+        _ => false,
+    }
+}
+
+/// The baked questions to add to `units` (a course imported from `incoming`): each goes to the unit here with its
+/// key, when that unit has no questions of its own yet (`banked`) and is still what the sharer wrote them for (its
+/// shared content hashes the same as upstream's). Answers (local unit id, question).
+pub fn probes_for<'a>(
+    units: &[Unit],
+    origins: &Origins,
+    incoming: &'a Bundle,
+    banked: &HashSet<Id>,
+) -> Vec<(Id, &'a SharedProbe)> {
+    let upstream: HashMap<&str, String> = incoming.units.iter().map(|u| (u.key.as_str(), unit_hash(u))).collect();
+    let fits: HashMap<&str, &Id> = units
+        .iter()
+        .filter(|u| !banked.contains(&u.id))
+        .filter_map(|u| {
+            let key = origins.get(&u.id)?.key.as_str();
+            (upstream.get(key)? == &unit_hash(&shared_unit(u, origins))).then_some((key, &u.id))
+        })
+        .collect();
+    incoming.probes.iter().filter_map(|p| fits.get(p.unit_key.as_str()).map(|id| ((*id).clone(), p))).collect()
 }
 
 // ───────────────────────────── merge ─────────────────────────────

@@ -86,6 +86,11 @@ export type AnswerInput = {
 	sure?: number | null,
 	/**  "Not sure" / "I don't know" instead of a choice (`response` is then ignored). */
 	pass?: AnswerPass | null,
+	/**
+	 *  Typed answers (a comfort setting): `response` is what was typed for a choice question that the client could
+	 *  not match to one choice, so the grader judges it instead of reading it as a pick.
+	 */
+	typed?: boolean,
 };
 
 /**  Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know". */
@@ -492,6 +497,35 @@ export type CourseSettings = {
 	pretest?: boolean,
 };
 
+/**  A course's voice card (`GET /courses/:id/voice`). */
+export type CourseVoice = {
+	courseId: string,
+	/**  The book the card comes from; `None` when Voice is off. */
+	sourceId: string | null,
+	/**  Its name; '' when off. */
+	sourceName: string,
+	status: VoiceStatus,
+	/**  The card, plain text, as written or as the learner edited it; '' until the first one lands. */
+	card: string,
+	/**  Why the last write failed; '' otherwise. */
+	error: string,
+	/**  The pages the writer read: "pp. 3, 45–46, 112"; '' before a card is written. */
+	read: string,
+	/**  Where the card is followed: tutor chats, the notes writer, the quiz and question writers. */
+	tutor: boolean,
+	notes: boolean,
+	quizzes: boolean,
+	/**  When the write running now (or the last one) started. */
+	startedAt: number | null,
+	/**  When `card` was written. */
+	writtenAt: number | null,
+	/**
+	 *  The course's sources that can lend their voice: PDF books of 100 pages or more (by their page map) that aren't
+	 *  a syllabus or a past exam.
+	 */
+	books: string[],
+};
+
 export type CramBlock = {
 	/**  OnceOver, Learn (with depth), Recap, Break, LastLook, Warmup, MiniMock, Review. */
 	kind: PlanItemKind,
@@ -632,7 +666,28 @@ export type Event =
  */
 { type: "togetherChanged"; together: TogetherState } | 
 /**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
-{ type: "learningChanged" };
+{ type: "learningChanged" } | 
+/**
+ *  A course's voice card started, finished or failed being written, was edited or turned off: refetch
+ *  `/api/courses/:id/voice`.
+ */
+{ type: "voiceChanged"; courseId: string };
+
+/**  `POST /api/units/{id}/notes/explain`: an explain-it-back block and the learner's answer to it. */
+export type ExplainInput = {
+	prompt: string,
+	/**  The key points a good answer has, as the block lists them. */
+	points: string[],
+	answer: string,
+};
+
+/**  Which key points the answer covered. */
+export type ExplainResult = {
+	/**  One per key point, in the block's order: the answer says it. */
+	covered: boolean[],
+	/**  One sentence for the learner: the most important thing missing or wrong (empty when nothing is). */
+	feedback: string,
+};
 
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
@@ -815,6 +870,36 @@ export type GradeResult = {
 
 export type GradedBy = "auto" | "agent" | "pending";
 
+/**  One tutor habit. */
+export type Habit = 
+/**  A question first decides: a quick answer or a proper lesson. */
+"askFirst" | 
+/**  A few questions, easy to hard, before any teaching. Off by default. */
+"checkFirst" | 
+/**  Every message ends on one question, no hints after it. */
+"oneQuestion" | 
+/**  Predict, explain why, find the flaw, apply, connect two ideas (the tutor and the quiz writer). */
+"fiveKinds" | 
+/**  After an explanation, the same idea is asked again from another angle. */
+"newAngle" | 
+/**  Now and then one question from an older unit not touched for days; a miss drops its level. */
+"surpriseReview" | 
+/**  A unit at the top level (or mastered): an edge case, then explain it back. */
+"teachBack" | 
+/**  Checkpoints are one question per objective plus one problem joining them. */
+"mixedTest" | 
+/**  Misses are remembered per unit and the next session starts from them. */
+"mistakeMemory" | 
+/**  No praise for a wrong or vague answer: "not quite" and the gap. */
+"noFlattery";
+
+export type HabitDef = {
+	id: Habit,
+	name: string,
+	/**  One short line. */
+	does: string,
+};
+
 /**  Spoken or typed words about a new course (`POST /hear`). */
 export type HearRequest = {
 	text?: string,
@@ -852,12 +937,27 @@ export type HostRoom = {
 export type ImportChoice = {
 	/**  Let agents open the course's web links. */
 	acceptLinks?: boolean,
+	/**  Take it as it is, or have it tailored. Only a new course reads it; an update never touches priming. */
+	mode?: ImportMode,
 };
 
 export type ImportFromUrl = {
 	/**  A share page URL, a bare share id, or a direct `.cram` URL. */
 	url?: string,
 };
+
+/**  How a new course from a share is added (`ImportChoice.mode`). */
+export type ImportMode = 
+/**
+ *  "Take it as it is": the sharer's map, cards, quizzes and settings, and no agent. Find what you know is offered
+ *  only when the share carries its questions (checked here); otherwise it is skipped.
+ */
+"asIs" | 
+/**
+ *  "Edit it for me": Find what you know starts right away and the plan follows it (from the share's questions
+ *  when it has them, else an agent writes them).
+ */
+"tailor";
 
 /**  What a `.cram` file or share link contains, shown before importing. */
 export type ImportPreview = {
@@ -888,6 +988,8 @@ export type ImportPreview = {
 	links?: PreviewLink[],
 	/**  Links left out because they aren't public web addresses (a file path, this computer, a private network). */
 	linksLeftOut?: number,
+	/**  Units with ready-made Find what you know questions inside (checked here, no agent needed); 0 for none. */
+	probeUnits?: number,
 };
 
 /**  A course a friend sent you (`GET /api/inbox`). */
@@ -990,6 +1092,8 @@ export type LearningCatalog = {
 	recipes: RecipeDef[],
 	styles: StyleDef[],
 	comfort: ComfortDef[],
+	/**  The tutor habits, in the order the list shows them. */
+	habits: HabitDef[],
 	/**  The most rules a profile keeps. */
 	maxRules: number,
 	/**  The longest a rule may be, in characters. */
@@ -1004,6 +1108,8 @@ export type LearningPatch = {
 	rules?: string[] | null,
 	comfort?: Comfort[] | null,
 	devilsAdvocate?: boolean | null,
+	/**  The whole list of habits that are on. */
+	habits?: Habit[] | null,
 	strictness?: number | null,
 };
 
@@ -1016,6 +1122,8 @@ export type LearningProfile = {
 	comfort: Comfort[],
 	/**  The tutor sometimes pushes back on a right answer so they defend it. */
 	devilsAdvocate: boolean,
+	/**  The tutor habits that are on, in catalog order. */
+	habits: Habit[],
 	/**  How strict tutor chats are, 0–100 (a chat can override it). */
 	strictness: number,
 	/**  Suggestions answered Keep, each silent for a while. */
@@ -1092,9 +1200,20 @@ export type LevelMove = {
  *  made from, or the new card's message. Progress streams meanwhile (`QuizProgress`, a chat note updated in place).
  */
 export type LikeThis = {
-	/**  The next level's demand instead of the same level. */
-	harder: boolean,
+	/**  Which maker: the same step, the next step, a combo with a linked unit, or exam style. */
+	way: LikeWay,
 };
+
+/**  Which maker a "New one like this" uses (the ⋯ on a question, or the tutor's `new_question`). */
+export type LikeWay = 
+/**  The same step, new numbers or setting. */
+"same" | 
+/**  The next step's demand. */
+"harder" | 
+/**  This unit together with one it builds on or leads to on the map; at the next step's demand. */
+"combo" | 
+/**  In the style of the course's past exams (or the textbook's end-of-section exercises); at step 4 or 5. */
+"exam";
 
 /**
  *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
@@ -1118,6 +1237,14 @@ export type MadeQuestion = {
 	level: number,
 	/**  A twin of a miss (else a "New one like this"). */
 	twin: boolean,
+	/**  How a "New one like this" was made (`Same` for a twin). */
+	way: LikeWay,
+};
+
+/**  `POST /api/units/{id}/notes/marks`: mark a part, or clear its mark (`mark: null`). */
+export type MarkPart = {
+	part: string,
+	mark: PartMark | null,
 };
 
 /**  The signed-in account (`GET /v1/me` on the share service). */
@@ -1197,6 +1324,21 @@ export type Mistake = {
 	note: string,
 };
 
+/**  One remembered miss on a unit (mistake memory): kept until it is fixed by a right twin or deleted. */
+export type MistakeNote = {
+	id: string,
+	unitId: string,
+	/**  The question, clipped. */
+	prompt: string,
+	/**  What they answered ("" when nothing). */
+	said: string,
+	/**  The right answer. */
+	right: string,
+	/**  Why, or the grader's feedback, clipped. */
+	why: string,
+	at: number,
+};
+
 export type NewChat = {
 	courseId: string,
 	role: ChatRole,
@@ -1214,6 +1356,13 @@ export type NewCourse = {
 	examLabel: string,
 	settings: CourseSettings | null,
 	visibility?: Visibility | null,
+};
+
+/**  `POST /api/units/{id}/notes/highlights`. */
+export type NewHighlight = {
+	quote: string,
+	before: string,
+	after: string,
 };
 
 /**  A web page or video added as a source (`POST /courses/{id}/links`). */
@@ -1264,6 +1413,28 @@ export type NotesCheck = {
 	unchecked: string,
 };
 
+/**
+ *  A highlight: the words highlighted and a little text either side (as read on the page, math as it shows), found
+ *  again by its words wherever they are in the notes; whose words are gone it is listed apart, never dropped.
+ */
+export type NotesHighlight = {
+	id: string,
+	quote: string,
+	before: string,
+	after: string,
+	createdAt: number,
+};
+
+/**
+ *  A part's mark. Parts are named by their title as written (`## <title> {goals …}`), so a mark follows a part that
+ *  keeps its title through a rewrite; a mark on a title the notes no longer have is not listed.
+ */
+export type NotesMark = {
+	part: string,
+	mark: PartMark,
+	at: number,
+};
+
 export type NotesStatus = 
 /**  Never written. */
 "missing" | 
@@ -1271,6 +1442,15 @@ export type NotesStatus =
 "writing" | "ready" | 
 /**  The last write failed (`error`); notes written before stay. */
 "failed";
+
+/**  `GET /api/units/{id}/notes/study` (and every change's answer): the unit's part marks and highlights. */
+export type NotesStudy = {
+	unitId: string,
+	/**  The marks on parts the Detailed notes have now, in no order. */
+	marks: NotesMark[],
+	/**  Oldest first. */
+	highlights: NotesHighlight[],
+};
 
 /**  An invite code you made that nobody used yet (the code itself is shown once, when made). */
 export type OpenInvite = {
@@ -1297,6 +1477,11 @@ export type OutlineStep = {
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
 export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
+
+/**  How sure the learner is of one part of the notes. */
+export type PartMark = "got" | 
+/**  The plan brings the unit back, opened at this part, before its next quiz. */
+"shaky";
 
 /**  Someone else, as friends lists and the inbox show them. */
 export type Person = {
@@ -1377,7 +1562,9 @@ export type PlanItemKind =
 /**  Exam-morning warm-up. */
 "warmup" | 
 /**  A short mock over the covered units, the evening before. */
-"miniMock" | "break";
+"miniMock" | "break" | 
+/**  Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part). */
+"shaky";
 
 export type PlanMode = 
 /**  Under an hour, or the exam starts within 90 minutes: no new topics. */
@@ -1594,6 +1781,14 @@ export type PriorSource =
 "proven" | 
 /**  Never reached before the learner stopped the session. */
 "unreached";
+
+/**  A course's Find what you know questions as a share would carry them (`GET /courses/:id/probes`). */
+export type ProbeBank = {
+	/**  Units with at least one question that still fits the unit. */
+	unitIds: string[],
+	/**  An agent is writing questions for this course right now. */
+	writing: boolean,
+};
 
 /**  `GET /api/users/:id`: courses already filtered to what the viewer may see, similar ones first. */
 export type Profile = {
@@ -2088,6 +2283,11 @@ export type ShareOptions = {
 	author: string,
 	/**  Optional note shown on the share page and import preview. */
 	note: string,
+	/**
+	 *  "Works without AI": the course's Find what you know questions go in with their answer keys (`probes.json`),
+	 *  so whoever adds it is placed without an agent. Off in options saved before it existed.
+	 */
+	includeProbes?: boolean,
 };
 
 export type SheetSection = {
@@ -2142,6 +2342,20 @@ export type Source = {
 export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other" | 
 /**  A web page or video: `path` holds its `http(s)` address and `bytes` is 0. Agents read it with `read`. */
 "link";
+
+/**  `GET /api/sources/{id}/pages/{n}`: one PDF page's text, as CRAM extracted it for the book's page map. */
+export type SourcePage = {
+	sourceId: string,
+	/**  The book's name. */
+	name: string,
+	/**  The 1-based PDF page. */
+	page: number,
+	/**  The book's PDF pages. */
+	pages: number,
+	/**  The page as the book prints it ("209", "xii"), when it shows one. */
+	label: string | null,
+	text: string,
+};
 
 /**
  *  The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left
@@ -2438,6 +2652,18 @@ export type UnitPatch = {
 	clearPos?: boolean | null,
 };
 
+/**
+ *  `GET /api/units/{id}/path`: the quizzes the four-step path stands on; the rest (notes, level, twins) the page
+ *  already reads.
+ */
+export type UnitPath = {
+	unitId: string,
+	/**  The latest checkpoint or practice quiz on just this unit, not a Fix quiz. */
+	quizId: string | null,
+	/**  The latest Fix quiz (twins of misses) on this unit, made after `quiz_id`. */
+	fixQuizId: string | null,
+};
+
 /**  One unit on the exam as readiness sees it (cram-core's `readiness` module states the rules). */
 export type UnitReadiness = {
 	unitId: string,
@@ -2517,6 +2743,30 @@ export type Videos =
 
 /**  Who can see a course on your profile. Only published courses are listed; `Private` lists nothing. */
 export type Visibility = "private" | "friends" | "public";
+
+/**  `PATCH /courses/:id/voice`: the learner's edit of the card, or a switch. A field left out stays as it was. */
+export type VoicePatch = {
+	card?: string | null,
+	tutor?: boolean | null,
+	notes?: boolean | null,
+	quizzes?: boolean | null,
+};
+
+/**
+ *  `POST /courses/:id/voice`: turn Voice on from this book (a PDF source of the course), or rewrite its card. Another
+ *  book's card is replaced.
+ */
+export type VoiceStart = {
+	sourceId: string,
+};
+
+export type VoiceStatus = 
+/**  No book's voice is on. */
+"off" | 
+/**  The card is being written from the book's sample pages. */
+"writing" | "ready" | 
+/**  The last write failed (`error`); a card written before stays. */
+"failed";
 
 export type WeakObjective = {
 	unitId: string,

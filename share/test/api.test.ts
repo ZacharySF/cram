@@ -3,6 +3,7 @@ import { exports } from 'cloudflare:workers';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { MAX_BUNDLE_BYTES, MAX_PART_BYTES } from '../src/bundle';
+import { encode, qrPath } from '../../web/src/lib/qr';
 
 const ORIGIN = 'https://cram.test';
 let nextIp = 1;
@@ -244,6 +245,17 @@ describe('pages', () => {
 		expect(html).toContain('Final');
 		expect(html).toContain('<meta property="og:title" content="MATH 251 &lt;script&gt;');
 		expect(html).toContain('https://github.com/nunera/cram');
+	});
+
+	it('draws the page link as a QR code a phone can scan', async () => {
+		const call = client();
+		const share = await create(call);
+		const html = await (await call(`/s/${share.id}`)).text();
+		const qr = encode(share.url);
+		// the same modules the app's encoder draws (tested against libqrencode there), in a light quiet zone
+		expect(html).toContain(`<path d="${qrPath(qr)}"`);
+		expect(html).toContain(`viewBox="-4 -4 ${qr.size + 8} ${qr.size + 8}"`);
+		expect(html).toContain(`aria-label="QR code for ${share.url}"`);
 	});
 
 	it('says nothing is here for unknown and malformed ids', async () => {

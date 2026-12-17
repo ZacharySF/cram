@@ -13,11 +13,14 @@ import { DIFFICULTIES, QUESTION_KINDS, defaultQuizConfig, maxQuizCount, quizKind
  */
 export type QuizForm = { cfg: QuizConfig; limited: boolean; limit: number; effort: Effort; fixed: number };
 
-/** The sheet opened on `start` (a kind's defaults, or a prefilled quiz such as the plan's mini mock). */
-export function quizForm(start: QuizConfig): QuizForm {
+/**
+ * The sheet opened on `start` (a kind's defaults, or a prefilled quiz such as the plan's mini mock). Without `timers`
+ * (the No timers comfort setting, or Calm mode) it never starts with a time limit.
+ */
+export function quizForm(start: QuizConfig, timers = true): QuizForm {
 	return {
 		cfg: structuredClone(start),
-		limited: start.timeLimitMin !== null,
+		limited: timers && start.timeLimitMin !== null,
 		limit: start.timeLimitMin ?? 20,
 		effort: start.effort ?? 'normal',
 		fixed: start.autoCount ? setQuizCount(start.kind) : start.count
@@ -25,11 +28,11 @@ export function quizForm(start: QuizConfig): QuizForm {
 }
 
 /** Another kind: its defaults, keeping the scope (a mock exam takes the whole course), the note and the effort. */
-export function withKind(f: QuizForm, kind: QuizKind, course: Course): QuizForm {
+export function withKind(f: QuizForm, kind: QuizKind, course: Course, timers = true): QuizForm {
 	const d = defaultQuizConfig(kind, f.cfg.unitIds, course);
 	return {
 		cfg: { ...d, instructions: f.cfg.instructions },
-		limited: d.timeLimitMin !== null,
+		limited: timers && d.timeLimitMin !== null,
 		limit: d.timeLimitMin ?? f.limit,
 		effort: f.effort,
 		fixed: setQuizCount(kind)

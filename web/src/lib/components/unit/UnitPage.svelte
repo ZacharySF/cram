@@ -16,6 +16,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Route from '@lucide/svelte/icons/route';
 	import Button from '#lib/dx/Button.svelte';
 	import Meter from '#lib/dx/Meter.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
@@ -39,6 +40,7 @@
 	import SourceMark from './SourceMark.svelte';
 	import UnitNotes from './UnitNotes.svelte';
 	import UnitOutline from './UnitOutline.svelte';
+	import UnitMistakes from './UnitMistakes.svelte';
 	import { parseNotes, type Form } from './notes.ts';
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
@@ -124,7 +126,9 @@
 	}
 	const study = $derived.by((): MenuItem[] => {
 		const agents = agentOff ? 'The agents are off' : undefined;
-		const out: MenuItem[] = [];
+		const out: MenuItem[] = [
+			{ key: 'path', label: 'Notes → Quiz → Fix → Level', about: 'Work through it one screen at a time.', icon: Route, run: () => void goto(`${unitHref(store.id, unitId)}/path`) }
+		];
 		// a quick cram is one thing gone over with the tutor: nothing to place or prove
 		if (placing) {
 			out.push({ key: 'check', label: 'Check what I still know', about: 'A few quick questions; the map colours in what you know.', icon: ScanSearch, run: () => void check([unitId]) });
@@ -361,6 +365,8 @@
 						<p class="dx-faint small">{recallNote(st, exam)}</p>
 					</section>
 				{/if}
+
+				<UnitMistakes {store} {unitId} />
 
 				{#if placing}
 					<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>

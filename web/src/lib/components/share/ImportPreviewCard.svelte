@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import PackageCheck from '@lucide/svelte/icons/package-check';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import Button from '#lib/dx/Button.svelte';
 	import Check from '#lib/dx/Check.svelte';
 	import DotField from '#lib/dx/DotField.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { ImportPreview, UpdateCheck } from '#lib/api/bindings.ts';
+	import type { ImportMode, ImportPreview, UpdateCheck } from '#lib/api/bindings.ts';
 	import { bytes, date } from '#lib/format.ts';
 	import { changeWords } from '#lib/share.ts';
 	import { startPriming } from '#lib/actions.ts';
@@ -14,10 +16,11 @@
 
 	/**
 	 * What a `.cram` file or share link holds, before anything is added: title, author, note, exam, modules, counts and
-	 * size, the web links in it, and one action. Agents open those links only when the learner ticks "Let the agents
-	 * open these links" here (or allows each later on the Sources page). When the same share was imported before, the
-	 * action updates that copy and says what changes; the import then opens the course on its map, where a course
-	 * never primed offers "Find what you know" (the notice carries the same action).
+	 * size, and the web links in it. Agents open those links only when the learner ticks "Let the agents open these
+	 * links" here (or allows each later on the Sources page). A new course offers two choices side by side: "Take it
+	 * as it is" (no AI; Find what you know is offered on the map only when the share carries its ready-made
+	 * questions) and "Edit it for me" (Find what you know opens at once in the dock and the plan follows it). When the
+	 * same share was imported before, the one action updates that copy and says what changes.
 	 */
 	let { preview, oncancel, ondone }: { preview: ImportPreview; oncancel?: () => void; ondone?: () => void } = $props();
 
@@ -60,16 +63,24 @@
 	const existing = $derived(p.existingCourseId ? live.courses.value?.find((c) => c.id === p.existingCourseId) : undefined);
 	const upToDate = $derived(!!check && !check.error && !check.available);
 
-	let busy = $state(false);
+	let busy = $state<ImportMode | null>(null);
 	let error = $state<string | null>(null);
 	let acceptLinks = $state(false);
+	let lastMode = $state<ImportMode>('asIs');
 	const links = $derived(p.links ?? []);
+	const probeUnits = $derived(p.probeUnits ?? 0);
+	$effect(() => {
+		if (!live.agent.value) void live.agent.load();
+	});
+	// without omp and without the sharer's questions, "Edit it for me" can only have you sort the units yourself
+	const sortByHand = $derived(live.agent.value?.available === false && probeUnits === 0);
 
-	async function add() {
-		busy = true;
+	async function add(mode: ImportMode = 'asIs') {
+		busy = mode;
+		lastMode = mode;
 		error = null;
 		try {
-			const c = await api.importCourse(p.token, { acceptLinks: links.length > 0 && acceptLinks });
+			const c = await api.importCourse(p.token, { acceptLinks: links.length > 0 && acceptLinks, mode });
 			await live.courses.load();
 			const store = live.course(c.id);
 			if (p.existingCourseId) {
@@ -81,12 +92,19 @@
 			delete ui.offerClosed[c.id];
 			ondone?.();
 			await goto(`/c/${c.id}`);
+			// tailored: the server has started Find what you know; open it beside the map
+			const added = `Added ${c.title}${p.author ? ` from ${p.author}` : ''}.`;
+			if (!p.existingCourseId && mode === 'tailor' && c.priming === 'inProgress') {
+				void startPriming(store);
+				ui.say(added);
+				return;
+			}
 			const prime = c.priming === 'notStarted' && p.units > 0 ? { label: 'Find what you know', run: () => void startPriming(store) } : undefined;
-			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : `Added ${c.title}${p.author ? ` from ${p.author}` : ''}.`, prime);
+			ui.say(p.existingCourseId ? `Updated ${c.title} to revision ${p.revision}. Your progress is as it was.` : added, prime);
 		} catch (e) {
 			error = message(e);
 		} finally {
-			busy = false;
+			busy = null;
 		}
 	}
 
@@ -97,7 +115,7 @@
 </script>
 
 <article class="card dx-pane" aria-labelledby="import-title">
-	<div class="band" aria-hidden="true"><DotField energy={busy ? 0.8 : 0.15} /></div>
+	<div class="band" aria-hidden="true"><DotField energy={busy !== null ? 0.8 : 0.15} /></div>
 	<header>
 		<span class="dx-label">From {who} · revision {p.revision}</span>
 		<h2 id="import-title" class="title dx-pixel">{p.title}</h2>
@@ -162,17 +180,33 @@
 			{/if}
 		</div>
 	{:else}
-		<p class="fresh">Your progress starts fresh. Updates from {who} can be applied later without losing it.</p>
+		<div class="choices" role="group" aria-label="How to add it">
+			<section class="choice">
+				<span class="lead">
+					<span class="icon"><PackageCheck /></span>
+					{#if probeUnits}<span class="dx-chip">Ready-made questions</span>{/if}
+				</span>
+				<h3>Take it as it is</h3>
+				<p class="dx-hint">Everything as {who} made it. No AI needed.</p>
+				<Button variant="primary" busy={busy === 'asIs'} disabled={busy !== null} onclick={() => add('asIs')}>Take it as it is</Button>
+			</section>
+			<section class="choice">
+				<span class="lead"><span class="icon"><Sparkles /></span></span>
+				<h3>Edit it for me</h3>
+				<p class="dx-hint">{sortByHand ? 'omp isn’t running: you sort the units yourself, then the plan fits you.' : 'A few questions first, then the plan fits you.'}</p>
+				<Button variant="secondary" busy={busy === 'tailor'} disabled={busy !== null} onclick={() => add('tailor')}>Edit it for me</Button>
+			</section>
+		</div>
 	{/if}
 
-	{#if error}<div class="dx-error" role="alert"><span>Couldn’t add it: {error}</span><button type="button" class="dx-link" onclick={add}>Try again</button></div>{/if}
+	{#if error}<div class="dx-error" role="alert"><span>Couldn’t add it: {error}</span><button type="button" class="dx-link" onclick={() => add(lastMode)}>Try again</button></div>{/if}
 
 	<div data-footer>
 		{#if oncancel}<Button variant="quiet" onclick={oncancel}>Not now</Button>{/if}
 		{#if upToDate}
 			<Button variant="primary" onclick={openExisting}>Open my copy</Button>
-		{:else}
-			<Button variant="primary" {busy} onclick={add}>{p.existingCourseId ? 'Update my copy' : 'Add to my CRAM'}</Button>
+		{:else if p.existingCourseId}
+			<Button variant="primary" busy={busy !== null} onclick={() => add()}>Update my copy</Button>
 		{/if}
 	</div>
 </article>
@@ -247,11 +281,50 @@
 		padding: 0;
 		list-style: none;
 	}
-	.fresh {
-		font-size: 13.5px;
-		color: var(--dx-ink-2);
-		padding-block-start: 12px;
+	.choices {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 12px;
+		padding-block-start: 14px;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	.choice {
+		display: grid;
+		grid-template-rows: auto auto 1fr auto;
+		justify-items: start;
+		gap: 8px;
+		padding: 16px;
+		border: 1px solid var(--dx-line-2);
+		background: var(--dx-sunk);
+	}
+	.choice h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 600;
+		color: var(--dx-ink);
+	}
+	.choice p {
+		margin: 0;
+	}
+	.lead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		inline-size: 100%;
+	}
+	.icon {
+		display: inline-grid;
+		place-items: center;
+		inline-size: 34px;
+		block-size: 34px;
+		border-radius: 999px;
+		background: color-mix(in oklch, var(--dx-accent) 16%, transparent);
+		color: var(--dx-accent);
+	}
+	.icon :global(svg) {
+		inline-size: 18px;
+		block-size: 18px;
 	}
 	.existing {
 		display: grid;
@@ -285,6 +358,9 @@
 		}
 		dl {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		}
+		.choices {
+			grid-template-columns: 1fr;
 		}
 	}
 </style>

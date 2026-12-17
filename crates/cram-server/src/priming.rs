@@ -51,7 +51,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn writing(course_id: &str) -> bool {
+pub(crate) fn writing(course_id: &str) -> bool {
     lock(&FLIGHTS).get(course_id).is_some_and(|f| !f.units.is_empty())
 }
 
@@ -290,7 +290,7 @@ fn judged_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<(db::BankRow, bool
 /// The questions that may be asked now: fresh, unflagged ones of a kind the course's question types allow. A question
 /// of another kind (a number question while the course asks multiple choice) stays in the bank, unasked, and comes
 /// back when the setting allows it.
-fn fresh_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<BankQuestion>> {
+pub(crate) fn fresh_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<BankQuestion>> {
     let allowed = kinds(s.course.settings.question_types);
     Ok(judged_bank(c, s)?
         .into_iter()
@@ -359,15 +359,17 @@ pub async fn start(app: &AppRef, course_id: String, input: StartPriming) -> ApiR
             let have: HashSet<&str> = bank.iter().map(|q| q.unit_id.as_str()).collect();
             // Units being written right now (a prefetch after the Builder) count as covered: they will land.
             let in_flight: HashSet<Id> = lock(&FLIGHTS).get(&course_id).map(|f| f.units.clone()).unwrap_or_default();
-            let covered = beliefs
-                .iter()
-                .all(|b| b.settled || have.contains(b.unit_id.as_str()) || in_flight.contains(&b.unit_id));
-            let mode = input.mode.unwrap_or(if info.available || covered {
+            let has = |b: &UnitBelief| have.contains(b.unit_id.as_str()) || in_flight.contains(&b.unit_id);
+            let covered = beliefs.iter().all(|b| b.settled || has(b));
+            // Without agents the questions there are (a shared course's ready-made ones) are still asked; units
+            // with none are sorted by hand once nothing is left to ask.
+            let askable = beliefs.iter().any(|b| !b.settled && has(b));
+            let mode = input.mode.unwrap_or(if info.available || covered || askable {
                 PrimingMode::Questions
             } else {
                 PrimingMode::SelfSort
             });
-            if mode == PrimingMode::Questions && !info.available && !covered {
+            if mode == PrimingMode::Questions && !info.available && !covered && !askable {
                 return Err(ApiErr::unavailable(format!(
                     "The questions are written by an agent, and omp is unavailable: {}. Sort the units yourself instead.",
                     info.error.trim_end_matches('.')
@@ -1162,7 +1164,7 @@ fn batches(units: &[Id]) -> Vec<Vec<Id>> {
 }
 
 /// Starts writers for `units` not already being written.
-fn write_bank(app: &AppRef, course_id: &str, units: Vec<Id>) {
+pub(crate) fn write_bank(app: &AppRef, course_id: &str, units: Vec<Id>) {
     write_bank_with(app, course_id, units, agent_writer);
 }
 

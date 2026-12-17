@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { dotGrid, driftLoop, paintBand, paintStars, paintStreak, shootingStar, type Rgb, type SkyColours } from './sky.ts';
+	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
@@ -33,17 +34,8 @@
 	$effect(() => {
 		const el = box;
 		if (!el) return;
-		const ro = new ResizeObserver(([e]) => {
-			const css = e.contentBoxSize[0];
-			const dev = e.devicePixelContentBoxSize?.[0];
-			const r = devicePixelRatio || 1;
-			// the device box is exact where it is reported and agrees with the ratio (an emulated ratio can leave it behind)
-			const W = dev && Math.abs(dev.inlineSize - css.inlineSize * r) < 2 ? dev.inlineSize : Math.round(css.inlineSize * r);
-			const H = dev && Math.abs(dev.blockSize - css.blockSize * r) < 2 ? dev.blockSize : Math.round(css.blockSize * r);
-			size = { W, H, ratio: r };
-		});
-		ro.observe(el, { box: 'device-pixel-content-box' });
-		return () => ro.disconnect();
+		// a zoom changes the scale but not the device size; it must repaint too, or the sky keeps its old size
+		return watchScreenSize(el, (s) => (size = s));
 	});
 
 	/** the colours as painted, and the grid and loops they were painted for */

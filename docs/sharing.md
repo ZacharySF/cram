@@ -16,7 +16,7 @@ A ZIP (deflate) with:
 
 | Entry | Content |
 |---|---|
-| `manifest.json` | `{ format: "cram-course", version: 1 \| 2, revision, title, subject, author, note, createdAt, counts: {units, cards, quizzes, sources, chats}, includes: {quizzes, sources, chats, examDate}, modules: string[] }` |
+| `manifest.json` | `{ format: "cram-course", version: 1 \| 2, revision, title, subject, author, note, createdAt, counts: {units, cards, quizzes, sources, chats}, includes: {quizzes, sources, chats, examDate, probes}, modules: string[] }` (`probes` absent in files from before it) |
 | `course.json` | `{ title, subject, examLabel, examAt: number \| null, settings: CourseSettings minus model }` (`examAt` null unless `includeExamDate`; `settings.dailyMinutes` is always the old default `[60,60,60,60,60,90,90]`, written only because older CRAM requires it, and ignored when read) |
 | `units.json` | `[{ key, title, summary, objectives, estMinutes, weight, module, sourceRefs: [{ sourceKey, locator }] }]` |
 | `prereqs.json` | `[{ from: key, to: key }]` (both ends in the shared set) |
@@ -26,6 +26,7 @@ A ZIP (deflate) with:
 | `links.json` | version 2 only: `[{ key, name, kind: "link", bytes: 0, included: false, url }]`, the course's web links |
 | `sources/<key>/<name>` | optional: the files, when `includeSources` |
 | `chats/<key>.json` | optional: `{ key, title, role, unitKeys, parentKey, excerpt, messages: [{ author, text, tool, widget, at }] }` |
+| `probes.json` | optional, "Works without AI": `[{ unitKey, tier, kind, prompt, choices, answer, tolerance, explanation, objective }]`, the course's Find what you know questions that still fit their units, with their answer keys (`answer` = the right choice's index, or the number). Written only when there are some; older CRAM ignores it. Readers reject a question whose unit isn't in the file or whose key can't be checked (multiple choice, true/false and number questions only) |
 
 `key` = the entity's stable id on the sharer's machine: its `origin_key` if it was itself imported, else its local id.
 Keys never change between revisions, which is what makes updates mergeable.
@@ -58,6 +59,15 @@ content). Applying a newer revision of the same share:
 - **Quizzes / sources / chats**: new ones are added; existing ones are left alone.
 - The course's title/subject/exam/settings are not changed by updates (they're yours after import), except an exam
   date is filled in if you had none.
+- **Ready-made questions** (`probes.json`): each goes into the course's Find what you know bank on the unit with its
+  key, when that unit has no questions here yet and still is what the sharer wrote them for (`share::probes_for`), so
+  a unit you edited, or one with questions of its own, keeps its own. They are stamped with the unit as it is, so
+  editing it later makes them stale like any question.
+- **Take it as it is / Edit it for me** (`ImportChoice.mode`, a new course only): as it is, no agent is started; Find
+  what you know waits on the map when the file carries ready-made questions (checked here, no agent needed), and is
+  Skipped when it doesn't, so the plan teaches every unit. Edit it for me starts Find what you know at once (from the
+  ready-made questions, an agent writing the rest; with neither, the learner sorts the units) and the import card
+  opens it in the dock. An update never touches priming.
 
 The core exposes `share::plan_merge(current, incoming) -> (MergePlan, MergeReport)`; the server applies the plan in
 one transaction. A first import is a merge into an empty course.
@@ -75,7 +85,7 @@ one transaction. A first import is a merge into an empty course.
 | `DELETE /v1/shares/:id` | `Authorization: Bearer <editToken>` → 204; the page then says the share was removed, and it comes off any profile |
 | `GET /v1/shares/:id` | → `{ id, revision, updatedAt, bytes, manifest }` |
 | `GET /v1/shares/:id/bundle[?revision=n]` | → the `.cram` file (`Content-Disposition: attachment`) |
-| `GET /s/:id` | HTML share page: title, author, note, modules and counts, **Open in CRAM** (→ `http://127.0.0.1:7357/import?share=<page url>`), **Download .cram**, and how to get CRAM |
+| `GET /s/:id` | HTML share page: title, author, note, modules and counts, **Open in CRAM** (→ `http://127.0.0.1:7357/import?share=<page url>`), **Download .cram**, a QR code of the page for a phone (the app's encoder, `web/src/lib/qr.ts`), and how to get CRAM |
 | `GET /link` · `POST /link` | Where the learner types the sign-in code CRAM shows, then on to Google (see Accounts) |
 | `GET /f/:code` | A friend invite page: the code to type on CRAM's Friends page, and a link that opens it in a CRAM on this computer |
 | `GET /privacy` | Everything the service keeps, in plain words |
@@ -110,10 +120,20 @@ Accounts, rate limits and deploying are in [`share/README.md`](../share/README.m
 | GET `/courses/:id/update` | `?force=true` optional → `UpdateCheck` (asks the service for the origin share's latest revision and dry-runs the merge). Without `force` the last check, kept in `courses.update_check_json` (migration 029), answers for 3 hours (10 minutes after a failed one), adjusted to the revision applied since; `checkedAt` says when it asked |
 | POST `/courses/:id/update` | → `MergeReport` (downloads, merges, bumps `origin.revision`; emits GraphChanged/CardsChanged) |
 | POST `/import/preview` | multipart `file` (a `.cram`) **or** JSON `ImportFromUrl` → `ImportPreview` |
-| POST `/import/:token` | optional `ImportChoice { acceptLinks }` → `Course` (new course, or the updated existing one when `existing_course_id` was set; links are accepted only with `acceptLinks`) |
+| POST `/import/:token` | optional `ImportChoice { acceptLinks, mode }` → `Course` (new course, or the updated existing one when `existing_course_id` was set; links are accepted only with `acceptLinks`; `mode` `asIs` (default) or `tailor`, above) |
+| GET `/courses/:id/probes` | → `ProbeBank { unitIds, writing }`: the units with Find what you know questions that would go into a share |
+| POST `/courses/:id/probes` | → `ProbeBank`: has an agent write questions for every unit without any (503 without omp); `writing` until they land |
 
-`course.share.stale` is computed: content (units, prereqs, cards, and quizzes/sources/chats when included) hashed
-now vs. at the last publish. `CRAM_SHARE_URL` overrides the service base URL (default `https://cram.songseeker.cc`).
+**The share sheet** keeps to a few lines: the link in one row (Copy, open the share page, and a QR code of it in a
+popover, `web/src/lib/qr.ts`: byte mode, level M, versions 1–10), one "Includes …" line that opens the options (what
+to share, quizzes, chats, exam date, sources and links, **Works without AI**, name and note), and the footer: the
+state ("Changed since revision 2 · 6 days ago" or "Up to date · revision 2"), Download .cram, Get a link / Publish
+update, and Stop sharing… on the left with its confirmation. Works without AI is on by default when quizzes go too;
+it says how many units have questions and offers to have the missing ones written (an AI step on the sharer's side).
+
+`course.share.stale` is computed: content (units, prereqs, cards, and quizzes/sources/chats/ready-made questions when
+included; questions count only when there are some, so older shares hash as before) hashed now vs. at the last
+publish. `CRAM_SHARE_URL` overrides the service base URL (default `https://cram.songseeker.cc`).
 
 ## Accounts
 

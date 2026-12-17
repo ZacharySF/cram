@@ -177,7 +177,8 @@
 		position: absolute;
 		inset: 0;
 		overflow: hidden;
-		background: oklch(0.1 var(--dx-c) var(--dx-h) / 0.88);
+		/* no fill: the map sits on the sky itself, its units on their own solid cards */
+		background: none;
 	}
 	.field {
 		position: absolute;

@@ -10,6 +10,7 @@
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
 	import LookPicker from '#lib/components/settings/LookPicker.svelte';
+	import VoiceSettings from '#lib/components/voice/VoiceSettings.svelte';
 	import { SECTIONS, changedSections, sectionFromHash, sectionHref, type SectionId } from '#lib/components/settings/sections.ts';
 	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
 	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
@@ -249,6 +250,11 @@
 						/>
 						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, new quizzes and Find what you know follow it.</span>
 					</div>
+				</fieldset>
+
+				<fieldset data-section="voice" hidden={current !== 'voice'}>
+					<legend>Voice</legend>
+					<VoiceSettings {store} />
 				</fieldset>
 
 				<fieldset data-section="sharing" hidden={current !== 'sharing'}>

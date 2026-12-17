@@ -4,12 +4,12 @@
 //! learn".
 
 use contract::{
-    ChatStyle, Comfort, ComfortDef, KeptSuggestion, LearningCatalog, LearningPatch, LearningProfile, RecipeDef,
+    ChatStyle, Comfort, ComfortDef, Habit, KeptSuggestion, LearningCatalog, LearningPatch, LearningProfile, RecipeDef,
     RecipeId, RecipeSuggestion, StyleDef, SuggestionKind, Tweaks,
 };
 use serde::Deserialize;
 
-use crate::{DAY, Ms};
+use crate::{DAY, Ms, habits};
 
 /// The most rules a profile keeps.
 pub const MAX_RULES: usize = 8;
@@ -173,6 +173,7 @@ pub fn catalog() -> LearningCatalog {
             .into_iter()
             .map(comfort_def)
             .collect(),
+        habits: habits::HABITS.into_iter().map(habits::habit_def).collect(),
         max_rules: MAX_RULES as u8,
         max_rule_chars: MAX_RULE_CHARS as u16,
     }
@@ -188,6 +189,7 @@ pub fn fresh(recipe: RecipeId, at: Ms) -> LearningProfile {
         rules: Vec::new(),
         comfort: Vec::new(),
         devils_advocate: true,
+        habits: habits::defaults(),
         strictness: DEFAULT_STRICTNESS,
         kept: Vec::new(),
         updated_at: at,
@@ -206,6 +208,8 @@ struct Stored {
     #[serde(default)]
     comfort: Vec<Comfort>,
     devils_advocate: Option<bool>,
+    /// Stored before tutor habits: the defaults.
+    habits: Option<Vec<Habit>>,
     strictness: Option<u8>,
     #[serde(default)]
     kept: Vec<KeptSuggestion>,
@@ -222,6 +226,7 @@ pub fn read_profile(json: &str) -> serde_json::Result<LearningProfile> {
         rules: s.rules,
         comfort: s.comfort,
         devils_advocate: s.devils_advocate.unwrap_or(base.devils_advocate),
+        habits: s.habits.map_or(base.habits.clone(), |h| habits::clean(&h)),
         strictness: s.strictness.unwrap_or(base.strictness).min(100),
         kept: s.kept,
         ..base
@@ -268,6 +273,9 @@ pub fn apply(p: &mut LearningProfile, patch: LearningPatch, at: Ms) -> Result<()
     }
     if let Some(d) = patch.devils_advocate {
         p.devils_advocate = d;
+    }
+    if let Some(h) = patch.habits {
+        p.habits = habits::clean(&h);
     }
     if let Some(s) = patch.strictness {
         p.strictness = s;
@@ -435,7 +443,8 @@ fn strict_line(s: u8) -> &'static str {
 }
 
 /// The `{{learner}}` section: the recipe and the order it teaches in, the tweaks that change a step, the learner's
-/// rules word for word, Simpler English when it is on, and for a chat its style, strictness and devil's advocate.
+/// rules word for word, Simpler English when it is on, the tutor habits that are said in the prompt (for the writers
+/// only Five kinds of questions), and for a chat its style, strictness and devil's advocate.
 pub fn learner_block(l: &Learner) -> String {
     let fallback;
     let p = match l.profile {
@@ -469,6 +478,8 @@ pub fn learner_block(l: &Learner) -> String {
                 .into(),
         );
     }
+    let said: fn(Habit) -> Option<&'static str> = if l.chat.is_some() { habits::line } else { habits::writer_line };
+    out.extend(p.habits.iter().filter_map(|h| said(*h)).map(|line| format!("- {line}")));
     if let Some(c) = l.chat {
         out.push(format!("- {}", style_line(c.style.unwrap_or(def.style))));
         out.push(format!("- {}", strict_line(c.strictness.unwrap_or(p.strictness))));

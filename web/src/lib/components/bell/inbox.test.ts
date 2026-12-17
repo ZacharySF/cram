@@ -123,3 +123,12 @@ test('read marks older than the keep window are dropped', () => {
 	const read = { fresh: NOW - DAY, stale: NOW - READ_KEEP_MS - 1 };
 	assert.deepEqual(pruneRead(read, NOW), { fresh: NOW - DAY });
 });
+
+test('Calm mode: an exam reminder says the day, not how many are left', () => {
+	const items = buildInbox({ courses: [course({ id: 'a', title: 'MATH 151', examAt: NOW + 2 * DAY })], shares: [], requests: [], now: NOW, calm: true });
+	const exam = items.find((i) => i.kind === 'exam');
+	assert.ok(exam);
+	assert.doesNotMatch(exam.title, /\bin \d+ days?\b/);
+	const plain = buildInbox({ courses: [course({ id: 'a', title: 'MATH 151', examAt: NOW + 2 * DAY })], shares: [], requests: [], now: NOW });
+	assert.match(plain.find((i) => i.kind === 'exam')?.title ?? '', /in 2 days/);
+});

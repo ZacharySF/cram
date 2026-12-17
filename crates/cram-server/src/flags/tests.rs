@@ -146,6 +146,12 @@ async fn tries_and_twins(app: &Arc<App>, unit_id: &str) -> (Vec<String>, i64) {
         .expect("levels")
 }
 
+/// How many misses the unit's mistake memory keeps.
+async fn remembered(app: &Arc<App>, unit_id: &str) -> usize {
+    let id = unit_id.to_owned();
+    app.db.call(move |c| crate::habits::mistakes(c, &id)).await.expect("mistakes").len()
+}
+
 #[tokio::test]
 async fn a_flagged_quiz_question_does_not_count_and_no_new_one_is_made_from_it() {
     let app = app();
@@ -158,6 +164,7 @@ async fn a_flagged_quiz_question_does_not_count_and_no_new_one_is_made_from_it()
         elapsed_ms: 1000,
         sure: Some(9),
         pass: None,
+        typed: false,
     };
     // Right on the first; sure and wrong on the second, which is then flagged from its feedback.
     workers::answer(&app, quiz.id.clone(), answer(&qs[0], "1")).await.expect("right");
@@ -179,6 +186,7 @@ async fn a_flagged_quiz_question_does_not_count_and_no_new_one_is_made_from_it()
     let (tries, twins) = tries_and_twins(&app, &unit.id).await;
     assert_eq!(tries, [qs[0].id.clone(), qs[2].id.clone()]);
     assert_eq!(twins, 0, "no twin of a flagged question");
+    assert_eq!(remembered(&app, &unit.id).await, 0, "a flagged miss stays out of mistake memory");
     // The flags are fixed once the quiz is finished.
     assert!(flag_question(&app, &quiz.id, &qs[1].id, false).await.is_err());
 }
@@ -233,11 +241,13 @@ async fn a_flagged_chat_card_is_no_level_try_and_no_readiness_check_until_the_fl
         outline: None,
         images: vec![],
     };
-    let (key, why) = (a.answer, a.explanation);
+    let (key, why, chat_id, surprise_on) = (a.answer, a.explanation, chat.id.clone(), unit.id.clone());
     app.db
         .call(move |c| {
             db::insert_chat(c, &ChatRow { chat, session_file: String::new(), origin_key: None })?;
             db::insert_message(c, &m)?;
+            // the chat's surprise review: flagged, it must not count on its unit either
+            crate::habits::begin_surprise(c, "w1", &chat_id, &surprise_on)?;
             db::set_widget_key(c, "w1", &key, &why)
         })
         .await
@@ -260,11 +270,13 @@ async fn a_flagged_chat_card_is_no_level_try_and_no_readiness_check_until_the_fl
         async move { app.db.call(move |c| db::tutor_checks(c, &cid)).await.expect("checks").len() }
     };
     assert_eq!((tries_and_twins(&app, &unit.id).await, checks(&app).await), ((vec!["w1".into()], 1), 1));
+    assert_eq!(remembered(&app, &unit.id).await, 1);
 
-    // Flagged: no first try, no twin of it, no readiness check.
+    // Flagged: no first try, no twin of it, no readiness check, nothing in mistake memory.
     let m = flag_card(&app, "w1", true).await.expect("flag");
     assert!(m.widget.as_ref().is_some_and(|w| w.flagged));
     assert_eq!((tries_and_twins(&app, &unit.id).await, checks(&app).await), ((vec![], 0), 0));
+    assert_eq!(remembered(&app, &unit.id).await, 0, "a flagged miss leaves mistake memory");
 
     // Taken back: it counts again.
     let m = flag_card(&app, "w1", false).await.expect("unflag");

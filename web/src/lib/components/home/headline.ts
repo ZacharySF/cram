@@ -49,11 +49,24 @@ export function todayLeft(plan: Plan | undefined, now: number): string | null {
 	return left === 0 ? 'Done for today' : `${left} ${left === 1 ? 'thing' : 'things'}`;
 }
 
-export function headline({ course, plan, quizzes, now }: { course: HeadlineCourse; plan: Plan | undefined; quizzes: readonly Quiz[] | undefined; now: number }): Headline {
+/** `calm` (Calm mode): the exam's date without the count of days. */
+export function headline({
+	course,
+	plan,
+	quizzes,
+	now,
+	calm = false
+}: {
+	course: HeadlineCourse;
+	plan: Plan | undefined;
+	quizzes: readonly Quiz[] | undefined;
+	now: number;
+	calm?: boolean;
+}): Headline {
 	if (course.quick) return { kind: 'quick', label: 'Quick cram', value: `Started ${shortDate(course.createdAt)}` };
 	if (course.examAt !== null && course.examAt > now) {
 		const days = daysUntil(course.examAt, now);
-		const value = days === 0 ? `Today at ${time(course.examAt)}` : days === 1 ? `Tomorrow at ${time(course.examAt)}` : `${shortDate(course.examAt)} · ${days} days`;
+		const value = days === 0 ? `Today at ${time(course.examAt)}` : days === 1 ? `Tomorrow at ${time(course.examAt)}` : calm ? shortDate(course.examAt) : `${shortDate(course.examAt)} · ${days} days`;
 		return { kind: 'exam', label: course.examLabel || 'Exam', value };
 	}
 

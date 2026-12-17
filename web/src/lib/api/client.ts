@@ -41,6 +41,7 @@ import type {
 	ImportPreview,
 	InboxItem,
 	ImportChoice,
+	ProbeBank,
 	Invite,
 	Insights,
 	LevelMove,
@@ -52,6 +53,7 @@ import type {
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	MistakeNote,
 	RecipeSuggestion,
 	SuggestionAnswer,
 	LessonProgress,
@@ -110,7 +112,17 @@ import type {
 	SourcePatch,
 	UnitStruggling,
 	UnitNotes,
+	SourcePage,
+	ExplainInput,
+	ExplainResult,
+	NotesStudy,
+	MarkPart,
+	NewHighlight,
+	NotesHighlight,
+	UnitPath,
 	UpdateCheck,
+	CourseVoice,
+	VoicePatch,
 	TogetherState,
 	WidgetReply
 } from './bindings.ts';
@@ -188,6 +200,10 @@ export interface Api {
 	levels(courseId: string): Promise<UnitLevel[]>;
 	/** Move up anyway, Stay here, or let CRAM move it again. */
 	moveLevel(unitId: string, body: LevelMove): Promise<UnitLevel>;
+	/** The unit's mistake memory, newest first (a tutor habit; docs/architecture.md "Tutor habits"). */
+	mistakes(unitId: string): Promise<MistakeNote[]>;
+	/** Deletes a remembered mistake. */
+	forgetMistake(id: string): Promise<void>;
 	/** Fix: a quiz of the unit's ready twins (409 when none is ready). */
 	fixLevel(unitId: string): Promise<Quiz>;
 	/** "Quiz me": a short quiz written at the unit's next step. */
@@ -232,6 +248,10 @@ export interface Api {
 	/** Creates the share link the first time, else publishes a new revision. */
 	publish(courseId: string, body: ShareOptions): Promise<PublishResult>;
 	unpublish(courseId: string): Promise<void>;
+	/** The course's Find what you know questions as "Works without AI" would bake them into a share. */
+	probeBank(courseId: string): Promise<ProbeBank>;
+	/** Has an agent write Find what you know questions for the units without any (`writing` until they land). */
+	makeProbes(courseId: string): Promise<ProbeBank>;
 	/** Whether the origin share has a newer revision; a check from the last few hours answers unless `force`. */
 	checkUpdate(courseId: string, force?: boolean): Promise<UpdateCheck>;
 	applyUpdate(courseId: string): Promise<MergeReport>;
@@ -282,6 +302,26 @@ export interface Api {
 	unitNotes(unitId: string): Promise<UnitNotes>;
 	/** Writes (or rewrites) a unit's notes; Writing until they land (NotesChanged). */
 	writeNotes(unitId: string): Promise<UnitNotes>;
+	/** Checks an explain-it-back answer in a unit's notes: which of its key points it covers. */
+	explainBack(unitId: string, body: ExplainInput): Promise<ExplainResult>;
+	/** One PDF page's text, as CRAM extracted it (page peek). */
+	sourcePage(sourceId: string, page: number): Promise<SourcePage>;
+	/** A unit's Got it / Shaky marks and highlights. */
+	notesStudy(unitId: string): Promise<NotesStudy>;
+	/** Got it / Shaky on a part (or `mark: null` to take it off); the plan follows (PlanChanged). */
+	markPart(unitId: string, body: MarkPart): Promise<NotesStudy>;
+	addHighlight(unitId: string, body: NewHighlight): Promise<NotesHighlight>;
+	removeHighlight(unitId: string, highlightId: string): Promise<NotesStudy>;
+	/** The quizzes the four-step path through a unit stands on. */
+	unitPath(unitId: string): Promise<UnitPath>;
+	/** The course's voice card: the book it comes from, its status, the card, where it is followed. */
+	voice(courseId: string): Promise<CourseVoice>;
+	/** Turns Voice on from a PDF book (replacing another book's card), or rewrites its card; Writing until it lands (VoiceChanged). */
+	writeVoice(courseId: string, sourceId: string): Promise<CourseVoice>;
+	/** Edits the card or flips a switch; a field left out stays as it was. */
+	patchVoice(courseId: string, patch: VoicePatch): Promise<CourseVoice>;
+	/** Turns Voice off; the card goes. */
+	voiceOff(courseId: string): Promise<CourseVoice>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -548,6 +588,8 @@ export const http: Api = {
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
 	levels: (courseId) => call('GET', `/courses/${enc(courseId)}/levels`),
 	moveLevel: (unitId, b) => call('POST', `/units/${enc(unitId)}/level`, b),
+	mistakes: (unitId) => call('GET', `/units/${enc(unitId)}/mistakes`),
+	forgetMistake: (id) => call('DELETE', `/mistakes/${enc(id)}`),
 	fixLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/fix`),
 	quizAtLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/quiz`),
 	madeQuestions: (quizId) => call('GET', `/quizzes/${enc(quizId)}/made`),
@@ -580,6 +622,8 @@ export const http: Api = {
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
 	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
 	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),
+	probeBank: (courseId) => call('GET', `/courses/${enc(courseId)}/probes`),
+	makeProbes: (courseId) => call('POST', `/courses/${enc(courseId)}/probes`),
 	checkUpdate: (courseId, force) => call('GET', `/courses/${enc(courseId)}/update${force ? '?force=true' : ''}`),
 	applyUpdate: (courseId) => call('POST', `/courses/${enc(courseId)}/update`),
 	importPreview(from) {
@@ -613,6 +657,17 @@ export const http: Api = {
 	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
 	unitNotes: (unitId) => call('GET', `/units/${enc(unitId)}/notes`),
 	writeNotes: (unitId) => call('POST', `/units/${enc(unitId)}/notes`),
+	explainBack: (unitId, b) => call('POST', `/units/${enc(unitId)}/notes/explain`, b),
+	sourcePage: (sourceId, page) => call('GET', `/sources/${enc(sourceId)}/pages/${page}`),
+	notesStudy: (unitId) => call('GET', `/units/${enc(unitId)}/notes/study`),
+	markPart: (unitId, body) => call('POST', `/units/${enc(unitId)}/notes/marks`, body),
+	addHighlight: (unitId, body) => call('POST', `/units/${enc(unitId)}/notes/highlights`, body),
+	removeHighlight: (unitId, highlightId) => call('DELETE', `/units/${enc(unitId)}/notes/highlights/${enc(highlightId)}`),
+	unitPath: (unitId) => call('GET', `/units/${enc(unitId)}/path`),
+	voice: (courseId) => call('GET', `/courses/${enc(courseId)}/voice`),
+	writeVoice: (courseId, sourceId) => call('POST', `/courses/${enc(courseId)}/voice`, { sourceId }),
+	patchVoice: (courseId, patch) => call('PATCH', `/courses/${enc(courseId)}/voice`, patch),
+	voiceOff: (courseId) => call('DELETE', `/courses/${enc(courseId)}/voice`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

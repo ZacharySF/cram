@@ -7,8 +7,9 @@
 	/**
 	 * Readiness as a half dial: one tick per unit on the exam, dense dither for strong, sparse for shaky, an outline for
 	 * not started, filling from the left; the readiness figure in the middle and the three counts under it, compact beside the road.
+	 * `scale` sizes its figures and gaps (the dial always fills the width).
 	 */
-	let { readiness, units }: { readiness: Readiness; units: Unit[] } = $props();
+	let { readiness, units, scale = 1 }: { readiness: Readiness; units: Unit[]; scale?: number } = $props();
 	const title = $derived(new Map(units.map((u) => [u.id, u.title])));
 	const t = $derived(ticks(readiness));
 	const n = $derived(bandCounts(readiness.units));
@@ -18,7 +19,7 @@
 	const BANDS: ReadinessBand[] = ['strong', 'shaky', 'notStarted'];
 </script>
 
-<div class="gauge">
+<div class="gauge" style:--k={scale === 1 ? undefined : scale}>
 	<div
 		class="dial"
 		bind:clientWidth={width}
@@ -54,7 +55,7 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		justify-items: center;
-		gap: 14px;
+		gap: calc(14px * var(--k, 1));
 	}
 	.dial {
 		position: relative;
@@ -93,14 +94,14 @@
 		line-height: 1;
 	}
 	.mid .figure {
-		font-size: 44px;
+		font-size: calc(44px * var(--k, 1));
 	}
 	.mid small {
-		font-size: 20px;
+		font-size: calc(20px * var(--k, 1));
 	}
 	.counts {
 		display: flex;
-		gap: 14px;
+		gap: calc(14px * var(--k, 1));
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -110,7 +111,7 @@
 		gap: 6px;
 	}
 	.counts .figure {
-		font-size: 24px;
+		font-size: calc(24px * var(--k, 1));
 	}
 	.counts .dx-label {
 		display: inline-flex;

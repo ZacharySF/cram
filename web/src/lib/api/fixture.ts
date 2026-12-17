@@ -93,7 +93,8 @@ import type {
 	UnitStatus,
 	Videos,
 	Widget,
-	Heard
+	Heard,
+	UnitNotes
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday } from '../format.ts';
 import { ancestors, clozeAnswers, sameAnswer, topoOrder } from '../model.ts';
@@ -5038,6 +5039,15 @@ export function createFixture(): Api {
 			emit({ type: 'planChanged', courseId: u.courseId });
 			emit({ type: 'sheetChanged', courseId: u.courseId });
 			return clone(u);
+		},
+		async unitNotes(uid): Promise<UnitNotes> {
+			await tick();
+			if (!db.units.some((x) => x.id === uid)) throw new Error('That unit no longer exists.');
+			return { unitId: uid, status: 'missing', detailed: '', summary: '', check: null, error: '', progress: [], startedAt: null, writtenAt: null };
+		},
+		async writeNotes() {
+			await tick();
+			throw new Error('Notes are written by an agent from your book’s pages; the demo course has no agent.');
 		},
 		async setStruggling(uid, b) {
 			await tick();

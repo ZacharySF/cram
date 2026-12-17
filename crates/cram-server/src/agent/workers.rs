@@ -91,9 +91,9 @@ impl Worker {
             .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::learning(c)?)))
             .await
             .map_err(|e| e.message)?;
-        // The quiz and card writers follow how the learner learns (their recipe, rules, Simpler English).
+        // The quiz, card and notes writers follow how the learner learns (their recipe, rules, Simpler English).
         let learner = Learner { profile: profile.as_ref(), chat: None };
-        let writes_for_them = matches!(prompt, Prompt::QuizWriter | Prompt::CardWriter);
+        let writes_for_them = matches!(prompt, Prompt::QuizWriter | Prompt::CardWriter | Prompt::NotesWriter);
         let system = prompts::render(prompt, &snap.course, &[], &sources, writes_for_them.then_some(&learner), clock());
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;

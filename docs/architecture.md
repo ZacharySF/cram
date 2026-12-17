@@ -255,6 +255,8 @@ for, so it adapts by itself.
 | PATCH `/units/:id` | `UnitPatch` → `Unit` |
 | DELETE `/units/:id` | → 204 (its cards, prereqs and chat attachments go too) |
 | POST `/units/:id/start` | → `Unit` (sets `started_at` if unset) |
+| GET `/units/:id/notes` | → `UnitNotes`: status (missing / writing / ready / failed with `error`), the Detailed and Summary notes, the checker's report, the writer's progress lines. See [notes.md](notes.md) |
+| POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |

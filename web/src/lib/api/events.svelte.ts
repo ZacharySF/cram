@@ -12,6 +12,7 @@ import type { ShareProgress } from '../share.ts';
 import type {
 	AgentInfo,
 	Card,
+	UnitNotes,
 	Chat,
 	ChatMessage,
 	Course,
@@ -93,6 +94,8 @@ export class CourseStore {
 	readonly cards = new Map<string, Resource<Card[]>>();
 	/** Messages per chat id, loaded when a chat is opened. */
 	readonly messages = new Map<string, Resource<ChatMessage[]>>();
+	/** Notes per unit id, loaded when a unit is opened. */
+	readonly notes = new Map<string, Resource<UnitNotes>>();
 	/** Assistant messages being written, by message id. */
 	streaming = $state<Record<string, Streaming>>({});
 	/** Single quizzes opened for taking, by id. */
@@ -185,6 +188,17 @@ export class CourseStore {
 		if (!r) {
 			r = new Resource(() => api.cards(this.id, unitId));
 			this.cards.set(unitId, r);
+			later(r);
+		}
+		return r;
+	}
+
+	/** One unit's notes. */
+	notesOf(unitId: string): Resource<UnitNotes> {
+		let r = this.notes.get(unitId);
+		if (!r) {
+			r = new Resource(() => api.unitNotes(unitId));
+			this.notes.set(unitId, r);
 			later(r);
 		}
 		return r;
@@ -351,6 +365,19 @@ export class CourseStore {
 			case 'sheetChanged':
 				if (this.sheet.value || this.sheet.loading) void this.sheet.load();
 				break;
+			case 'notesChanged':
+				void this.notes.get(e.unitId)?.load();
+				break;
+			case 'notesProgress': {
+				const list = this.notes.get(e.unitId)?.value?.progress;
+				if (list) {
+					// like the server: a count right after a count replaces it, and the last 50 are kept
+					if (e.line.kind === 'count' && list.at(-1)?.kind === 'count') list[list.length - 1] = e.line;
+					else list.push(e.line);
+					if (list.length > 50) list.splice(0, list.length - 50);
+				}
+				break;
+			}
 		}
 	}
 }
@@ -440,6 +467,7 @@ class Live {
 			for (const r of s.quiz.values()) if (r.value) void r.load();
 			for (const r of s.progress.values()) void r.load();
 			for (const r of s.messages.values()) void r.load();
+			for (const r of s.notes.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();
 			if (s.cram.value !== undefined) void s.cram.load();
 			if (s.sheet.value) void s.sheet.load();

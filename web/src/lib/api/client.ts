@@ -103,6 +103,7 @@ import type {
 	Transcript,
 	SourcePatch,
 	UnitStruggling,
+	UnitNotes,
 	UpdateCheck,
 	TogetherState,
 	WidgetReply
@@ -251,6 +252,10 @@ export interface Api {
 	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
 	/** "I'm struggling with this" on a whole unit, or taking it back (which also clears its questions' marks). */
 	setStruggling(unitId: string, body: UnitStruggling): Promise<Unit>;
+	/** A unit's notes: their status, the Detailed and Summary text, the checker's report, the writer's progress. */
+	unitNotes(unitId: string): Promise<UnitNotes>;
+	/** Writes (or rewrites) a unit's notes; Writing until they land (NotesChanged). */
+	writeNotes(unitId: string): Promise<UnitNotes>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -570,6 +575,8 @@ export const http: Api = {
 	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
 	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
+	unitNotes: (unitId) => call('GET', `/units/${enc(unitId)}/notes`),
+	writeNotes: (unitId) => call('POST', `/units/${enc(unitId)}/notes`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

@@ -74,6 +74,13 @@
             pkgs.whisper-cpp
             pkgs.ffmpeg-headless
           ];
+
+          # PDF page maps and unit notes (crates/cram-server/src/pagemap.rs): poppler's pdftotext reads each page's
+          # text, qpdf the PDF's own page labels.
+          pdfPath = lib.makeBinPath [
+            pkgs.poppler-utils
+            pkgs.qpdf
+          ];
         in
         rec {
           cram = pkgs.rustPlatform.buildRustPackage (
@@ -92,7 +99,7 @@
               cargoBuildFlags = [ "-p" "cram-server" ];
               cargoTestFlags = [ "-p" "cram-server" "-p" "cram-core" ];
               postInstall = ''
-                wrapProgram $out/bin/cram --suffix PATH : ${speechPath}
+                wrapProgram $out/bin/cram --suffix PATH : ${speechPath}:${pdfPath}
               '';
               meta = {
                 description = "CRAM study app server with its web UI (http://127.0.0.1:7357)";
@@ -126,7 +133,7 @@
                 pkgs.gst_all_1.gst-plugins-good
               ];
               preFixup = ''
-                gappsWrapperArgs+=(--suffix PATH : ${speechPath})
+                gappsWrapperArgs+=(--suffix PATH : ${speechPath}:${pdfPath})
               '';
               buildAndTestSubdir = "apps/desktop/src-tauri";
               # web/ is built in preBuild; the bundler only makes the .deb tree the hook installs from.
@@ -157,6 +164,8 @@
               pkgs.pkg-config
               pkgs.webkitgtk_4_1
               pkgs.openssl
+              pkgs.poppler-utils
+              pkgs.qpdf
             ];
             GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
             shellHook = ''

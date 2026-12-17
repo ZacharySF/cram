@@ -17,6 +17,7 @@ const GRADER: &str = include_str!("../../prompts/grader.md");
 const PRIMING_WRITER: &str = include_str!("../../prompts/priming_writer.md");
 const SHEET_WRITER: &str = include_str!("../../prompts/sheet_writer.md");
 const CARD_WRITER: &str = include_str!("../../prompts/card_writer.md");
+const NOTES_WRITER: &str = include_str!("../../prompts/notes_writer.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
 /// Added to the prompt of a Tutor chat without a unit: the learner picks the topic.
@@ -38,6 +39,7 @@ pub enum Prompt {
     PrimingWriter,
     SheetWriter,
     CardWriter,
+    NotesWriter,
 }
 
 impl Prompt {
@@ -51,6 +53,7 @@ impl Prompt {
             Prompt::PrimingWriter => PRIMING_WRITER,
             Prompt::SheetWriter => SHEET_WRITER,
             Prompt::CardWriter => CARD_WRITER,
+            Prompt::NotesWriter => NOTES_WRITER,
         }
     }
 }
@@ -94,7 +97,11 @@ pub fn source_lines(sources: &[Source]) -> String {
             } else {
                 format!(" · learner's note: {}", s.note.split_whitespace().collect::<Vec<_>>().join(" "))
             };
-            format!("- {} · {} · {} · {path}{hint}{priority}{note}", s.id, enc(&s.kind), s.name)
+            // a cited `page` is the PDF's page: the map says which printed page each one is
+            let pages = crate::pagemap::line(&s.id)
+                .map(|l| format!(" · page map (cite the PDF page): {l}"))
+                .unwrap_or_default();
+            format!("- {} · {} · {} · {path}{hint}{priority}{note}{pages}", s.id, enc(&s.kind), s.name)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -136,8 +143,8 @@ fn asking(types: QuestionTypes) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-/// The role's system prompt. `learner` (the teaching chats, Tutor and Guide, and the quiz and card writers) renders
-/// `{{learner}}`, how this learner learns; without it the section is left out.
+/// The role's system prompt. `learner` (the teaching chats, Tutor and Guide, and the quiz, card and notes writers)
+/// renders `{{learner}}`, how this learner learns; without it the section is left out.
 pub fn render(
     prompt: Prompt,
     course: &Course,
@@ -217,6 +224,7 @@ mod tests {
             PRIMING_WRITER,
             SHEET_WRITER,
             CARD_WRITER,
+            NOTES_WRITER,
             QUICK,
             TUTOR_OPEN,
         ] {

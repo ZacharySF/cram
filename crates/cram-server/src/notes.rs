@@ -349,8 +349,7 @@ async fn summarize(app: &AppRef, unit: &Unit, detailed: &str, covered: &[u32]) -
     );
     let want: BTreeSet<u32> = covered.iter().copied().collect();
     let n = unit.objectives.len();
-    let mut worker =
-        Worker::spawn(app, &unit.course_id, Prompt::NotesWriter, &[TOOL], Some(Effort::Low)).await?;
+    let mut worker = Worker::spawn(app, &unit.course_id, Prompt::NotesWriter, &[TOOL], Some(Effort::Low)).await?;
     let result = worker
         .run(&message, TOOL, Patience::Within(WRITE_TIMEOUT), 1, |v| {
             let a: NotesArg = args(TOOL, v)?;

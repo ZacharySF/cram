@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use contract::*;
+use cram_core::titles::{self, TitleKind};
 use cram_core::{graph, insights, plan, quiz};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -88,12 +89,12 @@ fn edges_schema() -> Value {
 
 fn unit_fields() -> serde_json::Map<String, Value> {
     let v = json!({
-        "title": { "type": "string" },
+        "title": { "type": "string", "description": "A couple of words, at most 4 (\"Chain rule\", \"Critical points\"); no section numbers." },
         "summary": { "type": "string", "description": "Two or three sentences, markdown." },
         "objectives": { "type": "array", "items": { "type": "string" }, "description": "Observable abilities a checkpoint can test." },
         "estMinutes": { "type": "integer", "minimum": 5, "description": "Honest first-pass learning time." },
         "weight": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Exam weight: 3 = central." },
-        "module": { "type": "string", "description": "Syllabus section or chapter, groups the map." },
+        "module": { "type": "string", "description": "Syllabus chapter, groups the map: at most 4 words after an optional number (\"3. Derivatives\"); no section references like \"(§2.7–3.6)\"." },
         "sourceRefs": {
             "type": "array",
             "items": {
@@ -494,6 +495,37 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                     "hint": { "type": "string", "description": "A concrete example or mnemonic, or empty." }
                 },
                 "required": ["kind", "front", "back", "explanation", "hint"]
+            }),
+        ),
+        "submit_titles" => (
+            "Deliver the new names: every title marked rename, once.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "units": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unitId": { "type": "string" },
+                                "title": { "type": "string", "description": "At most 4 words." }
+                            },
+                            "required": ["unitId", "title"]
+                        }
+                    },
+                    "modules": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "from": { "type": "string", "description": "The module's name now, exactly as sent." },
+                                "title": { "type": "string", "description": "At most 4 words, without the number." }
+                            },
+                            "required": ["from", "title"]
+                        }
+                    }
+                },
+                "required": ["units", "modules"]
             }),
         ),
         "submit_heard" => {
@@ -953,10 +985,29 @@ fn endpoint(s: &Snapshot, keys: &HashMap<String, String>, name: &str) -> Option<
     keys.get(name.trim()).cloned().or_else(|| s.find_unit(name).map(|u| u.id.clone()))
 }
 
+/// What is wrong with an agent's unit title or module name ([`titles::problem`]), each problem once. The learner's
+/// own names are not checked.
+fn naming_problems<'a>(names: impl IntoIterator<Item = (TitleKind, &'a str)>) -> Option<String> {
+    let mut problems: Vec<String> = Vec::new();
+    for (kind, name) in names {
+        if let Some(p) = titles::problem(kind, name)
+            && !problems.contains(&p)
+        {
+            problems.push(p);
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join(" "))
+}
+
 async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let a: CreateUnitsArg = args("create_units", v)?;
     if a.units.is_empty() && a.prereqs.is_empty() {
         return Err("Give at least one unit or edge.".to_owned());
+    }
+    let named = a.units.iter().filter(|n| !n.title.trim().is_empty());
+    let names = named.flat_map(|n| [(TitleKind::Unit, n.title.as_str()), (TitleKind::Module, n.module.as_str())]);
+    if let Some(p) = naming_problems(names) {
+        return Err(format!("{p} Nothing was created; call create_units again with every unit."));
     }
     let course_id = ctx.course_id.clone();
     let (created, linked, refused) = ctx
@@ -1065,6 +1116,10 @@ async fn update_unit(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
     let s = snapshot(ctx).await?;
     let mut unit = resolve(&s, &a.unit_id)?.clone();
     let mut patch = a.patch;
+    let names = [(TitleKind::Unit, patch.title.as_deref()), (TitleKind::Module, patch.module.as_deref())];
+    if let Some(p) = naming_problems(names.into_iter().filter_map(|(k, n)| n.map(|n| (k, n)))) {
+        return Err(format!("{p} The unit was not changed."));
+    }
     patch.weight = patch.weight.map(|w| w.clamp(1, 3));
     // Agents add sources to a unit; dropping the pages it already cites takes saying so.
     if !a.replace_source_refs {

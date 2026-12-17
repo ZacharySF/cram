@@ -368,7 +368,7 @@
 					<div class="save">
 						{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 						<div class="row">
-							<Button variant="secondary" type="submit" busy={saving}>Save</Button>
+							<Button variant="secondary" size="lg" type="submit" busy={saving}>Save</Button>
 							{#if dirty}
 								<span class="dx-hint" role="status">Unsaved changes{changed.length ? `: ${changed.map((id) => SECTIONS.find((sec) => sec.id === id)?.name).join(', ')}` : ''}</span>
 							{:else if saved}
@@ -409,16 +409,25 @@
 		inset: 0;
 		overflow: auto;
 		/* no bottom padding: the sticky Save would leave a gap under it; the panel carries the end space */
-		padding: 22px 24px 0;
+		padding: 28px 32px 0;
 		display: grid;
 		align-content: start;
-		gap: 20px;
+		gap: 24px;
+		font-size: 15px;
+		--dx-tap: 40px;
 	}
+	@media (pointer: coarse) {
+		.page {
+			--dx-tap: 44px;
+		}
+	}
+	/* the form takes the page's width, capped only where it would stretch too far to read */
 	.split {
 		display: grid;
-		grid-template-columns: 190px minmax(0, 680px);
-		gap: 28px;
+		grid-template-columns: clamp(170px, 18%, 220px) minmax(0, 1fr);
+		gap: clamp(24px, 3%, 40px);
 		align-items: start;
+		max-inline-size: 1280px;
 	}
 	/* the index: one row per section, the one showing marked like the sidebar's place */
 	.index {
@@ -431,9 +440,9 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		min-block-size: 34px;
-		padding: 0 10px;
-		font-size: 13.5px;
+		min-block-size: 40px;
+		padding: 0 12px;
+		font-size: 15px;
 		color: var(--dx-ink-2);
 		text-decoration: none;
 		border-radius: var(--dx-r);
@@ -446,7 +455,8 @@
 		box-shadow: inset 2px 0 0 var(--dx-accent);
 	}
 	.index .group {
-		margin: 14px 10px 4px;
+		margin: 16px 12px 4px;
+		font-size: 12px;
 	}
 	/* an edit not saved yet, in a section you may have moved away from */
 	.unsaved {
@@ -462,8 +472,19 @@
 	}
 	.col {
 		display: grid;
-		gap: 30px;
+		gap: 32px;
 		inline-size: 100%;
+	}
+	/* a notch up from the app's small type: field names, hints (kept to a readable line), switch labels */
+	.panel :global(.dx-label) {
+		font-size: 12.5px;
+	}
+	.panel :global(.dx-hint) {
+		font-size: 13.5px;
+		max-inline-size: 80ch;
+	}
+	.panel :global(.toggle) {
+		font-size: 15px;
 	}
 	[hidden] {
 		display: none !important;
@@ -473,7 +494,7 @@
 		padding: 0;
 		border: 0;
 		display: grid;
-		gap: 10px;
+		gap: 14px;
 		min-inline-size: 0;
 	}
 	/* floated, so the legend lays out as a plain first row of the grid; a section name */
@@ -482,9 +503,9 @@
 		float: left;
 		inline-size: 100%;
 		padding: 0;
-		margin: 0 0 4px;
+		margin: 0 0 6px;
 		font-family: var(--dx-pixel);
-		font-size: 18px;
+		font-size: 24px;
 		font-weight: 400;
 		line-height: 1.2;
 		color: var(--dx-ink);
@@ -495,12 +516,13 @@
 	.two {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-		gap: 12px;
+		align-items: start;
+		gap: 14px 16px;
 	}
 	.three {
 		display: grid;
 		grid-template-columns: 1.4fr 1fr 0.8fr;
-		gap: 10px;
+		gap: 14px;
 	}
 	/* stays in reach as the page scrolls: a solid bar, so nothing reads through it */
 	.save {
@@ -509,7 +531,7 @@
 		z-index: 1;
 		display: grid;
 		gap: 10px;
-		padding-block: 12px;
+		padding-block: 14px;
 		background: var(--dx-pane-solid);
 		border-block-start: 1px solid var(--dx-line);
 	}
@@ -529,7 +551,7 @@
 		/* the index becomes a row along the top that scrolls sideways */
 		.split {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 16px;
+			gap: 18px;
 		}
 		.index {
 			position: static;

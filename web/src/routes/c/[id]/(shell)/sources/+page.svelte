@@ -356,7 +356,7 @@
 					label="Added"
 				/>
 				<input class="dx-input" type="date" bind:value={day} aria-label="Day added" />
-				<Button variant="secondary" disabled={!onDay.length} onclick={() => pickBatch(onDay)}>Select {onDay.length}</Button>
+				<Button variant="secondary" size="lg" disabled={!onDay.length} onclick={() => pickBatch(onDay)}>Select {onDay.length}</Button>
 			</div>
 		{/if}
 	{/if}
@@ -376,14 +376,14 @@
 			>
 				<span class="lead">
 					<span class="kind">
-						{#if type === 'link'}<Globe size={16} aria-hidden="true" />{:else if type === 'video'}<Video size={16} aria-hidden="true" />{:else if type === 'image'}<ImageIcon size={16} aria-hidden="true" />{:else}<FileText size={16} aria-hidden="true" />{/if}
+						{#if type === 'link'}<Globe size={18} aria-hidden="true" />{:else if type === 'video'}<Video size={18} aria-hidden="true" />{:else if type === 'image'}<ImageIcon size={18} aria-hidden="true" />{:else}<FileText size={18} aria-hidden="true" />{/if}
 					</span>
 					<input type="checkbox" class="pick" checked={selected.has(s.id)} aria-label={`Select ${s.name}`} onclick={(e) => pick(s, e.shiftKey)} />
 				</span>
 				<span class="main">
 					<span class="title">
 						<a href="/c/{store.id}/sources/{s.id}" class="name" title="Open it in the reader">{s.name}</a>
-						<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="raw" title={s.kind === 'link' ? 'Open the page in a new tab' : 'Open the file in a new tab'} aria-label={`Open ${s.name} in a new tab`}><ExternalLink size={11} aria-hidden="true" /></a>
+						<a href={api.sourceUrl(s.id)} target="_blank" rel="noreferrer" class="raw" title={s.kind === 'link' ? 'Open the page in a new tab' : 'Open the file in a new tab'} aria-label={`Open ${s.name} in a new tab`}><ExternalLink size={13} aria-hidden="true" /></a>
 					</span>
 					<span class="dx-label"
 						>{s.kind === 'link' ? s.path.replace(/^https?:\/\//, '').split('/')[0] : bytes(s.bytes)} · added
@@ -475,7 +475,7 @@
 	</ul>
 
 	<form class="link" onsubmit={addLink}>
-		<Globe size={16} aria-hidden="true" />
+		<Globe size={18} aria-hidden="true" />
 		<input
 			class="dx-input"
 			type="text"
@@ -487,7 +487,7 @@
 			oninput={() => (linkError = null)}
 			autocomplete="off"
 		/>
-		<Button type="submit" busy={linking} disabled={!url.trim() || linking}>Add link</Button>
+		<Button type="submit" size="lg" busy={linking} disabled={!url.trim() || linking}>Add link</Button>
 	</form>
 	{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{/if}
 
@@ -507,7 +507,7 @@
 		}}
 	>
 		{#if dragging}<DitherFill ramp="center" from={0} to={0.5} cell={3} colors={ink.sweep} opacity={0.5} />{/if}
-		<Upload size={18} aria-hidden="true" />
+		<Upload size={20} aria-hidden="true" />
 		<p>Drop more files here</p>
 		<button type="button" class="dx-link" onclick={() => picker?.click()}>or choose files</button>
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => add(e.currentTarget.files)} />
@@ -516,13 +516,13 @@
 		<span class="dx-label">Paste text</span>
 		<input class="dx-input" type="text" bind:value={pastedTitle} placeholder="Title (optional), e.g. Lecture 12 notes" aria-label="Title for the text" autocomplete="off" />
 		<textarea class="dx-textarea" bind:value={pastedText} rows="6" aria-label="Text for the agents to read" placeholder="Paste an excerpt, your notes, a page of the textbook…"></textarea>
-		<div><Button onclick={addText} disabled={!pastedText.trim()}>Add text</Button></div>
+		<div><Button size="lg" onclick={addText} disabled={!pastedText.trim()}>Add text</Button></div>
 	</section>
 	{#if pending.length}
 		<ul class="list">
 			{#each pending as f (f.key)}
 				<li>
-					<FileText size={16} aria-hidden="true" />
+					<FileText size={18} aria-hidden="true" />
 					<span class="main"><span class="name">{f.file.name}</span><span class="dx-label">{bytes(f.file.size)}</span></span>
 					<Select look="chip" options={SOURCE_KINDS} bind:value={f.kind} label={`Kind of ${f.file.name}`} />
 					<button type="button" class="dx-link" onclick={() => (pending = pending.filter((x) => x.key !== f.key))}>Drop</button>
@@ -530,7 +530,7 @@
 			{/each}
 		</ul>
 		{#if error}<div class="dx-error" role="alert"><span>Upload failed: {error}</span><button type="button" class="dx-link" onclick={upload}>Try again</button></div>{/if}
-		<div><Button variant="secondary" busy={uploading} onclick={upload}>Upload {pending.length === 1 ? 'the file' : `${pending.length} files`}</Button></div>
+		<div><Button variant="secondary" size="lg" busy={uploading} onclick={upload}>Upload {pending.length === 1 ? 'the file' : `${pending.length} files`}</Button></div>
 	{/if}
 
 	<section class="rebuild">
@@ -538,37 +538,46 @@
 		<p class="dx-hint">The builder re-reads everything and adds or adjusts units and links. Your progress stays.</p>
 		<textarea class="dx-textarea" bind:value={instructions} rows="2" placeholder="Anything it should know (optional)"></textarea>
 		<EffortSlider bind:value={effort} model={g.course.settings.model} agent={live.agent.value} />
-		<div><Button variant="secondary" busy={building} disabled={agentOff || !g.sources.length} onclick={rebuild}>Rebuild the map</Button></div>
+		<div><Button variant="secondary" size="lg" busy={building} disabled={agentOff || !g.sources.length} onclick={rebuild}>Rebuild the map</Button></div>
 	</section>
 </section>
 
 <style>
+	/* the page's width, capped only where rows would stretch too far to scan; fields and controls a notch up */
 	.page {
 		position: absolute;
 		inset: 0;
 		overflow: auto;
-		padding: 22px 24px 40px;
+		padding: 28px 32px 48px;
 		display: grid;
+		grid-template-columns: minmax(0, 1240px);
 		align-content: start;
-		gap: 18px;
+		gap: 22px;
+		font-size: 15px;
+		--dx-tap: 40px;
+	}
+	@media (pointer: coarse) {
+		.page {
+			--dx-tap: 44px;
+		}
 	}
 	header p {
-		margin-block-start: 6px;
+		margin-block-start: 8px;
 	}
 	.list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		border: 1px solid var(--dx-line);
-		max-inline-size: 900px;
+		container-type: inline-size;
 	}
 	.list li {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px;
-		padding: 10px 14px;
-		min-block-size: 52px;
+		gap: 14px;
+		padding: 14px 18px;
+		min-block-size: 68px;
 	}
 	/* a priority source: the accent down its edge */
 	.list li.priority {
@@ -584,10 +593,9 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px;
-		max-inline-size: 900px;
 		margin-block-end: -8px;
 		/* lines the select-all box up with the rows' boxes */
-		padding-inline-start: 14px;
+		padding-inline-start: 19px;
 	}
 	.picked {
 		display: flex;
@@ -603,8 +611,8 @@
 	.pick {
 		appearance: none;
 		flex: none;
-		inline-size: 15px;
-		block-size: 15px;
+		inline-size: 16px;
+		block-size: 16px;
 		margin: 0;
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r-sm);
@@ -621,7 +629,7 @@
 	}
 	.pick:indeterminate {
 		border-color: var(--dx-accent);
-		background: linear-gradient(var(--dx-accent), var(--dx-accent)) center / 7px 2px no-repeat var(--dx-sunk);
+		background: linear-gradient(var(--dx-accent), var(--dx-accent)) center / 8px 2px no-repeat var(--dx-sunk);
 	}
 	.pick:focus-visible {
 		outline: 1px solid var(--dx-accent-ink);
@@ -632,7 +640,7 @@
 		display: grid;
 		place-items: center;
 		flex: none;
-		inline-size: 16px;
+		inline-size: 18px;
 	}
 	/* faded, it would still take the box's clicks (opacity lifts it above) */
 	.lead .kind {
@@ -672,7 +680,7 @@
 	}
 	.note {
 		color: var(--dx-ink-2);
-		font-size: 13px;
+		font-size: 14px;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
@@ -680,7 +688,7 @@
 		flex-basis: 100%;
 		display: grid;
 		gap: 8px;
-		padding-inline-start: 28px;
+		padding-inline-start: 32px;
 	}
 	.ask {
 		flex-basis: 100%;
@@ -688,8 +696,8 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 12px;
-		padding-inline-start: 28px;
-		font-size: 13px;
+		padding-inline-start: 32px;
+		font-size: 14px;
 		color: var(--dx-ink-2);
 	}
 	.comment-actions {
@@ -709,12 +717,22 @@
 		flex: 1;
 		min-inline-size: 0;
 		display: grid;
-		gap: 2px;
+		gap: 4px;
+	}
+	/* a narrow list (the dock open, a phone): the name takes its own line and the chips go under it */
+	@container (max-width: 760px) {
+		.main {
+			flex-basis: calc(100% - 32px);
+		}
+	}
+	.main .dx-label {
+		font-size: 12.5px;
 	}
 	.name {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		font-size: 16px;
 		color: var(--dx-ink);
 	}
 	.title {
@@ -747,8 +765,7 @@
 	.link {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		max-inline-size: 900px;
+		gap: 12px;
 	}
 	.link :global(svg) {
 		flex: none;
@@ -760,8 +777,12 @@
 	}
 	.paste {
 		display: grid;
-		gap: 8px;
-		max-inline-size: 900px;
+		gap: 10px;
+	}
+	/* the two section names */
+	.paste > .dx-label,
+	.rebuild h2 {
+		font-size: 13px;
 	}
 	.bad {
 		margin: -10px 0 0;
@@ -772,12 +793,11 @@
 		isolation: isolate;
 		display: grid;
 		justify-items: center;
-		gap: 6px;
-		padding: 22px;
+		gap: 8px;
+		padding: 30px 22px;
 		border: 1px dashed var(--dx-line-3);
 		background: var(--dx-sunk);
 		color: var(--dx-ink-2);
-		max-inline-size: 900px;
 	}
 	.drop > :not(:global(canvas)) {
 		position: relative;
@@ -787,17 +807,29 @@
 	}
 	.rebuild {
 		display: grid;
-		gap: 8px;
-		max-inline-size: 900px;
-		padding-block-start: 14px;
+		gap: 10px;
+		padding-block-start: 18px;
 		border-block-start: 1px solid var(--dx-line);
 	}
 	@media (max-width: 600px) {
 		.page {
 			padding: 16px 12px 32px;
+			font-size: 14px;
 		}
 		.list li {
-			flex-wrap: wrap;
+			gap: 8px 10px;
+			padding: 12px 14px;
+		}
+		.tools,
+		.dates {
+			padding-inline-start: 15px;
+		}
+		.main {
+			flex-basis: calc(100% - 28px);
+		}
+		.comment,
+		.ask {
+			padding-inline-start: 28px;
 		}
 	}
 </style>

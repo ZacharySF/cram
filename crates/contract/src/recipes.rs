@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Ms, Num};
+use crate::{Habit, HabitDef, Ms, Num};
 
 /// One of the eight study recipes.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash, Default)]
@@ -113,6 +113,8 @@ pub struct LearningCatalog {
     pub recipes: Vec<RecipeDef>,
     pub styles: Vec<StyleDef>,
     pub comfort: Vec<ComfortDef>,
+    /// The tutor habits, in the order the list shows them.
+    pub habits: Vec<HabitDef>,
     /// The most rules a profile keeps.
     pub max_rules: u8,
     /// The longest a rule may be, in characters.
@@ -153,6 +155,8 @@ pub struct LearningProfile {
     pub comfort: Vec<Comfort>,
     /// The tutor sometimes pushes back on a right answer so they defend it.
     pub devils_advocate: bool,
+    /// The tutor habits that are on, in catalog order.
+    pub habits: Vec<Habit>,
     /// How strict tutor chats are, 0–100 (a chat can override it).
     pub strictness: u8,
     /// Suggestions answered Keep, each silent for a while.
@@ -176,6 +180,9 @@ pub struct LearningPatch {
     pub comfort: Option<Vec<Comfort>>,
     #[specta(optional)]
     pub devils_advocate: Option<bool>,
+    /// The whole list of habits that are on.
+    #[specta(optional)]
+    pub habits: Option<Vec<Habit>>,
     #[specta(optional)]
     pub strictness: Option<u8>,
 }

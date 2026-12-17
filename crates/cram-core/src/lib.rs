@@ -6,6 +6,7 @@ pub mod crunch;
 pub mod figure;
 pub mod fsrs;
 pub mod graph;
+pub mod habits;
 pub mod insights;
 pub mod learning;
 pub mod lesson;

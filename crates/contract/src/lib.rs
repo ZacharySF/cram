@@ -480,8 +480,6 @@ pub struct ReviewItem {
     /// Predicted recall right now, 0–1 (1 for new cards: nothing to forget yet).
     #[specta(type = Num)]
     pub recall: f64,
-    /// When the card would come back for each grade, for the grade buttons ("in 3 days").
-    pub next: NextDue,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -497,19 +495,6 @@ pub enum ReviewReason {
     BeforeExam,
     /// Optional extra practice the learner asked for (not due).
     Extra,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct NextDue {
-    #[specta(type = Num)]
-    pub again: Ms,
-    #[specta(type = Num)]
-    pub hard: Ms,
-    #[specta(type = Num)]
-    pub good: Ms,
-    #[specta(type = Num)]
-    pub easy: Ms,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -2864,7 +2849,6 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         ReviewLog,
         ReviewItem,
         ReviewReason,
-        NextDue,
         ReviewQueue,
         ReviewQuery,
         GradeInput,

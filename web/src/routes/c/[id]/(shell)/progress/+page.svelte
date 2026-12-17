@@ -1,22 +1,18 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import CrunchPlan from '#lib/components/crunch/CrunchPlan.svelte';
 	import MeterCard from '#lib/components/exam/MeterCard.svelte';
 	import TopicRoad from '#lib/components/exam/TopicRoad.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { isCrunch } from '#lib/model.ts';
 	import { examLine } from '#lib/plan.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * Exam prep: under the title line a band with the meter (readiness and how memory is holding, MeterCard); under
-	 * it, the main thing, the exam as a road of topics (TopicRoad) at full width. Crunch mode shows its own plan in
-	 * place of the road.
+	 * it, the main thing, the exam as a road of topics (TopicRoad) at full width.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const plan = $derived(store.plan);
-	const crunch = $derived(plan.value !== undefined && isCrunch(plan.value.mode));
 </script>
 
 <svelte:head><title>Exam prep · {g.course.title}</title></svelte:head>
@@ -34,11 +30,7 @@
 	{#if plan.error && !plan.value}
 		<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
 	{/if}
-	{#if plan.value && crunch}
-		<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
-	{:else}
-		<TopicRoad {store} stopSize={64} labelSize={18} />
-	{/if}
+	<TopicRoad {store} stopSize={64} labelSize={18} />
 </section>
 
 <style>
@@ -64,10 +56,6 @@
 		padding: 24px 28px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-sunk);
-	}
-	.crunch {
-		position: relative;
-		block-size: min(820px, calc(100vh - 80px));
 	}
 	@media (max-width: 760px) {
 		.page {

@@ -11,7 +11,7 @@ const DAY = 86_400_000;
 const course = (over: Partial<HeadlineCourse> = {}): HeadlineCourse => ({ examAt: null, examLabel: 'Final exam', quick: false, createdAt: NOW - 30 * DAY, ...over });
 const item = (over: Partial<PlanItem>): PlanItem => ({ kind: 'review', unitId: null, title: 'Review', minutes: 20, done: false, ...over });
 const day = (offset: number, items: PlanItem[]): PlanDay => ({ day: dayKey(NOW + offset * DAY), items, isExamDay: false });
-const plan = (days: PlanDay[]): Plan => ({ courseId: 'c', generatedAt: NOW, days, pace: null, notes: [] });
+const plan = (days: PlanDay[]): Plan => ({ courseId: 'c', generatedAt: NOW, days, pace: { kind: 'onTrack' }, notes: [] });
 const quiz = (over: Partial<Quiz>): Quiz =>
 	({ id: 'q', courseId: 'c', title: 'Quiz', status: 'done', questions: [], answers: [], score: 0.8, passed: true, createdAt: NOW - 5 * DAY, startedAt: null, finishedAt: NOW - 5 * DAY, error: '', ...over }) as Quiz;
 

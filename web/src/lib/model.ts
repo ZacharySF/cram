@@ -7,10 +7,8 @@ import type {
 	ChatRole,
 	Course,
 	CourseGraph,
-	Depth,
 	Difficulty,
 	PlanItemKind,
-	PlanMode,
 	Prereq,
 	QuestionKind,
 	QuizConfig,
@@ -158,34 +156,8 @@ export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
 	prime: 'Find what you know',
 	proveIt: 'Prove it',
 	onceOver: 'Once-over',
-	recap: 'Recap',
-	lastLook: 'Last look',
-	warmup: 'Warm-up',
-	miniMock: 'Mini mock',
-	break: 'Break',
 	shaky: 'Shaky parts'
 };
-
-/** How deep a unit gets covered, in plain words; `about` is what the tutor does at that depth. */
-export const DEPTH_LABEL: Record<Depth, string> = { onceOver: 'Once-over', condensed: 'Condensed', full: 'Full lesson' };
-export const DEPTH_ABOUT: Record<Depth, string> = {
-	onceOver: 'The essentials: the method, one worked example, two recall cards.',
-	condensed: 'One explanation, one worked example, one problem.',
-	full: 'The whole lesson, with practice and explain-back.'
-};
-
-export const MODE_LABEL: Record<PlanMode, string> = {
-	lastLook: 'Last look',
-	sprint: 'Exam today',
-	oneNight: 'One night',
-	short: 'A few days',
-	full: 'Full plan',
-	open: 'Rolling',
-	after: 'After the exam'
-};
-
-/** Plans shaped by the time left (docs/crunch.md § 5): the timeline view, Begin asks how long, sessions run. */
-export const isCrunch = (mode: PlanMode | undefined) => mode === 'lastLook' || mode === 'sprint' || mode === 'oneNight' || mode === 'short';
 
 export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 

@@ -9,7 +9,6 @@
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import FileStack from '@lucide/svelte/icons/file-stack';
 	import Settings from '@lucide/svelte/icons/settings';
-	import Timer from '@lucide/svelte/icons/timer';
 	import Search from '@lucide/svelte/icons/search';
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import BellIcon from '@lucide/svelte/icons/bell';
@@ -34,7 +33,6 @@
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import Dock from '#lib/components/dock/Dock.svelte';
 	import { EDGE_BASE, edgeGlow } from '#lib/components/dock/edge.ts';
-	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { playStep, startPriming, withResumeSources } from '#lib/actions.ts';
@@ -43,7 +41,6 @@
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
-	import { isOpenCram } from '#lib/crunch.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 	import { bursts } from '#lib/comfort/bursts.svelte.ts';
 	import { examLine } from '#lib/comfort/calm.ts';
@@ -58,8 +55,8 @@
 	 * opens it and puts the cursor in its box). On phones a top row holds the course and the play button, the
 	 * sections move to a tab bar at the bottom, and the dock is a full-screen layer. The play button continues what
 	 * the learner was last on while it is unfinished, else begins today's next step. Focus mode (a comfort setting):
-	 * while a tutor chat or a cram session is on screen, the sidebar and the other panes go and the study fills the
-	 * screen; Show everything (Esc) brings them back for that one. Calm mode says the exam's date, not a countdown.
+	 * while a tutor chat is on screen, the sidebar and the other panes go and the lesson fills the screen; Show
+	 * everything (Esc) brings them back for that one. Calm mode says the exam's date, not a countdown.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -89,7 +86,6 @@
 	const NAV: Place[] = [
 		{ href: '', label: 'Map', icon: MapIcon, phone: true, group: 'Study' },
 		{ href: '/tutor', label: 'Tutor', icon: MessagesSquare, phone: true, group: 'Study' },
-		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
 		{ href: '/progress', label: 'Exam prep', icon: GraduationCap, phone: true, group: 'Course' },
@@ -100,28 +96,23 @@
 	const here = $derived(page.url.pathname.replace(`/c/${id}`, ''));
 	// a unit's page is part of the map
 	const isOn = (href: string) => (href === '' ? here === '' || here === '/' || here.startsWith('/unit/') : here.startsWith(href));
-	// without Cram and Review while the course's flashcards are off
+	// without Review while the course's flashcards are off
 	const shown = $derived(places(NAV, g.course));
 	const rest = $derived(shown.filter((n) => !n.phone));
 	const restOn = $derived(rest.some((n) => isOn(n.href)));
 
 	const dock = $derived(ui.dock.at(id));
 	const dockOpen = $derived(ui.dock.isOpen(id));
-	// what is on screen now, so Continue never points at it: the chat showing in the open dock, or the cram session
-	const onScreen = $derived(dockOpen && ui.dock.activeChat(id) ? ui.dock.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
+	// what is on screen now, so Continue never points at it: the chat showing in the open dock
+	const onScreen = $derived(dockOpen ? (ui.dock.activeChat(id) ?? null) : null);
 	const play = $derived(playStep(store, onScreen));
 
 	// ── comfort: focus mode, and short bursts in a tutor chat ──
 	const activeChat = $derived(dockOpen ? store.chats.find((c) => c.id === ui.dock.activeChat(id)) : undefined);
-	// on the session screen the session is the study, unless its block's own lesson is the chat showing
-	const cram = $derived(here.startsWith('/cram') && isOpenCram(store.cram.value) ? store.cram.value : null);
-	const lesson = $derived(
-		activeChat?.role === 'tutor' && (!cram || cram.blocks.some((b) => b.status === 'active' && b.chatId === activeChat.id)) ? activeChat : undefined
-	);
-	const focusKey = $derived(lesson ? `chat:${lesson.id}` : cram ? `cram:${cram.id}` : null);
-	const focused = $derived(focusKey !== null && !ui.dock.phone && comfort.focusing(focusKey));
+	const lesson = $derived(activeChat?.role === 'tutor' ? activeChat : undefined);
+	const focusKey = $derived(lesson ? `chat:${lesson.id}` : null);
 	/** a tutor lesson in focus: the dock fills the screen */
-	const lessonFocus = $derived(focused && focusKey?.startsWith('chat:'));
+	const focused = $derived(focusKey !== null && !ui.dock.phone && comfort.focusing(focusKey));
 	$effect(() => {
 		if (comfort.shortBursts && activeChat?.role === 'tutor') return bursts.study();
 	});
@@ -353,7 +344,7 @@
 	class:focus={focused}
 	class:edge-peek={edgePeek}
 	class:dock-open={dockOpen}
-	data-dock={lessonFocus ? 'full' : focused || !dockOpen ? 'closed' : dock.size}
+	data-dock={focused ? 'full' : !dockOpen ? 'closed' : dock.size}
 	style:--dock-w={`${dock.width}px`}
 >
 	<header class="top dx-pane">
@@ -429,8 +420,8 @@
 			<div class="banner"><AgentBanner /></div>
 			<div class="screen">{@render children()}</div>
 		</main>
-		{#if dockOpen && (lessonFocus || !focused)}
-			<div class="dock-slot" transition:dissolve={{ duration: 160 }}><Dock {store} {area} focus={lessonFocus ? () => focusKey && comfort.leave(focusKey) : undefined} /></div>
+		{#if dockOpen}
+			<div class="dock-slot" transition:dissolve={{ duration: 160 }}><Dock {store} {area} focus={focused ? () => focusKey && comfort.leave(focusKey) : undefined} /></div>
 		{/if}
 	</div>
 
@@ -477,7 +468,6 @@
 </div>
 
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
-{#if ui.howLong === id}<HowLong {store} />{/if}
 {#if choosing}<WhatsNext {store} here={onScreen} anchor={ui.dock.phone ? anchors.top : anchors.rail} onclose={() => (ui.whatsNext = null)} />{/if}
 
 <style>

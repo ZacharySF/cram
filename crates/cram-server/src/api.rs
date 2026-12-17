@@ -32,7 +32,7 @@ use crate::guard::{self, Guard};
 use crate::learning;
 use crate::priming;
 use crate::share;
-use crate::{chat_images, cram, lab, notes, pagemap, quick, scheduler, sheet};
+use crate::{chat_images, lab, notes, pagemap, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -96,13 +96,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/priming/{id}/finish", post(finish_priming))
         .route("/priming/{id}/abandon", post(abandon_priming))
         .route("/units/{id}/prior", patch(patch_prior))
-        .route("/units/{id}/flag", axum::routing::put(set_flag))
         .route("/units/{id}/struggling", axum::routing::put(set_unit_struggling))
-        .route("/courses/{id}/cram", get(current_cram).post(start_cram))
-        .route("/cram/{id}/block/{i}/start", post(start_block))
-        .route("/cram/{id}/block/{i}/done", post(block_done))
-        .route("/cram/{id}/block/{i}/skip", post(block_skip))
-        .route("/cram/{id}/stop", post(stop_cram))
         .route("/courses/{id}/sheet", get(cram_sheet).post(regenerate_sheet))
         .route("/courses/{id}/chats", get(chats))
         .route("/courses/{id}/lessons", get(lessons))
@@ -696,38 +690,8 @@ async fn patch_prior(State(app): S, Path(id): Path<String>, Json(b): Json<PriorP
     Ok(Json(priming::patch_prior(&app, id, b).await?))
 }
 
-// ───────────────────────────── time-aware planning ─────────────────────────────
-
-async fn set_flag(State(app): S, Path(id): Path<String>, Json(b): Json<UnitFlagPatch>) -> J<Unit> {
-    Ok(Json(app.set_unit_flag(id, b).await?))
-}
-
 async fn set_unit_struggling(State(app): S, Path(id): Path<String>, Json(b): Json<UnitStruggling>) -> J<Unit> {
     Ok(Json(app.set_unit_struggling(id, b).await?))
-}
-
-async fn start_cram(State(app): S, Path(id): Path<String>, Json(b): Json<StartCram>) -> J<CramSession> {
-    Ok(Json(cram::start(&app, id, b).await?))
-}
-
-async fn current_cram(State(app): S, Path(id): Path<String>) -> J<Option<CramSession>> {
-    Ok(Json(cram::current(&app, id).await?))
-}
-
-async fn start_block(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
-    Ok(Json(cram::start_block(&app, id, i).await?))
-}
-
-async fn block_done(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
-    Ok(Json(cram::finish_block(&app, id, i, CramBlockStatus::Done).await?))
-}
-
-async fn block_skip(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<CramSession> {
-    Ok(Json(cram::finish_block(&app, id, i, CramBlockStatus::Skipped).await?))
-}
-
-async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
-    Ok(Json(cram::stop(&app, id).await?))
 }
 
 async fn voice(State(app): S, Path(id): Path<String>) -> J<CourseVoice> {

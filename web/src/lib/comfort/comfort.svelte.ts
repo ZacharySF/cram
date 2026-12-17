@@ -23,7 +23,7 @@ class ComfortNow {
 	/** The study left focus for ("everything else" shown), until another one starts. */
 	left = $state<string | null>(null);
 
-	/** Focus mode is on for the study `key` (a quiz, a review, a cram session, a tutor chat). */
+	/** Focus mode is on for the study `key` (a quiz, a review, a tutor chat). */
 	focusing(key: string): boolean {
 		return this.focus && this.left !== key;
 	}

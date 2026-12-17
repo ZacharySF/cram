@@ -1,7 +1,7 @@
 //! Domain operations shared by the HTTP API and the agents' host tools. Each persists, then emits its events.
 
 use contract::*;
-use cram_core::{crunch, fsrs, graph, insights, plan, quiz, readiness, session};
+use cram_core::{fsrs, graph, insights, plan, quiz, readiness, session};
 use rusqlite::Connection;
 
 use crate::app::{App, Snapshot, clock, new_id, now_ms};
@@ -12,9 +12,6 @@ use crate::priming;
 use crate::share;
 
 pub const LOOP_MESSAGE: &str = "That would make a loop";
-/// Shown on the plan for a week after migration 006 moved a course from Strict to Auto gating.
-pub const GATING_NOTICE: &str = "Prerequisites now open up when time is short. Change it in Settings.";
-const GATING_NOTICE_MS: Ms = 7 * 24 * 60 * 60 * 1000;
 /// The longest quote a card's provenance keeps; a longer one is cut (its start still finds the passage).
 pub const QUOTE_MAX: usize = 300;
 
@@ -22,7 +19,7 @@ pub fn default_settings() -> CourseSettings {
     CourseSettings {
         target_retention: 0.9,
         mastery_threshold: 0.8,
-        gating: Gating::Auto,
+        gating: Gating::Strict,
         new_cards_per_day: 20,
         session_minutes: 20,
         mock_exam_days_before: 2,
@@ -31,8 +28,6 @@ pub fn default_settings() -> CourseSettings {
         model: String::new(),
         effort: contract::Effort::Normal,
         question_types: contract::QuestionTypes::MultipleChoice,
-        bedtime: "23:30".to_owned(),
-        wake: "07:30".to_owned(),
         look: None,
         flashcards: true,
         pretest: true,
@@ -48,11 +43,6 @@ fn check_settings(s: &CourseSettings) -> ApiResult<()> {
     }
     if s.session_minutes == 0 {
         return Err(ApiErr::bad("A session needs at least one minute."));
-    }
-    for (value, what) in [(&s.bedtime, "Bedtime"), (&s.wake, "Wake time")] {
-        if chrono::NaiveTime::parse_from_str(value, "%H:%M").is_err() {
-            return Err(ApiErr::bad(format!("{what} must be a time like 23:30.")));
-        }
     }
     Ok(())
 }
@@ -243,7 +233,6 @@ impl App {
             mastered_at: None,
             started_at: None,
             prior: None,
-            flag: None,
             struggling: false,
             created_at: now_ms(),
         };
@@ -304,20 +293,6 @@ impl App {
         if changed {
             self.graph_changed(&unit.course_id);
         }
-        Ok(unit)
-    }
-
-    /// Must cover / Not on my exam. Local to this machine; the plan follows it.
-    pub async fn set_unit_flag(&self, id: String, p: UnitFlagPatch) -> ApiResult<Unit> {
-        let unit = self
-            .db
-            .call(move |c| {
-                let u = db::unit(c, &id)?;
-                db::set_unit_flag(c, &u, p.flag)?;
-                db::unit(c, &id)
-            })
-            .await?;
-        self.graph_changed(&unit.course_id);
         Ok(unit)
     }
 
@@ -474,14 +449,8 @@ impl App {
                 let s = Snapshot::load(c, &q.course_id)?;
                 let logs = db::logs(c, &q.course_id)?;
                 let clk = clock();
-                // During a crunch only covered units' cards are scheduled before the exam.
-                let scoped: Vec<Card> = match crunch::review_scope_for(&s.view(), clk) {
-                    Some(units) => s.cards.iter().filter(|c| units.contains(&c.unit_id)).cloned().collect(),
-                    None => s.cards.clone(),
-                };
-                let seen = session::new_seen_on(&logs, &scoped, &clk.today(), clk);
-                let view = cram_core::CourseView { cards: &scoped, ..s.view() };
-                Ok(session::queue(&view, &q, seen, clk))
+                let seen = session::new_seen_on(&logs, &s.cards, &clk.today(), clk);
+                Ok(session::queue(&s.view(), &q, seen, clk))
             })
             .await
     }
@@ -646,8 +615,7 @@ pub fn link_in(c: &Connection, p: &Prereq) -> ApiResult<String> {
     Ok(from.course_id)
 }
 
-/// The course's plan as the learner's recipe has it (`learning::follow`), with the one-time gating notice for a
-/// week after the migration moved it to Auto.
+/// The course's plan as the learner's recipe has it (`learning::follow`), with the shaky parts brought back.
 pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let s = Snapshot::load(c, course_id)?;
     let logs = db::logs(c, course_id)?;
@@ -655,11 +623,6 @@ pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let mut p = plan::build(&s.view(), &logs, clk);
     crate::learning::follow(c, &s, &mut p, clk)?;
     crate::notes_study::bring_back(c, &s, &mut p, clk)?;
-    if s.course.settings.gating == Gating::Auto
-        && db::gating_auto_at(c, course_id)?.is_some_and(|at| clk.now - at < GATING_NOTICE_MS)
-    {
-        p.notes.insert(0, GATING_NOTICE.to_owned());
-    }
     Ok(p)
 }
 

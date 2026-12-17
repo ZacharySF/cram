@@ -31,10 +31,7 @@ import type {
 	Course,
 	CourseGraph,
 	CourseSettings,
-	CramBlock,
-	CramSession,
 	CramSheet,
-	Depth,
 	LearningCatalog,
 	LearningProfile,
 	RecipeId,
@@ -60,7 +57,6 @@ import type {
 	PlanItem,
 	Person,
 	PlanItemKind,
-	PlanMode,
 	Prereq,
 	PrimingAnswer,
 	PrimingNext,
@@ -88,7 +84,6 @@ import type {
 	StuckRung,
 	Visibility,
 	Unit,
-	UnitCoverage,
 	UnitState,
 	SchedulerInfo,
 	UnitStatus,
@@ -751,9 +746,8 @@ const CHEM_EDGES: [string, string][] = [
 ];
 
 /**
- * MATH 151 with the final tomorrow at 8:00: the crunch demo (docs/crunch.md). Fourteen units; the derivative's
- * definition is mastered, continuity is known, related rates is pinned and hyperbolic functions are marked not on
- * the exam, so every list of the plan view has something in it.
+ * MATH 151 with the final tomorrow at 8:00. Fourteen units; the derivative's definition is mastered and continuity
+ * is known.
  */
 const CALC_UNITS: SharedSeed[] = [
 	{ key: 'vectors', title: 'Vectors in the plane', module: 'Before calculus', summary: 'Components, magnitude, dot product and projections.', objectives: ['Compute dot products and angles', 'Project one vector on another'], est: 40, weight: 2, cards: [['basic', 'Dot product in components?', '$\\vec a\\cdot\\vec b = a_1b_1 + a_2b_2$', ''], ['basic', 'Angle between vectors?', '$\\cos\\theta = \\dfrac{\\vec a\\cdot\\vec b}{|\\vec a||\\vec b|}$', '']] },
@@ -1213,15 +1207,14 @@ function seed(): Db {
 		visibility: 'private'
 	};
 	const freshParts = plant(fresh.id, UNITS, EDGES, t - 2 * DAY);
-	// MATH 151: the final is tomorrow at 8:00, so its plan is a crunch (docs/crunch.md)
+	// MATH 151: the final is tomorrow at 8:00
 	const calc: Course = {
 		id: 'math151',
 		title: 'MATH 151',
 		subject: 'Engineering Mathematics I',
 		examAt: today + DAY + 8 * HOUR,
 		examLabel: 'Final exam',
-		// an early riser: two hours before the exam leave room for a warm-up and a few deeper lessons
-		settings: { ...clone(SETTINGS), gating: 'auto', bedtime: '23:30', wake: '05:30' },
+		settings: clone(SETTINGS),
 		createdAt: t - 40 * DAY,
 		origin: null,
 		share: {
@@ -1241,8 +1234,6 @@ function seed(): Db {
 	calcUnit('defn').masteredAt = t - 20 * DAY;
 	calcUnit('continuity').prior = { level: 'known', source: 'asked', missedObjectives: [], at: t - 9 * DAY };
 	calcUnit('limits').prior = { level: 'partial', source: 'asked', missedObjectives: ['One-sided limits'], at: t - 9 * DAY };
-	calcUnit('related').flag = 'pinned';
-	calcUnit('hyperbolic').flag = 'excluded';
 	const sources: Source[] = [
 		['MATH251-Fall26-syllabus.pdf', 'syllabus', 182_000],
 		['Stewart-Calculus-9e-ch12-16.pdf', 'textbook', 24_800_000],
@@ -2420,7 +2411,7 @@ export function createFixture(): Api {
 
 	/** Like cram-core's readiness, with each unit's mastery standing in for its evidence. */
 	function readiness(cid: string, st: UnitState[]): Readiness {
-		const us = unitsOf(cid).filter((u) => u.flag !== 'excluded');
+		const us = unitsOf(cid);
 		const total = us.reduce((n, u) => n + Math.max(1, u.weight), 0);
 		const of = (id: string) => st.find((s) => s.unitId === id);
 		return {
@@ -2461,8 +2452,6 @@ export function createFixture(): Api {
 	function plan(cid: string, levels?: Map<string, Familiarity | null>): Plan {
 		const c = course(cid);
 		const t = now();
-		// short on time: the plan is shaped by the minutes left (cram-core::crunch, docs/crunch.md)
-		if (c.examAt !== null && c.examAt > t && startOfToday(c.examAt) - startOfToday(t) < 4 * DAY) return crunchPlan(cid);
 		const today = startOfToday(t);
 		const st = states(cid);
 		const us = unitsOf(cid);
@@ -2476,7 +2465,7 @@ export function createFixture(): Api {
 			return { kind: 'review', unitId: null, title: `Review ${n} cards`, minutes: Math.ceil(n / 4), done: i === 0 && dueNow === 0 };
 		};
 		// as cram-core: the exam is over, reviews only
-		if (c.examAt !== null && c.examAt <= t) return { courseId: cid, generatedAt: t, days: [{ day: dayKey(today), items: flashcards && dueNow ? [review(0)] : [], isExamDay: false }], pace: { kind: 'done' }, notes: [], mode: 'after' };
+		if (c.examAt !== null && c.examAt <= t) return { courseId: cid, generatedAt: t, days: [{ day: dayKey(today), items: flashcards && dueNow ? [review(0)] : [], isExamDay: false }], pace: { kind: 'done' }, notes: [] };
 		const levelOf = (u: Unit) => (!pretest ? null : levels?.has(u.id) ? levels.get(u.id)! : (u.prior?.level ?? null));
 		const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
 		const toProve = us.filter((u) => !proven(u) && levelOf(u) === 'known');
@@ -2530,211 +2519,19 @@ export function createFixture(): Api {
 		const notes: string[] = [];
 		const mock = days.find((d) => d.items.some((x) => x.kind === 'mock'));
 		if (mock) notes.push(`Mock exam on ${new Date(dayStartOf(mock.day)).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}.`);
-		return { courseId: cid, generatedAt: t, days, pace, notes, mode: c.examAt ? 'full' : 'open' };
+		return { courseId: cid, generatedAt: t, days, pace, notes };
 	}
 	const dayStartOf = (day: string) => {
 		const [y, m, d] = day.split('-').map(Number);
 		return new Date(y, m - 1, d).getTime();
 	};
 
-	// ── time-aware planning (docs/crunch.md): the same rules as cram-core::crunch, small enough to read ──
-	const hm = (s: string | undefined, fallback: string) => {
-		const [h, m] = (s || fallback).split(':').map(Number);
-		return h * 60 + m;
-	};
-	/** Lessons a cram session finished (`unitId:kind`), so the plan shows them done. */
-	const crammed = new Set<string>();
-	type Work = { kind: PlanItemKind; unitId: string | null; title: string; minutes: number; depth: Depth | null };
-
-	function crunchPlan(cid: string): Plan {
-		const c = course(cid);
-		const t = now();
-		const exam = c.examAt!;
-		const bedtime = c.settings.bedtime || '23:30';
-		const bed = hm(bedtime, '23:30');
-		const wake = hm(c.settings.wake, '07:30');
-		const st = states(cid);
-		const us = unitsOf(cid);
-		const pre = prereqsOf(cid);
-		// study windows from now to 15 minutes before the exam, sleep removed
-		const windows: { day: string; minutes: number; isExam: boolean }[] = [];
-		for (let d = startOfToday(t); d <= startOfToday(exam); d += DAY) {
-			const isExam = d === startOfToday(exam);
-			const start = Math.max(t, d + wake * MIN);
-			const end = isExam ? exam - 15 * MIN : d + bed * MIN;
-			windows.push({ day: dayKey(d), minutes: Math.max(0, Math.floor((end - start) / MIN)), isExam });
-		}
-		const usable = windows.reduce((s, w) => s + w.minutes, 0);
-		const nights = windows.length - 1;
-		const mode: PlanMode = usable < 60 || exam - t < 90 * MIN ? 'lastLook' : nights === 0 ? 'sprint' : nights === 1 ? 'oneNight' : 'short';
-		// what's left on the exam: not mastered, not known, not marked Not on my exam
-		const status = (id: string) => st.find((s) => s.unitId === id)!.status;
-		const left = topoOrder(us, pre)
-			.map((id) => us.find((u) => u.id === id)!)
-			.filter((u) => !['mastered', 'fading'].includes(status(u.id)) && u.prior?.level !== 'known' && u.flag !== 'excluded');
-		const gap = (u: Unit) => (u.prior?.level === 'partial' ? 0.5 : 1);
-		const value = (u: Unit) => u.weight * gap(u);
-		const once = (u: Unit) => (u.weight >= 3 ? 8 : 6);
-		const condensed = (u: Unit) => Math.max(15, Math.round(u.estMinutes * 0.45 * gap(u)));
-		const full = (u: Unit) => Math.max(20, Math.round(u.estMinutes * gap(u)));
-		const minutesOf = (u: Unit, d: Depth | null) => (d === 'onceOver' ? once(u) : d === 'condensed' ? condensed(u) : d === 'full' ? full(u) : 0);
-		// rituals first: a recap each night, the last look, a 5-minute break per 50 minutes
-		let budget = Math.max(0, usable - (10 * nights + 15 + Math.floor(usable / 55) * 5));
-		const byDensity = [...left].sort((a, b) => Number(b.flag === 'pinned') - Number(a.flag === 'pinned') || value(b) / condensed(b) - value(a) / condensed(a));
-		const depth = new Map<string, Depth | null>();
-		// floor: a once-over of every unit; only when even that doesn't fit do the lowest-density ones wait
-		for (const u of byDensity) {
-			const fits = once(u) <= budget;
-			depth.set(u.id, fits ? 'onceOver' : null);
-			if (fits) budget -= once(u);
-		}
-		// deepen: condensed, then full, in density order (pins first)
-		let upgrade: string | null = null;
-		for (const [from, to] of [['onceOver', 'condensed'], ['condensed', 'full']] as const)
-			for (const u of byDensity) {
-				if (depth.get(u.id) !== from) continue;
-				const cost = minutesOf(u, to) - minutesOf(u, from);
-				if (cost <= budget) {
-					depth.set(u.id, to);
-					budget -= cost;
-				} else upgrade ??= u.id;
-			}
-		const oneMoreHour = byDensity.find((u) => depth.get(u.id) === null)?.id ?? upgrade;
-		const share = { onceOver: 0.4, condensed: 0.8, full: 1 } as const;
-		const total = left.reduce((s, u) => s + value(u), 0);
-		const covered = left.reduce((s, u) => {
-			const d = depth.get(u.id);
-			return s + (d ? value(u) * share[d] : 0);
-		}, 0);
-		const units: UnitCoverage[] = left.map((u) => {
-			const d = depth.get(u.id) ?? null;
-			const unmet = d && c.settings.gating !== 'strict' ? pre.filter((p) => p.to === u.id && left.some((x) => x.id === p.from) && depth.get(p.from) === null).map((p) => p.from) : [];
-			return { unitId: u.id, depth: d, minutes: minutesOf(u, d), refreshers: unmet, pinned: u.flag === 'pinned' };
-		});
-		// the work: once-overs of everything in learning order, then the deeper lessons by density
-		const work: Work[] = [];
-		for (const u of left) if (depth.get(u.id)) work.push({ kind: 'onceOver', unitId: u.id, title: `Once-over: ${u.title}`, minutes: once(u), depth: 'onceOver' });
-		for (const u of byDensity) {
-			const d = depth.get(u.id);
-			if (d === 'condensed' || d === 'full') work.push({ kind: 'learn', unitId: u.id, title: `Learn: ${u.title}`, minutes: minutesOf(u, d) - once(u), depth: d });
-		}
-		const days: PlanDay[] = windows.map((w, i) => {
-			const items: PlanItem[] = [];
-			const item = (x: Work): PlanItem => ({ kind: x.kind, unitId: x.unitId, title: x.title, minutes: x.minutes, done: !!x.unitId && crammed.has(`${x.unitId}:${x.kind}`), depth: x.depth });
-			const reserve = w.isExam ? Math.min(w.minutes, 15) + (w.minutes >= 120 ? 20 : 0) : 10;
-			let room = w.minutes - reserve;
-			let run = 0;
-			while (work.length && work[0].minutes <= room) {
-				if (run >= 50 && room >= work[0].minutes + 5) {
-					items.push({ kind: 'break', unitId: null, title: 'Break', minutes: 5, done: false, depth: null });
-					room -= 5;
-					run = 0;
-				}
-				const x = work.shift()!;
-				items.push(item(x));
-				room -= x.minutes;
-				run += x.minutes;
-			}
-			const lastEvening = !w.isExam && i === windows.length - 2 && windows.length >= 3;
-			if (lastEvening && room >= 15) items.push({ kind: 'miniMock', unitId: null, title: 'Mini mock: what you’ve covered', minutes: 15, done: false, depth: null });
-			if (w.isExam) {
-				if (w.minutes >= 120) items.unshift({ kind: 'warmup', unitId: null, title: 'Warm-up: recall and the cram sheet', minutes: 20, done: false, depth: null });
-				if (w.minutes >= 10) items.push({ kind: 'lastLook', unitId: null, title: 'Last look: the cram sheet', minutes: Math.min(w.minutes, 15), done: false, depth: null });
-			} else if (items.length) items.push({ kind: 'recap', unitId: null, title: i === 0 && new Date(t).getHours() >= 17 ? 'Recap: tonight’s units' : 'Recap: today’s units', minutes: 10, done: false, depth: null });
-			return { day: w.day, items, isExamDay: w.isExam, bedtime: w.isExam ? null : bedtime };
-		});
-		const n = units.filter((u) => u.depth).length;
-		const deeper = units.filter((u) => u.depth === 'condensed' || u.depth === 'full').length;
-		const skip = units.length - n;
-		const hours = usable >= 90 ? `${Math.round(usable / 60)} h` : `${usable} min`;
-		const when = new Date(exam).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
-		const headline = skip
-			? `You have about ${hours} before ${when}. Covering these ${n} units gets you the most; the other ${skip} you’ll skip.`
-			: `You have about ${hours} before ${when}. All ${n} units left get at least a once-over${deeper ? `, and the ${deeper} worth the most go deeper` : ''}.`;
-		const notes: string[] = [];
-		if (c.settings.gating === 'auto') notes.push('Prerequisites now open up when time is short. Change it in Settings.');
-		notes.push(`Nothing is planned after ${bedtime}: sleep is part of the plan.`);
-		return {
-			courseId: cid,
-			generatedAt: t,
-			days,
-			pace: null,
-			notes,
-			mode,
-			usableMinutes: usable,
-			coverage: total ? covered / total : 1,
-			units,
-			headline,
-			oneMoreHour
-		};
-	}
-
-	const crams = new Map<string, CramSession>();
-	const cramOf = (sid: string) => {
-		const s = [...crams.values()].find((x) => x.id === sid);
-		if (!s) throw new Error('That session no longer exists.');
-		return s;
-	};
-	const cramChanged = (s: CramSession) => {
-		emit({ type: 'cramChanged', courseId: s.courseId, sessionId: s.id });
-		emit({ type: 'planChanged', courseId: s.courseId });
-	};
-	const block = (kind: PlanItemKind, unitId: string | null, title: string, minutes: number, depth: Depth | null): CramBlock => ({
-		kind,
-		unitId,
-		title,
-		minutes,
-		depth,
-		status: 'pending',
-		chatId: null,
-		startedAt: null
-	});
-	/** A session that fits `minutes`: the plan's next lessons, recall every ~25 min, a break per 50, a recap at the end. */
-	function cramBlocks(cid: string, minutes: number): CramBlock[] {
-		const p = plan(cid);
-		const todo = p.days.flatMap((d) => d.items).filter((i) => !i.done && (i.kind === 'onceOver' || i.kind === 'learn') && i.unitId);
-		const title = (uid: string) => db.units.find((u) => u.id === uid)?.title ?? 'A unit';
-		const out: CramBlock[] = [];
-		const recap = minutes >= 45 ? 10 : 0;
-		let left = minutes - recap;
-		let run = 0;
-		let sinceRecall = 0;
-		for (const it of todo) {
-			if (left < 5) break;
-			if (run >= 50 && left > 15) {
-				out.push(block('break', null, 'Break', 5, null));
-				left -= 5;
-				run = 0;
-			}
-			const m = Math.min(it.minutes, left);
-			out.push(block(it.kind, it.unitId, title(it.unitId!), m, it.depth ?? null));
-			left -= m;
-			run += m;
-			sinceRecall += m;
-			if (sinceRecall >= 25 && left >= 10) {
-				out.push(block('review', null, 'Recall: what you just did', 5, null));
-				left -= 5;
-				run += 5;
-				sinceRecall = 0;
-			}
-		}
-		if (recap) out.push(block('recap', null, 'Recap: this session', recap, null));
-		if (!out.length) out.push(block('lastLook', null, 'Last look: the cram sheet', minutes, null));
-		return out;
-	}
-	const settleCram = (s: CramSession) => {
-		if (!s.blocks.some((b) => b.status === 'pending' || b.status === 'active')) s.finishedAt = now();
-	};
-
 	const sheets = new Map<string, CramSheet>();
-	/** The sheet for the units the plan covers, worth the most first; written for MATH 151, card backs elsewhere. */
+	/** The sheet for every unit, worth the most first; written for MATH 151, card backs elsewhere. */
 	function sheetOf(cid: string): CramSheet {
 		const have = sheets.get(cid);
 		if (have) return have;
-		const p = plan(cid);
-		const us = unitsOf(cid).filter((u) => u.flag !== 'excluded');
-		const order = (p.units?.filter((u) => u.depth).map((u) => u.unitId) ?? us.map((u) => u.id)).map((id) => us.find((u) => u.id === id)!).filter(Boolean);
-		order.sort((a, b) => b.weight - a.weight);
+		const order = [...unitsOf(cid)].sort((a, b) => b.weight - a.weight);
 		const written = cid === 'math151';
 		const s: CramSheet = {
 			courseId: cid,
@@ -4705,12 +4502,6 @@ export function createFixture(): Api {
 			db.chats = db.chats.filter((x) => !gone.has(x.id));
 			db.messages = db.messages.filter((m) => !gone.has(m.chatId));
 			emit({ type: 'graphChanged', courseId: c.courseId });
-			// an open session's blocks forget the chats, so "Open the tutor" starts a fresh one
-			const s = crams.get(c.courseId);
-			if (s && s.finishedAt === null && s.blocks.some((b) => b.chatId !== null && gone.has(b.chatId))) {
-				for (const b of s.blocks) if (b.chatId !== null && gone.has(b.chatId)) b.chatId = null;
-				cramChanged(s);
-			}
 		},
 		async messages(cid) {
 			await tick();
@@ -5096,64 +4887,6 @@ export function createFixture(): Api {
 			emit({ type: 'planChanged', courseId: u.courseId });
 			return clone(u);
 		},
-		async startCram(cid, b) {
-			await tick();
-			const old = crams.get(cid);
-			if (old && old.finishedAt === null) old.finishedAt = now();
-			const s: CramSession = { id: id('cram'), courseId: cid, minutes: b.minutes, blocks: cramBlocks(cid, b.minutes), startedAt: now(), finishedAt: null };
-			crams.set(cid, s);
-			cramChanged(s);
-			return clone(s);
-		},
-		async openCram(cid) {
-			await tick();
-			const s = crams.get(cid);
-			return s && s.finishedAt === null ? clone(s) : null;
-		},
-		async startBlock(sid, i) {
-			await tick();
-			const s = cramOf(sid);
-			const b = s.blocks[i];
-			if (!b || b.status !== 'pending') throw new Error('That block isn’t waiting to start.');
-			for (const x of s.blocks) if (x.status === 'active') x.status = 'done';
-			b.status = 'active';
-			b.startedAt = now();
-			if ((b.kind === 'learn' || b.kind === 'onceOver') && b.unitId && !b.chatId) {
-				// a covered unit's open tutor chat continues; otherwise the tutor starts one at this depth
-				const open = db.chats.filter((c) => c.role === 'tutor' && c.parentId === null && c.unitIds.includes(b.unitId!)).sort((x, y) => y.updatedAt - x.updatedAt)[0];
-				b.chatId = (open ?? (await api.createChat({ courseId: s.courseId, role: 'tutor', unitIds: [b.unitId], message: '' }))).id;
-			}
-			cramChanged(s);
-			return clone(s);
-		},
-		async doneBlock(sid, i) {
-			await tick();
-			const s = cramOf(sid);
-			const b = s.blocks[i];
-			if (!b) throw new Error('That block no longer exists.');
-			b.status = 'done';
-			if (b.unitId) crammed.add(`${b.unitId}:${b.kind}`);
-			settleCram(s);
-			cramChanged(s);
-			return clone(s);
-		},
-		async skipBlock(sid, i) {
-			await tick();
-			const s = cramOf(sid);
-			const b = s.blocks[i];
-			if (!b) throw new Error('That block no longer exists.');
-			b.status = 'skipped';
-			settleCram(s);
-			cramChanged(s);
-			return clone(s);
-		},
-		async stopCram(sid) {
-			await tick();
-			const s = cramOf(sid);
-			s.finishedAt = now();
-			cramChanged(s);
-			return clone(s);
-		},
 		async sheet(cid) {
 			await wait(200);
 			return clone(sheetOf(cid));
@@ -5169,17 +4902,6 @@ export function createFixture(): Api {
 				emit({ type: 'sheetChanged', courseId: cid });
 			}, 2200);
 			return clone(s);
-		},
-		async setFlag(uid, b) {
-			await tick();
-			const u = db.units.find((x) => x.id === uid);
-			if (!u) throw new Error('That unit no longer exists.');
-			u.flag = b.flag;
-			sheets.delete(u.courseId);
-			emit({ type: 'graphChanged', courseId: u.courseId });
-			emit({ type: 'planChanged', courseId: u.courseId });
-			emit({ type: 'sheetChanged', courseId: u.courseId });
-			return clone(u);
 		},
 		async unitNotes(uid): Promise<UnitNotes> {
 			await tick();

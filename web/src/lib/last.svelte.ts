@@ -1,42 +1,15 @@
 /**
- * The last thing the learner was on in each course (a chat, a quiz, finding what you know, a cram session, a
- * review), so Begin can say Continue and take them back. Only where and when is kept here, in localStorage
- * (`cram.last.<courseId>`); whether it is still unfinished is read from the server's state when it's used
- * (`resumeStep` in actions.ts).
+ * The last thing the learner was on in each course (a chat, a quiz, finding what you know, a review), so Begin can
+ * say Continue and take them back. Only where and when is kept here, in localStorage (`cram.last.<courseId>`); whether
+ * it is still unfinished is read from the server's state when it's used (`resumeStep` in actions.ts).
  */
 import { untrack } from 'svelte';
-
-export type Last =
-	| { kind: 'chat'; chatId: string; at: number }
-	| { kind: 'quiz'; quizId: string; at: number }
-	| { kind: 'prime'; at: number }
-	| { kind: 'cram'; at: number }
-	/** `query`: the review URL's search (`?units=…`); `left`: cards left in its queue, `null` until it loaded. */
-	| { kind: 'review'; query: string; left: number | null; at: number };
+import { valid, type Last } from './last.ts';
 
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Mark = Without<Last, 'at'>;
 
 const PREFIX = 'cram.last.';
-
-function valid(v: unknown): v is Last {
-	if (!v || typeof v !== 'object') return false;
-	const l = v as Record<string, unknown>;
-	if (typeof l.at !== 'number') return false;
-	switch (l.kind) {
-		case 'chat':
-			return typeof l.chatId === 'string';
-		case 'quiz':
-			return typeof l.quizId === 'string';
-		case 'prime':
-		case 'cram':
-			return true;
-		case 'review':
-			return typeof l.query === 'string' && (l.left === null || typeof l.left === 'number');
-		default:
-			return false;
-	}
-}
 
 function saved(): Record<string, Last> {
 	const out: Record<string, Last> = {};

@@ -3,7 +3,6 @@
 //! No IO, no clock (time is a parameter), no randomness (fuzz is hashed from ids).
 
 pub mod bank;
-pub mod crunch;
 pub mod figure;
 pub mod fsrs;
 pub mod graph;
@@ -132,12 +131,6 @@ pub(crate) fn parse_day(day: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d))
 }
 
-/// Weekday of a day number, Monday = 0 … Sunday = 6.
-pub(crate) fn weekday(n: i64) -> usize {
-    // 1970-01-01 was a Thursday (3 with Monday = 0).
-    (n + 3).rem_euclid(7) as usize
-}
-
 fn days_in_month(y: i64, m: u32) -> u32 {
     match m {
         2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
@@ -191,7 +184,20 @@ mod tests {
         assert_eq!(parse_day("2026-12-07"), Some(20_794));
         assert_eq!(parse_day("2026-02-29"), None);
         assert_eq!(parse_day("garbage"), None);
-        assert_eq!(weekday(20_794), 0, "2026-12-07 is a Monday");
+    }
+
+    /// Settings saved by builds with time-aware planning (Auto gating, bedtime and wake) still read, as Strict.
+    #[test]
+    fn settings_saved_with_auto_gating_read_as_strict() {
+        let settings = crate::testutil::course(None).settings;
+        let mut old = serde_json::to_value(&settings).unwrap();
+        old["gating"] = "auto".into();
+        old["bedtime"] = "23:30".into();
+        old["wake"] = "07:30".into();
+        let read: CourseSettings = serde_json::from_value(old).unwrap();
+        assert_eq!(read, CourseSettings { gating: Gating::Strict, ..settings });
+        assert_eq!(serde_json::to_value(read.gating).unwrap(), "strict");
+        assert!(serde_json::from_str::<Gating>("\"loose\"").is_err());
     }
 
     #[test]

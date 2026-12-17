@@ -1,12 +1,10 @@
 {
   "days": [
     {
-      "bedtime": null,
       "day": "2026-12-07",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": true,
           "kind": "review",
@@ -15,7 +13,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "learn",
@@ -24,7 +21,6 @@
           "unitId": "a"
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "checkpoint",
@@ -35,12 +31,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-08",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -49,7 +43,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "learn",
@@ -58,7 +51,6 @@
           "unitId": "b"
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "checkpoint",
@@ -69,12 +61,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-09",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -83,7 +73,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "learn",
@@ -92,7 +81,6 @@
           "unitId": "e"
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "checkpoint",
@@ -103,12 +91,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-10",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -117,7 +103,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "learn",
@@ -126,7 +111,6 @@
           "unitId": "c"
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "checkpoint",
@@ -137,36 +121,30 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-11",
       "isExamDay": false,
       "items": []
     },
     {
-      "bedtime": null,
       "day": "2026-12-12",
       "isExamDay": false,
       "items": []
     },
     {
-      "bedtime": null,
       "day": "2026-12-13",
       "isExamDay": false,
       "items": []
     },
     {
-      "bedtime": null,
       "day": "2026-12-14",
       "isExamDay": false,
       "items": []
     },
     {
-      "bedtime": null,
       "day": "2026-12-15",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -177,12 +155,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-16",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -191,7 +167,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "mock",
@@ -202,12 +177,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-17",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -218,12 +191,10 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-18",
       "isExamDay": false,
       "items": [
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "review",
@@ -232,7 +203,6 @@
           "unitId": null
         },
         {
-          "depth": null,
           "difficulty": null,
           "done": false,
           "kind": "consolidate",
@@ -243,7 +213,6 @@
       ]
     },
     {
-      "bedtime": null,
       "day": "2026-12-19",
       "isExamDay": true,
       "items": []

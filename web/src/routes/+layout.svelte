@@ -22,8 +22,7 @@
 	import { catKey, toggleCat } from '#lib/cat/cat.ts';
 	import { demo } from '#lib/api/client.ts';
 	import { live } from '#lib/api/events.svelte.ts';
-	import { askHowLong, chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
-	import { isOpenCram } from '#lib/crunch.ts';
+	import { chooseNext, learnWithTutor, newQuiz, resumeStep, reviewUnits, startPriming, withResumeSources } from '#lib/actions.ts';
 	import { PRIME_KEY, primable, primeEntry } from '#lib/priming.ts';
 	import { studies } from '#lib/options.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
@@ -89,14 +88,6 @@
 				},
 				{ id: 'cmd-plan', kind: 'command', label: 'Open exam prep', keywords: 'exam prep plan readiness chapters insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
-				{
-					id: 'cmd-cram',
-					kind: 'command',
-					label: isOpenCram(s.cram.value) ? 'Back to the session' : 'Study now',
-					hint: isOpenCram(s.cram.value) ? 'the cram session' : 'pick how long you have',
-					keywords: 'cram session begin how long timer',
-					run: () => (isOpenCram(s.cram.value) ? void goto(`/c/${s.id}/cram`) : void askHowLong(s.id))
-				},
 				{ id: 'cmd-share', kind: 'command', label: 'Share this course', hint: 'a .cram file or a link', run: () => (ui.share = s.id) }
 			);
 			if (g.units.length && primable(g.course))

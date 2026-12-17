@@ -50,9 +50,9 @@ test('ticks spread evenly over the half dial and stay inside it for 16, 30 and 4
 	assert.deepEqual(ticks(ready([])), []);
 });
 
-test('chapters follow the map order of their modules and hold only units on the exam', () => {
+test('chapters follow the map order of their modules and hold only units readiness has', () => {
 	const units = [unit('a', 'Limits'), unit('b', 'Derivatives'), unit('c', 'Limits'), unit('x', 'Integrals'), unit('d', '')];
-	// x is marked Not on my exam: readiness leaves it out, and so do the chapters
+	// x has no readiness yet (added since it was read): the chapters leave it out too
 	const r = ready([ur('a', 'strong'), ur('b', 'shaky'), ur('c', 'notStarted'), ur('d', 'notStarted')]);
 	const cs = chapters(units, r, []);
 	assert.deepEqual(

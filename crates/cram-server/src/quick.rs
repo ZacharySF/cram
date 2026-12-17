@@ -82,7 +82,6 @@ pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> Ap
         mastered_at: None,
         started_at: None,
         prior: None,
-        flag: None,
         struggling: false,
         created_at: now,
     };

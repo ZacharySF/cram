@@ -1,58 +1,12 @@
 /**
  * Short bursts: study in pieces of `BURST_MIN` minutes with a `BREAK_MIN`-minute break screen between them. The plan
- * and the cram session keep the same work; only the pacing changes. `slice` cuts a session's blocks into its pieces
- * (what the session screen shows); the `Pacer` counts the minutes actually studied on any study screen (a quiz, a
- * review, a cram session, a tutor lesson; several at once count once) and says when a break is due. Each screen
- * shows the break at its next natural stop (bursts.svelte.ts). See docs/architecture.md § "Comfort".
+ * keeps the same work; only the pacing changes. The `Pacer` counts the minutes actually studied on any study screen (a
+ * quiz, a review, a tutor lesson; several at once count once) and says when a break is due. Each screen shows the
+ * break at its next natural stop (bursts.svelte.ts). See docs/architecture.md § "Comfort".
  */
-import type { CramBlock } from '../api/bindings.ts';
-
 export const BURST_MIN = 10;
 export const BREAK_MIN = 2;
 const MIN = 60_000;
-
-export type Sliceable = Pick<CramBlock, 'kind' | 'minutes' | 'status'>;
-/** A piece of study: minutes from one or more blocks, in order. */
-export type Piece = { parts: { block: number; minutes: number }[]; minutes: number };
-
-/**
- * The session's blocks cut into pieces of at most `burst` minutes, carried across blocks. A planned break ends the
- * piece it falls in (it is the break) and is no piece itself; skipped blocks take no time.
- */
-export function slice(blocks: readonly Sliceable[], burst = BURST_MIN): Piece[] {
-	const out: Piece[] = [];
-	let cur: Piece = { parts: [], minutes: 0 };
-	const close = () => {
-		if (cur.minutes > 0) out.push(cur);
-		cur = { parts: [], minutes: 0 };
-	};
-	blocks.forEach((b, block) => {
-		if (b.status === 'skipped') return;
-		if (b.kind === 'break') return close();
-		let left = b.minutes;
-		while (left > 0) {
-			const take = Math.min(left, burst - cur.minutes);
-			cur.parts.push({ block, minutes: take });
-			cur.minutes += take;
-			left -= take;
-			if (cur.minutes >= burst) close();
-		}
-	});
-	close();
-	return out;
-}
-
-/** The piece `done` planned minutes of work fall in, and how many of its minutes are behind; null with no pieces. */
-export function pieceAt(pieces: readonly Piece[], done: number): { index: number; into: number; minutes: number } | null {
-	if (!pieces.length) return null;
-	let start = 0;
-	for (const [index, p] of pieces.entries()) {
-		if (done < start + p.minutes) return { index, into: Math.max(0, done - start), minutes: p.minutes };
-		start += p.minutes;
-	}
-	const last = pieces[pieces.length - 1];
-	return { index: pieces.length - 1, into: last.minutes, minutes: last.minutes };
-}
 
 export type PacerSave = { worked: number; breakFrom: number | null };
 

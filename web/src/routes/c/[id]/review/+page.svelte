@@ -38,10 +38,7 @@
 	const store = $derived(live.course(id));
 	const g = $derived(store.graph.value!);
 	const units = $derived(page.url.searchParams.get('units')?.split(',').filter(Boolean) ?? []);
-	// from a cram session's recall block: sized to the block, and back to the session runner after
-	const fromCram = $derived(page.url.searchParams.get('back') === 'cram');
-	const budget = $derived(Number(page.url.searchParams.get('minutes')) || null);
-	const leave = $derived(fromCram ? `/c/${id}/cram` : `/c/${id}`);
+	const leave = $derived(`/c/${id}`);
 	const course = $derived(g.course);
 	const agentOff = $derived(live.agent.value?.available === false);
 	// with nothing due: how many cards there are at all in scope, and the unit to learn instead
@@ -79,7 +76,7 @@
 		loading = true;
 		loadError = null;
 		try {
-			const q = await api.reviewQueue({ courseId: id, unitIds: units, minutes: budget, extra: more || page.url.searchParams.get('extra') === '1' });
+			const q = await api.reviewQueue({ courseId: id, unitIds: units, minutes: null, extra: more || page.url.searchParams.get('extra') === '1' });
 			queue = q;
 			items = q.items;
 			at = 0;
@@ -293,7 +290,7 @@
 						{scopeCards === 0
 							? 'Cards come from learning: the tutor writes them as you go through a unit, and they come back here when they’re ready to review.'
 							: `Reviewing now would be early: CRAM asks again right before you’d forget${course.examAt ? ', and before the exam' : ''}.`}
-						{#if !fromCram && learnNext}The best use of this time is learning the next unit.{/if}
+						{#if learnNext}The best use of this time is learning the next unit.{/if}
 					</p>
 				{:else}
 					<h1 class="dx-title">{queue.moreDue > 0 ? 'That’s a good session' : extra ? 'Extra practice done' : 'That’s everything for now'}</h1>
@@ -313,7 +310,7 @@
 					</div>
 				{/if}
 				<div class="row">
-					{#if seen === 0 && !fromCram && learnNext}
+					{#if seen === 0 && learnNext}
 						<Button
 							variant="primary"
 							disabled={agentOff}
@@ -327,8 +324,8 @@
 						</Button>
 						<Button variant="secondary" onclick={() => void chooseNext(id)}>Choose what’s next</Button>
 					{:else}
-						<Button variant="primary" onclick={() => goto(leave)}>{fromCram ? 'Back to the session' : 'Back to the map'}</Button>
-						{#if !fromCram && seen === 0}<Button variant="secondary" onclick={() => void chooseNext(id)}>Choose what’s next</Button>{/if}
+						<Button variant="primary" onclick={() => goto(leave)}>Back to the map</Button>
+						{#if seen === 0}<Button variant="secondary" onclick={() => void chooseNext(id)}>Choose what’s next</Button>{/if}
 					{/if}
 					{#if scopeCards > 0}<Button variant="quiet" onclick={() => load(true)}>Practice a few early</Button>{/if}
 				</div>

@@ -33,6 +33,8 @@
 	import type { Chat, ChatMessage, ChatPatch, ChatRole } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
 	import { ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import { activityRuns } from './activity.ts';
 	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
@@ -58,6 +60,9 @@
 	);
 	const parent = $derived(chat.parentId ? store.chats.find((c) => c.id === chat.parentId) : undefined);
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
+	/** activity lines in a row fold into one line; `opened` holds the runs opened by a click (by their first line) */
+	const runs = $derived(activityRuns(session.log));
+	let opened = $state(new Set<string>());
 	let excerptOpen = $state(false);
 	let excerptEl = $state<HTMLElement>();
 	let excerptClipped = $state(false);
@@ -214,8 +219,16 @@
 			<div class="wait"><Loader kind="breathe" size={16} label="Loading the chat" /></div>
 		{/if}
 		{#each session.log as m (m.id)}
-			<article class="msg {m.author}" data-mid={m.id} in:dissolve={{ duration: 200 }}>
-				{#if m.author === 'system'}
+			<article class="msg {m.author}" class:folded={runs.get(m.id) && runs.get(m.id)?.head !== m.id && !opened.has(runs.get(m.id)?.head ?? '')} data-mid={m.id} in:dissolve={{ duration: 200 }}>
+				{#if m.author === 'system' && runs.get(m.id)?.head === m.id}
+					<button type="button" class="tool fold" aria-expanded={opened.has(m.id)} onclick={() => (opened = opened.has(m.id) ? new Set([...opened].filter((h) => h !== m.id)) : new Set([...opened, m.id]))}>
+						<ChevronRight size={12} aria-hidden="true" class="caret" />
+						<span>{runs.get(m.id)?.size} steps</span>
+					</button>
+				{/if}
+				{#if m.author === 'system' && runs.has(m.id) && !opened.has(runs.get(m.id)?.head ?? '')}
+					<!-- folded into its run's line -->
+				{:else if m.author === 'system'}
 					<p class="tool" class:bad={m.tool ? !m.tool.ok : false}>
 						{#if !m.tool || m.tool.ok}<Wrench size={12} aria-hidden="true" />{:else}<CircleAlert size={12} aria-hidden="true" />{/if}
 						<span>{#if m.tool}{m.tool.summary}{/if}{#if m.text}{m.tool ? ' · ' : ''}<Markdown text={m.text} inline />{/if}</span>
@@ -417,6 +430,25 @@
 	.msg > .agent {
 		padding-inline-start: 14px;
 		border-inline-start: 2px solid var(--role);
+	}
+	.msg.folded {
+		display: none;
+	}
+	.fold {
+		border: 0;
+		padding: 0;
+		background: none;
+		font: inherit;
+		cursor: pointer;
+	}
+	.fold:hover {
+		color: var(--dx-ink);
+	}
+	.fold :global(.caret) {
+		transition: rotate 0.15s var(--dx-ease);
+	}
+	.fold[aria-expanded='true'] :global(.caret) {
+		rotate: 90deg;
 	}
 	.tool {
 		display: flex;

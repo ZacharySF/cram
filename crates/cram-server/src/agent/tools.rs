@@ -43,6 +43,7 @@ pub const TUTOR_TOOLS: &[&str] = &[
     "start_unit",
     "attach_unit",
     "make_quiz",
+    "new_question",
 ];
 pub const GUIDE_TOOLS: &[&str] = &[
     "course_overview",
@@ -522,7 +523,9 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     let tools: Vec<Value> = names
         .iter()
         .filter_map(|name| {
-            let (description, parameters) = spec(name, types).or_else(|| crate::levels::maker::tool_spec(name))?;
+            let (description, parameters) = spec(name, types)
+                .or_else(|| crate::levels::maker::tool_spec(name))
+                .or_else(|| crate::levels::bank::tool_spec(name))?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),
@@ -601,7 +604,8 @@ fn api(e: ApiErr) -> String {
     e.message
 }
 
-/// Runs a chat tool (all but `ask_learner`, `teach_step` and `set_outline`, which the chat driver handles).
+/// Runs a chat tool (all but `ask_learner`, `new_question`, `teach_step` and `set_outline`, which the chat driver
+/// handles).
 pub async fn run(ctx: &Ctx, tool: &str, v: Value) -> Outcome {
     let result = match tool {
         "course_overview" => course_overview(ctx).await,

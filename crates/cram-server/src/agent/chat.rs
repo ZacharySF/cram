@@ -548,6 +548,7 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
     }
     match tool.as_str() {
         "ask_learner" => ask(&app, &live, &call_id, arguments).await,
+        "new_question" => bank_question(&app, &live, &call_id, arguments).await,
         "teach_step" => teach(&app, &live, &call_id, arguments).await,
         "set_outline" => set_outline(&app, &live, &call_id, arguments).await,
         _ => {
@@ -596,6 +597,21 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     }
     lock(&live.st).asks.insert(widget.id, Pending::Widget { call: call_id.to_owned() });
     set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
+}
+
+/// `new_question`: a checked question from the levels bank (`levels::bank`), asked as a card and waited on like an
+/// `ask_learner` one. Held back, like `ask_learner`, while the learner is owed teaching.
+async fn bank_question(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
+    if let Err(e) = lock(&live.st).guard.ask() {
+        return live.omp.tool_result(call_id, e, true);
+    }
+    match crate::levels::bank::tutor_question(app, &live.chat_id, &live.course_id, v).await {
+        Ok(widget_id) => {
+            lock(&live.st).asks.insert(widget_id, Pending::Widget { call: call_id.to_owned() });
+            set_status(app, &live.chat_id, ChatStatus::Asking, "").await;
+        }
+        Err(e) => live.omp.tool_result(call_id, &e, true),
+    }
 }
 
 /// `teach_step`: shows a lesson card; with `checkIn` it waits for the learner's response like a question.
@@ -1356,10 +1372,7 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
         // A graded check is evidence for its units' readiness, which the graph carries.
         app.emit(Event::GraphChanged { course_id });
     }
-    // a card CRAM made ("New one like this") is between the learner and CRAM: the tutor isn't waiting on it
-    if crate::levels::answered_widget(app, &m, correct).await {
-        return Ok(());
-    }
+    let made = crate::levels::answered_widget(app, &m, correct).await;
     let Some(widget) = m.widget else { return Ok(()) };
     let Some(reply) = widget.reply.clone() else { return Ok(()) };
     let live = lock(&app.agents.pool).get(&m.chat_id).cloned();
@@ -1386,6 +1399,8 @@ pub async fn widget_reply(app: &AppRef, widget_id: String, reply: WidgetReply) -
                 set_status(app, &m.chat_id, ChatStatus::Working, "").await;
             }
         }
+        // a card CRAM made from the ⋯ menu is between the learner and CRAM: the tutor isn't waiting on it
+        _ if made => {}
         _ => {
             // The agent is no longer waiting (process closed or stopped): the answer continues the chat.
             let mut text = match reply.stuck {

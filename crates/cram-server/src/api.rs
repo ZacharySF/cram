@@ -170,6 +170,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/version", get(version))
         .merge(crate::levels::routes())
         .merge(crate::habits::routes())
+        .merge(crate::notes_study::routes())
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)

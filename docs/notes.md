@@ -7,8 +7,10 @@ page shows them beside an outline of their parts and the unit's goals, in three 
 Code: `crates/cram-core/src/notes.rs` (grammar and checker), `crates/cram-core/src/pagemap.rs` (page maps),
 `crates/cram-server/src/notes.rs` (the writer job), `crates/cram-server/src/pagemap.rs` (extracting and caching
 pages), `crates/cram-server/prompts/notes_writer.md`, `web/src/lib/components/unit/notes.ts` (the same grammar on the
-web) and the unit page's `UnitNotes`, `UnitOutline`, `NotesBody`, `NotesExample`. Storage: migration 031
-(`unit_notes`, `source_pages`).
+web) and the unit page's `UnitNotes`, `UnitOutline`, `NotesBody`, `NotesExample`. Studying them:
+`crates/cram-server/src/notes_study.rs`, `crates/cram-core/src/plan/shaky.rs`, `web/src/lib/components/unit/study.ts`
+(highlights, the print sheet, the path's state), `StudyNotes`, `NotesPrint`, `PathPage`. Storage: migration 031
+(`unit_notes`, `source_pages`) and 034 (`notes_marks`, `notes_highlights`).
 
 ## Page map
 
@@ -141,5 +143,38 @@ The chosen form is kept for every unit (`localStorage` `cram.notes.form`).
 The header (title, badges, Review / Learn) stays on top. Under it, left: **On this page** (the notes' parts, then Cards,
 the part in view marked) and **Goals** (ticked when the notes have a part for it; a goal jumps to its part), and the
 pages the notes were read from. Middle: the unit's summary, the notes (`#notes`, with the form switch, "Covers 3/3
-goals · 5/5 quotes on their pages", Rewrite, and what the checker still flags), then the cards (`#cards`). The side
-(recall, sources, the map) sits right of them on a wide screen and under them otherwise.
+goals · 5/5 quotes on their pages", Print, Rewrite, and what the checker still flags), then the cards (`#cards`). The
+side (recall, sources, the map) sits right of them on a wide screen and under them otherwise. Study → "Notes → Quiz →
+Fix → Level" opens the four-step path.
+
+## Studying the notes
+
+**Got it / Shaky.** Every part ends with two small marks, in any form. A part is named by its title as written, so a
+mark follows a part that keeps its title through a Rewrite; marks on titles the notes no longer have are not listed and
+plan nothing. Clicking a lit mark takes it off. A unit with a part marked Shaky gets a **Shaky parts** step in the plan
+(5 minutes a part, at most 15) just before the unit's next quiz in the plan (its checkpoint or a practice quiz on it),
+else first thing today. The step opens the unit page at `#shaky`: the first shaky part in reading order. Got it on the
+last shaky part clears it; that day the step stays on today, done.
+
+**Your highlights.** Select words in the Detailed or Interactive notes and press Highlight; click a highlight (or
+select over one) and press Remove highlight. A highlight is stored as its words and up to 32 characters either side,
+as read on the page (math as it shows), never as offsets. It is found again by its words, white space aside; of
+several copies, the one whose surroundings match best. So a Rewrite keeps every highlight whose words are still there,
+wherever they moved; one whose words are gone is listed under the Detailed notes, "Highlights no longer in the notes",
+with Remove. Highlights are drawn with the CSS Custom Highlight API, so the notes' own markup never changes.
+
+**Print with blanks.** Print (or the browser's own print on the unit page) puts the Detailed notes on paper, whatever
+form is on screen: prose and figures as they are; a worked example keeps its first step and each step's why, its other
+steps are blanks; a predict-the-output's output, an explain-it-back's key points (one blank each) and the order of
+steps in order (shown mixed up and lettered, one blank for the order) are blanks too. Blanks are numbered in reading
+order and answered on the last page. The print stylesheet shows only the sheet, black on white: no sky, sidebar or
+dock.
+
+**The four-step path** (`/c/:id/unit/:uid/path`): Notes → Quiz → Fix → Level N across the top, one screen each, for
+working through a unit notes-then-quizzes. Notes is the unit's notes as on its page; Quiz starts Quiz me at the next
+level or the checkpoint and opens it on the quiz page, whose result leads back to the path; Fix serves the ready twins
+of the misses (docs/levels.md); Level is the staircase. Where the unit stands comes from its progress: at the notes
+until a quiz on just the unit (checkpoint or practice, not a Fix) is started; at the quiz until it is done; at Fix
+while misses wait for a twin answered right; then at the level. Every step shows done or current and opens with a
+click; Back to the notes is on each. A plan's Notes step opens the path when the recipe starts with notes (Deep notes,
+Solo, or the Notes first tweak).

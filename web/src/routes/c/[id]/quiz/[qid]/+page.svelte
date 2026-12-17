@@ -43,6 +43,8 @@
 	 * mixed types) take a text box and Ctrl Enter.
 	 */
 	const courseId = $derived(page.params.id ?? '');
+	/** Opened from the four-step path through this unit: the result leads back to it. */
+	const pathUnit = $derived(page.url.searchParams.get('path'));
 	const qid = $derived(page.params.qid ?? '');
 	const store = $derived(live.course(courseId));
 	const g = $derived(store.graph.value!);
@@ -647,14 +649,16 @@
 					</div>
 					{#if !pending}
 						<div class="row">
-							{#if quiz.passed === false && missUnit}
+							{#if pathUnit}
+								<Button variant="primary" size="lg" onclick={() => void goto(`/c/${courseId}/unit/${encodeURIComponent(pathUnit)}/path`)}>Back to the path →</Button>
+							{:else if quiz.passed === false && missUnit}
 								<Button variant="primary" size="lg" busy={tutoring} disabled={live.agent.value?.available === false} onclick={tutor}>{#snippet icon()}<GraduationCap />{/snippet}Learn what you missed with the tutor</Button>
 							{:else}
 								<Button variant="primary" size="lg" onclick={() => void chooseNext(courseId)}>{#snippet icon()}<Compass />{/snippet}Choose what’s next</Button>
 							{/if}
 						</div>
 					{/if}
-					{#if quiz.passed === false && missUnit}<p class="dx-hint">The tutor starts from this quiz and teaches {title(missUnit)} where you missed it, then you pick what’s next.</p>{/if}
+					{#if quiz.passed === false && missUnit && !pathUnit}<p class="dx-hint">The tutor starts from this quiz and teaches {title(missUnit)} where you missed it, then you pick what’s next.</p>{/if}
 					<div class="row quiet">
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>

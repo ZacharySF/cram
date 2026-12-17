@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import Figure from '#lib/components/figure/Figure.svelte';
 	import NotesExample from './NotesExample.svelte';
@@ -7,15 +8,15 @@
 	import NotesPredict from './notes/NotesPredict.svelte';
 	import PagePeek from './notes/PagePeek.svelte';
 	import { peekTarget } from './notes/peek.ts';
-	import { linkCitations, partAnchor, type Form, type Notes } from './notes.ts';
+	import { linkCitations, partAnchor, type Form, type Notes, type Part } from './notes.ts';
 
 	/**
 	 * A unit's notes in one form, part by part. Detailed and Summary read every block in full; Interactive notes make
 	 * them things to do: worked examples a step at a time, figures with sliders to drag, predicting output, steps put
 	 * in order, explaining back. A citation's page peeks in place (its quote marked on that page's text); a modified
-	 * click opens the reader at the page.
+	 * click opens the reader at the page. `partFoot` closes each part (Got it / Shaky).
 	 */
-	let { notes, form, courseId, unitId }: { notes: Notes; form: Form; courseId: string; unitId: string } = $props();
+	let { notes, form, courseId, unitId, partFoot }: { notes: Notes; form: Form; courseId: string; unitId: string; partFoot?: Snippet<[Part, number]> } = $props();
 
 	const md = (s: string) => linkCitations(s, courseId);
 
@@ -52,6 +53,7 @@
 					<NotesExplain prompt={b.prompt} points={b.points} {form} {courseId} {unitId} />
 				{/if}
 			{/each}
+			{@render partFoot?.(p, i)}
 		</section>
 	{/each}
 </div>

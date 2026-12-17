@@ -113,6 +113,11 @@ import type {
 	SourcePage,
 	ExplainInput,
 	ExplainResult,
+	NotesStudy,
+	MarkPart,
+	NewHighlight,
+	NotesHighlight,
+	UnitPath,
 	UpdateCheck,
 	TogetherState,
 	WidgetReply
@@ -287,6 +292,14 @@ export interface Api {
 	explainBack(unitId: string, body: ExplainInput): Promise<ExplainResult>;
 	/** One PDF page's text, as CRAM extracted it (page peek). */
 	sourcePage(sourceId: string, page: number): Promise<SourcePage>;
+	/** A unit's Got it / Shaky marks and highlights. */
+	notesStudy(unitId: string): Promise<NotesStudy>;
+	/** Got it / Shaky on a part (or `mark: null` to take it off); the plan follows (PlanChanged). */
+	markPart(unitId: string, body: MarkPart): Promise<NotesStudy>;
+	addHighlight(unitId: string, body: NewHighlight): Promise<NotesHighlight>;
+	removeHighlight(unitId: string, highlightId: string): Promise<NotesStudy>;
+	/** The quizzes the four-step path through a unit stands on. */
+	unitPath(unitId: string): Promise<UnitPath>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -619,6 +632,11 @@ export const http: Api = {
 	writeNotes: (unitId) => call('POST', `/units/${enc(unitId)}/notes`),
 	explainBack: (unitId, b) => call('POST', `/units/${enc(unitId)}/notes/explain`, b),
 	sourcePage: (sourceId, page) => call('GET', `/sources/${enc(sourceId)}/pages/${page}`),
+	notesStudy: (unitId) => call('GET', `/units/${enc(unitId)}/notes/study`),
+	markPart: (unitId, body) => call('POST', `/units/${enc(unitId)}/notes/marks`, body),
+	addHighlight: (unitId, body) => call('POST', `/units/${enc(unitId)}/notes/highlights`, body),
+	removeHighlight: (unitId, highlightId) => call('DELETE', `/units/${enc(unitId)}/notes/highlights/${enc(highlightId)}`),
+	unitPath: (unitId) => call('GET', `/units/${enc(unitId)}/path`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

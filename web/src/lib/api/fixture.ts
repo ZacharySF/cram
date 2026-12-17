@@ -5133,6 +5133,31 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('The demo course’s books have no page text.');
 		},
+		async notesStudy(uid) {
+			await tick();
+			if (!db.units.some((x) => x.id === uid)) throw new Error('That unit no longer exists.');
+			return { unitId: uid, marks: [], highlights: [] };
+		},
+		async markPart(_uid, b) {
+			await tick();
+			throw new Error(`The notes have no part “${b.part}”.`);
+		},
+		async addHighlight() {
+			await tick();
+			throw new Error('The demo course has no notes to highlight.');
+		},
+		async removeHighlight() {
+			await tick();
+			throw new Error('Highlight not found');
+		},
+		async unitPath(uid) {
+			await tick();
+			if (!db.units.some((x) => x.id === uid)) throw new Error('That unit no longer exists.');
+			const q = db.quizzes
+				.filter((x) => x.config.unitIds.length === 1 && x.config.unitIds[0] === uid && (x.config.kind === 'checkpoint' || x.config.kind === 'practice'))
+				.sort((a, b) => b.createdAt - a.createdAt)[0];
+			return { unitId: uid, quizId: q?.id ?? null, fixQuizId: null };
+		},
 		async setStruggling(uid, b) {
 			await tick();
 			const u = db.units.find((x) => x.id === uid);

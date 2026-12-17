@@ -654,6 +654,7 @@ pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let clk = clock();
     let mut p = plan::build(&s.view(), &logs, clk);
     crate::learning::follow(c, &s, &mut p, clk)?;
+    crate::notes_study::bring_back(c, &s, &mut p, clk)?;
     if s.course.settings.gating == Gating::Auto
         && db::gating_auto_at(c, course_id)?.is_some_and(|at| clk.now - at < GATING_NOTICE_MS)
     {

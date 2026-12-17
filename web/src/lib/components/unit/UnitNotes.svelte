@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { tick } from 'svelte';
+	import { flushSync, tick } from 'svelte';
+	import Printer from '@lucide/svelte/icons/printer';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
@@ -10,12 +11,15 @@
 	import type { UnitNotes } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import NotesBody from './NotesBody.svelte';
-	import { coverage, type Form, type Notes } from './notes.ts';
+	import NotesPrint from './NotesPrint.svelte';
+	import StudyNotes from './StudyNotes.svelte';
+	import { coverage, parseNotes, type Form, type Notes } from './notes.ts';
 
 	/**
 	 * A unit's notes (`#notes`): written on demand from every page the unit cites and checked against them; read as
 	 * Detailed, Summary or Interactive. While they are written the writer's latest line shows; a failure says why and
-	 * keeps the notes written before.
+	 * keeps the notes written before. Got it / Shaky and highlights come with the notes (`StudyNotes`); Print puts the
+	 * Detailed notes on paper with blanks (`NotesPrint`).
 	 */
 	let {
 		store,
@@ -82,7 +86,19 @@
 		arrived = true;
 		void tick().then(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
 	});
+
+	// Print (or the browser's own print): the Detailed notes with blanks, alone on the paper
+	let printing = $state(false);
+	const printed = $derived.by(() => {
+		if (!printing || !notes?.detailed) return null;
+		const p = parseNotes(notes.detailed);
+		return p.ok ? p.notes : null;
+	});
+	const unitTitle = $derived(store.graph.value?.units.find((u) => u.id === unitId)?.title ?? 'Notes');
 </script>
+
+<svelte:window onbeforeprint={() => have && flushSync(() => (printing = true))} onafterprint={() => (printing = false)} />
+{#if printed}<NotesPrint notes={printed} title={unitTitle} courseId={store.id} />{/if}
 
 <section id="notes" class="notes" aria-label="Notes" bind:this={box}>
 	<div class="bar">
@@ -95,6 +111,9 @@
 				</span>
 			{/if}
 			<span class="end">
+				<Button variant="quiet" title="The Detailed notes with the answers as blanks, listed on the last page" onclick={() => window.print()}>
+					{#snippet icon()}<Printer />{/snippet}Print
+				</Button>
 				<Button variant="quiet" busy={starting} disabled={writing || agentOff} title={agentOff ? 'The agents are off' : 'Write them again from the pages'} onclick={write}>Rewrite</Button>
 			</span>
 		{/if}
@@ -135,7 +154,9 @@
 			{#if form === 'summary' && !notes.summary}
 				<p class="dx-soft small">No Summary was written with these notes. Rewrite to try again.</p>
 			{:else if parsed?.ok}
-				<NotesBody notes={parsed.notes} {form} courseId={store.id} {unitId} />
+				<StudyNotes {unitId} notes={parsed.notes} {form}>
+					{#snippet body(foot)}<NotesBody notes={parsed.notes} {form} courseId={store.id} {unitId} partFoot={foot} />{/snippet}
+				</StudyNotes>
 			{:else if parsed}
 				<p class="dx-soft small">These notes don’t read as notes ({parsed.error}); here they are as written.</p>
 				<Markdown text={form === 'summary' ? notes.summary : notes.detailed} />
@@ -162,6 +183,9 @@
 		font: 12px var(--dx-mono);
 	}
 	.end {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 		margin-inline-start: auto;
 	}
 	.state {

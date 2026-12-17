@@ -168,6 +168,8 @@ pub mod learning {
 pub mod plan {
     /// The plan as the recipe has it: each unit's steps, review always kept (see "How you learn").
     pub fn follow_recipe(p: &mut Plan, view: &CourseView, recipe: RecipeId, tweaks: Tweaks, quizzes: &[QuizDone], clock: Clock);
+    /// A "Shaky parts" step per unit with parts of its notes marked Shaky (docs/notes.md § "Studying the notes").
+    pub fn bring_back(p: &mut Plan, view: &CourseView, shaky: &[ShakyUnit], clock: Clock);
 }
 ```
 
@@ -226,6 +228,9 @@ for, so it adapts by itself.
 6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
    Checkpoint done when passed today (or the unit mastered today).
 7. `notes`: plain sentences about the important decisions (for agents; the Exam prep page shows only the pace line).
+8. After the recipe (below), a unit with parts of its notes marked Shaky gets a short **Shaky parts** step just before
+   its next quiz in the plan (its checkpoint or a practice quiz on it), else first thing today; see
+   [notes.md](notes.md) § "Studying the notes".
 
 ## HTTP API (`/api`, JSON; errors are `ApiError` with 4xx/5xx)
 
@@ -259,6 +264,10 @@ for, so it adapts by itself.
 | POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
 | POST `/units/:id/notes/explain` | `ExplainInput` (an explain-it-back block's prompt and key points, the answer) → `ExplainResult` (each key point covered or not, one line of feedback), from a grader at low effort. 400 for an empty answer, 503 without omp |
 | GET `/sources/:id/pages/:n` | → `SourcePage`: PDF page `n`'s text from the page map's cache, its printed label and the book's page count (page peek). 400 for a source that isn't a PDF, 404 past the last page |
+| GET `/units/:id/notes/study` | → `NotesStudy`: the Got it / Shaky marks on parts the Detailed notes have now, and the highlights (see [notes.md](notes.md) § "Studying the notes") |
+| POST `/units/:id/notes/marks` | `MarkPart` `{part, mark: got \| shaky \| null}` → `NotesStudy` (400 for a part the notes don't have; `PlanChanged`) |
+| POST `/units/:id/notes/highlights`, DELETE `/units/:id/notes/highlights/:hid` | `NewHighlight` `{quote, before, after}` → `NotesHighlight` / → `NotesStudy` (404 for no such highlight) |
+| GET `/units/:id/path` | → `UnitPath`: the latest checkpoint or practice quiz on just the unit (not a Fix) and the latest Fix since, for the four-step path |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |
@@ -604,7 +613,8 @@ settings, **devil's advocate** (on by default), the **tutor habits** (below) and
 
 **The plan follows the recipe** (`plan::follow_recipe`, applied by `ops::plan_in` after `plan::build`). Each unit's
 Learn and Checkpoint become the recipe's steps: Deep notes and Solo a `Notes` step (the unit page at `#notes`; done
-once the unit is started), Quiz first a practice quiz then "Learn the misses", Show me and Socratic the tutor lesson as
+once the unit is started; when the recipe starts with notes, the plan's Notes step opens the four-step path through the
+unit instead, docs/notes.md), Quiz first a practice quiz then "Learn the misses", Show me and Socratic the tutor lesson as
 before, Flashcard heavy a short lesson, Last-minute cram a once-over, Problem ladder three practice quizzes rising
 (easier, mixed, harder); the checkpoint ends every unit. `chat` off turns every lesson into Notes, so Solo plans no
 tutor step (and Continue never resumes a tutor chat); `notes` on puts a Notes step in front. **Review is always

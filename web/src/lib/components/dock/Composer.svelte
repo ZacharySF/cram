@@ -163,9 +163,11 @@
 		{#if session instanceof ChatSession && session.working}
 			<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={() => session.stop()}><Square /></button>
 		{/if}
-		<div class="keys">
-			<button type="submit" class="key send" aria-label="Send" title="Send (Enter)" disabled={!session.ready || session.sending || session.locked}><ArrowUp /></button>
-		</div>
+		{#if session.text.trim() || session.pictures.length}
+			<div class="keys">
+				<button type="submit" class="key send" aria-label="Send" title="Send (Enter)" disabled={!session.ready || session.sending || session.locked}><ArrowUp /></button>
+			</div>
+		{/if}
 	</div>
 	<div class="under">
 		{#if !session.agentOff}<EffortChip {session} />{/if}

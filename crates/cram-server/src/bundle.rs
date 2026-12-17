@@ -574,7 +574,8 @@ mod tests {
         b.probes = vec![probe("What is lim x→0 x?"), probe("And lim x→0 2x?")];
         let cram = dir.join("x.cram");
         write(&b, &[], &cram).expect("packed");
-        let names: Vec<String> = open(std::fs::File::open(&cram).expect("cram")).expect("zip").file_names().map(str::to_owned).collect();
+        let names: Vec<String> =
+            open(std::fs::File::open(&cram).expect("cram")).expect("zip").file_names().map(str::to_owned).collect();
         assert!(names.iter().any(|n| n == "probes.json"), "{names:?}");
         let mut expected = b.clone();
         expected.sources[0].included = false;

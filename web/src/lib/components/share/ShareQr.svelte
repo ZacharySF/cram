@@ -49,6 +49,7 @@
 	popover="auto"
 	class="pop dx-pane dx-raised"
 	role="dialog"
+	tabindex="-1"
 	aria-label="QR code of the share link"
 	onkeydown={key}
 	ontoggle={(e) => {

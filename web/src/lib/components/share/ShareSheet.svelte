@@ -49,8 +49,8 @@
 	let includeChats = $state(saved?.includeChats ?? false);
 	let includeExamDate = $state(saved?.includeExamDate ?? true);
 	let includeSources = $state(saved?.includeSources ?? false);
-	// on by default where quizzes go too: whoever adds it can then be placed without AI
-	let includeProbes = $state(saved ? !!saved.includeProbes : includeQuizzes);
+	// on by default, as quizzes are: whoever adds it can then be placed without AI
+	let includeProbes = $state(saved ? !!saved.includeProbes : true);
 	let author = $state(saved?.author || savedAuthor());
 	let note = $state(saved?.note ?? '');
 	let showOptions = $state(false);

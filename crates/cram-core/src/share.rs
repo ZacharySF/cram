@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use contract::{
     Author, Card, CardKind, Chat, ChatMessage, ChatRole, Course, CourseSettings, Difficulty, FeedbackTiming, Gating,
-    Id, MergeReport, Ms, PrimingTier, Prereq, QuestionKind, Quiz, QuizKind, QuizStatus, ShareOptions, Source,
+    Id, MergeReport, Ms, Prereq, PrimingTier, QuestionKind, Quiz, QuizKind, QuizStatus, ShareOptions, Source,
     SourceKind, ToolNote, Unit, Widget,
 };
 use serde::{Deserialize, Serialize};

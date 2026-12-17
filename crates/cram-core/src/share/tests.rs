@@ -1,6 +1,6 @@
 use super::*;
-use crate::testutil::{NOW, course, edge, new_card, reviewed_card, unit};
 use crate::priming::BankQuestion;
+use crate::testutil::{NOW, course, edge, new_card, reviewed_card, unit};
 use crate::{DAY, fsrs};
 use contract::{
     Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, PrimingTier, Prior, PriorSource, Provenance,
@@ -373,7 +373,11 @@ fn probe(id: &str, unit_id: &str, tier: PrimingTier) -> BankQuestion {
 /// The sharer with a bank for units b and c.
 fn sharer_with_bank() -> Local {
     let mut l = sharer();
-    l.bank = vec![probe("p1", "b", PrimingTier::Core), probe("p2", "b", PrimingTier::Recall), probe("p3", "c", PrimingTier::Core)];
+    l.bank = vec![
+        probe("p1", "b", PrimingTier::Core),
+        probe("p2", "b", PrimingTier::Recall),
+        probe("p3", "c", PrimingTier::Core),
+    ];
     l
 }
 
@@ -960,7 +964,8 @@ fn baked_questions_go_in_with_their_answer_keys_only_when_asked() {
     assert_eq!(p1.explanation, "why p1");
     assert_eq!(validate(&on), Ok(()));
     // a selection carries only its units' questions
-    let some = export(&l.content(), &ShareOptions { unit_ids: vec!["c".into()], include_probes: true, ..options() }, 1, NOW);
+    let some =
+        export(&l.content(), &ShareOptions { unit_ids: vec!["c".into()], include_probes: true, ..options() }, 1, NOW);
     assert_eq!(some.probes.iter().map(|p| p.unit_key.as_str()).collect::<Vec<_>>(), ["c"]);
     // asked for, but there is no bank: nothing claims to be in it
     let none = export(&sharer().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
@@ -976,7 +981,8 @@ fn baked_questions_go_in_with_their_answer_keys_only_when_asked() {
 fn the_content_hash_follows_baked_questions_and_ignores_an_empty_bank() {
     let l = sharer_with_bank();
     let plain = content_hash(&export(&sharer().content(), &options(), 1, NOW));
-    let asked_none = content_hash(&export(&sharer().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW));
+    let asked_none =
+        content_hash(&export(&sharer().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW));
     assert_eq!(plain, asked_none, "shares published before baked questions stay current");
     let baked = export(&l.content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
     assert_ne!(content_hash(&baked), plain);
@@ -1008,11 +1014,13 @@ fn validation_rejects_baked_questions_that_cannot_be_checked() {
         p.answer = "2.5".into();
     });
     assert_eq!(numeric, Ok(()));
-    assert!(damaged(&|p| {
-        p.kind = QuestionKind::Numeric;
-        p.answer = "two".into();
-    })
-    .is_err());
+    assert!(
+        damaged(&|p| {
+            p.kind = QuestionKind::Numeric;
+            p.answer = "two".into();
+        })
+        .is_err()
+    );
 }
 
 #[test]
@@ -1021,7 +1029,10 @@ fn baked_questions_land_on_units_as_shared_without_a_bank() {
     let mut l = Local::imported(&b);
     let (ub, uc) = (l.unit_id("b"), l.unit_id("c"));
     let got = |l: &Local, banked: &HashSet<Id>| -> Vec<(Id, String)> {
-        probes_for(l.units.as_slice(), &l.origins, &b, banked).into_iter().map(|(id, p)| (id, p.prompt.clone())).collect()
+        probes_for(l.units.as_slice(), &l.origins, &b, banked)
+            .into_iter()
+            .map(|(id, p)| (id, p.prompt.clone()))
+            .collect()
     };
     assert_eq!(
         got(&l, &HashSet::new()),

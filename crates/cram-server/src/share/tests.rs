@@ -690,10 +690,14 @@ async fn taken_as_it_is_a_course_with_its_questions_is_placed_without_any_agent(
     let feedback = after.feedback.expect("graded at once");
     assert!(feedback.correct);
     assert_eq!(feedback.answer, key);
-    assert_eq!(feedback.explanation, format!("Because of {}.", units.iter().find(|u| u.id == q.unit_id).expect("unit").title));
-    let next = crate::priming::next(&bob, session.id.clone(), PrimingNext { question_id: q.id.clone(), note: String::new() })
-        .await
-        .expect("next");
+    assert_eq!(
+        feedback.explanation,
+        format!("Because of {}.", units.iter().find(|u| u.id == q.unit_id).expect("unit").title)
+    );
+    let next =
+        crate::priming::next(&bob, session.id.clone(), PrimingNext { question_id: q.id.clone(), note: String::new() })
+            .await
+            .expect("next");
     assert_eq!(next.answered, 1);
     // a wrong pick on the next question is graded wrong, still with no agent
     if let Some(q2) = next.current {

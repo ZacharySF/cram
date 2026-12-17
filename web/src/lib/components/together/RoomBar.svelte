@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 	import Pause from '@lucide/svelte/icons/pause';
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -106,8 +107,9 @@
 					<circle class="spent" cx="28" cy="28" r={R} stroke-dasharray={`${C * Math.min(1, left / full)} ${C}`} />
 				</svg>
 				<div class="left">
-					<span class="clock" data-testid="room-clock">{clock(left)}</span>
-					<span class="dx-faint">{running ? `left of ${room.timer.minutes} min, together` : left === full ? `${room.timer.minutes} min, starts when a friend joins` : 'paused'}</span>
+					<!-- Calm mode: no countdown, the ring alone shows how far along -->
+					{#if !comfort.calm}<span class="clock" data-testid="room-clock">{clock(left)}</span>{/if}
+					<span class="dx-faint">{running ? (comfort.calm ? `${room.timer.minutes} min, together` : `left of ${room.timer.minutes} min, together`) : left === full ? `${room.timer.minutes} min, starts when a friend joins` : 'paused'}</span>
 				</div>
 				{#if together.host}
 					<span class="controls">

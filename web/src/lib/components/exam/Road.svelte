@@ -12,6 +12,8 @@
 	import { dayStart, shortDate, time, weekday } from '#lib/format.ts';
 	import { PLAN_KIND_LABEL } from '#lib/model.ts';
 	import { counts, left, snake, status, stops } from '#lib/plan.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { paceStop } from '#lib/comfort/calm.ts';
 
 	/**
 	 * The plan as a road: every day a stop, you on today's, the road behind you solid and ahead dashed, winding in rows.
@@ -22,7 +24,7 @@
 	let { store, plan, examPassed }: { store: CourseStore; plan: Plan; examPassed: boolean } = $props();
 	const g = $derived(store.graph.value!);
 
-	const line = $derived(status(plan, examPassed));
+	const line = $derived(status(plan, examPassed, comfort.calm));
 	const all = $derived(stops(plan));
 	const you = $derived(all.findIndex((s) => s.kind === 'day' && s.index === 0));
 
@@ -105,7 +107,7 @@
 
 	<div class="road" bind:clientWidth={width} style:block-size={`${height}px`}>
 		<svg width={width} {height} aria-hidden="true">
-			{#if you > 0}<path class="behind-you {all[0].kind === 'pace' ? all[0].pace : ''}" d={road(0, you)} />{/if}
+			{#if you > 0}<path class="behind-you {all[0].kind === 'pace' && !(comfort.calm && all[0].pace === 'behind') ? all[0].pace : ''}" d={road(0, you)} />{/if}
 			<path class="ahead" d={road(Math.max(0, you), slots.length - 1)} />
 		</svg>
 		<ul class="stops" aria-label="Plan, a stop a day">
@@ -113,10 +115,11 @@
 				{@const at = slots[i]}
 				<li style:inset-inline-start={`${x(at.col)}px`} style:inset-block-start={`${y(at.row)}px`}>
 					{#if s.kind === 'pace'}
-						<button type="button" class="stop dx-dith pace {s.pace}" aria-pressed={sel === i} onclick={() => pick(i)}>
+						{@const words = paceStop(s.pace, s.units, comfort.calm)}
+						<button type="button" class="stop dx-dith pace {s.pace}" class:calm={comfort.calm} aria-pressed={sel === i} onclick={() => pick(i)}>
 							<span class="node">{#if s.pace === 'behind'}<Undo2 aria-hidden="true" />{:else}<ChevronsRight aria-hidden="true" />{/if}</span>
-							<span class="wd">{s.pace === 'behind' ? `Missed ${s.units}` : `${s.units} early`}</span>
-							<span class="dx-label">{s.pace === 'behind' ? 'moved ahead' : 'rest moved up'}</span>
+							<span class="wd">{words.word}</span>
+							<span class="dx-label">{words.sub}</span>
 						</button>
 					{:else}
 						{@const ms = dayStart(s.day.day)}
@@ -356,6 +359,14 @@
 	}
 	.pace.behind .wd {
 		color: var(--dx-a2);
+	}
+	/* Calm mode: days carried over are not a warning */
+	.pace.behind.calm .node {
+		border-color: var(--dx-line-3);
+		color: var(--dx-ink-2);
+	}
+	.pace.behind.calm .wd {
+		color: var(--dx-ink);
 	}
 	.pace.ahead .wd {
 		color: var(--dx-a3);

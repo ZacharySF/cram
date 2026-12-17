@@ -24,9 +24,10 @@
 	 * on the right of every course screen at one of four sizes, remembered per course: closed, a side column (drag its
 	 * edge to any width), half and half with the screen, or the whole screen. Dragging snaps to half near the middle,
 	 * to full near the left and closes near the right edge; the buttons in its bar pick a size directly. Every chat of
-	 * the course is one click away in All chats. On phones it is a full-screen layer.
+	 * the course is one click away in All chats. On phones it is a full-screen layer. `focus` (Focus mode, a tutor
+	 * lesson filling the screen): the bar holds only the lesson's name and Show everything, which calls it.
 	 */
-	let { store, area }: { store: CourseStore; area?: HTMLElement } = $props();
+	let { store, area, focus }: { store: CourseStore; area?: HTMLElement; focus?: () => void } = $props();
 
 	const d = $derived(ui.dock.at(store.id));
 	const chats = $derived(store.chats);
@@ -168,7 +169,7 @@
 	}
 </script>
 
-<aside class="dock dx-pane" class:closing={preview === 'closed'} class:dragging={!!drag} data-size={d.size} aria-label="Agents">
+<aside class="dock dx-pane" class:focusing={!!focus} class:closing={preview === 'closed'} class:dragging={!!drag} data-size={d.size} aria-label="Agents">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="edge"
@@ -186,41 +187,49 @@
 		onkeydown={edgeKey}
 	></div>
 
-	<header class="bar">
-		<div class="tabs" role="tablist" aria-label="Open chats">
-			{#each tabs as t (t.id)}
-				{@const on = t.id === shown?.id}
-				{@const title = t.chat ? t.chat.title : (t.view?.label ?? '')}
-				<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
-					<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
-						{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
-						<span class="name">{title}</span>
-						{#if t.chat?.status === 'working'}<Orbit size={14} label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
-					</button>
-					<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => ui.dock.closeTab(store.id, t.id)}><X /></button>
-				</div>
-			{/each}
-		</div>
-		<button type="button" class="dx-icon add" aria-label="New chat" title="New chat" onclick={() => newChat()}><Plus /></button>
-		<span class="grow"></span>
-		<button type="button" class="pick dx-dith" aria-haspopup="true" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
-			<span class="pick-word">All chats</span> <span class="num count">{chats.length}</span>
-			<ChevronDown size={13} aria-hidden="true" />
-		</button>
-		<div class="sizes" role="group" aria-label="Dock size">
-			{#each SIZES as s (s.size)}
-				<button
-					type="button"
-					class="dx-icon size dx-dith"
-					aria-pressed={d.size === s.size}
-					aria-label={s.label}
-					title={d.size === s.size ? `${s.label}: on (press to put it back beside the screen)` : s.label}
-					onclick={() => sized(s.size)}><s.icon /></button
-				>
-			{/each}
-		</div>
-		<button type="button" class="dx-icon back" aria-label="Back to the course" title="Back" onclick={() => ui.dock.close(store.id)}><X /></button>
-	</header>
+	{#if focus}
+		<header class="bar focus-bar">
+			<span class="focus-name">{shown?.chat?.title ?? ''}</span>
+			<span class="grow"></span>
+			<Button variant="quiet" onclick={focus}>Show everything <kbd class="k">esc</kbd></Button>
+		</header>
+	{:else}
+		<header class="bar">
+			<div class="tabs" role="tablist" aria-label="Open chats">
+				{#each tabs as t (t.id)}
+					{@const on = t.id === shown?.id}
+					{@const title = t.chat ? t.chat.title : (t.view?.label ?? '')}
+					<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
+						<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
+							{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
+							<span class="name">{title}</span>
+							{#if t.chat?.status === 'working'}<Orbit size={14} label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
+						</button>
+						<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => ui.dock.closeTab(store.id, t.id)}><X /></button>
+					</div>
+				{/each}
+			</div>
+			<button type="button" class="dx-icon add" aria-label="New chat" title="New chat" onclick={() => newChat()}><Plus /></button>
+			<span class="grow"></span>
+			<button type="button" class="pick dx-dith" aria-haspopup="true" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
+				<span class="pick-word">All chats</span> <span class="num count">{chats.length}</span>
+				<ChevronDown size={13} aria-hidden="true" />
+			</button>
+			<div class="sizes" role="group" aria-label="Dock size">
+				{#each SIZES as s (s.size)}
+					<button
+						type="button"
+						class="dx-icon size dx-dith"
+						aria-pressed={d.size === s.size}
+						aria-label={s.label}
+						title={d.size === s.size ? `${s.label}: on (press to put it back beside the screen)` : s.label}
+						onclick={() => sized(s.size)}><s.icon /></button
+					>
+				{/each}
+			</div>
+			<button type="button" class="dx-icon back" aria-label="Back to the course" title="Back" onclick={() => ui.dock.close(store.id)}><X /></button>
+		</header>
+	{/if}
 
 	<div class="body">
 		{#if listOpen}
@@ -318,6 +327,25 @@
 		min-inline-size: 0;
 		padding: 5px 6px;
 		border-block-end: 1px solid var(--dx-line);
+	}
+	/* Focus mode: the lesson's name and the one way out; no edge to drag */
+	.focus-bar {
+		padding-inline: 14px 8px;
+	}
+	.focus-name {
+		overflow: hidden;
+		font: 12px var(--dx-mono);
+		color: var(--dx-ink-2);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.focusing .edge {
+		display: none;
+	}
+	.k {
+		margin-inline-start: 6px;
+		font: 11px var(--dx-mono);
+		opacity: 0.7;
 	}
 	.tabs {
 		display: flex;

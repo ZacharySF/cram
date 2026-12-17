@@ -32,6 +32,8 @@
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
+	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
@@ -41,6 +43,8 @@
 	 * cursor in its box; nothing runs until the learner asks), "Quote" (into this chat's input) and "Make a card".
 	 */
 	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
+	/** each agent message's text, for Read it to me */
+	const bodies: Record<string, HTMLElement> = {};
 
 	const session = new ChatSession(
 		() => store,
@@ -197,7 +201,8 @@
 					{#if m.images?.length}<MessagePictures chatId={chat.id} images={m.images} />{/if}
 					{#if m.text.trim()}<div class="you"><Markdown text={m.text} /></div>{/if}
 				{:else if m.text}
-					<div class="agent"><Markdown text={m.text} /></div>
+					<div class="agent" bind:this={bodies[m.id]}><Markdown text={m.text} /></div>
+					{#if comfort.readAloud}<ReadAloud id={m.id} target={() => bodies[m.id]} />{/if}
 				{/if}
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
 				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} tellChat={m.widget.id === askWidget ? chat.id : undefined} />{/if}

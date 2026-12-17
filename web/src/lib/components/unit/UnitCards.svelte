@@ -11,6 +11,7 @@
 	import { clozeHide } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { cardState, oneLine } from './unit.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * A unit's cards, one row each with where it stands (ready to review, new, back in 2 days, keeps slipping). A row
@@ -87,7 +88,7 @@
 	{:else}
 		<ul class="cards dx-pane">
 			{#each cards.value as c (c.id)}
-				{@const state = cardState(c, now)}
+				{@const state = cardState(c, now, comfort.calm)}
 				<li class:off={c.suspended} class:open={opened === c.id}>
 					{#if editing === c.id}
 						<div class="editing"><CardEditor {store} card={c} onsaved={() => (editing = null)} oncancel={() => (editing = null)} /></div>
@@ -95,7 +96,7 @@
 						<button type="button" class="row dx-dith" aria-expanded={opened === c.id} aria-controls={`${uid}-${c.id}`} onclick={() => toggle(c.id)}>
 							<ChevronRight class="chev" aria-hidden="true" />
 							<span class="front"><Markdown text={oneLine(front(c))} inline /></span>
-							<span class="state" class:due={state === 'ready to review'} class:slip={state === 'keeps slipping'}>{state}</span>
+							<span class="state" class:due={state === 'ready to review'} class:slip={c.leech && !c.suspended}>{state}</span>
 						</button>
 						{#if opened === c.id}
 							<div class="more" id={`${uid}-${c.id}`}>

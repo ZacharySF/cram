@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Plan, PlanDay, PlanItem, PlanItemKind } from './api/bindings.ts';
-import { counts, left, snake, status, stops } from './plan.ts';
+import { counts, examLine, left, snake, status, stops } from './plan.ts';
 
 const it = (kind: PlanItemKind, done = false): PlanItem => ({ kind, unitId: null, title: kind, minutes: 30, done, depth: null });
 const day = (d: string, items: PlanItem[], isExamDay = false): PlanDay => ({ day: d, items, isExamDay, bedtime: null });
@@ -96,4 +96,19 @@ test('the status line follows the pace and counts what is left today', () => {
 	for (const s of [on, behind, ahead]) assert.doesNotMatch(s.text, /\d+\s*(h|min|minutes|hours?)\b/);
 	// The time-aware modes carry no pace: no line.
 	assert.equal(status(plan(null, today, 'short'), false), null);
+});
+
+test('Calm mode: a plan that slipped is carried over in a neutral tone, and the exam line has no countdown', () => {
+	const today = [day('d0', [it('learn'), it('checkpoint')])];
+	const behind = status(plan({ kind: 'behind', units: 3 }, today, 'full'), false, true);
+	assert.ok(behind);
+	assert.notEqual(behind.tone, 'behind');
+	assert.doesNotMatch(behind.text, /behind|miss|late/i);
+	assert.match(behind.text, /\b3\b/, 'the count is the fact and stays');
+	assert.deepEqual(status(plan({ kind: 'ahead', units: 2 }, today, 'full'), false, true), status(plan({ kind: 'ahead', units: 2 }, today, 'full'), false));
+	const now = new Date(2026, 11, 16, 12).getTime();
+	const feb1 = new Date(2027, 1, 1, 9).getTime();
+	assert.match(examLine(feb1, 'Final', now), /in 47 days/);
+	assert.doesNotMatch(examLine(feb1, 'Final', now, true), /\bin \d+ days?\b|tomorrow/);
+	assert.match(examLine(feb1, 'Final', now, true), /^Final on /);
 });

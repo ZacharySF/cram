@@ -13,6 +13,10 @@
 	import JustTellMe from './JustTellMe.svelte';
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import type { LikeWay, StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
+	import TypedChoice from '#lib/components/comfort/TypedChoice.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { matchTyped } from '#lib/comfort/typed.ts';
+	import { verdictWord } from '#lib/comfort/calm.ts';
 
 	/**
 	 * An agent's inline question (`ask_learner`). A choice question: click a choice or press 1–9 to pick it (it can
@@ -21,7 +25,8 @@
 	 * answer with the tutor's kept key and the card shows it at once: Right or Not quite, the right choice next to
 	 * the pick, and the tutor's why. "I'm stuck" sends no answer but the next rung of help (`rung`: hint, then the
 	 * next step, then the solution), with any work so far. `tellChat` (the tutor's latest open question) adds "Just
-	 * tell me" under it: the tutor explains outright, then asks one check.
+	 * tell me" under it: the tutor explains outright, then asks one check. With Typed answers on, a choice question
+	 * is typed: the choice it matches for sure is sent as the pick, anything else as typed, for the tutor to judge.
 	 */
 	let { widget, rung = 'hint', tellChat }: { widget: Widget; rung?: StuckRung; tellChat?: string } = $props();
 
@@ -53,13 +58,20 @@
 
 	const reply = $derived(widget.reply ?? sent);
 	const picks = $derived(widget.choices.length > 0);
+	const typing = $derived(picks && comfort.typedAnswers);
 	/** A typed answer to a question with a code block in it: written like in an editor, shown back as code. */
 	const code = $derived(!picks && isCode(widget.prompt));
-	const answer = $derived(picks ? (picked === null ? '' : widget.choices[picked]) : typed.trim());
+	const answer = $derived.by(() => {
+		if (!picks || typing) {
+			const m = typing ? matchTyped(typed, widget.choices) : null;
+			return m?.kind === 'pick' ? widget.choices[m.index] : typed.trim();
+		}
+		return picked === null ? '' : widget.choices[picked];
+	});
 	const needsSure = $derived(widget.askConfidence);
 	const ready = $derived(answer.length > 0 && (!needsSure || sure !== null));
 	const hint = $derived.by(() => {
-		if (!answer) return picks ? `Pick with 1–${Math.min(9, widget.choices.length)} or a click` : 'Ctrl Enter checks';
+		if (!answer) return typing ? 'Type the answer' : picks ? `Pick with 1–${Math.min(9, widget.choices.length)} or a click` : 'Ctrl Enter checks';
 		if (needsSure && sure === null) return 'Set how sure you are (← →), then check';
 		return picks ? 'Enter checks' : 'Ctrl Enter checks';
 	});
@@ -120,7 +132,7 @@
 			submit();
 		} else if (t.getAttribute('role') === 'slider') {
 			return;
-		} else if (picks && /^[1-9]$/.test(e.key) && Number(e.key) <= widget.choices.length) {
+		} else if (picks && !typing && /^[1-9]$/.test(e.key) && Number(e.key) <= widget.choices.length) {
 			e.preventDefault();
 			picked = Number(e.key) - 1;
 		} else if (needsSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -135,7 +147,7 @@
 	{@const pick = widget.choices.indexOf(reply.answer)}
 	<div class="card answered dx-pane" aria-label="Answered question">
 		<div class="head">
-			<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
+			<p class="dx-label">{typing ? HEAD.text : HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
 			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
 		</div>
 		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
@@ -146,12 +158,13 @@
 		{:else}
 			{#if verdict !== null}
 				<p class="verdict" class:right={verdict} role="status">
-					{#if verdict}<Check size={16} aria-hidden="true" /> Right{:else}<X size={16} aria-hidden="true" /> Not quite{/if}
+					{#if verdict}<Check size={16} aria-hidden="true" /> Right{:else}<X size={16} aria-hidden="true" /> {verdictWord(false, comfort.calm)}{/if}
 				</p>
 			{:else if !widget.reply}
 				<p class="verdict" role="status">Checking…</p>
 			{/if}
 			{#if picks}
+				{#if pick < 0 && reply.answer}<div class="given"><Markdown text={reply.answer} /></div>{/if}
 				<ChoiceList choices={widget.choices} picked={pick >= 0 ? pick : null} right={widget.answer ?? null} revealed />
 			{:else}
 				<div class="given"><Markdown text={code ? asCode(reply.answer) : reply.answer} /></div>
@@ -173,12 +186,14 @@
 		}}
 	>
 		<div class="head">
-			<p class="dx-label">{HEAD[widget.kind]}</p>
+			<p class="dx-label">{typing ? HEAD.text : HEAD[widget.kind]}</p>
 			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
 		</div>
 		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
-		{#if picks}
+		{#if typing}
+			<TypedChoice choices={widget.choices} bind:value={typed} disabled={!!busy} autofocus={false} onenter={submit} />
+		{:else if picks}
 			<ChoiceList choices={widget.choices} bind:picked disabled={!!busy} />
 		{:else}
 			<textarea class="dx-textarea" bind:value={typed} use:codeTyping={code} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>

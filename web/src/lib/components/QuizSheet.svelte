@@ -17,6 +17,7 @@
 	import { pct } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider, { EFFORT_LABEL, canThink } from '#lib/components/EffortSlider.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * New quiz, in the order people decide: the kind (each says what it is for), what it covers, how long and how
@@ -29,7 +30,7 @@
 	const uid = $props.id();
 	const g = $derived(store.graph.value!);
 	const start = ui.quizSheet!.config;
-	let form = $state(quizForm($state.snapshot(start)));
+	let form = $state(quizForm($state.snapshot(start), !comfort.noTimers));
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
@@ -59,7 +60,7 @@
 	);
 
 	function setKind(k: QuizKind) {
-		form = withKind($state.snapshot(form), k, g.course);
+		form = withKind($state.snapshot(form), k, g.course, !comfort.noTimers);
 	}
 
 	async function create(e: SubmitEvent) {
@@ -162,15 +163,18 @@
 				<span class="dx-label">Feedback</span>
 				<div class="wrap"><Segmented options={feedbacks} bind:value={form.cfg.feedback} label="When to show feedback" /></div>
 			</div>
-			<div class="dx-field">
-				<span class="dx-label">Time limit</span>
-				<div class="limit">
-					<Segmented options={limits} value={form.limited ? 'set' : 'none'} onchange={(v) => (form.limited = v === 'set')} label="Time limit" />
-					{#if form.limited}
-						<label class="mins"><input class="dx-input num" type="number" min="1" max="240" bind:value={form.limit} aria-label="Minutes" /> <span class="dx-soft">min</span></label>
-					{/if}
+			<!-- No timers (a comfort setting, or Calm mode): no time limit to set -->
+			{#if !comfort.noTimers}
+				<div class="dx-field">
+					<span class="dx-label">Time limit</span>
+					<div class="limit">
+						<Segmented options={limits} value={form.limited ? 'set' : 'none'} onchange={(v) => (form.limited = v === 'set')} label="Time limit" />
+						{#if form.limited}
+							<label class="mins"><input class="dx-input num" type="number" min="1" max="240" bind:value={form.limit} aria-label="Minutes" /> <span class="dx-soft">min</span></label>
+						{/if}
+					</div>
 				</div>
-			</div>
+			{/if}
 		</div>
 
 		<details class="more">

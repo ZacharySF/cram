@@ -172,12 +172,17 @@ pub fn ask(v: Value, types: QuestionTypes) -> Result<Ask, String> {
 }
 
 /// Grades a reply against the key and, when it can be judged, reveals the right choice and the why on the widget, so
-/// the learner sees right or wrong on the card at once. A stuck press is not graded (the same problem comes back).
+/// the learner sees right or wrong on the card at once. A stuck press is not graded (the same problem comes back),
+/// nor a typed answer that is none of the choices (Typed answers): the tutor reads and judges it.
 pub fn grade(w: &mut Widget, reply: &mut WidgetReply, key: &str, explanation: &str) -> Option<bool> {
     if reply.stuck.is_some() {
         return None;
     }
-    let correct = known_correct(w.kind, key, &reply.answer);
+    // a typed answer (a comfort setting) that matched no choice: the tutor judges it in its turn
+    let typed = matches!(w.kind, WidgetKind::Choice | WidgetKind::Predict)
+        && !w.choices.is_empty()
+        && !w.choices.iter().any(|c| plain(c) == plain(&reply.answer));
+    let correct = if typed { None } else { known_correct(w.kind, key, &reply.answer) };
     reply.correct = correct;
     if correct.is_some() {
         w.answer = w.choices.iter().position(|c| plain(c) == plain(key)).and_then(|i| u16::try_from(i).ok());
@@ -458,6 +463,20 @@ mod tests {
         let (mut w, mut r) = (widget(), reply("", Some(StuckRung::Hint)));
         assert_eq!(grade(&mut w, &mut r, "1/6", "x"), None, "stuck: the same problem comes back unrevealed");
         assert_eq!((r.correct, w.answer), (None, None));
+    }
+
+    #[test]
+    fn a_typed_answer_that_is_no_choice_is_left_to_the_tutor() {
+        // Typed answers (a comfort setting): the client sends the choice it matched, else what was typed
+        let (mut w, mut r) = (widget(), reply("1/6", None));
+        assert_eq!(grade(&mut w, &mut r, "1/6", ""), Some(true), "matched to a choice: graded at once");
+        let (mut w, mut r) = (widget(), reply("one sixth", None));
+        assert_eq!(grade(&mut w, &mut r, "1/6", "Rationalize."), None, "not a choice: the tutor judges it");
+        assert_eq!(
+            (r.correct, w.answer, w.explanation),
+            (None, None, None),
+            "nothing revealed before the tutor reads it"
+        );
     }
 
     #[test]

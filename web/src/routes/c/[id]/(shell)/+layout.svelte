@@ -44,6 +44,10 @@
 	import { countdown, minutes } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account, initials } from '#lib/account.svelte.ts';
+	import { isOpenCram } from '#lib/crunch.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
+	import { examLine } from '#lib/comfort/calm.ts';
 
 	/**
 	 * The course shell. Down the left, one sidebar: the logo with search, share and your profile; Continue, today's
@@ -54,7 +58,9 @@
 	 * sidebar too, which comes back over it while the pointer is at the left edge (`/`
 	 * opens it and puts the cursor in its box). On phones a top row holds the course and the play button, the
 	 * sections move to a tab bar at the bottom, and the dock is a full-screen layer. The play button continues what
-	 * the learner was last on while it is unfinished, else begins today's next step.
+	 * the learner was last on while it is unfinished, else begins today's next step. Focus mode (a comfort setting):
+	 * while a tutor chat or a cram session is on screen, the sidebar and the other panes go and the study fills the
+	 * screen; Show everything (Esc) brings them back for that one. Calm mode says the exam's date, not a countdown.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -72,7 +78,7 @@
 				: g.course.examAt === null
 					? 'Open-ended'
 					: when.days !== null && when.days >= 0
-						? `${g.course.examLabel || 'Exam'} ${when.days === 0 ? 'today' : `in ${when.days} ${when.days === 1 ? 'day' : 'days'}`}`
+						? examLine({ label: g.course.examLabel || 'Exam', examAt: g.course.examAt, calm: comfort.calm })
 						: when.words,
 			todayMin === undefined ? '' : todayMin === 0 ? 'today done' : `${minutes(todayMin)} today`
 		]
@@ -105,6 +111,28 @@
 	// what is on screen now, so Continue never points at it: the chat showing in the open dock, or the cram session
 	const onScreen = $derived(dockOpen && ui.dock.activeChat(id) ? ui.dock.activeChat(id) : here.startsWith('/cram') ? 'cram' : null);
 	const play = $derived(playStep(store, onScreen));
+
+	// ── comfort: focus mode, and short bursts in a tutor chat ──
+	const activeChat = $derived(dockOpen ? store.chats.find((c) => c.id === ui.dock.activeChat(id)) : undefined);
+	// on the session screen the session is the study, unless its block's own lesson is the chat showing
+	const cram = $derived(here.startsWith('/cram') && isOpenCram(store.cram.value) ? store.cram.value : null);
+	const lesson = $derived(
+		activeChat?.role === 'tutor' && (!cram || cram.blocks.some((b) => b.status === 'active' && b.chatId === activeChat.id)) ? activeChat : undefined
+	);
+	const focusKey = $derived(lesson ? `chat:${lesson.id}` : cram ? `cram:${cram.id}` : null);
+	const focused = $derived(focusKey !== null && !ui.dock.phone && comfort.focusing(focusKey));
+	/** a tutor lesson in focus: the dock fills the screen */
+	const lessonFocus = $derived(focused && focusKey?.startsWith('chat:'));
+	$effect(() => {
+		if (comfort.shortBursts && activeChat?.role === 'tutor') return bursts.study();
+	});
+	// the tutor's turn over is the chat's natural stop
+	let tutorWorking = false;
+	$effect(() => {
+		const working = activeChat?.status === 'working';
+		if (tutorWorking && !working && comfort.shortBursts) untrack(() => bursts.stop());
+		tutorWorking = working;
+	});
 
 	// a chat link (`?chat=`, or `?dock=1` for the dock alone) opens the dock; the address is tidied after
 	$effect(() => {
@@ -178,7 +206,7 @@
 	const folded = $derived(strip);
 	// full-screen chat: the pointer at the left edge brings the sidebar back over it; it goes again once the pointer is
 	// past the sidebar (and its Study / Course panels), whichever way it got there, or the dock leaves full screen
-	const edgeOn = $derived(dockOpen && dock.size === 'full' && !ui.dock.phone);
+	const edgeOn = $derived(dockOpen && dock.size === 'full' && !ui.dock.phone && !focused);
 	let edgeHover = $state(false);
 	const edgePeek = $derived(edgeHover && edgeOn);
 	let railEl = $state<HTMLElement>();
@@ -244,6 +272,9 @@
 			toggleRail();
 		} else if (e.key === 'Escape' && more) {
 			more = false;
+		} else if (e.key === 'Escape' && focused && focusKey && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]')) {
+			e.preventDefault();
+			comfort.leave(focusKey);
 		} else if (e.key.toUpperCase() === PRIME_KEY && !e.shiftKey && !e.altKey && !e.defaultPrevented && g.units.length && primable(g.course) && !document.querySelector('[aria-modal="true"]')) {
 			// find what you know (or resume it, or check again) from any screen of the course, unless a sheet is open
 			e.preventDefault();
@@ -316,7 +347,16 @@
 	</div>
 	<div class="edge-hot" aria-hidden="true" onpointerenter={() => (edgeHover = true)}></div>
 {/if}
-<div class="shell" class:strip class:folded class:edge-peek={edgePeek} class:dock-open={dockOpen} data-dock={dockOpen ? dock.size : 'closed'} style:--dock-w={`${dock.width}px`}>
+<div
+	class="shell"
+	class:strip
+	class:folded
+	class:focus={focused}
+	class:edge-peek={edgePeek}
+	class:dock-open={dockOpen}
+	data-dock={lessonFocus ? 'full' : focused || !dockOpen ? 'closed' : dock.size}
+	style:--dock-w={`${dock.width}px`}
+>
 	<header class="top dx-pane">
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
 		<CourseSwitcher current={g.course} {sub} />
@@ -390,8 +430,8 @@
 			<div class="banner"><AgentBanner /></div>
 			<div class="screen">{@render children()}</div>
 		</main>
-		{#if dockOpen}
-			<div class="dock-slot" transition:dissolve={{ duration: 160 }}><Dock {store} {area} /></div>
+		{#if dockOpen && (lessonFocus || !focused)}
+			<div class="dock-slot" transition:dissolve={{ duration: 160 }}><Dock {store} {area} focus={lessonFocus ? () => focusKey && comfort.leave(focusKey) : undefined} /></div>
 		{/if}
 	</div>
 
@@ -745,6 +785,18 @@
 		gap: 1px;
 		min-inline-size: 196px;
 		padding: 10px 6px 6px;
+	}
+
+	/* Focus mode: the study alone, no sidebar (a lesson's dock is full size, `data-dock`) */
+	.shell.focus {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: 'area';
+	}
+	.shell.focus .rail {
+		display: none;
+	}
+	.shell.focus .area {
+		padding-inline-start: 0;
 	}
 
 	/* ── the screen and the dock ── */

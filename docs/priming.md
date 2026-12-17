@@ -112,7 +112,7 @@ Endpoints (`/api`):
 | POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
 | POST `/courses/:id/priming/skip` | → `Course` (priming Skipped) |
 | PATCH `/units/:id/prior` | `PriorPatch` → `Unit` (map override; Known by hand → source SelfRated, still needs Prove it) |
-| PUT `/units/:id/struggling` | `UnitStruggling` (`struggling`) → `Unit` (the unit page's switch, in its Edit menu; off clears the unit's mark and every question's) |
+| PUT `/units/:id/struggling` | `UnitStruggling` (`struggling`) → `Unit` (the unit page's switch, in its More menu; off clears the unit's mark and every question's) |
 
 - **Question bank**: a `priming_writer` worker (prompt `prompts/priming_writer.md`, host tool
   `submit_priming_questions`) writes, per unit, one Recall, one Core and one Stretch question with distractors that are

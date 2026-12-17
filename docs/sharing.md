@@ -138,7 +138,7 @@ publish. `CRAM_SHARE_URL` overrides the service base URL (default `https://cram.
 ## Accounts
 
 Accounts are optional. Every feature but friends and sending courses works without one, offline, forever, and
-signing out ("Go offline" in Settings › Account) works any time and keeps everything on this computer. A library with
+signing out ("Go offline" in the header of You) works any time and keeps everything on this computer. A library with
 courses opens straight to Home; the sign-in page offers itself once, on a first launch with no courses, with "Use
 without an account" beside Google, and never nags after that.
 

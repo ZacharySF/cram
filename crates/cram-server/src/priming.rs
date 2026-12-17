@@ -273,6 +273,27 @@ fn is_stale(row: &db::BankRow, unit: Option<&Unit>, agent_edits: &[(Ms, String)]
     objective_gone || agent_edits.iter().any(|(at, title)| title == &unit.title && *at > row.created_at)
 }
 
+/// Units that were renamed and nothing else (`crate::titles`; `s` is the course before): their bank questions and
+/// cram sheet sections stay as fresh, or as stale, as they were, rather than going stale with the title.
+pub(crate) fn renamed(c: &Connection, s: &Snapshot, after: &[&Unit]) -> ApiResult<()> {
+    let hashes: HashMap<&str, (String, String)> = after
+        .iter()
+        .filter_map(|new| s.unit(&new.id).map(|old| (new.id.as_str(), (content_hash(old), content_hash(new)))))
+        .collect();
+    for (row, stale) in judged_bank(c, s)? {
+        let Some((old, new)) = hashes.get(row.question.unit_id.as_str()) else { continue };
+        // A question from before hashes was judged by the old title: it keeps that judgement as a hash.
+        let fresh = row.unit_hash == *old || (row.unit_hash.is_empty() && !stale);
+        if fresh || row.unit_hash.is_empty() {
+            db::set_bank_hash(c, &row.question.id, if fresh { new } else { old })?;
+        }
+    }
+    for (unit_id, (old, new)) in &hashes {
+        db::rehash_sheet_row(c, unit_id, old, new)?;
+    }
+    Ok(())
+}
+
 /// Bank rows with whether each is stale.
 fn judged_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<(db::BankRow, bool)>> {
     let rows = db::bank_rows(c, &s.course.id)?;

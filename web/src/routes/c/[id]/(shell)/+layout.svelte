@@ -167,7 +167,7 @@
 	/**
 	 * The profile behind the square button at the top of the sidebar: your face (`account.who`: the photo uploaded
 	 * here, else Google's, else initials), opening You; with no profile, a neutral Settings (look and account) that
-	 * leads to the same page. Never a sign-in prompt: signing in lives in Settings › Account.
+	 * leads to the same page. Never a sign-in prompt: signing in lives in the header of You.
 	 */
 	void account.load();
 	const profile = $derived.by((): { href: string; name: string; initials: string; picture: string } => {

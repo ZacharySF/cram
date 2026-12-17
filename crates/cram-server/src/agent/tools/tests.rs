@@ -367,3 +367,52 @@ async fn with_the_pretest_off_agents_never_place_or_pretest_and_turning_it_on_re
     assert_eq!(tutor_prompt(&on, &unit), on_prompt);
     assert_eq!(overview(&ctx).await["course"]["priming"], "notStarted");
 }
+
+#[tokio::test]
+async fn agents_name_units_and_modules_in_a_few_words_without_sections() {
+    let app = app("titles");
+    let (course, unit, _) = checkpoint(&app).await;
+    let ctx = Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
+    let units = |app: &Arc<App>| {
+        let (app, id) = (Arc::clone(app), course.id.clone());
+        async move { app.db.call(move |c| db::units(c, &id)).await.expect("units") }
+    };
+    let new = |title: &str, module: &str| {
+        json!({ "units": [
+            { "key": "a", "title": "Implicit differentiation", "objectives": ["Find dy/dx"], "module": "3. Derivatives" },
+            { "key": "b", "title": title, "objectives": ["Find extrema"], "module": module }
+        ] })
+    };
+
+    // One title too long, or a module citing sections: nothing is made, and the agent is told the limit.
+    let out = run(&ctx, "create_units", new("Critical numbers and absolute extrema", "4. Applications")).await;
+    assert!(!out.ok && out.text.contains("at most 4 words"), "{}", out.text);
+    let out = run(&ctx, "create_units", new("Extrema", "4. Applications (§4.1, 4.3)")).await;
+    assert!(!out.ok && out.text.contains("sections"), "{}", out.text);
+    assert_eq!(units(&app).await.len(), 1, "nothing was created");
+
+    let out = run(&ctx, "create_units", new("Critical points", "4. Applications of derivatives")).await;
+    assert!(out.ok, "{}", out.text);
+    assert_eq!(units(&app).await.len(), 3);
+
+    // Renaming: the same rule; a refused rename changes nothing.
+    let out = run(
+        &ctx,
+        "update_unit",
+        json!({ "unitId": unit.id, "title": "Chain rule for nested compositions of functions" }),
+    )
+    .await;
+    assert!(!out.ok && out.text.contains("at most 4 words"), "{}", out.text);
+    let out = run(&ctx, "update_unit", json!({ "unitId": unit.id, "module": "Derivatives (Ch. 3)" })).await;
+    assert!(!out.ok && out.text.contains("sections"), "{}", out.text);
+    let kept = units(&app).await.into_iter().find(|u| u.id == unit.id).expect("unit");
+    assert_eq!((kept.title.as_str(), kept.module.as_str()), ("The chain rule", "Derivatives"));
+    let out =
+        run(&ctx, "update_unit", json!({ "unitId": unit.id, "title": "Chain rule", "module": "3. Derivatives" })).await;
+    assert!(out.ok, "{}", out.text);
+
+    // The learner's own renames stay free.
+    let mine = "My long name for the chain rule, as I like it (§3.4)".to_owned();
+    let patch = UnitPatch { title: Some(mine.clone()), ..Default::default() };
+    assert_eq!(app.patch_unit(unit.id.clone(), patch).await.expect("learner renames").title, mine);
+}

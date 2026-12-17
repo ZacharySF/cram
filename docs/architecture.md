@@ -301,7 +301,7 @@ for, so it adapts by itself.
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
-| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's More menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
@@ -477,14 +477,17 @@ encrypts it, which is why its address comes first.
   in the dock. New session per topic, a filter and Continue last session on top; on phones the topics and one topic's
   sessions take turns (`?topic=`).
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
-  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
-  (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the
-  **Cards** (each with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); beside
-  them **Your recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the
-  level control), **Before the exam** (the plan's depth, Must cover / Not on my exam), **Sources** with locators and
-  **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
-  checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
-  the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
+  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A short head: the level
+  chip (opens the staircase), marks (knew it, struggling), the title, chapter · time · weight, the one next step
+  (`goals.ts` `nextStep`: fix misses, cards ready, Prove it, Learn, then a quiz for the next level) and **More**
+  (Review / Learn, then every way to study it: check what I still know, Prove it, checkpoint, practice, pretest, review
+  all; then Edit: details, needs and unlocks, a new card, the struggling switch, delete). Then the summary (two lines,
+  More), the goals folded, the bar of the notes' parts (see [notes.md](notes.md)), the notes and the **Cards** (each
+  with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); at the end **Your
+  recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the level control),
+  **Before the exam** (the plan's depth, Must cover / Not on my exam), the pages the notes were written from,
+  **Sources** with locators and **On the map** (needs / unlocks, linked). Wide, or a centred readable column on this
+  device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
   material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
   type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on
@@ -620,7 +623,14 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   (`voice.rs`, prompt `voice_writer.md`) gets 18 sample pages of a book and answers with `submit_voice`
   (`WRITE_TIMEOUT`, two chances to fix a card missing a part); the card it writes is added to the tutor's, guide's,
   quiz writer's and question maker's system prompts and the notes writer's message, each behind its switch (see
-  [voice.md](voice.md)).
+  [voice.md](voice.md)). The **title writer** (`titles.rs`, prompt `title_writer.md`) runs once per course at startup
+  while omp is available, only when a unit title or module name breaks the short-title rule (below): it gets the
+  course's modules and units (summaries, objectives, the long ones marked) and answers with `submit_titles`
+  (`--thinking low`, 5 min, two chances to fix an answer that breaks the rule, leaves one out or repeats a name).
+  Module numbers ("3.") are kept. A good answer is applied to units still named as asked, keeping pretest questions and
+  cram sheet sections fresh (`priming::renamed`) and renaming chats still named for their units; then the course is
+  marked (`courses.titles_checked_at`, migration 041) so it never runs again. A failed run changes nothing and tries
+  again at the next start.
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
@@ -651,8 +661,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path, priority, the learner's note). |
 | `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: `quiz::results` plus `comesBack` for sure misses already carded, counts per focus), weak objectives, recent mistakes and confident errors, its prior, Find what you know answers with notes, and the questions the learner said they're `struggling` with. |
 | `learner_profile` | all | Calibration, recent mistakes, leeches, what is due, plan for today. |
-| `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. |
-| `update_unit` `{unitId, ...UnitPatch, replaceSourceRefs?}` | builder, guide, tutor | Edits a unit; `sourceRefs` are added to the unit's own unless `replaceSourceRefs` is set. |
+| `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. A title or module breaking the short-title rule refuses the whole call. |
+| `update_unit` `{unitId, ...UnitPatch, replaceSourceRefs?}` | builder, guide, tutor | Edits a unit; `sourceRefs` are added to the unit's own unless `replaceSourceRefs` is set. Refused when a new title or module breaks the short-title rule. |
 | `add_link` `{url, title, unitId?, locator?}` | builder, guide | Adds a public web page or video as a source (the one link check), and with `unitId` cites it on that unit. |
 | `delete_unit` `{unitId}` | builder, guide | Removes it. |
 | `link_prereqs` / `unlink_prereqs` `{edges:[{from,to}]}` | builder, guide | Edits edges. |
@@ -669,6 +679,12 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
 | `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
 | `submit_card` `{kind, front, back, explanation, hint}` | card_writer | Delivers a rewritten card (shown before/after, not saved). |
+| `submit_titles` `{units:[{unitId,title}], modules:[{from,title}]}` | title_writer | Delivers short names for the titles marked rename. |
+
+**Short-title rule** (`cram_core::titles`): a unit title is at most 4 words, a module name at most 4 after its leading
+number ("3."), and neither cites textbook sections ("(§4.1, 4.3)", "(Ch. 3)"). Words are what spaces and slashes
+separate, counting only pieces with a letter or digit ("Increasing/decreasing" is two, "&" none). Agents are held to
+it; the learner's own names are not.
 
 Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, `card_writer`, and
 `hearer`, which stands alone with today's date)

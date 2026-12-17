@@ -16,7 +16,7 @@
 	/**
 	 * A unit's cards, one row each with where it stands (ready to review, new, back in 2 days, keeps slipping). A row
 	 * opens to the whole front and its tools: edit, pause or resume, delete. Add a card opens the editor at the top;
-	 * `adding` lets the page's Edit menu open it too.
+	 * `adding` lets the page's More menu open it too.
 	 */
 	let { store, unit, adding = $bindable(false) }: { store: CourseStore; unit: Unit; adding?: boolean } = $props();
 	const uid = $props.id();

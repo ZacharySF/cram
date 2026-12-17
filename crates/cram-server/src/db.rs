@@ -56,6 +56,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/036_bank.sql"),
     include_str!("../migrations/037_habits.sql"),
     include_str!("../migrations/040_question_flags.sql"),
+    include_str!("../migrations/041_short_titles.sql"),
 ];
 
 #[derive(Clone)]
@@ -1744,6 +1745,16 @@ pub fn gating_auto_at(c: &Connection, course_id: &str) -> ApiResult<Option<Ms>> 
     Ok(c.query_row("SELECT gating_auto_at FROM courses WHERE id = ?1", [course_id], |r| r.get(0)).optional()?.flatten())
 }
 
+/// Courses whose titles were never held to the short-title rule (`crate::titles`), oldest first.
+pub fn titles_unchecked(c: &Connection) -> ApiResult<Vec<Id>> {
+    all(c, "SELECT id FROM courses WHERE titles_checked_at IS NULL ORDER BY created_at", [], |r| r.get(0))
+}
+
+pub fn set_titles_checked(c: &Connection, course_id: &str, at: Ms) -> ApiResult<()> {
+    c.execute("UPDATE courses SET titles_checked_at = ?2 WHERE id = ?1", params![course_id, at])?;
+    Ok(())
+}
+
 fn cram_row(r: &Row) -> rusqlite::Result<CramSession> {
     Ok(CramSession {
         id: r.get("id")?,
@@ -1798,6 +1809,15 @@ pub fn sheet_rows(c: &Connection, course_id: &str) -> ApiResult<Vec<SheetRow>> {
     all(c, "SELECT unit_id, unit_hash, body, updated_at FROM cram_sheets WHERE course_id = ?1", [course_id], |r| {
         Ok(SheetRow { unit_id: r.get(0)?, unit_hash: r.get(1)?, body: r.get(2)?, updated_at: r.get(3)? })
     })
+}
+
+/// A unit's cram sheet section written against `old` content is now written against `new`.
+pub fn rehash_sheet_row(c: &Connection, unit_id: &str, old: &str, new: &str) -> ApiResult<()> {
+    c.execute(
+        "UPDATE cram_sheets SET unit_hash = ?3 WHERE unit_id = ?1 AND unit_hash = ?2",
+        params![unit_id, old, new],
+    )?;
+    Ok(())
 }
 
 pub fn upsert_sheet_row(c: &Connection, course_id: &str, row: &SheetRow) -> ApiResult<()> {

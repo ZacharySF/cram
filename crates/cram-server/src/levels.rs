@@ -571,6 +571,31 @@ fn claim(app: &AppRef, on: bool) -> bool {
     if on { making.insert(app.data.clone()) } else { making.remove(&app.data) }
 }
 
+/// How many twins a miss gets made before CRAM gives up on it (each one up to `maker::ATTEMPTS` writes).
+pub const TWIN_TRIES: usize = 3;
+
+/// A miss whose latest twin could not be made (the maker failed, or never agreed) gets a fresh one queued, until
+/// it has had [`TWIN_TRIES`]. Runs when the queue starts working, so one failure is retried later, not at once.
+fn requeue_dropped(c: &Connection) -> ApiResult<()> {
+    let mut stmt = c.prepare_cached(
+        "SELECT t.unit_id, t.level, t.root, t.base_json, t.not_before FROM level_twins t \
+         WHERE t.status = 'dropped' AND t.root IS NOT NULL \
+         AND t.rowid = (SELECT MAX(rowid) FROM level_twins WHERE root = t.root) \
+         AND (SELECT COUNT(*) FROM level_twins WHERE root = t.root AND status = 'dropped') < ?1",
+    )?;
+    let rows: Vec<(Id, u8, Id, String, Ms)> = stmt
+        .query_map([TWIN_TRIES], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (unit_id, level, root, base, not_before) in rows {
+        c.execute(
+            "INSERT INTO level_twins (id, unit_id, level, root, base_json, status, not_before, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![new_id(), unit_id, level, root, base, QUEUED, not_before, now_ms()],
+        )?;
+    }
+    Ok(())
+}
+
 /// The oldest queued twin and its course.
 fn next_queued(c: &Connection) -> ApiResult<Option<(Made, Id)>> {
     let id: Option<Id> = c
@@ -591,6 +616,9 @@ pub fn kick(app: &AppRef) {
     }
     let app = Arc::clone(app);
     tokio::spawn(async move {
+        if let Err(e) = app.db.call(|c| requeue_dropped(c)).await {
+            tracing::warn!("levels: dropped twins were not queued again: {e}");
+        }
         loop {
             let next = app.db.call(|c| next_queued(c)).await.ok().flatten();
             let Some((twin, course_id)) = next else {

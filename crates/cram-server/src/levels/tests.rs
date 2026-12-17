@@ -226,6 +226,24 @@ async fn a_miss_late_in_a_quiz_still_holds_the_unit_back() {
 }
 
 #[tokio::test]
+async fn a_dropped_twin_is_tried_again_up_to_three_times() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    take(&app, &course, &unit, &[(mcq(&unit.id, "Limit of 3x/(x+1) as x → ∞"), false, false)]).await;
+    for round in 1..=TWIN_TRIES {
+        assert_eq!(level_of(&app, &unit).await.making, 1, "round {round}: a twin is on its way");
+        app.db
+            .call(|c| Ok(c.execute("UPDATE level_twins SET status = 'dropped' WHERE status = 'queued'", [])?))
+            .await
+            .expect("dropped");
+        assert_eq!(level_of(&app, &unit).await.making, 0);
+        app.db.call(|c| requeue_dropped(c)).await.expect("requeued");
+    }
+    assert_eq!(level_of(&app, &unit).await.making, 0, "no fourth try");
+    assert_eq!(level_of(&app, &unit).await.to_fix, 1, "the miss still waits (Move up anyway always works)");
+}
+
+#[tokio::test]
 async fn half_right_is_not_yet_and_pretests_do_not_count() {
     let app = app();
     let (course, unit) = calculus(&app).await;
@@ -339,6 +357,8 @@ async fn move_up_anyway_and_stay_here_through_the_api() {
     assert_eq!((up.level, up.held), (1, false));
     let Json(stay) = post(r#"{"action":"stay"}"#).await.expect("stay");
     assert!(stay.held);
+    // answers count after the level changed: not in the same millisecond as Move up
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     // a held unit meeting the rule stays and says it is ready
     let qs: Vec<Question> = (0..3).map(|i| mcq(&unit.id, &format!("Twist {i}: y′ at x = {i}"))).collect();
     let qs: Vec<Question> = qs.into_iter().map(|q| Question { kind: QuestionKind::Mcq, difficulty: 2, ..q }).collect();

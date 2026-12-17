@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use contract::CourseVoice;
+use contract::{CourseVoice, SourceKind};
 
 use crate::pagemap::PageMap;
 
@@ -16,6 +16,8 @@ pub const MAX_PAGES: usize = 20;
 const SECTIONS: usize = SAMPLE / 2;
 /// A page with less text than this (in characters) is a figure, a chapter title or blank: no voice to read.
 const PROSE: usize = 400;
+/// A PDF shorter than this is a handout, not a book with a voice of its own.
+pub const MIN_PAGES: u32 = 100;
 
 /// Where a card can be followed, each behind its own switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,13 @@ pub enum Place {
     Notes,
     /// The quiz writer and the question maker ("New one like this", twins of misses).
     Quizzes,
+}
+
+/// Whether a source can lend the course its voice: a book, by its page map (mapped, with text, at least [`MIN_PAGES`]
+/// long), that isn't a syllabus, a past exam or a web page.
+pub fn lends_voice(kind: SourceKind, map: Option<&PageMap>) -> bool {
+    !matches!(kind, SourceKind::Syllabus | SourceKind::PastExam | SourceKind::Link)
+        && map.is_some_and(|m| m.pages >= MIN_PAGES && m.texted > 0)
 }
 
 /// The PDF pages (1-based, ascending) a card is written from: up to [`SAMPLE`] pages of prose spread across the

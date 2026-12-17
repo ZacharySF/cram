@@ -1,4 +1,4 @@
-use contract::VoiceStatus;
+use contract::{SourceKind, VoiceStatus};
 
 use super::*;
 use crate::pagemap::{Method, Section};
@@ -127,6 +127,7 @@ fn voice(card: &str, tutor: bool, notes: bool, quizzes: bool) -> CourseVoice {
         quizzes,
         started_at: None,
         written_at: None,
+        books: vec!["s".into()],
     }
 }
 
@@ -173,4 +174,21 @@ fn the_block_carries_the_card_and_the_book() {
     assert!(b.contains("Examples: EXAMPLE 1 then SOLUTION."), "{b}");
     assert!(b.contains("Stewart.pdf"), "{b}");
     assert!(b.trim_start().starts_with('#'), "its own section: {b}");
+}
+
+#[test]
+fn only_a_book_length_textbook_lends_its_voice() {
+    let (long, _) = book(MIN_PAGES, &[3], &[]);
+    let (short, _) = book(MIN_PAGES - 1, &[3], &[]);
+    let (mut scan, _) = book(800, &[], &[]);
+    scan.texted = 0;
+    for kind in [SourceKind::Textbook, SourceKind::Other, SourceKind::Notes, SourceKind::Slides] {
+        assert!(lends_voice(kind, Some(&long)), "{kind:?}");
+    }
+    for kind in [SourceKind::Syllabus, SourceKind::PastExam, SourceKind::Link] {
+        assert!(!lends_voice(kind, Some(&long)), "{kind:?} is no book, however long");
+    }
+    assert!(!lends_voice(SourceKind::Textbook, Some(&short)), "a handout");
+    assert!(!lends_voice(SourceKind::Textbook, Some(&scan)), "no text to read a voice from");
+    assert!(!lends_voice(SourceKind::Textbook, None), "not mapped (yet)");
 }

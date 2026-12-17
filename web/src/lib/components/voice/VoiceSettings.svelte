@@ -7,7 +7,7 @@
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { CourseVoice } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import { canSave, isBook } from './voice.ts';
+	import { canSave } from './voice.ts';
 
 	/**
 	 * Settings › Voice: the course's voice card (voice.ts). Off, it offers the course's PDF books; writing, it says so;
@@ -18,7 +18,7 @@
 
 	$effect(() => store.voice.ensure());
 	const v = $derived(store.voice.value);
-	const books = $derived((store.graph.value?.sources ?? []).filter(isBook));
+	const books = $derived((store.graph.value?.sources ?? []).filter((s) => v?.books.includes(s.id)));
 	const agentOff = $derived(live.agent.value?.available === false);
 	const writing = $derived(v?.status === 'writing');
 
@@ -92,7 +92,7 @@
 		</div>
 		<p class="dx-hint">CRAM reads 15–20 pages and writes a short card: symbols, example layout, tone, names for rules.</p>
 	{:else}
-		<p class="dx-hint">Add a PDF of your book on <a href="/c/{store.id}/sources">Sources</a> first.</p>
+		<p class="dx-hint">Add a PDF of your book (100 pages or more) on <a href="/c/{store.id}/sources">Sources</a> first.</p>
 	{/if}
 {:else}
 	<div class="row">

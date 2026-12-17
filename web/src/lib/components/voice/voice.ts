@@ -5,8 +5,11 @@
  */
 import type { CourseVoice, Source } from '../../api/bindings.ts';
 
-/** A source that can lend its voice: a PDF file on this computer (the server reads its pages' text). */
-export const isBook = (s: Source): boolean => s.kind !== 'link' && s.path !== '' && s.path.toLowerCase().endsWith('.pdf');
+/**
+ * Whether a source's row offers Voice: a book the server says can lend its voice (a PDF of 100 pages or more that
+ * isn't a syllabus or a past exam), and always the voice's own book, so its state shows and it can be turned off.
+ */
+export const offersVoice = (v: CourseVoice | undefined, s: Source): boolean => !!v && (v.books.includes(s.id) || v.sourceId === s.id);
 
 /** A course with Voice off, as the server says it. */
 export const noVoice = (courseId: string): CourseVoice => ({
@@ -21,7 +24,8 @@ export const noVoice = (courseId: string): CourseVoice => ({
 	notes: true,
 	quizzes: true,
 	startedAt: null,
-	writtenAt: null
+	writtenAt: null,
+	books: []
 });
 
 /** What a book's Voice chip does: turn Voice on, replace another book's card (asked first), turn it off, or wait. */

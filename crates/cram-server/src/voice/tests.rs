@@ -342,6 +342,52 @@ async fn one_writer_per_course_from_its_own_pdf_and_none_without_omp() {
 }
 
 #[tokio::test]
+async fn only_book_length_pdfs_that_are_not_a_syllabus_or_exam_lend_their_voice() {
+    let (app, _) = stubbed("books");
+    let (course, book, other, photo) = fixture(&app).await;
+    let dir = app.sources_dir(&course.id);
+    let pdf = |name: &str, kind: SourceKind| Source {
+        id: new_id(),
+        course_id: course.id.clone(),
+        name: name.into(),
+        kind,
+        path: dir.join(name).display().to_string(),
+        bytes: 9,
+        added_at: now_ms(),
+        accepted: true,
+        priority: false,
+        note: String::new(),
+    };
+    let syllabus = pdf("Syllabus.pdf", SourceKind::Syllabus);
+    let exam = pdf("kang final.pdf", SourceKind::Other);
+    let unmapped = pdf("New book.pdf", SourceKind::Textbook);
+    let long: Vec<String> = (1..=300).map(page_text).collect();
+    let long: Vec<&str> = long.iter().map(String::as_str).collect();
+    let (long_map, short_map) = (cram_core::pagemap::build(&long, None), cram_core::pagemap::build(&long[..3], None));
+    let (s, e, u) = (syllabus.clone(), exam.clone(), unmapped.clone());
+    app.db
+        .call(move |c| {
+            for x in [&s, &e, &u] {
+                db::insert_source(c, x)?;
+            }
+            db::set_page_map(c, &s.id, 9, &long_map, now_ms())?;
+            db::set_page_map(c, &e.id, 9, &short_map, now_ms())
+        })
+        .await
+        .expect("sources");
+    let v = get(&app, course.id.clone()).await.expect("voice");
+    assert_eq!(v.books, [book.id.clone(), other.id.clone()]);
+    for s in [&syllabus, &exam, &photo] {
+        let err = write(&app, course.id.clone(), s.id.clone()).await.unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST, "{}", s.name);
+    }
+    let err = write(&app, course.id.clone(), unmapped.id.clone()).await.unwrap_err();
+    assert!(err.message.contains("still reading"), "{}", err.message);
+    assert_eq!(get(&app, course.id).await.expect("voice").status, VoiceStatus::Off);
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
 async fn removing_the_book_turns_voice_off() {
     let (app, bin) = stubbed("remove");
     let (course, book, _, _) = fixture(&app).await;
@@ -368,6 +414,7 @@ fn ready(tutor: bool, notes: bool, quizzes: bool) -> CourseVoice {
         quizzes,
         started_at: None,
         written_at: None,
+        books: vec!["s".into()],
     }
 }
 

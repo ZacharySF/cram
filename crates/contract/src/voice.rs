@@ -45,6 +45,9 @@ pub struct CourseVoice {
     /// When `card` was written.
     #[specta(type = Option<Num>)]
     pub written_at: Option<Ms>,
+    /// The course's sources that can lend their voice: PDF books of 100 pages or more (by their page map) that aren't
+    /// a syllabus or a past exam.
+    pub books: Vec<Id>,
 }
 
 /// `POST /courses/:id/voice`: turn Voice on from this book (a PDF source of the course), or rewrite its card. Another

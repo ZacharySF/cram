@@ -10,6 +10,13 @@ Code: `crates/cram-core/src/voice.rs` (which pages are read, where the card goes
 logic and Settings › Voice) and the Sources page. Storage: migration 035 (`course_voice`). Local, never shared: a card
 comes from the learner's own copy of a book, so it stays on this computer like a source's priority and comment.
 
+## Which books
+
+Voice is offered on books only: PDFs whose page map has text and 100 pages or more, and that aren't a syllabus or a
+past exam (`cram_core::voice::lends_voice`; `CourseVoice.books` lists them). A handout, an exam or a syllabus has no
+book voice to lend, and a PDF not mapped yet gets its Voice button once it is (the page-map sweep sends
+`VoiceChanged`). The voice's own book always shows its state, so it can be turned off.
+
 ## Writing a card
 
 1. The book's page map (`docs/notes.md` § "Page map") gives every page's text and where its sections start.
@@ -48,7 +55,7 @@ moment beats both. Settings › Voice says the same in one line under the card.
 
 | Route | Does |
 |---|---|
-| GET `/courses/:id/voice` | → `CourseVoice`: the book, status (`off` / `writing` / `ready` / `failed` with `error`), the card, the pages read, the three switches |
-| POST `/courses/:id/voice` | `VoiceStart { sourceId }`: turn Voice on from that PDF book of the course, or rewrite → `CourseVoice` (Writing; `VoiceChanged` when done). 400 for a source that isn't one of the course's PDFs, 409 while a card is being written, 503 without omp |
+| GET `/courses/:id/voice` | → `CourseVoice`: the book, status (`off` / `writing` / `ready` / `failed` with `error`), the card, the pages read, the three switches, and the course's `books` that could lend their voice |
+| POST `/courses/:id/voice` | `VoiceStart { sourceId }`: turn Voice on from that book of the course, or rewrite → `CourseVoice` (Writing; `VoiceChanged` when done). 400 for a source that isn't one of the course's books (or isn't mapped yet), 409 while a card is being written, 503 without omp |
 | PATCH `/courses/:id/voice` | `VoicePatch` (card, tutor, notes, quizzes; a field left out stays) → `CourseVoice`. 400 while Voice is off or for an empty or too long card, 409 for a card edit while one is being written |
 | DELETE `/courses/:id/voice` | Voice off: the card goes → `CourseVoice` (`off`) |

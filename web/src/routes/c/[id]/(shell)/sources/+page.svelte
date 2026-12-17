@@ -26,7 +26,7 @@
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { pastedName } from '#lib/components/newcourse/pasted.ts';
-	import { chipAction, isBook } from '#lib/components/voice/voice.ts';
+	import { chipAction, offersVoice } from '#lib/components/voice/voice.ts';
 	import {
 		SORTS,
 		addedOn,
@@ -47,8 +47,9 @@
 	 * can be flagged as a priority (listed first, and the agents use it first) and carry a comment for the agents.
 	 * The list sorts and filters (by file type or label), remembered per course on this device; rows can be selected
 	 * (a click, shift-click for a run, all shown, or everything added on, before or after a day) and removed together.
-	 * A PDF book can lend the course its voice (Voice: a short card the tutor, notes and quizzes follow, edited in
-	 * Settings › Voice); turning it on for another book replaces the card after asking.
+	 * A book (a PDF of 100+ pages, not a syllabus or past exam) can lend the course its voice (Voice: a short card the
+	 * tutor, notes and quizzes follow, edited in Settings › Voice); turning it on for another book replaces the card
+	 * after asking.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -405,7 +406,7 @@
 					title="A comment for the agents: what to use it for, which parts matter"
 					onclick={() => (commenting === s.id ? (commenting = null) : openComment(s))}><MessageSquare size={12} aria-hidden="true" /><span>{s.note ? 'Edit comment' : 'Comment'}</span></button
 				>
-				{#if isBook(s)}
+				{#if offersVoice(voice, s)}
 					{@const act = chipAction(voice, s)}
 					{@const mine = act === 'off'}
 					<button

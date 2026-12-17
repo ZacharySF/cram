@@ -514,6 +514,11 @@ export type CourseVoice = {
 	startedAt: number | null,
 	/**  When `card` was written. */
 	writtenAt: number | null,
+	/**
+	 *  The course's sources that can lend their voice: PDF books of 100 pages or more (by their page map) that aren't
+	 *  a syllabus or a past exam.
+	 */
+	books: string[],
 };
 
 export type CramBlock = {

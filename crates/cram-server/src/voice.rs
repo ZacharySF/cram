@@ -52,53 +52,65 @@ pub fn tool_spec(name: &str) -> Option<(&'static str, Value)> {
     })
 }
 
-fn view(course_id: &str, row: Option<CourseVoice>) -> CourseVoice {
-    row.unwrap_or_else(|| CourseVoice {
-        course_id: course_id.to_owned(),
-        source_id: None,
-        source_name: String::new(),
-        status: VoiceStatus::Off,
-        card: String::new(),
-        error: String::new(),
-        read: String::new(),
-        tutor: true,
-        notes: true,
-        quizzes: true,
-        started_at: None,
-        written_at: None,
+/// The course's voice as the routes show it: its card (or Off) and the books that could lend theirs.
+fn shown(c: &rusqlite::Connection, course_id: &str) -> ApiResult<CourseVoice> {
+    let books = db::voice_books(c, course_id)?;
+    Ok(match db::course_voice(c, course_id)? {
+        Some(v) => CourseVoice { books, ..v },
+        None => CourseVoice {
+            course_id: course_id.to_owned(),
+            source_id: None,
+            source_name: String::new(),
+            status: VoiceStatus::Off,
+            card: String::new(),
+            error: String::new(),
+            read: String::new(),
+            tutor: true,
+            notes: true,
+            quizzes: true,
+            started_at: None,
+            written_at: None,
+            books,
+        },
     })
 }
 
 /// The course's voice card (`GET /courses/:id/voice`).
 pub async fn get(app: &AppRef, course_id: String) -> ApiResult<CourseVoice> {
-    let id = course_id.clone();
-    let row = app
-        .db
+    app.db
         .call(move |c| {
-            db::course(c, &id)?;
-            db::course_voice(c, &id)
+            db::course(c, &course_id)?;
+            shown(c, &course_id)
         })
-        .await?;
-    Ok(view(&course_id, row))
+        .await
 }
 
-/// Turns Voice on from a PDF book of the course, or rewrites its card (`POST /courses/:id/voice`). The last card of
-/// the same book stays until the new one lands; another book's goes at once. A card already being written is a
-/// conflict.
+/// Turns Voice on from a book of the course (`cram_core::voice::lends_voice`), or rewrites its card (`POST
+/// /courses/:id/voice`). The last card of the same book stays until the new one lands; another book's goes at once. A
+/// card already being written is a conflict.
 pub async fn write(app: &AppRef, course_id: String, source_id: String) -> ApiResult<CourseVoice> {
     let id = course_id.clone();
-    let source = app
+    let (source, map) = app
         .db
         .call(move |c| {
             db::course(c, &id)?;
-            db::source(c, &source_id)
+            let source = db::source(c, &source_id)?;
+            let map = db::page_map(c, &source.id)?.map(|(_, m)| m);
+            Ok((source, map))
         })
         .await?;
     if source.course_id != course_id {
         return Err(ApiErr::bad("That book isn't one of this course's sources."));
     }
-    if !pagemap::is_pdf(&source) {
-        return Err(ApiErr::bad(format!("Voice reads a PDF book, and {} isn't one.", source.name)));
+    if pagemap::is_pdf(&source) && map.is_none() {
+        return Err(ApiErr::bad(format!("CRAM is still reading the pages of {}; try again in a minute.", source.name)));
+    }
+    if !pagemap::is_pdf(&source) || !core::lends_voice(source.kind, map.as_ref()) {
+        return Err(ApiErr::bad(format!(
+            "Voice reads a book: a PDF of {} pages or more that isn't a syllabus or a past exam, and {} isn't one.",
+            core::MIN_PAGES,
+            source.name
+        )));
     }
     let info = app.agents.info(app).await;
     if !info.available {
@@ -111,27 +123,27 @@ pub async fn write(app: &AppRef, course_id: String, source_id: String) -> ApiRes
         return Err(ApiErr::conflict("The voice card is being written already."));
     }
     let (id, sid) = (course_id.clone(), source.id.clone());
-    let row = app
+    let shown = app
         .db
         .call(move |c| {
             db::set_voice_writing(c, &id, &sid, now_ms())?;
-            db::course_voice(c, &id)
+            shown(c, &id)
         })
         .await;
-    let row = match row {
-        Ok(r) => r,
+    let shown = match shown {
+        Ok(v) => v,
         Err(e) => {
             writing().remove(&course_id);
             return Err(e);
         }
     };
-    app.emit(Event::VoiceChanged { course_id: course_id.clone() });
+    app.emit(Event::VoiceChanged { course_id });
     let job = Arc::clone(app);
     tokio::spawn(async move {
         let result = run(&job, &source).await;
         store(&job, &source, result).await;
     });
-    Ok(view(&course_id, row))
+    Ok(shown)
 }
 
 /// The learner's edit of the card, or a switch (`PATCH /courses/:id/voice`). Nothing to edit while Voice is off, and
@@ -144,7 +156,7 @@ pub async fn patch(app: &AppRef, course_id: String, mut p: VoicePatch) -> ApiRes
         }
     }
     let id = course_id.clone();
-    let row = app
+    let shown = app
         .db
         .call(move |c| {
             db::course(c, &id)?;
@@ -152,24 +164,26 @@ pub async fn patch(app: &AppRef, course_id: String, mut p: VoicePatch) -> ApiRes
                 return Err(ApiErr::bad("Voice is off: turn it on from a book first."));
             }
             db::set_voice_marks(c, &id, &p)?;
-            db::course_voice(c, &id)
+            shown(c, &id)
         })
         .await?;
-    app.emit(Event::VoiceChanged { course_id: course_id.clone() });
-    Ok(view(&course_id, row))
+    app.emit(Event::VoiceChanged { course_id });
+    Ok(shown)
 }
 
 /// Voice off (`DELETE /courses/:id/voice`): the card goes. A writer still at work finds nothing to store into.
 pub async fn turn_off(app: &AppRef, course_id: String) -> ApiResult<CourseVoice> {
     let id = course_id.clone();
-    app.db
+    let shown = app
+        .db
         .call(move |c| {
             db::course(c, &id)?;
-            db::delete_voice(c, &id)
+            db::delete_voice(c, &id)?;
+            shown(c, &id)
         })
         .await?;
-    app.emit(Event::VoiceChanged { course_id: course_id.clone() });
-    Ok(view(&course_id, None))
+    app.emit(Event::VoiceChanged { course_id });
+    Ok(shown)
 }
 
 /// A card as kept: trimmed, not empty, short.

@@ -1,9 +1,9 @@
 //! A course's voice card (migration 035, docs/voice.md).
 
-use contract::{CourseVoice, Ms, VoicePatch, VoiceStatus};
+use contract::{CourseVoice, Id, Ms, VoicePatch, VoiceStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::{dec, enc};
+use super::{dec, enc, page_map, sources};
 use crate::error::ApiResult;
 
 fn voice_row(r: &Row) -> rusqlite::Result<CourseVoice> {
@@ -20,10 +20,12 @@ fn voice_row(r: &Row) -> rusqlite::Result<CourseVoice> {
         quizzes: r.get("quizzes")?,
         started_at: r.get("started_at")?,
         written_at: r.get("written_at")?,
+        // only the routes show them (`voice_books`); every agent spawn reads the card, and needs none
+        books: Vec::new(),
     })
 }
 
-/// The course's voice card with its book's name; `None` when Voice is off.
+/// The course's voice card with its book's name, without `books`; `None` when Voice is off.
 pub fn course_voice(c: &Connection, course_id: &str) -> ApiResult<Option<CourseVoice>> {
     Ok(c.query_row(
         "SELECT v.*, s.name AS source_name FROM course_voice v JOIN sources s ON s.id = v.source_id \
@@ -32,6 +34,18 @@ pub fn course_voice(c: &Connection, course_id: &str) -> ApiResult<Option<CourseV
         voice_row,
     )
     .optional()?)
+}
+
+/// The course's PDF sources that can lend their voice (`cram_core::voice::lends_voice`), in the Sources order.
+pub fn voice_books(c: &Connection, course_id: &str) -> ApiResult<Vec<Id>> {
+    let mut out = Vec::new();
+    for s in sources(c, course_id)?.into_iter().filter(crate::pagemap::is_pdf) {
+        let map = page_map(c, &s.id)?;
+        if cram_core::voice::lends_voice(s.kind, map.as_ref().map(|(_, m)| m)) {
+            out.push(s.id);
+        }
+    }
+    Ok(out)
 }
 
 /// The card is being written from `source_id` since `at`. From the same book the last card stays until the new one

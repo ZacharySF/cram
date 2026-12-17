@@ -1,9 +1,9 @@
-// node --test: the textbook voice on the Sources page and in Settings (voice.ts): which sources can lend their voice,
-// and what the Voice chip on a source's row does in each state of the course's card.
+// node --test: the textbook voice on the Sources page and in Settings (voice.ts): where Voice is offered, and what the
+// Voice chip on a source's row does in each state of the course's card.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CourseVoice, Source } from '../../api/bindings.ts';
-import { canSave, chipAction, isBook, noVoice } from './voice.ts';
+import { canSave, chipAction, noVoice, offersVoice } from './voice.ts';
 
 const source = (over: Partial<Source>): Source => ({
 	id: 's1',
@@ -25,12 +25,15 @@ const voice = (over: Partial<CourseVoice>): CourseVoice => ({
 	...over
 });
 
-test('only a PDF on this computer can lend its voice', () => {
-	assert.ok(isBook(source({})));
-	assert.ok(isBook(source({ name: 'BOOK.PDF', path: '/x/BOOK.PDF' })));
-	assert.ok(!isBook(source({ name: 'key.jpeg', path: '/x/key.jpeg' })));
-	assert.ok(!isBook(source({ kind: 'link', name: 'notes.pdf', path: 'https://example.com/notes.pdf' })), 'a link is read on the web');
-	assert.ok(!isBook(source({ path: '' })), 'shared without the file');
+test('Voice is offered on the books the server names, and always on the voice’s own book', () => {
+	const book = source({});
+	const handout = source({ id: 's9', name: 'kang final.pdf', kind: 'pastExam' });
+	assert.ok(!offersVoice(undefined, book), 'nothing before the card loads');
+	assert.ok(offersVoice({ ...noVoice('c1'), books: ['s1'] }, book));
+	assert.ok(!offersVoice({ ...noVoice('c1'), books: ['s1'] }, handout));
+	// a voice book that stopped qualifying (its kind changed) still shows its state, so it can be turned off
+	assert.ok(offersVoice(voice({ books: [] }), book));
+	assert.ok(!offersVoice(voice({ books: [] }), handout));
 });
 
 test('the chip turns Voice on, swaps books after asking, or turns it off', () => {

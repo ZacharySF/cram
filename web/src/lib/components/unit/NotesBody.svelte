@@ -36,7 +36,7 @@
 					</div>
 				{:else if b.kind === 'order'}
 					<div class="box">
-						<span class="dx-label">Steps in order{b.title ? ':' : ''}</span>
+						<span class="dx-label">Steps in order</span>
 						{#if b.title}<b><Markdown text={b.title} inline /></b>{/if}
 						<ol>
 							{#each b.steps as s, k (k)}<li><Markdown text={md(s)} inline /></li>{/each}

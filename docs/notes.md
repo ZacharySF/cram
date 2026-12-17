@@ -66,7 +66,7 @@ prose comes before the first part; notes without parts are refused.
 With a quote, checked against that page's text: `[p. 209](source:<sourceId>?page=241 "the method of implicit
 differentiation")`. A source without pages: `[Quiz 4 key](source:<sourceId>)`. Quotes are compared folded (no
 whitespace, hyphens or dashes, lower case, ligatures expanded, curly quotes straight), as the reader finds card quotes.
-On the page a citation opens the reader at that page, its quote as the link's tip.
+On the page a citation peeks at its page (page peek, under Forms), its quote as the link’s tip.
 
 **Worked example.** Steps one per numbered line, work then ` — ` and why (optional); an indented line continues the
 step above it.
@@ -115,11 +115,24 @@ Nothing changed `a`.
 
 ## Forms
 
-- **Detailed**: every block, read in full.
+- **Detailed**: every block, read in full (a figure drawn at its sliders' starting values, without the sliders).
 - **Summary**: the shortened notes, same parts.
-- **Interactive**: the Detailed notes; worked examples show one step at a time (Next step, Show all, Start over). The
-  other blocks read as in Detailed; their interactions (putting steps in order, predicting, explaining back, page peek,
-  Got it / Shaky, highlights, print with blanks) build on this grammar later.
+- **Interactive**: the Detailed notes, each block something to do (`web/src/lib/components/unit/notes/`):
+  - **Worked example**: one step at a time (Next step, Show all, Start over).
+  - **Figure**: its sliders show and redraw it as they are dragged.
+  - **Predict the output**: the code and a box for what it prints; Reveal shows the output and the why, and says Right
+    or Not quite. The guess is compared with the output line by line, spaces and tabs collapsed and blank lines at the
+    ends dropped (`blocks.ts`, no AI).
+  - **Steps in order**: the steps shuffled, the same way on every visit (seeded by their text) and never in the right
+    order; tapping the next right one places it, a wrong tap is marked and places nothing; Show order places them all.
+  - **Explain it back**: the question and a box; Check sends the answer and the key points to a grader
+    (`explain_grader.md`, low effort, `POST /units/:id/notes/explain`, its tool `submit_points`), which says which
+    points it covered; each point is then shown ticked or missed, with one line on what is missing. The key points stay
+    hidden until then, or until Show key points.
+
+In every form a citation with a page opens **page peek**: a small layer with that page's text from the page map's
+cache (`GET /sources/:id/pages/:n`), the cited quote marked and scrolled into view (folded as the checker folds), and a
+link that opens the PDF at the page. A modified click (new tab) opens the reader directly.
 
 The chosen form is kept for every unit (`localStorage` `cram.notes.form`).
 

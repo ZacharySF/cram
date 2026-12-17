@@ -257,6 +257,8 @@ for, so it adapts by itself.
 | POST `/units/:id/start` | → `Unit` (sets `started_at` if unset) |
 | GET `/units/:id/notes` | → `UnitNotes`: status (missing / writing / ready / failed with `error`), the Detailed and Summary notes, the checker's report, the writer's progress lines. See [notes.md](notes.md) |
 | POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
+| POST `/units/:id/notes/explain` | `ExplainInput` (an explain-it-back block's prompt and key points, the answer) → `ExplainResult` (each key point covered or not, one line of feedback), from a grader at low effort. 400 for an empty answer, 503 without omp |
+| GET `/sources/:id/pages/:n` | → `SourcePage`: PDF page `n`'s text from the page map's cache, its printed label and the book's page count (page peek). 400 for a source that isn't a PDF, 404 past the last page |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |

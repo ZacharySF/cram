@@ -239,6 +239,7 @@ mod tests {
             NOTES_WRITER,
             QUESTION_MAKER,
             SOLVER,
+            EXPLAIN_GRADER,
             QUICK,
             TUTOR_OPEN,
         ] {

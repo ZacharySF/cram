@@ -26,11 +26,12 @@
 	import Attached from './Attached.svelte';
 	import { draftFor, rolePick, withRole } from './new-chat.ts';
 	import { lastQuestion } from './question.ts';
+	import { pinnedCard } from './pin.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat, ChatMessage, ChatPatch, ChatRole } from '#lib/api/bindings.ts';
+	import type { Chat, ChatMessage, ChatPatch, ChatRole, Widget } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
 	import { ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -44,7 +45,9 @@
 	/**
 	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
 	 * learner's in a bubble of the chat colour, tool activity as single muted lines, inline questions as cards, lesson
-	 * steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a
+	 * steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. The newest question, while
+	 * it waits for an answer, sits pinned just above the box (`pin.ts`) and goes back in its place once answered or
+	 * superseded; a tall one scrolls inside its capped height. Selecting text in a
 	 * message offers "New chat from this" (a branch at that message holding the passage, opened in a new tab with the
 	 * cursor in its box; nothing runs until the learner asks), "Quote" (into this chat's input) and "Make a card".
 	 * The role chip on top is a button: before the first message it switches the role (and units attach and detach
@@ -88,6 +91,10 @@
 	const latest = $derived(tutor && !session.working ? session.log.findLast((m) => m.author !== 'system') : undefined);
 	const askText = $derived(latest && !latest.widget && !latest.lesson && lastQuestion(session.log) === latest.id ? latest.id : null);
 	const askWidget = $derived(latest?.author === 'agent' && latest.widget && !latest.widget.reply ? latest.widget.id : null);
+	const pin = $derived.by(() => {
+		const id = pinnedCard(session.log);
+		return id ? session.log.find((m) => m.id === id) : undefined;
+	});
 
 	let scroller = $state<HTMLElement>();
 	let composer = $state<HTMLTextAreaElement>();
@@ -179,6 +186,10 @@
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
 
+{#snippet question(w: Widget)}
+	<WidgetCard widget={w} rung={session.rungs.get(w.id)} tellChat={w.id === askWidget ? chat.id : undefined} />
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
 	class="chat"
@@ -258,7 +269,7 @@
 					{#if comfort.readAloud}<ReadAloud id={m.id} target={() => bodies[m.id]} />{/if}
 				{/if}
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
-				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} tellChat={m.widget.id === askWidget ? chat.id : undefined} />{/if}
+				{#if m.widget && m !== pin}{@render question(m.widget)}{/if}
 				{#if m.id === askText}<JustTellMe chatId={chat.id} />{/if}
 				{#each branchesAt(m) as b (b.id)}
 					<button type="button" class="branch-chip dx-chip" onclick={() => ui.dock.show(store.id, b.id)}><GitBranch size={12} aria-hidden="true" /> {b.title}</button>
@@ -272,7 +283,7 @@
 		{/each}
 		{#if session.working}
 			<p class="working"><Orbit size={18} label="The agent is working" /> <span class="dx-label">{step ?? 'Thinking'}</span></p>
-		{:else if chat.status === 'asking'}
+		{:else if chat.status === 'asking' && !pin}
 			<p class="working dx-label">{session.lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
 			<div class="dx-error" role="alert"><span>The agent stopped: {chat.error || 'no reason given'}. Send a message to pick up where it left off.</span></div>
@@ -289,6 +300,7 @@
 		{/if}
 	</div>
 
+	{#if pin?.widget}<div class="pin" aria-label="Waiting for your answer" role="region">{@render question(pin.widget)}</div>{/if}
 	<Composer {session} bind:el={composer} onsent={() => (pinned = true)} />
 </section>
 
@@ -323,10 +335,21 @@
 		/* a wide column: text and tables use most of a full-screen dock; side padding grows past it */
 		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
-		grid-template-rows: minmax(0, 1fr) auto;
+		/* the log, the open question pinned over the box (at most 60% of the chat), the box */
+		grid-template-rows: minmax(0, 1fr) fit-content(60%) auto;
 		grid-template-columns: minmax(0, 1fr);
 		min-block-size: 0;
 		block-size: 100%;
+	}
+	.pin {
+		min-block-size: 0;
+		overflow: auto;
+		overscroll-behavior: contain;
+		padding: 8px var(--side) 0;
+	}
+	.pin > :global(*) {
+		margin: 0;
+		background: var(--dx-pane-2);
 	}
 	.log {
 		overflow: auto;

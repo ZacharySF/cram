@@ -3,6 +3,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Download from '@lucide/svelte/icons/download';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -14,17 +15,20 @@
 	import Toggle from '#lib/dx/Toggle.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { ShareInfo, ShareOptions } from '#lib/api/bindings.ts';
+	import type { ProbeBank, ShareInfo, ShareOptions } from '#lib/api/bindings.ts';
 	import SendToFriends from './SendToFriends.svelte';
+	import ShareQr from './ShareQr.svelte';
+	import { probesState } from '#lib/share-extras.ts';
 	import { ancestors, unitChoices } from '#lib/model.ts';
 	import { ago, bytes, date } from '#lib/format.ts';
 	import { saveAuthor, saveFile, savedAuthor, uploadShown } from '#lib/share.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * Share a course: send it to friends (when signed in), or pick what goes in, then download a `.cram` or publish a
-	 * link. Once published: the link, its revision, "Publish update" when the course has changed since, and stopping
-	 * the share. Progress never leaves.
+	 * Share a course, kept short: friends (when signed in), the link in one row (copy, open, QR), one line saying what
+	 * goes in that opens the options, and the actions with one status word in the footer ("Changed since revision 2",
+	 * "Stop sharing…" on the left). Progress never leaves. "Works without AI" bakes the course's Find what you know
+	 * questions in, and offers to have them written when there are none.
 	 */
 	let { store }: { store: CourseStore } = $props();
 
@@ -45,9 +49,11 @@
 	let includeChats = $state(saved?.includeChats ?? false);
 	let includeExamDate = $state(saved?.includeExamDate ?? true);
 	let includeSources = $state(saved?.includeSources ?? false);
+	// on by default where quizzes go too: whoever adds it can then be placed without AI
+	let includeProbes = $state(saved ? !!saved.includeProbes : includeQuizzes);
 	let author = $state(saved?.author || savedAuthor());
 	let note = $state(saved?.note ?? '');
-	let showOptions = $state(!saved);
+	let showOptions = $state(false);
 
 	const SCOPES: { value: Scope; label: string }[] = [
 		{ value: 'all', label: 'Whole course' },
@@ -66,6 +72,38 @@
 	const sourceFiles = $derived(g.sources.filter((s) => s.kind !== 'link'));
 	const sourceLinks = $derived(g.sources.filter((s) => s.kind === 'link'));
 	const sourceBytes = $derived(sourceFiles.reduce((n, s) => n + s.bytes, 0));
+	// the course's Find what you know questions, polled while an agent writes them
+	let bank = $state<ProbeBank | null>(null);
+	let making = $state(false);
+	let bankError = $state<string | null>(null);
+	const loadBank = () =>
+		api.probeBank(store.id).then(
+			(b) => (bank = b),
+			(e) => (bankError = message(e))
+		);
+	$effect(() => {
+		void loadBank();
+		if (!live.agent.value) void live.agent.load();
+	});
+	$effect(() => {
+		if (!bank?.writing) return;
+		const t = setInterval(() => void loadBank(), 4000);
+		return () => clearInterval(t);
+	});
+	const probes = $derived(probesState(includeProbes, bank, inScope));
+	const agentOff = $derived(live.agent.value?.available === false);
+	async function makeProbes() {
+		making = true;
+		bankError = null;
+		try {
+			bank = await api.makeProbes(store.id);
+		} catch (e) {
+			bankError = message(e);
+		} finally {
+			making = false;
+		}
+	}
+
 	const host = (url: string) => {
 		try {
 			return new URL(url).host;
@@ -81,20 +119,23 @@
 		includeSources,
 		includeChats,
 		includeExamDate: includeExamDate && course.examAt !== null,
+		includeProbes,
 		author: author.trim(),
 		note: note.trim()
 	});
-	const key = (o: ShareOptions) => JSON.stringify({ ...o, unitIds: [...o.unitIds].sort() });
+	const key = (o: ShareOptions) => JSON.stringify({ ...o, includeProbes: !!o.includeProbes, unitIds: [...o.unitIds].sort() });
 	const changed = $derived(!!share && key(options) !== key(share.options));
 	const needsUpdate = $derived(!!share && (share.stale || changed));
+	// what goes in, as the options stand now
 	const included = $derived(
 		[
-			share?.options.unitIds.length ? plural(share.options.unitIds.length, 'unit') : 'whole course',
-			share?.options.includeQuizzes && 'quizzes',
-			share?.options.includeChats && 'chats',
-			share?.options.includeExamDate && 'exam date',
-			share?.options.includeSources && 'sources and links',
-			share?.options.author && `from ${share.options.author}`
+			scope === 'all' ? 'whole course' : scopeOk ? plural(inScope.length, 'unit') : 'nothing picked',
+			includeQuizzes && 'quizzes',
+			includeChats && 'chats',
+			options.includeExamDate && 'exam date',
+			includeSources && 'sources and links',
+			probes.kind !== 'off' && probes.covered > 0 && 'works without AI',
+			author.trim() && `from ${author.trim()}`
 		]
 			.filter(Boolean)
 			.join(' · ')
@@ -122,7 +163,7 @@
 		void run('download', 'make the file', async () => {
 			const file = await api.exportCourse(store.id, $state.snapshot(options));
 			saveFile(file);
-			status = `Saved ${file.filename}. Send it any way you like; opening it in CRAM shows what’s inside first.`;
+			status = `Saved ${file.filename}.`;
 		});
 	}
 
@@ -141,7 +182,7 @@
 			await tick();
 			linkEl?.focus();
 			void live.courses.load();
-			status = again ? `Revision ${r.share.revision} is live. People who added it see the update next time they open it.` : 'Published. Anyone with the link can add this course to their CRAM.';
+			status = again ? `Revision ${r.share.revision} is live.` : 'Published. Anyone with the link can add it.';
 		});
 	}
 
@@ -151,11 +192,10 @@
 			await api.unpublish(store.id);
 			g.course.share = null;
 			confirming = false;
-			showOptions = true;
 			await tick();
 			body?.closest<HTMLElement>('[role=dialog]')?.focus();
 			void live.courses.load();
-			status = 'Stopped sharing. The link no longer works; copies people already added stay theirs.';
+			status = 'Stopped sharing. Copies already added stay theirs.';
 		});
 	}
 
@@ -185,6 +225,7 @@
 		includeChats = o.includeChats;
 		includeExamDate = o.includeExamDate;
 		includeSources = o.includeSources;
+		includeProbes = !!o.includeProbes;
 		author = o.author;
 		note = o.note;
 		showOptions = false;
@@ -192,39 +233,38 @@
 
 	const close = () => (ui.share = null);
 </script>
-
-<Sheet title={`Share ${course.title}`} about="Others get the map and the cards and start with fresh progress. Your progress, reviews and quiz answers stay here." onclose={close} width={640}>
+<Sheet title={`Share ${course.title}`} onclose={close} width={740}>
 	<div class="body" bind:this={body}>
 		<SendToFriends {store} {options} onpublished={published} />
 
 		{#if share}
-			<section class="link" aria-label="Share link">
-				<span class="dx-label">Share link</span>
-				<div class="row">
-					<input bind:this={linkEl} class="dx-input url" readonly value={share.url} aria-label="Share link" onfocus={(e) => e.currentTarget.select()} />
-					<Button variant="secondary" onclick={() => copy(share.url)}>
-						{#snippet icon()}{#if copied}<Check />{:else}<Copy />{/if}{/snippet}
-						{copied ? 'Copied' : 'Copy'}
-					</Button>
-				</div>
-				<div class="meta">
-					<a class="dx-link open" href={share.url} target="_blank" rel="noopener noreferrer">Open share page <ExternalLink size={12} aria-hidden="true" /></a>
-					<span class="dx-label num" title={date(share.publishedAt)}>Revision {share.revision} · published {ago(share.publishedAt)}</span>
-				</div>
-				<p class="state dx-hint">
-					{#if share.stale}<span class="dot" aria-hidden="true"></span>You’ve changed the course since this revision. Publish an update to send the changes to everyone who added it.{:else}People who added it have everything you’ve shared.{/if}
-				</p>
-				<p class="dx-hint">Includes: {included}.</p>
-				{#if !showOptions}
-					<button type="button" class="dx-link" aria-expanded="false" onclick={() => (showOptions = true)}>Change what’s included…</button>
-				{/if}
-			</section>
+			<div class="link">
+				<input bind:this={linkEl} class="dx-input url" readonly value={share.url} aria-label="Share link" onfocus={(e) => e.currentTarget.select()} />
+				<Button variant="secondary" onclick={() => copy(share.url)}>
+					{#snippet icon()}{#if copied}<Check />{:else}<Copy />{/if}{/snippet}
+					{copied ? 'Copied' : 'Copy'}
+				</Button>
+				<a class="dx-icon" href={share.url} target="_blank" rel="noopener noreferrer" aria-label="Open the share page" title="Open share page"><ExternalLink /></a>
+				<ShareQr url={share.url} />
+			</div>
 		{/if}
 
+		<button
+			type="button"
+			class="included"
+			aria-expanded={showOptions}
+			aria-controls="share-options"
+			title="Your progress, reviews and quiz answers never leave this computer."
+			onclick={() => (showOptions = !showOptions)}
+		>
+			<span class="dx-label">Includes</span>
+			<span class="what">{included}</span>
+			<ChevronDown class="chev" aria-hidden="true" />
+		</button>
+
 		{#if showOptions}
-			<form class="form" onsubmit={(e) => e.preventDefault()} aria-label="What to share">
+			<form id="share-options" class="form" onsubmit={(e) => e.preventDefault()} aria-label="What to share">
 				<div class="dx-field">
-					<span class="dx-label">What to share</span>
 					<div class="wrap"><Segmented options={SCOPES} bind:value={scope} label="What to share" /></div>
 					{#if scope === 'units'}
 						<div class="chips">
@@ -245,78 +285,69 @@
 								}}
 							/>
 						</div>
-						<p class="dx-hint">
-							{fromMap.length && !saved ? 'Starts from the units selected on the map. ' : ''}Prerequisites to units left out are dropped.
-						</p>
 					{:else if scope === 'branch'}
 						<Select options={unitChoices(g.units)} bind:value={branchOf} placeholder="Pick the unit it leads to" label="The unit the branch leads to" />
-						<p class="dx-hint">
-							{branchOf && unitIds.length > 1 ? `${title(branchOf)} and the ${plural(unitIds.length - 1, 'unit')} it builds on.` : branchOf ? `${title(branchOf)} builds on nothing else, so it goes alone.` : 'A unit and everything it builds on.'}
-						</p>
 					{/if}
-					<p class="dx-hint num">{scopeOk ? `${plural(inScope.length, 'unit')} and ${plural(cardCount, 'card')}.` : 'Nothing picked yet.'}</p>
+					<p class="dx-hint num">{scopeOk ? `${plural(inScope.length, 'unit')} and ${plural(cardCount, 'card')}` : 'Nothing picked yet'}</p>
 				</div>
 
-				<div class="dx-field">
-					<span class="dx-label">Also include</span>
-					<div class="toggles">
-						<Toggle bind:checked={includeQuizzes} label="Quizzes" hint="The questions only; your answers and scores stay here." />
-						<Toggle bind:checked={includeChats} label="Chats" hint="Your conversations with the agents, read-only on their side." />
-						<Toggle
-							bind:checked={includeExamDate}
-							disabled={course.examAt === null}
-							label="Exam date"
-							hint={course.examAt === null ? 'This course has no exam date.' : `${course.examLabel || 'Exam'}, ${date(course.examAt)}. Classmates usually share it.`}
-						/>
-						<Toggle
-							bind:checked={includeSources}
-							disabled={!g.sources.length}
-							label="Sources and links"
-							hint={g.sources.length
-								? [
-										sourceFiles.length &&
-											`${plural(sourceFiles.length, 'file')}, ${bytes(sourceBytes)}. Only if you may share them: textbooks are usually copyrighted.`,
-										sourceLinks.length && `${plural(sourceLinks.length, 'link')} with their addresses.`,
-										'Page references go either way.'
-									]
-										.filter(Boolean)
-										.join(' ')
-								: 'This course has no sources.'}
-						/>
-						{#if includeSources && sourceLinks.length}
-							<ul class="links dx-hint" aria-label="Links that will be shared">
-								{#each sourceLinks as l (l.id)}<li>{l.name} · {host(l.path)}</li>{/each}
-							</ul>
-						{/if}
-					</div>
+				<div class="toggles">
+					<Toggle bind:checked={includeQuizzes} label="Quizzes" />
+					<Toggle bind:checked={includeChats} label="Chats" />
+					<Toggle
+						bind:checked={includeExamDate}
+						disabled={course.examAt === null}
+						label="Exam date"
+						hint={course.examAt === null ? 'None set' : date(course.examAt)}
+					/>
+					<Toggle
+						bind:checked={includeSources}
+						disabled={!g.sources.length}
+						label="Sources and links"
+						hint={g.sources.length
+							? [sourceFiles.length && `${plural(sourceFiles.length, 'file')}, ${bytes(sourceBytes)} · only if you may share them`, sourceLinks.length && plural(sourceLinks.length, 'link')]
+									.filter(Boolean)
+									.join(' · ')
+							: 'None'}
+					/>
+					{#if includeSources && sourceLinks.length}
+						<ul class="links dx-hint" aria-label="Links that will be shared">
+							{#each sourceLinks as l (l.id)}<li>{l.name} · {host(l.path)}</li>{/each}
+						</ul>
+					{/if}
+					<Toggle
+						bind:checked={includeProbes}
+						label="Works without AI"
+						hint={probes.kind === 'all'
+							? `Find what you know questions for all ${probes.total} units go in`
+							: probes.kind === 'some'
+								? `Questions for ${probes.covered} of ${probes.total} units`
+								: probes.kind === 'none'
+									? 'No Find what you know questions yet'
+									: probes.kind === 'writing'
+										? `Writing questions · ${probes.covered} of ${probes.total} units so far`
+										: 'Bakes in Find what you know questions with their answers'}
+					/>
+					{#if probes.kind === 'none' || probes.kind === 'some'}
+						<div class="make">
+							<Button variant="secondary" busy={making} disabled={agentOff || making} onclick={makeProbes}>{probes.kind === 'none' ? 'Make them' : 'Make the rest'}</Button>
+							<span class="dx-hint">{agentOff ? 'Needs omp, which isn’t running' : 'Uses AI, once, here'}</span>
+						</div>
+					{/if}
+					{#if bankError}<p class="dx-hint err" role="alert">{bankError}</p>{/if}
 				</div>
 
 				<div class="two">
 					<label class="dx-field">
 						<span class="dx-label">Your name</span>
-						<input class="dx-input" bind:value={author} placeholder="Michael" autocomplete="name" maxlength="80" />
-						<span class="dx-hint">Shown as “from {author.trim() || 'you'}”. Remembered on this device.</span>
+						<input class="dx-input" bind:value={author} placeholder="Shown as “from …”" autocomplete="name" maxlength="80" />
 					</label>
 					<label class="dx-field">
 						<span class="dx-label">Note <span class="dx-faint">(optional)</span></span>
-						<textarea class="dx-textarea" bind:value={note} rows="2" maxlength="600" placeholder="Chapters 12–16, the way Prof. Lee teaches them."></textarea>
+						<textarea class="dx-textarea" bind:value={note} rows="1" maxlength="600" placeholder="Chapters 12–16, the way Prof. Lee teaches them."></textarea>
 					</label>
 				</div>
 			</form>
-		{/if}
-
-		{#if share}
-			<section class="stop">
-				{#if confirming}
-					<p class="dx-hint">The link stops working. People who already added the course keep their copy but get no more updates.</p>
-					<div class="row">
-						<Button variant="quiet" onclick={() => (confirming = false)}>Keep sharing</Button>
-						<Button variant="secondary" busy={busy === 'unpublish'} disabled={busy !== null} onclick={unpublish}>Stop sharing</Button>
-					</div>
-				{:else}
-					<button type="button" class="dx-link" onclick={() => (confirming = true)}>Stop sharing this link…</button>
-				{/if}
-			</section>
 		{/if}
 
 		{#if error}
@@ -332,50 +363,44 @@
 	</div>
 
 	{#snippet footer()}
-		<Button variant="secondary" busy={busy === 'download'} disabled={!scopeOk || busy !== null} onclick={download}>
-			{#snippet icon()}<Download />{/snippet}
-			Download .cram
-		</Button>
-		{#if !share}
-			<Button variant="primary" busy={busy === 'publish'} disabled={!scopeOk || busy !== null} onclick={publish}>
-				{#snippet icon()}<LinkIcon />{/snippet}
-				Get a link
-			</Button>
-		{:else if needsUpdate}
-			<Button variant="primary" busy={busy === 'publish'} disabled={!scopeOk || busy !== null} onclick={publish}>Publish update</Button>
+		{#if share && confirming}
+			<span class="lead dx-hint">The link stops working; copies already added stay.</span>
+			<Button variant="quiet" onclick={() => (confirming = false)}>Keep sharing</Button>
+			<Button variant="secondary" busy={busy === 'unpublish'} disabled={busy !== null} onclick={unpublish}>Stop sharing</Button>
 		{:else}
-			<Button variant="quiet" onclick={close}>Done</Button>
+			{#if share}
+				<button type="button" class="dx-link lead" onclick={() => (confirming = true)}>Stop sharing…</button>
+				<span class="state dx-label num" title={`Published ${date(share.publishedAt)}`}>
+					{#if needsUpdate}<span class="dot" aria-hidden="true"></span>Changed since revision {share.revision} · {ago(share.publishedAt)}{:else}Up to date · revision {share.revision}{/if}
+				</span>
+			{/if}
+			<Button variant="secondary" busy={busy === 'download'} disabled={!scopeOk || busy !== null} onclick={download}>
+				{#snippet icon()}<Download />{/snippet}
+				Download .cram
+			</Button>
+			{#if !share}
+				<Button variant="primary" busy={busy === 'publish'} disabled={!scopeOk || busy !== null} onclick={publish}>
+					{#snippet icon()}<LinkIcon />{/snippet}
+					Get a link
+				</Button>
+			{:else if needsUpdate}
+				<Button variant="primary" busy={busy === 'publish'} disabled={!scopeOk || busy !== null} onclick={publish}>Publish update</Button>
+			{:else}
+				<Button variant="quiet" onclick={close}>Done</Button>
+			{/if}
 		{/if}
 	{/snippet}
 </Sheet>
 
 <style>
-	.links {
-		display: grid;
-		gap: 2px;
-		margin: -4px 0 0;
-		padding-inline-start: 18px;
-	}
 	.body {
 		display: grid;
-		gap: 20px;
-	}
-	.upload {
-		display: grid;
-		gap: 6px;
+		gap: 14px;
 	}
 	.link {
-		display: grid;
-		gap: 8px;
-		padding: 14px 16px 16px;
-		border: 1px solid var(--dx-line-2);
-		background: var(--dx-sunk);
-	}
-	.row {
 		display: flex;
-		gap: 8px;
+		gap: 6px;
 		align-items: center;
-		flex-wrap: wrap;
 	}
 	.url {
 		flex: 1;
@@ -384,32 +409,41 @@
 		font-family: var(--dx-mono);
 		font-size: 12.5px;
 	}
-	.meta {
+	.included {
 		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: baseline;
-		gap: 6px 14px;
-	}
-	.open {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		text-decoration: none;
-	}
-	.state {
+		gap: 10px;
+		inline-size: 100%;
+		padding: 6px 0;
+		border: 0;
+		border-block-end: 1px dashed var(--dx-line);
+		background: none;
 		color: var(--dx-ink-2);
+		font: inherit;
+		font-size: 13px;
+		text-align: start;
+		cursor: pointer;
 	}
-	.dot {
-		display: inline-block;
-		inline-size: 7px;
-		block-size: 7px;
-		margin-inline-end: 8px;
-		background: var(--dx-accent-ink);
+	.included:hover,
+	.included:focus-visible {
+		color: var(--dx-ink);
+	}
+	.what {
+		flex: 1;
+		min-inline-size: 0;
+	}
+	.included :global(.chev) {
+		inline-size: 14px;
+		block-size: 14px;
+		align-self: center;
+		transition: transform 120ms;
+	}
+	.included[aria-expanded='true'] :global(.chev) {
+		transform: rotate(180deg);
 	}
 	.form {
 		display: grid;
-		gap: 18px;
+		gap: 14px;
 	}
 	.wrap {
 		display: flex;
@@ -430,9 +464,32 @@
 		color: var(--dx-ink-3);
 		cursor: pointer;
 	}
+	/* two switches a row; the extras under one take the whole row */
 	.toggles {
 		display: grid;
-		gap: 6px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 14px;
+		align-items: start;
+	}
+	.links,
+	.make,
+	.err {
+		grid-column: 1 / -1;
+	}
+	.links {
+		display: grid;
+		gap: 2px;
+		margin: -4px 0 0;
+		padding-inline-start: 18px;
+	}
+	.make {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding-inline-start: 50px;
+	}
+	.err {
+		color: var(--dx-accent-ink);
 	}
 	.two {
 		display: grid;
@@ -440,21 +497,33 @@
 		gap: 14px;
 		align-items: start;
 	}
-	.stop {
+	.upload {
 		display: grid;
-		gap: 8px;
-		padding-block-start: 14px;
-		border-block-start: 1px dashed var(--dx-line);
+		gap: 6px;
 	}
 	.done {
 		color: var(--dx-ink-2);
 	}
+	/* the footer's left side: Stop sharing, or its confirmation */
+	.lead {
+		margin-inline-end: auto;
+	}
+	.state {
+		display: inline-flex;
+		align-items: center;
+		color: var(--dx-ink-2);
+	}
+	.dot {
+		display: inline-block;
+		inline-size: 7px;
+		block-size: 7px;
+		margin-inline-end: 8px;
+		background: var(--dx-accent-ink);
+	}
 	@media (max-width: 600px) {
-		.two {
+		.two,
+		.toggles {
 			grid-template-columns: 1fr;
-		}
-		.url {
-			flex-basis: 100%;
 		}
 	}
 </style>

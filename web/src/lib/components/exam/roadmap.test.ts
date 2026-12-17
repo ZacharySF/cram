@@ -56,3 +56,8 @@ test('rows snake left to right then right to left', () => {
 		{ row: 2, col: 0 }
 	]);
 });
+
+test('a stretch of road is solid only when the stop it leaves is started', () => {
+	assert.deepEqual(roadmap(units, bands, 'd').solid, [true, true, true, true, false]);
+	assert.deepEqual(roadmap(units, new Map(), 'd').solid, [false, false, false, false, false]);
+});

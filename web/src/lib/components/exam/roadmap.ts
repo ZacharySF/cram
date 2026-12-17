@@ -1,6 +1,7 @@
 /**
  * The exam roadmap: every unit on the exam as a stop in course order, a checkpoint closing each chapter (the units'
- * module), each stop in its readiness band, and you on the unit the plan is on now.
+ * module), each stop in its readiness band, and you on the unit the plan is on now. `solid[i]`: whether the stretch
+ * from stop `i` to the next is drawn solid, which it is only when stop `i` is started (strong or shaky).
  */
 import type { ReadinessBand } from '#lib/api/bindings.ts';
 
@@ -25,7 +26,7 @@ export function roadmap(
 	bands: ReadonlyMap<string, ReadinessBand>,
 	current: string | null,
 	onExam?: ReadonlySet<string>
-): { stops: RoadStop[]; you: number } {
+): { stops: RoadStop[]; you: number; solid: boolean[] } {
 	const order: string[] = [];
 	const byChapter = new Map<string, UnitLike[]>();
 	for (const u of units) {
@@ -47,7 +48,7 @@ export function roadmap(
 	}
 	let you = current ? stops.findIndex((s) => s.kind === 'unit' && s.unitId === current) : -1;
 	if (you < 0) you = stops.findIndex((s) => s.kind === 'unit' && s.state !== 'strong');
-	return { stops, you };
+	return { stops, you, solid: stops.slice(0, -1).map((s) => s.state !== 'notStarted') };
 }
 
 /** Slot of each stop, `per` to a row: left to right, then right to left. */

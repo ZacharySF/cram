@@ -4,13 +4,14 @@
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import Layers from '@lucide/svelte/icons/layers';
 	import Lock from '@lucide/svelte/icons/lock';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Wrench from '@lucide/svelte/icons/wrench';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Flag from '@lucide/svelte/icons/flag';
 	import PencilLine from '@lucide/svelte/icons/pencil-line';
 	import Lightbulb from '@lucide/svelte/icons/lightbulb';
 	import Repeat from '@lucide/svelte/icons/repeat';
-	import BookOpen from '@lucide/svelte/icons/book-open';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Waypoints from '@lucide/svelte/icons/waypoints';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -21,37 +22,40 @@
 	import Meter from '#lib/dx/Meter.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
-	import { ink } from '#lib/dx/theme.svelte.ts';
+	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import UnitFlags from '#lib/components/crunch/UnitFlags.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, UnitStatus } from '#lib/api/bindings.ts';
 	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { ancestors, DEPTH_ABOUT, DEPTH_LABEL, STATUS_ABOUT, STATUS_WORD } from '#lib/model.ts';
+	import { ancestors, DEPTH_ABOUT, DEPTH_LABEL } from '#lib/model.ts';
 	import { minutes, pct, recallWords } from '#lib/format.ts';
 	import { LEVELS, priorWords } from '#lib/priming.ts';
 	import { studies } from '#lib/options.ts';
 	import { ui } from '#lib/ui.svelte.ts';
-	import UnitMenu, { type MenuItem } from './UnitMenu.svelte';
+	import UnitMenu, { type Icon, type MenuItem } from './UnitMenu.svelte';
 	import UnitCards from './UnitCards.svelte';
 	import UnitForm from './UnitForm.svelte';
 	import UnitLinks from './UnitLinks.svelte';
 	import SourceMark from './SourceMark.svelte';
 	import UnitNotes from './UnitNotes.svelte';
-	import UnitOutline from './UnitOutline.svelte';
+	import UnitGoals from './UnitGoals.svelte';
+	import UnitParts from './UnitParts.svelte';
+	import LevelChip from './LevelChip.svelte';
 	import UnitMistakes from './UnitMistakes.svelte';
-	import { parseNotes, type Form } from './notes.ts';
+	import { parseNotes, partAnchor, type Form } from './notes.ts';
+	import { goalRows, nextStep, type Next } from './goals.ts';
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
 
 	/**
-	 * A unit's own page. The head names it, says where it stands and offers Review (its due cards) and Learn. Under it,
-	 * an outline (its notes' parts, its cards, its goals ticked as the notes cover them) beside what it covers, its notes
-	 * (`#notes`) and its cards (`#cards`); on the right your recall, what you knew before, what the plan does with it
-	 * before the exam, its sources with where in each, and its place on the map. Study holds every other way to learn,
-	 * check or prove it; Edit changes the unit itself (details, needs and unlocks, a new card, the struggling mark,
-	 * delete). The route keys it on the unit, so another unit starts fresh.
+	 * A unit's own page. A short head: its level as a chip (which opens the staircase under the head), its title, one
+	 * line about it, the one step to take now and More (the other steps, every other way to study it, and changing the
+	 * unit itself). Then its summary cut to two lines, its goals folded under one line, a bar of the notes' parts that
+	 * stays on top, the notes (`#notes`) and its cards (`#cards`); at the end your recall, what you knew before, what the
+	 * plan does with it before the exam, its sources and the pages the notes were written from, and its place on the
+	 * map. Wide, or a centred readable column (`theme.width`). The route keys it on the unit, so another unit starts fresh.
 	 */
 	let { store, unitId }: { store: CourseStore; unitId: string } = $props();
 	const hid = $props.id();
@@ -91,31 +95,68 @@
 	const notes = $derived(notesRes.value);
 	const text = $derived(notes ? (form === 'summary' ? notes.summary : notes.detailed) : '');
 	const parsed = $derived(text ? parseNotes(text) : null);
-	// the outline lists the Detailed parts whichever form shows: Summary keeps their headings
-	const outlined = $derived.by(() => {
-		if (!notes?.detailed) return null;
-		const p = parseNotes(form === 'summary' && notes.summary ? notes.summary : notes.detailed);
-		return p.ok ? p.notes : null;
-	});
+	// the parts on the page, in the form shown (Summary keeps the Detailed headings)
+	const parts = $derived(parsed?.ok ? parsed.notes.parts.map((p, i) => ({ title: p.title, goals: p.goals, id: partAnchor(i, p.title) })) : []);
 	// as many as the cards list under the notes shows
 	const cardList = $derived(store.cardsOf(unitId));
 	const cardCount = $derived(opts.flashcards ? (cardList.value?.length ?? st?.cardsTotal ?? 0) : null);
 
+	// each goal: the part that covers it, how well you know it from your graded answers
+	$effect(() => store.insights.ensure());
+	const goals = $derived(unit ? goalRows(unit.objectives, parts, store.insights.value?.weakObjectives ?? [], unitId) : []);
+
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'Unit';
 	const mapHref = $derived(`/c/${store.id}?from=${encodeURIComponent(unitId)}`);
-	const TONE: Record<UnitStatus, string> = {
-		locked: 'var(--dx-ink-3)',
-		ready: 'var(--dx-accent-ink)',
-		learning: 'var(--dx-a3)',
-		mastered: 'var(--dx-accent-ink)',
-		fading: 'var(--dx-a2)'
-	};
 
-	// ── the head's two steps ──
+	// ── its level, as a chip that opens the staircase ──
+	$effect(() => store.levels.ensure());
+	const level = $derived(store.levels.value?.find((x) => x.unitId === unitId));
+	let levelOpen = $state(false);
+
+	// ── the one step to take now ──
 	const due = $derived(st?.cardsDue ?? 0);
 	function review() {
 		if (due) reviewUnits(store.id, [unitId]);
 		else reviewUnits(store.id, [unitId, ...branch], true);
+	}
+	const next = $derived(level ? nextStep({ due, level, started, knewIt, proven, cards: opts.flashcards }) : null);
+	const NEXT: Record<Next['key'], { icon: Icon; about: string; agents: boolean }> = {
+		fix: { icon: Wrench, about: 'A fresh twin of each miss', agents: false },
+		review: { icon: Layers, about: 'Its cards ready to review', agents: false },
+		prove: { icon: BadgeCheck, about: 'Pass a short quiz and it counts as mastered', agents: true },
+		learn: { icon: GraduationCap, about: 'A lesson in the dock, at your pace', agents: true },
+		quiz: { icon: PencilLine, about: 'Five questions at the next level', agents: true },
+		'review-all': { icon: Repeat, about: 'Its cards, ready or not', agents: false },
+		practice: { icon: PencilLine, about: 'Questions on it whenever you like', agents: true }
+	};
+	let taking = $state(false);
+	async function take(n: Next) {
+		if (n.key === 'review' || n.key === 'review-all') return review();
+		if (n.key === 'prove') return newQuiz(store, 'placement', [unitId]);
+		if (n.key === 'practice') return newQuiz(store, 'practice', [unitId]);
+		if (n.key === 'learn') return void learnWithTutor(store, unitId);
+		// the staircase's Fix and Quiz me
+		taking = true;
+		try {
+			const q = n.key === 'fix' ? await api.fixLevel(unitId) : await api.quizAtLevel(unitId);
+			store.upsertQuiz(q);
+			await goto(`/c/${store.id}/quiz/${q.id}`);
+		} catch (err) {
+			ui.say(`Couldn’t ${n.key === 'fix' ? 'open the fixes' : 'start the quiz'}: ${message(err)}`);
+		} finally {
+			taking = false;
+		}
+	}
+
+	// ── the summary, two lines until More ──
+	let summaryOpen = $state(false);
+	let clamped = $state(false);
+	function measure(el: HTMLElement) {
+		const ro = new ResizeObserver(() => {
+			if (!summaryOpen) clamped = el.scrollHeight > el.clientHeight + 1;
+		});
+		ro.observe(el);
+		return () => ro.disconnect();
 	}
 
 	// ── Study: every other way, in the order you'd reach for them ──
@@ -165,6 +206,23 @@
 				rule: true
 			});
 		return out;
+	});
+
+	// ── More: the head's other steps, then Study, then Edit; never the step the head already shows ──
+	const more = $derived.by((): MenuItem[] => {
+		const steps: MenuItem[] = [];
+		if (opts.flashcards && due) steps.push({ key: 'review', label: 'Review · ready', about: `Its ${due} ${due === 1 ? 'card' : 'cards'} ready to review.`, icon: Layers, run: review });
+		steps.push({
+			key: 'learn',
+			label: tutorChat ? 'Continue' : 'Learn',
+			about: tutorChat ? 'Back to your lesson on it, in the dock.' : 'A lesson in the dock, at your pace.',
+			icon: GraduationCap,
+			run: () => void learnWithTutor(store, unitId),
+			off: agentOff && !tutorChat ? 'The agents are off' : undefined
+		});
+		const ruled = (list: MenuItem[]) => list.map((it, i) => (i === 0 ? { ...it, rule: true } : it));
+		const out = [...steps, ...ruled(study), ...ruled(edits)].filter((it) => it.key !== next?.key);
+		return out.map((it, i) => (i === 0 && it.rule ? { ...it, rule: false } : it));
 	});
 
 	// ── Edit: the unit itself ──
@@ -258,15 +316,9 @@
 	{#each ids as id, i (id)}{i > 0 ? (i === ids.length - 1 ? ' and ' : ', ') : ''}<a href={unitHref(store.id, id)} class:waiting={waitingOn.includes(id)} title={waitingOn.includes(id) ? 'Not mastered yet' : undefined}>{title(id)}</a>{/each}
 {/snippet}
 
-<section class="screen dx-pane" aria-label={unit ? `Unit: ${unit.title}` : 'Unit'}>
+<section class="screen dx-pane" class:narrow={theme.width === 'narrow'} aria-label={unit ? `Unit: ${unit.title}` : 'Unit'}>
 	<div class="top">
 		<a class="back dx-soft" href={mapHref}><ArrowLeft aria-hidden="true" />Map</a>
-		{#if unit}
-			<span class="tools">
-				<UnitMenu label="Study" icon={BookOpen} items={study} />
-				<UnitMenu label="Edit" icon={Pencil} items={edits} />
-			</span>
-		{/if}
 	</div>
 
 	{#if !unit}
@@ -277,160 +329,156 @@
 	{:else}
 		<header class="hero">
 			<div class="words">
-				<span class="chips">
-					<span class="dx-chip" style:--tone={TONE[status]} title={STATUS_ABOUT[status]}>
-						{#if status === 'locked'}<Lock size={11} aria-hidden="true" />{:else}<span class="dx-dot" aria-hidden="true"></span>{/if}{STATUS_WORD[status]}
+				{#if level || knewIt || unit.struggling}
+					<span class="chips">
+						{#if level}<LevelChip level={level.level} bind:open={levelOpen} controls={`${hid}-level`} />{/if}
+						{#if knewIt}<span class="dx-chip" style:--tone="var(--dx-accent-ink)" title="You said you know it; Prove it confirms it">knew it</span>{/if}
+						{#if unit.struggling}
+							<span class="dx-chip" style:--tone="var(--dx-a2)" title="You said this one is hard for you: the plan teaches it earlier and the tutor starts here"
+								><span class="dx-dot" aria-hidden="true"></span>struggling</span
+							>
+						{/if}
 					</span>
-					{#if knewIt}<span class="dx-chip" style:--tone="var(--dx-accent-ink)" title="You said you know it; Prove it confirms it">knew it</span>{/if}
-					{#if unit.struggling}
-						<span class="dx-chip" style:--tone="var(--dx-a2)" title="You said this one is hard for you: the plan teaches it earlier and the tutor starts here"
-							><span class="dx-dot" aria-hidden="true"></span>struggling</span
-						>
-					{/if}
-				</span>
+				{/if}
 				<h1 class="dx-title name">{unit.title}</h1>
 				<span class="dx-faint line">{aboutLine(unit, quick)}</span>
 			</div>
 			<div class="go">
-				{#if opts.flashcards}
-					<Button size="lg" disabled={!st?.cardsTotal} title={st?.cardsTotal ? (due ? 'Its cards ready to review' : 'Its cards, ready or not') : 'No cards yet'} onclick={review}>
-						{#snippet icon()}<Layers />{/snippet}
-						{due ? 'Review · ready' : 'Review'}
+				{#if next}
+					{@const n = NEXT[next.key]}
+					{@const off = n.agents && agentOff}
+					<Button variant="primary" busy={taking} disabled={off} title={off ? 'The agents are off' : n.about} onclick={() => void take(next)}>
+						{#snippet icon()}<n.icon />{/snippet}
+						{next.label}
 					</Button>
 				{/if}
-				{#if knewIt}
-					<!-- you said you know it: proving it is the step, the lesson the other way -->
-					<Button variant="primary" size="lg" disabled={agentOff} title={agentOff ? 'The agents are off' : 'Pass a short quiz and it counts as mastered'} onclick={() => newQuiz(store, 'placement', [unitId])}>
-						{#snippet icon()}<BadgeCheck />{/snippet}
-						Prove it
-					</Button>
-				{/if}
-				<Button
-					variant={knewIt ? 'secondary' : 'primary'}
-					size="lg"
-					disabled={agentOff && !tutorChat}
-					title={agentOff && !tutorChat ? 'The agents are off' : tutorChat ? 'Back to your lesson on it, in the dock' : 'A lesson in the dock, at your pace'}
-					onclick={() => void learnWithTutor(store, unitId)}
-				>
-					{#snippet icon()}<GraduationCap />{/snippet}
-					{tutorChat ? 'Continue' : 'Learn'}
-				</Button>
+				<UnitMenu label="More" icon={Ellipsis} items={more} />
 			</div>
 		</header>
-		<Staircase {store} unitId={unit.id} />
+		{#if levelOpen}<div id={`${hid}-level`}><Staircase {store} unitId={unit.id} /></div>{/if}
 
-		<div class="cols">
-			<UnitOutline notes={outlined} goals={unit.objectives} covered={notes?.check?.covered ?? null} cards={cardCount} read={notes?.check?.read ?? []} />
-			<div class="main">
-				{#if status === 'locked' && blockers.length}
-					<section class="why" aria-labelledby={`${hid}-why`}>
-						<p id={`${hid}-why`}><Lock size={13} aria-hidden="true" /><strong>Locked until you master {@render unitLinks(blockers)}.</strong></p>
-						<p class="dx-soft">
-							Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it{#if placing}, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}{/if}.{#if g.course.settings.gating === 'auto' && exam}
-								If time gets short before the exam, it opens on its own with a quick refresher first.{/if}
-						</p>
-					</section>
-				{:else if blockers.length && !proven}
-					<p class="dx-hint">
-						Open early: {@render unitLinks(blockers)}
-						{blockers.length === 1 ? 'isn’t' : 'aren’t'} mastered yet{g.course.settings.gating === 'soft' ? ', so it may help to learn first.' : ', so the lesson starts with a quick refresher.'}
-					</p>
-				{/if}
+		{#if status === 'locked' && blockers.length}
+			<section class="why" aria-labelledby={`${hid}-why`}>
+				<p id={`${hid}-why`}><Lock size={13} aria-hidden="true" /><strong>Locked until you master {@render unitLinks(blockers)}.</strong></p>
+				<p class="dx-soft">
+					Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it{#if placing}, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}{/if}.{#if g.course.settings.gating === 'auto' && exam}
+						If time gets short before the exam, it opens on its own with a quick refresher first.{/if}
+				</p>
+			</section>
+		{:else if blockers.length && !proven}
+			<p class="dx-hint">
+				Open early: {@render unitLinks(blockers)}
+				{blockers.length === 1 ? 'isn’t' : 'aren’t'} mastered yet{g.course.settings.gating === 'soft' ? ', so it may help to learn first.' : ', so the lesson starts with a quick refresher.'}
+			</p>
+		{/if}
 
-				{#if unit.summary}
-					<div class="summary"><Markdown text={unit.summary} /></div>
-				{:else if !unit.objectives.length}
-					<p class="dx-hint">Nothing written yet. <button type="button" class="dx-link" onclick={() => (editing = true)}>Add a summary</button></p>
-				{/if}
-
-				<UnitNotes {store} {unitId} {notes} {parsed} bind:form {agentOff} />
-
-				{#if opts.flashcards}<div id="cards" class="anchor"><UnitCards {store} {unit} bind:adding /></div>{/if}
+		{#if unit.summary}
+			<div class="sum">
+				<div class="summary" class:clamp={!summaryOpen} {@attach measure}><Markdown text={unit.summary} /></div>
+				{#if clamped || summaryOpen}<button type="button" class="dx-link more" aria-expanded={summaryOpen} aria-label="The whole summary" onclick={() => (summaryOpen = !summaryOpen)}>{summaryOpen ? 'Less' : 'More'}</button>{/if}
 			</div>
+		{:else if !unit.objectives.length}
+			<p class="dx-hint">Nothing written yet. <button type="button" class="dx-link" onclick={() => (editing = true)}>Add a summary</button></p>
+		{/if}
 
-			<aside class="side">
-				{#if opts.flashcards}
-					<section class="recall" aria-labelledby={`${hid}-recall`}>
-						<h2 id={`${hid}-recall`} class="dx-label">Your recall</h2>
-						<div class="figure-row">
-							<span class="dx-figure">{st?.recall != null ? pct(st.recall) : '–'}</span>
-							<span class="dx-soft">{recallWords(st?.recall)}</span>
-						</div>
-						<Meter
-							value={st?.recall ?? 0}
-							mark={target}
-							color={status === 'fading' ? ink.a2 : undefined}
-							label={`Recall ${st?.recall != null ? pct(st.recall) : 'not measured yet'}, target ${pct(target)}`}
-						/>
-						<p class="dx-faint small">{recallNote(st, exam)}</p>
-					</section>
-				{/if}
+		{#if goals.length}<UnitGoals rows={goals} />{/if}
+		<UnitParts {parts} cards={cardCount} />
 
-				<UnitMistakes {store} {unitId} />
+		<UnitNotes {store} {unitId} {notes} {parsed} bind:form {agentOff} />
 
-				{#if placing}
-					<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>
-						<h2 id={`${hid}-prior`} class="dx-label">What you knew before</h2>
-						{#if prior}
-							<p class="small dx-soft">{prior.text}</p>
-							{#if prior.objectives.length}
-								<ul class="missed small">
-									{#each prior.objectives as o, i (i)}<li><Markdown text={o} inline /></li>{/each}
-								</ul>
-							{/if}
-						{:else}
-							<p class="small dx-soft">Not checked yet. <button type="button" class="dx-link" onclick={() => void check([unitId])}>Find what you know</button> asks a few questions about it.</p>
+		{#if opts.flashcards}<div id="cards"><UnitCards {store} {unit} bind:adding /></div>{/if}
+
+		<div class="info">
+			{#if opts.flashcards}
+				<section class="recall" aria-labelledby={`${hid}-recall`}>
+					<h2 id={`${hid}-recall`} class="dx-label">Your recall</h2>
+					<div class="figure-row">
+						<span class="dx-figure">{st?.recall != null ? pct(st.recall) : '–'}</span>
+						<span class="dx-soft">{recallWords(st?.recall)}</span>
+					</div>
+					<Meter
+						value={st?.recall ?? 0}
+						mark={target}
+						color={status === 'fading' ? ink.a2 : undefined}
+						label={`Recall ${st?.recall != null ? pct(st.recall) : 'not measured yet'}, target ${pct(target)}`}
+					/>
+					<p class="dx-faint small">{recallNote(st, exam)}</p>
+				</section>
+			{/if}
+
+			<UnitMistakes {store} {unitId} />
+
+			{#if placing}
+				<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>
+					<h2 id={`${hid}-prior`} class="dx-label">What you knew before</h2>
+					{#if prior}
+						<p class="small dx-soft">{prior.text}</p>
+						{#if prior.objectives.length}
+							<ul class="missed small">
+								{#each prior.objectives as o, i (i)}<li><Markdown text={o} inline /></li>{/each}
+							</ul>
 						{/if}
-						{#if unit.prior && !proven}
-							<div class="change" aria-busy={priorBusy || undefined}>
-								<Segmented options={LEVELS} value={unit.prior.level} onchange={setPrior} label="What you know of this unit" />
-							</div>
-						{/if}
-					</section>
-				{/if}
-
-				{#if planned}
-					<section class="block" aria-labelledby={`${hid}-planned`}>
-						<h2 id={`${hid}-planned`} class="dx-label">Before the exam</h2>
-						<p class="small dx-soft"><b>{planned.head}.</b> {planned.text}</p>
-						<UnitFlags {store} {unitId} />
-					</section>
-				{/if}
-
-				<section class="block" aria-labelledby={`${hid}-sources`}>
-					<h2 id={`${hid}-sources`} class="dx-label">Sources</h2>
-					{#if refs.length}
-						<ul class="refs">
-							{#each refs as r, i (i)}
-								<li>
-									<a class="ref dx-dith" href={api.sourceUrl(r.sourceId)} target="_blank" rel="noreferrer">
-										<span class="icon"><SourceMark source={r.source} /></span>
-										<span class="where">
-											<span class="src">{r.source?.name ?? 'A removed source'}</span>
-											{#if r.locator}<span class="dx-faint small">{r.locator}</span>{/if}
-										</span>
-									</a>
-								</li>
-							{/each}
-						</ul>
 					{:else}
-						<p class="small dx-faint">No sources linked to it.</p>
+						<p class="small dx-soft">Not checked yet. <button type="button" class="dx-link" onclick={() => void check([unitId])}>Find what you know</button> asks a few questions about it.</p>
+					{/if}
+					{#if unit.prior && !proven}
+						<div class="change" aria-busy={priorBusy || undefined}>
+							<Segmented options={LEVELS} value={unit.prior.level} onchange={setPrior} label="What you know of this unit" />
+						</div>
 					{/if}
 				</section>
+			{/if}
 
-				{#if g.units.length > 1}
-					<section class="block" aria-labelledby={`${hid}-map`}>
-						<div class="label-row">
-							<h2 id={`${hid}-map`} class="dx-label">On the map</h2>
-							<button type="button" class="dx-link change-links" onclick={() => (linking = true)}>Change</button>
-						</div>
-						<p class="dx-soft small">
-							{#if needs.length}Needs <b>{@render unitLinks(needs, blockers)}</b> first.{:else}Nothing needs to come first.{/if}
-							{#if unlocks.length}Unlocks <b>{@render unitLinks(unlocks)}</b>.{:else}It unlocks nothing yet.{/if}
-						</p>
-					</section>
+			{#if planned}
+				<section class="block" aria-labelledby={`${hid}-planned`}>
+					<h2 id={`${hid}-planned`} class="dx-label">Before the exam</h2>
+					<p class="small dx-soft"><b>{planned.head}.</b> {planned.text}</p>
+					<UnitFlags {store} {unitId} />
+				</section>
+			{/if}
+
+			{#if notes?.check?.read.length}
+				<section class="block" aria-labelledby={`${hid}-read`}>
+					<h2 id={`${hid}-read`} class="dx-label">Notes written from</h2>
+					<ul class="read">
+						{#each notes.check.read as r, i (i)}<li>{r}</li>{/each}
+					</ul>
+				</section>
+			{/if}
+
+			<section class="block" aria-labelledby={`${hid}-sources`}>
+				<h2 id={`${hid}-sources`} class="dx-label">Sources</h2>
+				{#if refs.length}
+					<ul class="refs">
+						{#each refs as r, i (i)}
+							<li>
+								<a class="ref dx-dith" href={api.sourceUrl(r.sourceId)} target="_blank" rel="noreferrer">
+									<span class="icon"><SourceMark source={r.source} /></span>
+									<span class="where">
+										<span class="src">{r.source?.name ?? 'A removed source'}</span>
+										{#if r.locator}<span class="dx-faint small">{r.locator}</span>{/if}
+									</span>
+								</a>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="small dx-faint">No sources linked to it.</p>
 				{/if}
-			</aside>
+			</section>
+
+			{#if g.units.length > 1}
+				<section class="block" aria-labelledby={`${hid}-map`}>
+					<div class="label-row">
+						<h2 id={`${hid}-map`} class="dx-label">On the map</h2>
+						<button type="button" class="dx-link change-links" onclick={() => (linking = true)}>Change</button>
+					</div>
+					<p class="dx-soft small">
+						{#if needs.length}Needs <b>{@render unitLinks(needs, blockers)}</b> first.{:else}Nothing needs to come first.{/if}
+						{#if unlocks.length}Unlocks <b>{@render unitLinks(unlocks)}</b>.{:else}It unlocks nothing yet.{/if}
+					</p>
+				</section>
+			{/if}
 		</div>
 	{/if}
 </section>
@@ -470,15 +518,23 @@
 		grid-template-columns: minmax(0, 1360px);
 		justify-content: center;
 		align-content: start;
-		gap: 18px;
-		padding: 22px 44px 40px;
+		gap: 26px;
+		/* no padding on top: the bar of parts sticks to the very top of the scroller, and sticking respects it */
+		padding: 0 44px 40px;
+	}
+	/* Narrow: a centred column of readable line length, the maths and figures included */
+	.screen.narrow {
+		grid-template-columns: minmax(0, 740px);
+	}
+	/* a place the page goes to lands under the bar of parts, not behind it */
+	.screen :global(:is(#notes, [data-part], #cards)) {
+		scroll-margin-block-start: 64px;
 	}
 	.top {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
 		min-block-size: var(--dx-tap);
+		padding-block-start: 18px;
 	}
 	.back {
 		display: inline-flex;
@@ -490,37 +546,37 @@
 		inline-size: 16px;
 		block-size: 16px;
 	}
-	.tools {
-		display: flex;
-		gap: 6px;
-	}
 	.gone {
 		display: grid;
 		gap: 10px;
 		padding-block: 40px;
 	}
+	/* two short lines: the chips over the title and the line about it, the step and More beside them */
 	.hero {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: end;
-		gap: 16px 24px;
-		padding-block-end: 22px;
+		gap: 14px 28px;
+		padding-block: 6px 24px;
 		border-block-end: 1px solid var(--dx-line);
 	}
 	.words {
 		flex: 1 1 320px;
 		display: grid;
 		justify-items: start;
-		gap: 8px;
+		gap: 6px;
 		min-inline-size: 0;
 	}
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 6px;
+		margin-block-end: 6px;
 	}
 	.name {
-		font-size: 34px;
+		margin: 0;
+		font-size: 26px;
 	}
 	.line {
 		font-size: 14px;
@@ -528,34 +584,55 @@
 	.go {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 10px;
-	}
-	/* the outline, then the notes and cards, then the side */
-	.cols {
-		display: grid;
-		grid-template-columns: 200px minmax(0, 1fr) 320px;
-		align-items: start;
-		gap: 40px;
-		padding-block-start: 6px;
-	}
-	.anchor {
-		scroll-margin-block-start: 16px;
-	}
-	.main,
-	.side {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		align-content: start;
-		gap: 28px;
-		min-inline-size: 0;
+		align-items: center;
+		gap: 8px;
 	}
 	.block {
 		display: grid;
 		gap: 10px;
+		align-content: start;
+	}
+	.sum {
+		display: grid;
+		justify-items: start;
+		gap: 2px;
 	}
 	.summary {
 		font-size: 15.5px;
 		line-height: 1.6;
+	}
+	.summary :global(p) {
+		margin: 0;
+	}
+	.clamp {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.more {
+		font-size: 12px;
+	}
+	/* the facts about it, side by side at the end */
+	.info {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+		align-items: start;
+		gap: 32px 40px;
+		margin-block-start: 20px;
+		padding-block-start: 32px;
+		border-block-start: 1px solid var(--dx-line);
+	}
+	.read {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+		font: 12px var(--dx-mono);
+		color: var(--dx-accent-ink);
+		overflow-wrap: anywhere;
 	}
 	.why {
 		display: grid;
@@ -662,39 +739,20 @@
 	a.waiting {
 		text-decoration-color: var(--dx-a2);
 	}
-	/* the side goes under the notes, beside the outline still */
 	@container (max-width: 1180px) {
-		.cols {
-			grid-template-columns: 180px minmax(0, 1fr);
-			gap: 32px;
-		}
-		.side {
-			grid-column: 2;
-		}
 		.screen {
 			padding-inline: 28px;
 		}
 	}
-	/* narrow: one column; the outline above the notes, no longer pinned */
-	@container (max-width: 760px) {
-		.cols {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 28px;
-		}
-		.side {
-			grid-column: auto;
-		}
-		.cols > :global(.rail) {
-			position: static;
-			max-block-size: none;
-		}
-	}
 	@container (max-width: 600px) {
 		.screen {
-			padding: 14px 14px 32px;
+			padding: 0 14px 32px;
+		}
+		.top {
+			padding-block-start: 10px;
 		}
 		.name {
-			font-size: 28px;
+			font-size: 23px;
 		}
 		.go {
 			inline-size: 100%;

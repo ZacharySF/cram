@@ -9,7 +9,7 @@ import type { Card, Course, Unit, UnitLevel, UnitNotes, UnitState, WeakObjective
 import { parseNotes, type Notes } from '#lib/components/unit/notes.ts';
 import { aboutLine } from '#lib/components/unit/unit.ts';
 import { needs } from '#lib/levels.ts';
-import { goalRows, nextStep } from './goals.ts';
+import { goalRows, nextStep } from '#lib/components/unit/goals.ts';
 
 const COURSE: Course = {
 	"id": "lab-math-151-unit",
@@ -870,7 +870,7 @@ export const ABOUT = aboutLine(UNIT, false);
 export const GOALS = goalRows(UNIT.objectives, PARSED.parts, SCORES, UNIT.id);
 /** he said he knows it and it isn't proven: the page's "knew it" chip; no lesson started on it */
 export const KNEW_IT = UNIT.prior?.level === 'known' && !UNIT.testedOut && UNIT.masteredAt === null;
-export const NEXT = nextStep({ due: STATE.cardsDue, level: LEVEL, started: false, knewIt: KNEW_IT, proven: false });
+export const NEXT = nextStep({ due: STATE.cardsDue, level: LEVEL, started: false, knewIt: KNEW_IT, proven: false, cards: true });
 const need = needs(LEVEL);
 /** what the next level still needs, short ("3 more right to Level 1") and as the staircase says it */
 export const LEVEL_SHORT = `${need.rights} more right to Level ${LEVEL.level + 1}`;

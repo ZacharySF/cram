@@ -11,6 +11,7 @@
 	import CardAsk from '#lib/components/CardAsk.svelte';
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import SureRail, { nudge, sureLevel } from '#lib/components/study/SureRail.svelte';
+	import FlipCard from '#lib/components/study/FlipCard.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CheckResult, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
@@ -28,7 +29,8 @@
 	/**
 	 * Review in focus: the card fills the page, a full-width row of keys runs under it, no chrome but a thin dithered
 	 * progress line. Say how sure on the 1–10 rail when asked (1–9, 0 for 10, or ← →), type the answer when the card
-	 * wants it, Space reveals, then grade: Again (1) / Good (2), with Hard (Shift 1) and Easy (Shift 2) one key away.
+	 * wants it, Space turns the card over to the answer, then grade: Again (1) / Good (2), with Hard (Shift 1) and Easy
+	 * (Shift 2) one key away; focus goes to the grades.
 	 * Lapsed cards come back before the end. The end is in words. Comfort settings: Short bursts break between cards;
 	 * Focus mode leaves the card alone (no study-together bar or chat), Esc the way out.
 	 */
@@ -263,7 +265,7 @@
 <svelte:window onkeydown={key} />
 <svelte:head><title>Review · {course.title}</title></svelte:head>
 
-<div class="focus">
+<div class="focus review">
 	<div class="progress" role="progressbar" aria-label="Session progress" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={at}>
 		<div class="bar" style:inline-size={`${progress * 100}%`}><DitherFill ramp="right" from={0.3} to={1} cell={2} colors={ink.sweep} /></div>
 	</div>
@@ -334,50 +336,66 @@
 		{:else if item && card}
 			{#key `${at}-${card.id}`}
 				<div class="deck" in:dissolve={{ duration: 200 }}>
-					<article class="card dx-pane">
-						<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
-						<div class="front"><Markdown text={card.kind === 'cloze' ? (revealed ? clozeShow(card.front) : clozeHide(card.front)) : card.front} /></div>
+					<FlipCard card={`${at}-${card.id}`} {revealed}>
+						{#snippet front()}
+							<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
+							<div class="question"><Markdown text={card.kind === 'cloze' ? clozeHide(card.front) : card.front} /></div>
 
-						{#if !revealed && askSure}
-							<SureRail size="large" bind:value={sure} label="How sure are you, before you look?" />
-						{/if}
+							{#if askSure}
+								<SureRail size="large" bind:value={sure} label="How sure are you, before you look?" />
+							{/if}
 
-						{#if typed && !revealed}
-							<div class="answer">
-								<textarea
-									bind:this={answer}
-									class="dx-textarea"
-									bind:value={response}
-									use:codeTyping={code}
-									rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
-									placeholder={needSure ? 'First, how sure are you?' : code ? 'Write it like code. Ctrl Enter checks.' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
-									disabled={needSure}
-									aria-label="Your answer"
-								></textarea>
-								{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
-							</div>
-						{/if}
+							{#if typed}
+								<div class="answer">
+									<textarea
+										bind:this={answer}
+										class="dx-textarea"
+										bind:value={response}
+										use:codeTyping={code}
+										rows={card.kind === 'basic' || card.kind === 'cloze' ? 2 : 5}
+										placeholder={needSure ? 'First, how sure are you?' : code ? 'Write it like code. Ctrl Enter checks.' : card.kind === 'problem' ? 'Work it out. Steps count.' : card.kind === 'explain' ? 'Explain it in your own words' : 'Your answer'}
+										disabled={needSure}
+										aria-label="Your answer"
+									></textarea>
+									{#if checkError}<div class="dx-error" role="alert"><span>Couldn’t check it: {checkError}</span><button type="button" class="dx-link" onclick={runCheck}>Try again</button><button type="button" class="dx-link" onclick={reveal}>Grade it myself</button></div>{/if}
+								</div>
+							{/if}
+						{/snippet}
+						{#snippet back()}
+							<!-- what was asked stays on top, small; a cloze is its own answer, filled in -->
+							{#if card.kind === 'cloze'}
+								<div class="question"><Markdown text={clozeShow(card.front)} /></div>
+							{:else}
+								<div class="asked"><Markdown text={card.front} /></div>
+							{/if}
+							{#if check}
+								<p class="verdict {check.verdict}">
+									<strong>{check.verdict === 'correct' ? 'Right' : check.verdict === 'partial' ? 'Partly' : 'Not quite'}.</strong>
+									{check.feedback}
+								</p>
+							{/if}
+							{#if response.trim() && typed}
+								<div class="yours"><span class="dx-label">You wrote</span><Markdown text={code ? asCode(response) : response} /></div>
+							{/if}
+							{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
+							{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
+							{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
+						{/snippet}
+					</FlipCard>
 
-						{#if revealed}
-							<div class="back" in:dissolve={{ duration: 220 }}>
-								{#if check}
-									<p class="verdict {check.verdict}">
-										<strong>{check.verdict === 'correct' ? 'Right' : check.verdict === 'partial' ? 'Partly' : 'Not quite'}.</strong>
-										{check.feedback}
-									</p>
-								{/if}
-								{#if response.trim() && typed}
-									<div class="yours"><span class="dx-label">You wrote</span><Markdown text={code ? asCode(response) : response} /></div>
-								{/if}
-								{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
-								{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
-								{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
-							</div>
-						{/if}
-					</article>
-
-					{#if revealed}
-						<div class="keys rate" role="group" aria-label="How well did you remember?">
+					<!-- both rows of keys lie in one place, the one for now on top, so the card keeps its height when it turns -->
+					<div class="controls">
+						<div
+							class="keys rate"
+							class:unseen={!revealed}
+							inert={!revealed}
+							role="group"
+							aria-label="How well did you remember?"
+							tabindex="-1"
+							{@attach (n) => {
+								if (revealed) n.focus({ preventScroll: true });
+							}}
+						>
 							{#each KEYS as k (k.rating)}
 								<button type="button" class="key dx-dith" class:minor={k.minor} class:on={check?.suggested === k.rating} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
 									<span class="name">{RATING_LABEL[k.rating]}</span>
@@ -386,39 +404,41 @@
 								</button>
 							{/each}
 						</div>
-						{#if gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
-						<button type="button" class="dx-link change" onclick={() => (changing = true)}>Change this card</button>
-						{#if changing}
-							<CardAsk
-								{store}
-								{card}
-								unitTitle={item.unitTitle}
-								onclose={() => (changing = false)}
-								onsaved={(c) => {
-									items[at] = { ...item, card: c };
-								}}
-							/>
+						{#if typed}
+							<div class="keys two" class:unseen={revealed} inert={revealed}>
+								<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
+									<span class="name">{checking ? 'Checking…' : 'Check'}</span>
+									<kbd>enter</kbd>
+									<span class="when dx-label">{needSure ? 'first, how sure? 1 to 0' : 'compare with the answer'}</span>
+								</button>
+								<button type="button" class="key minor dx-dith" disabled={needSure} onclick={reveal}>
+									<span class="name">Just show me</span>
+									<span class="when dx-label">and grade it yourself</span>
+								</button>
+							</div>
+						{:else}
+							<div class="keys" class:unseen={revealed} inert={revealed}>
+								<button type="button" class="key dx-dith" disabled={needSure} onclick={reveal}>
+									<span class="name">Show the answer</span>
+									<kbd>space</kbd>
+									<span class="when dx-label">{needSure ? 'first, how sure? press 1 to 0' : 'then say how well you knew it'}</span>
+								</button>
+							</div>
 						{/if}
-					{:else if typed}
-						<div class="keys two">
-							<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
-								<span class="name">{checking ? 'Checking…' : 'Check'}</span>
-								<kbd>enter</kbd>
-								<span class="when dx-label">{needSure ? 'first, how sure? 1 to 0' : 'compare with the answer'}</span>
-							</button>
-							<button type="button" class="key minor dx-dith" disabled={needSure} onclick={reveal}>
-								<span class="name">Just show me</span>
-								<span class="when dx-label">and grade it yourself</span>
-							</button>
-						</div>
-					{:else}
-						<div class="keys">
-							<button type="button" class="key dx-dith" disabled={needSure} onclick={reveal}>
-								<span class="name">Show the answer</span>
-								<kbd>space</kbd>
-								<span class="when dx-label">{needSure ? 'first, how sure? press 1 to 0' : 'then say how well you knew it'}</span>
-							</button>
-						</div>
+					</div>
+					{#if revealed && gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
+					<!-- there before the answer too, unseen, for the same reason -->
+					<button type="button" class="dx-link change" class:unseen={!revealed} inert={!revealed} onclick={() => (changing = true)}>Change this card</button>
+					{#if changing}
+						<CardAsk
+							{store}
+							{card}
+							unitTitle={item.unitTitle}
+							onclose={() => (changing = false)}
+							onsaved={(c) => {
+								items[at] = { ...item, card: c };
+							}}
+						/>
 					{/if}
 				</div>
 			{/key}
@@ -428,6 +448,10 @@
 </div>
 
 <style>
+	/* a card turning to a shorter or taller side may add or drop the scrollbar: its room stays, so nothing shifts sideways */
+	:global(html:has(.focus.review)) {
+		scrollbar-gutter: stable;
+	}
 	.focus {
 		min-block-size: 100dvh;
 		display: flex;
@@ -480,17 +504,22 @@
 	.change {
 		justify-self: center;
 	}
-	.card {
+	.controls {
 		display: grid;
-		align-content: center;
-		gap: 30px;
-		padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 56px);
-		background: var(--dx-pane-solid);
+	}
+	.controls > .keys {
+		grid-area: 1 / 1;
+	}
+	.unseen {
+		visibility: hidden;
+	}
+	.rate:focus {
+		outline: none;
 	}
 	.meta {
 		margin-block-end: -14px;
 	}
-	.front {
+	.question {
 		font-size: clamp(24px, 2.8vw, 40px);
 		line-height: 1.25;
 		letter-spacing: -0.01em;
@@ -510,11 +539,12 @@
 		align-items: center;
 		gap: 12px;
 	}
-	.back {
-		display: grid;
-		gap: 20px;
-		padding-block-start: 30px;
-		border-block-start: 1px solid var(--dx-line-2);
+	.asked {
+		padding-block-end: 20px;
+		border-block-end: 1px solid var(--dx-line-2);
+		font-size: clamp(15px, 1.3vw, 18px);
+		line-height: 1.45;
+		color: var(--dx-ink-3);
 	}
 	.answertext {
 		font-size: clamp(19px, 2.1vw, 30px);
@@ -641,15 +671,11 @@
 		.stage {
 			padding-block: 8px 24px;
 		}
-		.card {
-			gap: 22px;
-		}
 		.meta {
 			margin-block-end: -8px;
 		}
-		.back {
-			gap: 14px;
-			padding-block-start: 20px;
+		.asked {
+			padding-block-end: 14px;
 		}
 		.keys {
 			gap: 6px;

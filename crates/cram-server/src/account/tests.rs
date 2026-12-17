@@ -872,3 +872,25 @@ async fn the_browser_uploads_reads_and_removes_the_photo() {
     assert_eq!(http.get(&photo).send().await.expect("get").status(), StatusCode::NOT_FOUND);
     cleanup(&app);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lookup_that_lands_late_never_overwrites_a_newer_profile() {
+    let (w, _, base) = spawn_worker().await;
+    let app = app(&base, "late");
+    signed_in(&app, &w).await;
+    let seen = app.db.call(|c| db::account(c)).await.expect("row").me.expect("me");
+    // While a lookup that started earlier is still out, the learner's upload saves a newer profile.
+    let newer = Me { picture: "https://cram.test/v1/users/u1/photo?v=1".into(), ..seen.clone() };
+    let n = newer.clone();
+    app.db.call(move |c| db::set_me(c, &n)).await.expect("set");
+    // The lookup lands with what the service said before the upload: it is dropped.
+    let stale = Me { name: "From before".into(), ..seen.clone() };
+    let (k, s) = (seen.clone(), stale.clone());
+    assert!(!app.db.call(move |c| db::refresh_me(c, Some(&k), &s)).await.expect("refresh"), "a late lookup is dropped");
+    assert_eq!(app.db.call(|c| db::account(c)).await.expect("row").me, Some(newer.clone()));
+    // A lookup that started after the upload lands.
+    let (k, s) = (newer.clone(), stale.clone());
+    assert!(app.db.call(move |c| db::refresh_me(c, Some(&k), &s)).await.expect("refresh"));
+    assert_eq!(app.db.call(|c| db::account(c)).await.expect("row").me, Some(stale));
+    cleanup(&app);
+}

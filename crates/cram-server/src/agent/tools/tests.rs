@@ -89,6 +89,7 @@ async fn checkpoint(app: &Arc<App>) -> (Course, Unit, Quiz) {
         config,
         status: QuizStatus::Ready,
         plan: Vec::new(),
+        flagged: Vec::new(),
         questions: vec![
             question(1, "Differentiate a composition"),
             question(2, "Differentiate a composition"),

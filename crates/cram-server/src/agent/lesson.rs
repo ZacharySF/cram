@@ -442,6 +442,7 @@ mod tests {
             ask_confidence: true,
             ask_thinking: true,
             reply: None,
+            flagged: false,
             answer: None,
             explanation: None,
         }
@@ -847,6 +848,7 @@ mod tests {
             ask_confidence: true,
             ask_thinking: false,
             reply: None,
+            flagged: false,
             answer: None,
             explanation: None,
         });

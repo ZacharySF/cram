@@ -117,13 +117,18 @@ fn band_of(score: f64, evidence: u32, started: bool, mastered: bool) -> Readines
     }
 }
 
-/// Per unit: the mean score of its graded questions in the latest finished quiz of this course that asked any, and
-/// how many there were.
+/// Per unit: the mean score of its graded questions (flagged ones left out) in the latest finished quiz of this course
+/// that asked any, and how many there were.
 fn latest_quiz_scores<'a>(view: &CourseView, quizzes: &'a [Quiz]) -> HashMap<&'a str, (f64, u32)> {
     let mut latest: HashMap<&str, (f64, u32, Ms, &str)> = HashMap::new();
     for q in quizzes.iter().filter(|q| q.course_id == view.course.id) {
         let Some(at) = q.finished_at else { continue };
-        let unit_of: HashMap<&str, &str> = q.questions.iter().map(|x| (x.id.as_str(), x.unit_id.as_str())).collect();
+        let unit_of: HashMap<&str, &str> = q
+            .questions
+            .iter()
+            .filter(|x| crate::quiz::counts(q, &x.id))
+            .map(|x| (x.id.as_str(), x.unit_id.as_str()))
+            .collect();
         let mut sums: HashMap<&str, (f64, u32)> = HashMap::new();
         for a in &q.answers {
             if let (Some(score), Some(unit)) = (a.score, unit_of.get(a.question_id.as_str())) {
@@ -179,6 +184,7 @@ mod tests {
                 })
                 .collect(),
             plan: Vec::new(),
+            flagged: Vec::new(),
             answers: scores
                 .iter()
                 .enumerate()
@@ -280,6 +286,15 @@ mod tests {
             [("a", ReadinessBand::Strong), ("b", ReadinessBand::Shaky), ("c", ReadinessBand::NotStarted)]
         );
         assert!(close(r.units[1].score, 0.5));
+    }
+
+    #[test]
+    fn a_flagged_question_is_no_evidence() {
+        let units = [unit("a", "M", 2, NOW)];
+        let mut q = quiz("q", NOW - DAY, &[("a", 1.0), ("a", 0.0)]);
+        q.flagged = vec!["q-1".into()];
+        let (_, per) = run(&units, &[], &[q], &[]);
+        assert_eq!(per["a"].0, 1.0, "the flagged miss doesn't pull the unit down");
     }
 
     #[test]

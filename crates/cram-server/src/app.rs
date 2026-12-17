@@ -148,7 +148,7 @@ pub fn checkpoints(quizzes: &[Quiz]) -> Vec<CheckpointResult> {
             let scores: Vec<f64> = q
                 .questions
                 .iter()
-                .filter(|x| &x.unit_id == unit_id)
+                .filter(|x| &x.unit_id == unit_id && cram_core::quiz::counts(q, &x.id))
                 .filter_map(|x| q.answers.iter().find(|a| a.question_id == x.id).and_then(|a| a.score))
                 .collect();
             let unit_score = if scores.is_empty() { score } else { scores.iter().sum::<f64>() / scores.len() as f64 };

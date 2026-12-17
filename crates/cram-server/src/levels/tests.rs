@@ -93,6 +93,7 @@ async fn take(app: &Arc<App>, course: &Course, unit: &Unit, answers: &[(Question
         status: QuizStatus::Grading,
         questions: answers.iter().map(|(q, ..)| q.clone()).collect(),
         plan: vec![],
+        flagged: Vec::new(),
         answers: answers
             .iter()
             .map(|(q, right, sure)| Answer {

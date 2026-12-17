@@ -77,14 +77,14 @@ pub struct QuestionResult {
 }
 
 /// The unit's questions in a finished quiz, in teaching order: by focus, a comment that asks something first, then
-/// quiz order. Answers still being graded are left out.
+/// quiz order. Answers still being graded, and flagged questions, are left out.
 pub fn results(quiz: &Quiz, unit_id: &str) -> Vec<QuestionResult> {
     let answers: HashMap<&str, &Answer> = quiz.answers.iter().map(|a| (a.question_id.as_str(), a)).collect();
     let mut out: Vec<QuestionResult> = quiz
         .questions
         .iter()
         .enumerate()
-        .filter(|(_, q)| q.unit_id == unit_id)
+        .filter(|(_, q)| q.unit_id == unit_id && counts(quiz, &q.id))
         .filter_map(|(i, q)| {
             let a = answers.get(q.id.as_str()).copied();
             let score = match a {
@@ -144,13 +144,19 @@ pub fn latest<'a>(quizzes: &'a [Quiz], unit_id: &str) -> Option<&'a Quiz> {
         .max_by_key(|q| (q.finished_at.unwrap_or(q.created_at), q.created_at))
 }
 
+/// Whether a quiz question counts: every one but those the learner flagged as wrong or unclear.
+pub fn counts(quiz: &Quiz, question_id: &str) -> bool {
+    !quiz.flagged.iter().any(|f| f == question_id)
+}
+
 /// Questions the learner was sure about and didn't get fully right, once graded: each comes back as a card
-/// ("You were sure about this one; it comes back soon").
+/// ("You were sure about this one; it comes back soon"). A flagged one doesn't.
 pub fn sure_misses(quiz: &Quiz) -> Vec<&Question> {
     quiz.questions
         .iter()
         .filter(|q| {
-            quiz.answers.iter().any(|a| {
+            counts(quiz, &q.id)
+                && quiz.answers.iter().any(|a| {
                 a.question_id == q.id && a.confidence == Some(Confidence::Sure) && a.score.is_some_and(|s| s < 1.0)
             })
         })
@@ -358,12 +364,13 @@ fn leading_float(s: &str) -> Option<(f64, &str)> {
 
 /// Mean of scores (Pending answers excluded until graded); passed = score ≥ pass_mark when all graded.
 ///
-/// Questions left unanswered count as 0. No questions, or every answer still pending → (None, None).
+/// Questions left unanswered count as 0; flagged ones not at all. No questions that count, or every answer still
+/// pending → (None, None).
 pub fn finalize(quiz: &Quiz) -> (Option<f64>, Option<bool>) {
     let answers: HashMap<&str, _> = quiz.answers.iter().map(|a| (a.question_id.as_str(), a)).collect();
     let mut pending = false;
     let mut scores = Vec::with_capacity(quiz.questions.len());
-    for q in &quiz.questions {
+    for q in quiz.questions.iter().filter(|q| counts(quiz, &q.id)) {
         match answers.get(q.id.as_str()) {
             Some(a) => match a.score {
                 Some(s) if a.graded_by != GradedBy::Pending => scores.push(s.clamp(0.0, 1.0)),
@@ -825,6 +832,7 @@ mod tests {
             config: default_config(QuizKind::Checkpoint, vec!["a".into()], &course),
             status: QuizStatus::Grading,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: (0..questions)
                 .map(|i| Question { id: format!("q{i}"), ..question(QuestionKind::Short, &[], "x", 0.0) })
                 .collect(),
@@ -877,6 +885,24 @@ mod tests {
 
         assert_eq!(finalize(&quiz(0, vec![])), (None, None));
         assert_eq!(finalize(&quiz(1, vec![(0, None, GradedBy::Pending)])), (None, None));
+    }
+
+    #[test]
+    fn flagged_questions_are_left_out_of_the_score() {
+        // q1 answered wrong and q3 never answered, both flagged as wrong or unclear: neither counts.
+        let mut q =
+            quiz(4, vec![(0, Some(1.0), GradedBy::Auto), (1, Some(0.0), GradedBy::Auto), (2, Some(1.0), GradedBy::Auto)]);
+        q.flagged = vec!["q1".into(), "q3".into()];
+        assert_eq!(finalize(&q), (Some(1.0), Some(true)));
+        assert!(counts(&q, "q0") && !counts(&q, "q1"));
+        // A flagged answer still being graded doesn't hold the score back either.
+        let mut pending = quiz(2, vec![(0, Some(1.0), GradedBy::Auto), (1, None, GradedBy::Pending)]);
+        pending.flagged = vec!["q1".into()];
+        assert_eq!(finalize(&pending), (Some(1.0), Some(true)));
+        // Every question flagged: nothing to score.
+        let mut all = quiz(1, vec![(0, Some(0.0), GradedBy::Auto)]);
+        all.flagged = vec!["q0".into()];
+        assert_eq!(finalize(&all), (None, None));
     }
 
     fn config(unit_ids: &[&str], count: u8, include_prereqs: bool, difficulty: Difficulty) -> QuizConfig {
@@ -1247,6 +1273,7 @@ mod results_tests {
             config: default_config(QuizKind::Checkpoint, units.iter().map(|u| (*u).to_owned()).collect(), &course),
             status,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: Vec::new(),
             answers: Vec::new(),
             score: Some(0.5),
@@ -1380,5 +1407,14 @@ mod results_tests {
         let mut grading = quiz.clone();
         grading.answers[0].score = None;
         assert!(!sure_misses(&grading).iter().any(|q| q.id == "q1"), "not until it is graded");
+    }
+
+    #[test]
+    fn a_flagged_question_is_no_card_and_not_in_the_results() {
+        let mut quiz = checkpoint();
+        quiz.flagged = vec!["q1".into()];
+        let misses: Vec<&str> = sure_misses(&quiz).iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(misses, ["q6", "q8"]);
+        assert!(!results(&quiz, "a").iter().any(|r| r.question_id == "q1"));
     }
 }

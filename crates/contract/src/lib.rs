@@ -10,6 +10,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod answer_marks;
+pub use answer_marks::*;
 mod exam_prep;
 pub use exam_prep::*;
 mod levels;
@@ -717,6 +719,10 @@ pub struct Quiz {
     #[serde(default)]
     pub plan: Vec<PlannedQuestion>,
     pub answers: Vec<Answer>,
+    /// Questions the learner flagged as wrong or unclear while taking it, by id: they don't count (not in the score,
+    /// the levels, readiness or the cards from misses) and are never asked again. They can change until it's finished.
+    #[serde(default)]
+    pub flagged: Vec<Id>,
     #[specta(type = Option<Num>)]
     pub score: Option<f64>,
     pub passed: Option<bool>,
@@ -1164,6 +1170,10 @@ pub struct Widget {
     #[serde(default)]
     #[specta(optional)]
     pub explanation: Option<String>,
+    /// The learner flagged it as wrong or unclear once answered: it doesn't count toward levels or readiness, and no
+    /// new one is made like it.
+    #[serde(default)]
+    pub flagged: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -3071,6 +3081,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LevelMove,
         LikeThis,
         MadeQuestion,
+        QuestionFlag,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }
@@ -3378,6 +3389,9 @@ pub struct PrimingSession {
     /// The answer just given, shown graded until the learner goes on (`PrimingNext`), which makes it count. While it
     /// is here no other question can be answered.
     pub feedback: Option<PrimingFeedback>,
+    /// Questions flagged as wrong or unclear in this session, oldest first: never asked again; the flag can come off
+    /// until the session ends.
+    pub flagged: Vec<Id>,
     pub answered: u32,
     /// Rough number of questions left, for "about 6 more".
     pub remaining_estimate: u32,

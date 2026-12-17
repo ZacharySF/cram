@@ -283,7 +283,8 @@ fn insert_try(c: &Connection, a: Answered, clk: Clock) -> ApiResult<Option<Inser
 /// A settled quiz's answers, each a first try of its question (Pretest and Placement quizzes measure what was known
 /// before learning, and don't count). The rule runs once per unit after all its answers are in, so a miss late in the
 /// quiz holds the unit back like an early one; it settles on the unit's first miss (a missed surprise) or else its
-/// last try. Answers whether a twin was queued. Runs in the settling transaction.
+/// last try. A flagged question is no try and gets no twin; a twin CRAM made that was flagged is dropped, so the miss
+/// it was fixing gets a fresh one. Answers whether a twin was queued. Runs in the settling transaction.
 pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
     if matches!(q.config.kind, QuizKind::Pretest | QuizKind::Placement) {
         return Ok(false);
@@ -295,6 +296,10 @@ pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
     // per unit, in question order: the try the rule settles on
     let mut settle_on: Vec<(Id, Inserted)> = Vec::new();
     for question in &q.questions {
+        if !cram_core::quiz::counts(q, &question.id) {
+            c.execute("UPDATE level_twins SET status = ?2 WHERE id = ?1", params![question.id, DROPPED])?;
+            continue;
+        }
         let Some(a) = q.answers.iter().find(|a| a.question_id == question.id) else { continue };
         let Some(score) = a.score else { continue };
         if !unit_exists(c, &question.unit_id)? {
@@ -339,6 +344,20 @@ pub fn record_review(c: &Connection, card: &Card, log: &ReviewLog) -> ApiResult<
         base: None,
     };
     record(c, answered, clk).map(|_| ())
+}
+
+/// A chat question card was flagged: its first tries are forgotten, with the twins they queued that weren't asked yet,
+/// and a card CRAM made is dropped, so the miss it was fixing gets a fresh twin. Taking the flag back records the
+/// answer again (`answered_widget`).
+pub fn forget_widget(c: &Connection, widget_id: &str) -> ApiResult<()> {
+    c.execute(
+        "DELETE FROM level_twins WHERE status IN ('queued', 'ready') \
+         AND root IN (SELECT id FROM level_tries WHERE source = ?1 AND ref = ?2)",
+        params![CHAT, widget_id],
+    )?;
+    c.execute("DELETE FROM level_tries WHERE source = ?1 AND ref = ?2", params![CHAT, widget_id])?;
+    c.execute("UPDATE level_twins SET status = ?2 WHERE id = ?1", params![widget_id, DROPPED])?;
+    Ok(())
 }
 
 /// A chat question card as a quiz question, for twins: a choice card becomes multiple choice, a typed one short answer.
@@ -498,6 +517,7 @@ fn fix_quiz(c: &Connection, unit_id: &str) -> ApiResult<Quiz> {
         status: QuizStatus::Ready,
         questions,
         plan: Vec::new(),
+        flagged: Vec::new(),
         answers: Vec::new(),
         score: None,
         passed: None,
@@ -713,6 +733,9 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
             let quiz = db::quiz(c, &qid)?;
             let base =
                 quiz.questions.iter().find(|q| q.id == quid).cloned().ok_or_else(|| ApiErr::not_found("Question"))?;
+            if !cram_core::quiz::counts(&quiz, &quid) {
+                return Err(ApiErr::conflict("This question is flagged as wrong or unclear: no new one is made like it."));
+            }
             let at = question_level(c, &quiz, &base)?;
             let level = if harder { (at + 1).min(rule::TOP) } else { at };
             let unit_id = base.unit_id.clone();
@@ -788,6 +811,9 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
         .call(move |c| {
             let m = db::message_by_widget(c, &id)?;
             let w = m.widget.ok_or_else(|| ApiErr::not_found("Question"))?;
+            if w.flagged {
+                return Err(ApiErr::conflict("This question is flagged as wrong or unclear: no new one is made like it."));
+            }
             let (key, why) = db::widget_key(c, &id)?
                 .ok_or_else(|| ApiErr::conflict("This question has no answer to check a new one against."))?;
             let chat = db::chat(c, &m.chat_id)?.chat;
@@ -825,6 +851,7 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
                     ask_confidence: true,
                     ask_thinking: false,
                     reply: None,
+                    flagged: false,
                     answer: None,
                     explanation: None,
                 };

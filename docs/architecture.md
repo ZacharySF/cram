@@ -623,7 +623,14 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   (`voice.rs`, prompt `voice_writer.md`) gets 18 sample pages of a book and answers with `submit_voice`
   (`WRITE_TIMEOUT`, two chances to fix a card missing a part); the card it writes is added to the tutor's, guide's,
   quiz writer's and question maker's system prompts and the notes writer's message, each behind its switch (see
-  [voice.md](voice.md)).
+  [voice.md](voice.md)). The **title writer** (`titles.rs`, prompt `title_writer.md`) runs once per course at startup
+  while omp is available, only when a unit title or module name breaks the short-title rule (below): it gets the
+  course's modules and units (summaries, objectives, the long ones marked) and answers with `submit_titles`
+  (`--thinking low`, 5 min, two chances to fix an answer that breaks the rule, leaves one out or repeats a name).
+  Module numbers ("3.") are kept. A good answer is applied to units still named as asked, keeping pretest questions and
+  cram sheet sections fresh (`priming::renamed`) and renaming chats still named for their units; then the course is
+  marked (`courses.titles_checked_at`, migration 041) so it never runs again. A failed run changes nothing and tries
+  again at the next start.
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
@@ -654,8 +661,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `course_overview` | all | Course, exam date, days left, units with status/mastery/recall, prereqs, sources (id, name, kind, path, priority, the learner's note). |
 | `unit_detail` `{unitId}` | all | Unit, its cards, checkpoint history, its latest finished quiz in full (`latestQuiz`: `quiz::results` plus `comesBack` for sure misses already carded, counts per focus), weak objectives, recent mistakes and confident errors, its prior, Find what you know answers with notes, and the questions the learner said they're `struggling` with. |
 | `learner_profile` | all | Calibration, recent mistakes, leeches, what is due, plan for today. |
-| `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. |
-| `update_unit` `{unitId, ...UnitPatch, replaceSourceRefs?}` | builder, guide, tutor | Edits a unit; `sourceRefs` are added to the unit's own unless `replaceSourceRefs` is set. |
+| `create_units` `{units:[{key,title,summary,objectives,estMinutes,weight,module,sourceRefs:[{sourceId,locator}]}], prereqs:[{from,to}]}` | builder, guide | Creates units; `from`/`to` accept new keys or existing ids/titles. Cycles rejected per edge with a message. A title or module breaking the short-title rule refuses the whole call. |
+| `update_unit` `{unitId, ...UnitPatch, replaceSourceRefs?}` | builder, guide, tutor | Edits a unit; `sourceRefs` are added to the unit's own unless `replaceSourceRefs` is set. Refused when a new title or module breaks the short-title rule. |
 | `add_link` `{url, title, unitId?, locator?}` | builder, guide | Adds a public web page or video as a source (the one link check), and with `unitId` cites it on that unit. |
 | `delete_unit` `{unitId}` | builder, guide | Removes it. |
 | `link_prereqs` / `unlink_prereqs` `{edges:[{from,to}]}` | builder, guide | Edits edges. |
@@ -672,6 +679,12 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
 | `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
 | `submit_card` `{kind, front, back, explanation, hint}` | card_writer | Delivers a rewritten card (shown before/after, not saved). |
+| `submit_titles` `{units:[{unitId,title}], modules:[{from,title}]}` | title_writer | Delivers short names for the titles marked rename. |
+
+**Short-title rule** (`cram_core::titles`): a unit title is at most 4 words, a module name at most 4 after its leading
+number ("3."), and neither cites textbook sections ("(§4.1, 4.3)", "(Ch. 3)"). Words are what spaces and slashes
+separate, counting only pieces with a letter or digit ("Increasing/decreasing" is two, "&" none). Agents are held to
+it; the learner's own names are not.
 
 Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`, `guide`, `quiz_writer`, `grader`, `card_writer`, and
 `hearer`, which stands alone with today's date)

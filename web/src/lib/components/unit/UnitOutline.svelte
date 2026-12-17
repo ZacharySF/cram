@@ -3,6 +3,7 @@
 	import Circle from '@lucide/svelte/icons/circle';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { partAnchor, type Notes } from './notes.ts';
+	import { watchPlace } from './jump.ts';
 
 	/**
 	 * Beside a unit's notes: its parts and its cards to jump to, the part in view marked, then the unit's goals, each
@@ -27,22 +28,12 @@
 	const parts = $derived((notes?.parts ?? []).map((p, i) => ({ title: p.title, goals: p.goals, id: partAnchor(i, p.title) })));
 	const target = (g: number) => parts.find((p) => p.goals.includes(g))?.id ?? 'notes';
 
-	// the part in view: the last one whose top has passed the top of the page's scroller
+	// the part in view
 	let rail = $state<HTMLElement>();
 	let current = $state<string | null>(null);
 	$effect(() => {
 		void parts;
-		const scroller = rail?.closest<HTMLElement>('.screen');
-		if (!scroller) return;
-		const look = () => {
-			const top = scroller.getBoundingClientRect().top + 120;
-			let at: string | null = null;
-			for (const el of scroller.querySelectorAll<HTMLElement>('[data-part]')) if (el.getBoundingClientRect().top <= top) at = el.id;
-			current = at;
-		};
-		look();
-		scroller.addEventListener('scroll', look, { passive: true });
-		return () => scroller.removeEventListener('scroll', look);
+		if (rail) return watchPlace(rail, '[data-part]', (id) => (current = id));
 	});
 </script>
 

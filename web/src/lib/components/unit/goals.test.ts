@@ -1,8 +1,8 @@
-// node --test: the unit lab's goal rows (where a goal jumps, how well you know it) and its one next step
+// node --test: the unit page's goal rows (where a goal jumps, how well you know it) and its one next step
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { UnitLevel, WeakObjective } from '../../../../api/bindings.ts';
-import { goalRows, nextStep } from './goals.ts';
+import type { UnitLevel, WeakObjective } from '../../api/bindings.ts';
+import { goalCounts, goalRows, nextStep } from './goals.ts';
 
 const part = (title: string, goals: number[]) => ({ title, goals, blocks: [] });
 
@@ -36,6 +36,18 @@ test('a goal shows how well you know it from your answers on that unit only', ()
 	assert.equal(goalRows(['Read limits'], [], [{ unitId: 'u', objective: 'Read limits', score: 1, attempts: 2 }], 'u')[0].band, 'shaky', 'all right but asked twice: not strong yet');
 });
 
+test('the goals count how many are strong, shaky and new, leaving out the bands none is in', () => {
+	const scores: WeakObjective[] = [
+		{ unitId: 'u', objective: 'A', score: 1, attempts: 4 },
+		{ unitId: 'u', objective: 'B', score: 0.5, attempts: 3 },
+		{ unitId: 'u', objective: 'C', score: 0.4, attempts: 1 }
+	];
+	const rows = goalRows(['A', 'B', 'C', 'D', 'E', 'F'], [], scores, 'u');
+	assert.equal(goalCounts(rows), '1 strong · 2 shaky · 3 new');
+	assert.equal(goalCounts(goalRows(['A', 'D'], [], scores, 'u')), '1 strong · 1 new', 'no shaky goal: not "0 shaky"');
+	assert.equal(goalCounts(goalRows(['D'], [], [], 'u')), '1 new');
+});
+
 const level = (over: Partial<UnitLevel> = {}): UnitLevel => ({
 	unitId: 'u',
 	level: 0,
@@ -50,7 +62,7 @@ const level = (over: Partial<UnitLevel> = {}): UnitLevel => ({
 	since: 0,
 	...over
 });
-const base = { due: 0, level: level(), started: true, knewIt: false, proven: false };
+const base = { due: 0, level: level(), started: true, knewIt: false, proven: false, cards: true };
 
 test('the one next step: fix misses, then cards ready, then prove what you said you know, then learn, then climb', () => {
 	assert.equal(nextStep({ ...base, due: 5, knewIt: true, level: level({ fixable: 2 }) }).key, 'fix');
@@ -67,4 +79,10 @@ test('the next step names how many, and the level it climbs to', () => {
 	assert.equal(nextStep({ ...base, due: 1 }).label, 'Review 1 card');
 	assert.equal(nextStep({ ...base, level: level({ fixable: 1 }) }).label, 'Fix 1 miss');
 	assert.equal(nextStep({ ...base, level: level({ level: 2 }) }).label, 'Quiz me for Level 3');
+});
+
+test('with flashcards off there are no cards to review: the next step never sends you to them', () => {
+	assert.equal(nextStep({ ...base, cards: false, due: 4, started: false }).key, 'learn', 'cards counted as due are not reviewed with flashcards off');
+	const top = nextStep({ ...base, cards: false, level: level({ level: 5 }) });
+	assert.deepEqual(top, { key: 'practice', label: 'Practice quiz' }, 'top step without cards: questions, not a card review');
 });

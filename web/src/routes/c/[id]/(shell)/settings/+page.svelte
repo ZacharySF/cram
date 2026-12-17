@@ -362,6 +362,15 @@
 							theme.save();
 						}}
 					/>
+					<Toggle
+						checked={theme.width === 'narrow'}
+						label="Narrow unit pages"
+						hint="A unit’s notes and cards in a centred column, easier to read on a wide screen."
+						onchange={(v) => {
+							theme.width = v ? 'narrow' : 'wide';
+							theme.save();
+						}}
+					/>
 				</fieldset>
 
 				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}

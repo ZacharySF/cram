@@ -37,6 +37,7 @@ test('the line under the title: module, minutes, weight on the exam', () => {
 	// a quick cram has no modules and no exam weight to speak of
 	assert.equal(aboutLine(unit({ module: '' }), true), '50 min');
 	assert.equal(aboutLine(unit(), true), 'Differentiation · 50 min');
+	assert.equal(aboutLine(unit({ module: '3. Derivatives (§2.7-3.6)', estMinutes: 55 }), false), '3. Derivatives · 55 min · central on the exam', 'not which textbook sections it came from');
 });
 
 const state = (over: Partial<UnitState> = {}): UnitState => ({ mastery: 0.45, recall: 0.78, recallAtExam: 0.52, bestCheckpoint: null, ...over }) as UnitState;

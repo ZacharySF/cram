@@ -178,6 +178,8 @@
 	}
 	.notes {
 		display: grid;
+		/* a wide formula or table scrolls in its own box; it never widens the notes past the page */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 16px;
 		scroll-margin-block-start: 16px;
 	}

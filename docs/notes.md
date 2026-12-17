@@ -1,13 +1,12 @@
 # Unit notes
 
 Each unit can have notes, written on demand from every page the unit cites and checked against those pages. The unit
-page shows them beside an outline of their parts and the unit's goals, in three forms: **Detailed**, **Summary** and
-**Interactive**.
+page shows them under a bar of their parts, in three forms: **Detailed**, **Summary** and **Interactive**.
 
 Code: `crates/cram-core/src/notes.rs` (grammar and checker), `crates/cram-core/src/pagemap.rs` (page maps),
 `crates/cram-server/src/notes.rs` (the writer job), `crates/cram-server/src/pagemap.rs` (extracting and caching
 pages), `crates/cram-server/prompts/notes_writer.md`, `web/src/lib/components/unit/notes.ts` (the same grammar on the
-web) and the unit page's `UnitNotes`, `UnitOutline`, `NotesBody`, `NotesExample`. Studying them:
+web) and the unit page's `UnitNotes`, `UnitParts`, `UnitGoals` (with `goals.ts`), `NotesBody`, `NotesExample`. Studying them:
 `crates/cram-server/src/notes_study.rs`, `crates/cram-core/src/plan/shaky.rs`, `web/src/lib/components/unit/study.ts`
 (highlights, the print sheet, the path's state), `StudyNotes`, `NotesPrint`, `PathPage`. Storage: migration 031
 (`unit_notes`, `source_pages`) and 034 (`notes_marks`, `notes_highlights`).
@@ -140,12 +139,17 @@ The chosen form is kept for every unit (`localStorage` `cram.notes.form`).
 
 ## On the unit page
 
-The header (title, badges, Review / Learn) stays on top. Under it, left: **On this page** (the notes' parts, then Cards,
-the part in view marked) and **Goals** (ticked when the notes have a part for it; a goal jumps to its part), and the
-pages the notes were read from. Middle: the unit's summary, the notes (`#notes`, with the form switch, "Covers 3/3
-goals · 5/5 quotes on their pages", Print, Rewrite, and what the checker still flags), then the cards (`#cards`). The
-side (recall, sources, the map) sits right of them on a wide screen and under them otherwise. Study → "Notes → Quiz →
-Fix → Level" opens the four-step path.
+A short head: the level chip (it opens the staircase under the head), the title, one line about the unit, the one step
+to take now and **More** (the other steps, every way to study it, and Edit). Then the summary cut to two lines (More
+shows the rest), **Goals · N** folded (open: each goal strong, shaky or new from your graded answers, as on the Exam
+prep road; a goal the notes have a part for goes to it; open or folded is kept on this device, `cram.unit.goals`), and
+a bar that stays on top: each part as a numbered pill (just Notes without notes), then Cards · N. A pill goes to its
+place and flashes it; the pill of the place in view is marked; on a narrow screen the pills scroll sideways. Then the
+notes (`#notes`, with the form switch, "Covers 3/3 goals · 5/5 quotes on their pages", Print, Rewrite, and what the
+checker still flags) and the cards (`#cards`). At the end: recall, mistakes, what you knew before, before the exam, the
+pages the notes were written from, sources and the map. The switch at the bar's end (and Settings › This device →
+Narrow unit pages) puts the page in a centred column of readable line length, per device. More → "Notes → Quiz → Fix
+→ Level" opens the four-step path.
 
 ## Studying the notes
 

@@ -12,7 +12,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 
 	/**
-	 * A quiet button that opens a list of steps under it: the unit page's Study and Edit. Arrow keys move through the
+	 * A quiet button that opens a list of steps under it: the unit page's More. Arrow keys move through the
 	 * rows, Esc or a click away closes it and focus goes back to the button.
 	 */
 	let { label, icon: Glyph, items, align = 'end' }: { label: string; icon: Icon; items: MenuItem[]; align?: 'start' | 'end' } = $props();

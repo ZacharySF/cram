@@ -64,6 +64,11 @@
 {/if}
 
 <style>
+	/* one column no wider than the notes: a wide formula scrolls in its own box */
+	.body,
+	.part {
+		grid-template-columns: minmax(0, 1fr);
+	}
 	.body {
 		display: grid;
 		gap: 26px;

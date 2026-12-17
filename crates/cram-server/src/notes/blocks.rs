@@ -87,9 +87,13 @@ pub async fn explain(app: &AppRef, unit_id: String, input: ExplainInput) -> ApiR
     let unit = app.db.call(move |c| db::unit(c, &unit_id)).await?;
     let info = app.agents.info(app).await;
     if !info.available {
-        return Err(ApiErr::unavailable(format!("Checking answers needs an agent, and omp is unavailable: {}", info.error)));
+        return Err(ApiErr::unavailable(format!(
+            "Checking answers needs an agent, and omp is unavailable: {}",
+            info.error
+        )));
     }
-    let points: Vec<String> = input.points.iter().enumerate().map(|(i, p)| format!("{}. {}", i + 1, p.trim())).collect();
+    let points: Vec<String> =
+        input.points.iter().enumerate().map(|(i, p)| format!("{}. {}", i + 1, p.trim())).collect();
     let message = format!(
         "From the unit “{}”.\n\nQuestion:\n{}\n\nKey points:\n{}\n\nLearner's answer:\n{answer}\n",
         unit.title,

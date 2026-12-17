@@ -30,7 +30,11 @@ async fn a_cited_page_comes_from_the_books_page_cache() {
 fn input(answer: &str) -> ExplainInput {
     ExplainInput {
         prompt: "Why does every $y$-term pick up a $y'$?".into(),
-        points: vec!["$y$ is a function of $x$".into(), "the chain rule".into(), "the inside's derivative is $y'$".into()],
+        points: vec![
+            "$y$ is a function of $x$".into(),
+            "the chain rule".into(),
+            "the inside's derivative is $y'$".into(),
+        ],
         answer: answer.into(),
     }
 }
@@ -48,7 +52,9 @@ async fn the_grader_says_which_key_points_an_answer_covers() {
             json!({ "covered": [2, 3], "feedback": "Say why: y depends on x." }),
         ],
     );
-    let r = explain(&app, unit.id.clone(), input("Because of the chain rule, so you multiply by y'.")).await.expect("checked");
+    let r = explain(&app, unit.id.clone(), input("Because of the chain rule, so you multiply by y'."))
+        .await
+        .expect("checked");
     assert_eq!(r.covered, [false, true, true]);
     assert_eq!(r.feedback, "Say why: y depends on x.");
     let sent = read(&bin, "in.jsonl");
@@ -66,7 +72,10 @@ async fn an_empty_answer_or_no_omp_is_refused_without_a_grader() {
     assert_eq!(empty.status, axum::http::StatusCode::BAD_REQUEST);
     let mut none = input("the chain rule");
     none.points.clear();
-    assert_eq!(explain(&app, unit.id.clone(), none).await.expect_err("no points").status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        explain(&app, unit.id.clone(), none).await.expect_err("no points").status,
+        axum::http::StatusCode::BAD_REQUEST
+    );
     assert!(read(&bin, "args.txt").is_empty(), "no grader started");
     std::fs::remove_dir_all(&app.data).ok();
 

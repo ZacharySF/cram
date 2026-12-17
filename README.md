@@ -274,6 +274,10 @@ New course's first step, "Tell omp about this course", listens to you, and so do
 
 Without them New course and the mic say what to install, and you type instead.
 
+### Unit notes from your PDFs
+
+A unit's **Write notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf`; `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
+
 ### Cat tutor voices
 
 The Cat tutor (the easter egg: type `meow`) talks in one of three ways, switched in its stage's bar: **Voice** (the default), **Meows** (cat chatter made in the browser, no files needed) or **Off**. Voice is [Piper](https://github.com/rhasspy/piper), run by the CRAM server so it sounds the same in the browser, the desktop app and on your phone. Without Piper the cat uses the browser's own voice, and where there is none it writes in silence.

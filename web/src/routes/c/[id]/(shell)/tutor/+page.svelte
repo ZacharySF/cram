@@ -13,13 +13,14 @@
 	import type { LessonProgress } from '#lib/api/bindings.ts';
 	import { newTutorSession } from '#lib/actions.ts';
 	import { ago } from '#lib/format.ts';
-	import { filterHome, lastSession, openTopic, tutorHome, type Session, type Topic } from '#lib/tutorhome.ts';
+	import { filterHome, lastSession, needsTopics, openTopic, tutorHome, type Session, type Topic } from '#lib/tutorhome.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
 	 * The Tutor page: the course's tutor sessions by topic (tutorhome.ts). Topics down the left, the open topic's
 	 * sessions beside them, newest first, each with where its lesson stopped; a session opens in the dock. A filter
-	 * and Continue last session on top. On phones the topics and one topic's sessions take turns (`?topic=`).
+	 * and Continue last session on top. On phones the topics and one topic's sessions take turns (`?topic=`). While
+	 * every session is a whole-course one there is no list to pick from, so the sessions fill the page alone.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -40,6 +41,7 @@
 	const home = $derived(tutorHome(g.units, store.chats, progress));
 	const shown = $derived(filterHome(home, query));
 	const last = $derived(lastSession(home));
+	const topics = $derived(needsTopics(home));
 	const asked = $derived(page.url.searchParams.get('topic'));
 	const topic = $derived(openTopic(shown, asked));
 	const showing = $derived(ui.dock.isOpen(store.id) ? ui.dock.activeChat(store.id) : null);
@@ -62,7 +64,7 @@
 	</li>
 {/snippet}
 
-<section class="page dx-pane" class:picked={asked !== null}>
+<section class="page dx-pane" class:picked={asked !== null || !topics} class:single={!topics}>
 	<header class="head">
 		<h1 class="dx-title">Tutor</h1>
 		<label class="filter">
@@ -75,21 +77,23 @@
 	</header>
 
 	<div class="split">
-		<nav class="topics" aria-label="Topics">
-			{#if shown.course}<ul>{@render topicLink(shown.course)}</ul>{/if}
-			{#each shown.sections as s (s.title)}
-				{#if s.title}<h2 class="dx-label section">{s.title}</h2>{/if}
-				<ul>
-					{#each s.topics as t (t.id)}{@render topicLink(t)}{/each}
-				</ul>
-			{/each}
-			{#if !shown.course && !shown.sections.length}<p class="dx-faint none">Nothing matches.</p>{/if}
-		</nav>
+		{#if topics}
+			<nav class="topics" aria-label="Topics">
+				{#if shown.course}<ul>{@render topicLink(shown.course)}</ul>{/if}
+				{#each shown.sections as s (s.title)}
+					{#if s.title}<h2 class="dx-label section">{s.title}</h2>{/if}
+					<ul>
+						{#each s.topics as t (t.id)}{@render topicLink(t)}{/each}
+					</ul>
+				{/each}
+				{#if !shown.course && !shown.sections.length}<p class="dx-faint none">Nothing matches.</p>{/if}
+			</nav>
+		{/if}
 
 		{#if topic}
 			<section class="sessions" aria-label={topic.title}>
 				<header class="topic-head">
-					<a class="back dx-icon" href="?" aria-label="All topics" title="All topics"><ChevronLeft /></a>
+					{#if topics}<a class="back dx-icon" href="?" aria-label="All topics" title="All topics"><ChevronLeft /></a>{/if}
 					<h2>{topic.title}</h2>
 					<Button variant="secondary" busy={starting} disabled={starting} onclick={() => start(topic)}>{#snippet icon()}<Plus />{/snippet}New session</Button>
 				</header>
@@ -114,6 +118,8 @@
 					<p class="dx-faint none">No sessions yet.</p>
 				{/if}
 			</section>
+		{:else if !topics}
+			<p class="dx-faint none">Nothing matches.</p>
 		{/if}
 	</div>
 </section>
@@ -159,6 +165,9 @@
 		gap: 0;
 		min-block-size: 0;
 		border: 1px solid var(--dx-line);
+	}
+	.single .split {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.topics,
 	.sessions {

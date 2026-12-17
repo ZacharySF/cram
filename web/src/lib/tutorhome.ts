@@ -58,6 +58,11 @@ export function tutorHome(units: readonly Unit[], chats: readonly Chat[], progre
 	return { course: topic(WHOLE_COURSE, 'Whole course', null, whole), sections };
 }
 
+/** The topic list is worth showing only once some session is on a unit; whole-course sessions alone need none. */
+export function needsTopics(home: TutorHome): boolean {
+	return home.sections.length > 0;
+}
+
 /**
  * Only what matches every word of `query` (any case): a topic whose section or name matches keeps all its sessions,
  * otherwise just the sessions whose title matches; topics and sections left empty go.

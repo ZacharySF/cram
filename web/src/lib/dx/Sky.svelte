@@ -6,7 +6,7 @@
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
 	 * the app's dither (sky.ts paints it). It drifts: the band and the faint stars hold still while brighter, nearer
-	 * stars slide slowly left, the nearest fastest, and every minute or two a shooting star crosses. Each depth is painted
+	 * stars slide slowly left, the nearest fastest, and a shooting star crosses every 20-60 s. Each depth is painted
 	 * once per window size and colours, one canvas pixel per dot, every dot the same whole number of device pixels
 	 * (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide by transform
 	 * one whole dot at a time, so the browser's compositor moves them and nothing is redrawn while the sky drifts;
@@ -112,7 +112,7 @@
 		};
 	});
 
-	// a shooting star every minute or two, in the theme's accent and chat colour by turns; none while the tab is
+	// a shooting star every 20-60 s, in the theme's accent and chat colour by turns; none while the tab is
 	// hidden; a new sky each time the app opens
 	$effect(() => {
 		const p = painted;

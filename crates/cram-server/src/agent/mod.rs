@@ -192,7 +192,6 @@ impl Agents {
     pub fn hearer_spec(&self, app: &AppRef, prompt_file: &Path) -> Result<Spawn, String> {
         let program = self.program.clone().ok_or("omp is not on PATH.")?;
         let mut args = base_args(&app.data, true);
-        args.push("--no-tools".to_owned());
         args.push("--system-prompt".to_owned());
         args.push(prompt_file.display().to_string());
         args.push("--thinking".to_owned());
@@ -269,6 +268,8 @@ impl Agents {
     }
 }
 
+/// What every omp CRAM starts shares. `--no-tools` keeps the learner's own omp setup out (his MCP servers, custom
+/// tools, memory): an agent has only the built-in tools its spec names in `--tools`, plus CRAM's host tools.
 fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "--mode",
@@ -280,6 +281,7 @@ fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
         "--no-context-files",
         "--no-extensions",
         "--no-lsp",
+        "--no-tools",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -462,6 +464,25 @@ mod tests {
         let file = app.data.join("prompt.md");
         let spec = app.agents.spawn_spec(&app, &course, &file, None, false, patched.effort).expect("spec");
         assert!(spec.args.windows(2).any(|w| w == ["--thinking", "low"]));
+    }
+
+    /// His own omp setup (MCP servers such as his browser or Trello, custom tools, memory) never reaches CRAM's agents:
+    /// a chat gets read and web search, a worker read, the hearer nothing, besides CRAM's own host tools.
+    #[tokio::test]
+    async fn the_agents_load_none_of_the_learners_own_omp_tools() {
+        let (app, _) = app();
+        let course = course(&app, Effort::Normal).await;
+        let file = app.data.join("prompt.md");
+        let chat = app.agents.spawn_spec(&app, &course, &file, None, false, Effort::Normal).expect("chat");
+        let worker = app.agents.spawn_spec(&app, &course, &file, None, true, Effort::Normal).expect("worker");
+        let hearer = app.agents.hearer_spec(&app, &file).expect("hearer");
+        for (what, spec, tools) in
+            [("chat", &chat, Some("read,web_search")), ("worker", &worker, Some("read")), ("hearer", &hearer, None)]
+        {
+            assert_eq!(spec.args.iter().filter(|a| *a == "--no-tools").count(), 1, "{what}: {:?}", spec.args);
+            let named = spec.args.windows(2).find(|w| w[0] == "--tools").map(|w| w[1].as_str());
+            assert_eq!(named, tools, "{what}: {:?}", spec.args);
+        }
     }
 
     #[tokio::test]

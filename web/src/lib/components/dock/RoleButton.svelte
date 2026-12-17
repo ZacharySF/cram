@@ -82,8 +82,12 @@
 		position: relative;
 		display: inline-flex;
 	}
+	/* the chip's own type and ink (`.dx button` resets buttons to the body's) */
 	.chip {
 		gap: 4px;
+		font-family: var(--dx-mono);
+		font-size: 11px;
+		color: var(--dx-ink-2);
 	}
 	.chip:hover,
 	.chip[aria-expanded='true'] {

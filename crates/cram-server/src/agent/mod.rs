@@ -465,6 +465,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_message_the_agent_cannot_take_leaves_no_chat_behind() {
+        let (app, _) = app();
+        let course = course(&app, Effort::Normal).await;
+        let new = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Guide,
+            unit_ids: vec![],
+            message: "Where do people go wrong here?".into(),
+            effort: None,
+        };
+        let err = chat::create(&app, new).await.expect_err("this omp never gets ready");
+        assert_eq!(err.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        let cid = course.id.clone();
+        let chats = app.db.call(move |c| crate::db::chats(c, &cid)).await.expect("chats");
+        assert!(chats.is_empty(), "no empty chat in All chats: {chats:?}");
+    }
+
+    #[tokio::test]
     async fn an_empty_chat_changes_role_in_place_but_one_with_messages_cannot() {
         let (app, _) = app();
         let course = course(&app, Effort::Normal).await;

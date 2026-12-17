@@ -889,6 +889,10 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
             return Err(ApiErr::not_found("Unit"));
         }
     }
+    // a first message the agent can't take leaves no empty chat behind (the dock keeps it in the new chat's box)
+    if !input.message.trim().is_empty() {
+        require_agent(app).await?;
+    }
     let title = chat_title(input.role, &unit_titles(&units, &input.unit_ids), &input.message);
     let effort = input.effort.unwrap_or(course.settings.effort);
     let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), effort)).await?;

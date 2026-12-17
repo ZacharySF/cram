@@ -59,8 +59,8 @@
 		{#if speech.error}<p class="dx-error" role="alert"><span>{speech.error}</span></p>{/if}
 	</div>
 	<div class="foot" role="group" aria-label="Actions">
-		<Button variant="quiet" onclick={oncancel}>Cancel</Button>
-		<Button variant="primary" data-done busy={writing} onclick={ondone}>Done</Button>
+		<Button variant="quiet" size="lg" onclick={oncancel}>Cancel</Button>
+		<Button variant="primary" size="lg" data-done busy={writing} onclick={ondone}>Done</Button>
 	</div>
 </div>
 

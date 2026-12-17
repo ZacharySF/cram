@@ -278,8 +278,8 @@
 	}
 	.band {
 		position: absolute;
-		inset: 0 0 auto;
-		block-size: 64px;
+		inset: auto 0 0;
+		block-size: 56px;
 		pointer-events: none;
 	}
 	.recipe > :not(.band) {

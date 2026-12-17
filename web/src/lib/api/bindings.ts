@@ -627,10 +627,7 @@ export type Event =
  *  left one: the whole state as `GET /api/together` answers it.
  */
 { type: "togetherChanged"; together: TogetherState } | 
-/**
- *  The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
- *  learned from): refetch `/api/learning`.
- */
+/**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
 { type: "learningChanged" };
 
 /**  How much of a unit the learner already knows. */

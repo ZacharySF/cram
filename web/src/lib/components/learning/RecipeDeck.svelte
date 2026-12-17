@@ -79,7 +79,7 @@
 </script>
 
 <div class="deck-shell">
-	<div class="band" aria-hidden="true"><DitherFill ramp="up" from={0} to={0.55} cell={4} opacity={0.5} /></div>
+	<div class="band" aria-hidden="true"><DitherFill ramp="up" from={0} to={0.45} cell={4} opacity={0.35} /></div>
 
 	<div class="stage">
 		{#if at === 0}
@@ -144,7 +144,7 @@
 	</div>
 
 	<footer>
-		<button type="button" class="back dx-icon" disabled={at === 0} onclick={() => (at = Math.max(0, at - 1))} aria-label="Back"><ArrowLeft size={16} aria-hidden="true" /></button>
+		<button type="button" class="prev dx-icon" disabled={at === 0} onclick={() => (at = Math.max(0, at - 1))} aria-label="Back"><ArrowLeft size={16} aria-hidden="true" /></button>
 		<ol class="pager">
 			{#each SCREENS as s, i (s)}
 				<li class:on={i === at} aria-current={i === at ? 'step' : undefined}>{String(i + 1).padStart(2, '0')}{#if i === at}&nbsp;{s}{/if}</li>
@@ -171,6 +171,7 @@
 		inset: 0 0 auto;
 		block-size: 90px;
 		pointer-events: none;
+		mask-image: linear-gradient(black, transparent);
 	}
 	.stage {
 		position: relative;
@@ -319,7 +320,7 @@
 	.fill {
 		position: absolute;
 		inset: auto 0 0;
-		block-size: 40%;
+		block-size: 16%;
 		pointer-events: none;
 	}
 	.mark {

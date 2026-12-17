@@ -1677,8 +1677,7 @@ pub enum Event {
     TogetherChanged {
         together: TogetherState,
     },
-    /// The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
-    /// learned from): refetch `/api/learning`.
+    /// How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`.
     LearningChanged,
 }
 

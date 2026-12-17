@@ -21,6 +21,7 @@
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { touched } from '#lib/levels.ts';
+	import { byObjective, weakest } from '#lib/habits.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Answer, AnswerPass, MadeQuestion, Question } from '#lib/api/bindings.ts';
@@ -360,20 +361,8 @@
 
 	// ── results ──
 	const pending = $derived(quiz?.answers.filter((a) => a.gradedBy === 'pending').length ?? 0);
-	const objectives = $derived.by(() => {
-		const m = new Map<string, { sum: number; n: number; graded: number }>();
-		for (const qq of quiz?.questions ?? []) {
-			const a = answers.get(qq.id);
-			const o = m.get(qq.objective) ?? { sum: 0, n: 0, graded: 0 };
-			o.n++;
-			if (a?.score !== null && a?.score !== undefined) {
-				o.sum += a.score;
-				o.graded++;
-			} else if (!a) o.graded++;
-			m.set(qq.objective, o);
-		}
-		return [...m.entries()].map(([objective, o]) => ({ objective, score: o.graded ? o.sum / o.graded : null, n: o.n }));
-	});
+	const objectives = $derived(byObjective(quiz?.questions ?? [], answers));
+	const weak = $derived(weakest(objectives));
 	const unlocked = $derived.by(() => {
 		if (!quiz?.passed || !(quiz.config.kind === 'checkpoint' || quiz.config.kind === 'placement')) return [];
 		const scope = new Set(quiz.config.unitIds);
@@ -683,9 +672,9 @@
 
 				{#if objectives.length > 1}
 					<section class="objs dx-pane">
-						<h2 class="dx-label">By objective</h2>
+						<h2 class="dx-label">By objective · weakest first</h2>
 						{#each objectives as o (o.objective)}
-							<div class="obj">
+							<div class="obj" class:weak={weak.has(o.objective)}>
 								<span class="otext"><Markdown text={o.objective} inline /></span>
 								<Meter value={o.score ?? 0} label={`${o.objective}: ${o.score === null ? 'grading' : pct(o.score)}`} />
 								<span class="dx-label num">{o.score === null ? '…' : pct(o.score)}</span>
@@ -1071,6 +1060,11 @@
 		align-items: center;
 		gap: 12px;
 		font-size: 13.5px;
+	}
+	.obj.weak .otext {
+		padding-inline-start: 8px;
+		border-inline-start: 2px solid var(--dx-accent);
+		color: var(--dx-accent-ink);
 	}
 	.review {
 		list-style: none;

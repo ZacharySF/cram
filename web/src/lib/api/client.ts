@@ -51,6 +51,7 @@ import type {
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	MistakeNote,
 	RecipeSuggestion,
 	SuggestionAnswer,
 	LessonProgress,
@@ -187,6 +188,10 @@ export interface Api {
 	levels(courseId: string): Promise<UnitLevel[]>;
 	/** Move up anyway, Stay here, or let CRAM move it again. */
 	moveLevel(unitId: string, body: LevelMove): Promise<UnitLevel>;
+	/** The unit's mistake memory, newest first (a tutor habit; docs/architecture.md "Tutor habits"). */
+	mistakes(unitId: string): Promise<MistakeNote[]>;
+	/** Deletes a remembered mistake. */
+	forgetMistake(id: string): Promise<void>;
 	/** Fix: a quiz of the unit's ready twins (409 when none is ready). */
 	fixLevel(unitId: string): Promise<Quiz>;
 	/** "Quiz me": a short quiz written at the unit's next step. */
@@ -541,6 +546,8 @@ export const http: Api = {
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
 	levels: (courseId) => call('GET', `/courses/${enc(courseId)}/levels`),
 	moveLevel: (unitId, b) => call('POST', `/units/${enc(unitId)}/level`, b),
+	mistakes: (unitId) => call('GET', `/units/${enc(unitId)}/mistakes`),
+	forgetMistake: (id) => call('DELETE', `/mistakes/${enc(id)}`),
 	fixLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/fix`),
 	quizAtLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/quiz`),
 	madeQuestions: (quizId) => call('GET', `/quizzes/${enc(quizId)}/made`),

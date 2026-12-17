@@ -39,6 +39,7 @@
 	import SourceMark from './SourceMark.svelte';
 	import UnitNotes from './UnitNotes.svelte';
 	import UnitOutline from './UnitOutline.svelte';
+	import UnitMistakes from './UnitMistakes.svelte';
 	import { parseNotes, type Form } from './notes.ts';
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
@@ -361,6 +362,8 @@
 						<p class="dx-faint small">{recallNote(st, exam)}</p>
 					</section>
 				{/if}
+
+				<UnitMistakes {store} {unitId} />
 
 				{#if placing}
 					<section class="block prior {unit.prior?.level ?? 'none'}" aria-labelledby={`${hid}-prior`}>

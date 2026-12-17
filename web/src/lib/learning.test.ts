@@ -60,6 +60,7 @@ const profile = (p: Partial<LearningProfile>): LearningProfile => ({
 	rules: [],
 	comfort: [],
 	devilsAdvocate: true,
+	habits: [],
 	strictness: 55,
 	kept: [],
 	updatedAt: 0,

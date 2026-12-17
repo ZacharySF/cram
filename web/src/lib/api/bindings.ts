@@ -815,6 +815,36 @@ export type GradeResult = {
 
 export type GradedBy = "auto" | "agent" | "pending";
 
+/**  One tutor habit. */
+export type Habit = 
+/**  A question first decides: a quick answer or a proper lesson. */
+"askFirst" | 
+/**  A few questions, easy to hard, before any teaching. Off by default. */
+"checkFirst" | 
+/**  Every message ends on one question, no hints after it. */
+"oneQuestion" | 
+/**  Predict, explain why, find the flaw, apply, connect two ideas (the tutor and the quiz writer). */
+"fiveKinds" | 
+/**  After an explanation, the same idea is asked again from another angle. */
+"newAngle" | 
+/**  Now and then one question from an older unit not touched for days; a miss drops its level. */
+"surpriseReview" | 
+/**  A unit at the top level (or mastered): an edge case, then explain it back. */
+"teachBack" | 
+/**  Checkpoints are one question per objective plus one problem joining them. */
+"mixedTest" | 
+/**  Misses are remembered per unit and the next session starts from them. */
+"mistakeMemory" | 
+/**  No praise for a wrong or vague answer: "not quite" and the gap. */
+"noFlattery";
+
+export type HabitDef = {
+	id: Habit,
+	name: string,
+	/**  One short line. */
+	does: string,
+};
+
 /**  Spoken or typed words about a new course (`POST /hear`). */
 export type HearRequest = {
 	text?: string,
@@ -990,6 +1020,8 @@ export type LearningCatalog = {
 	recipes: RecipeDef[],
 	styles: StyleDef[],
 	comfort: ComfortDef[],
+	/**  The tutor habits, in the order the list shows them. */
+	habits: HabitDef[],
 	/**  The most rules a profile keeps. */
 	maxRules: number,
 	/**  The longest a rule may be, in characters. */
@@ -1004,6 +1036,8 @@ export type LearningPatch = {
 	rules?: string[] | null,
 	comfort?: Comfort[] | null,
 	devilsAdvocate?: boolean | null,
+	/**  The whole list of habits that are on. */
+	habits?: Habit[] | null,
 	strictness?: number | null,
 };
 
@@ -1016,6 +1050,8 @@ export type LearningProfile = {
 	comfort: Comfort[],
 	/**  The tutor sometimes pushes back on a right answer so they defend it. */
 	devilsAdvocate: boolean,
+	/**  The tutor habits that are on, in catalog order. */
+	habits: Habit[],
 	/**  How strict tutor chats are, 0–100 (a chat can override it). */
 	strictness: number,
 	/**  Suggestions answered Keep, each silent for a while. */
@@ -1195,6 +1231,21 @@ export type Mistake = {
 	questionId: string | null,
 	/**  What the learner added on a quiz answer's feedback; empty for cards. */
 	note: string,
+};
+
+/**  One remembered miss on a unit (mistake memory): kept until it is fixed by a right twin or deleted. */
+export type MistakeNote = {
+	id: string,
+	unitId: string,
+	/**  The question, clipped. */
+	prompt: string,
+	/**  What they answered ("" when nothing). */
+	said: string,
+	/**  The right answer. */
+	right: string,
+	/**  Why, or the grader's feedback, clipped. */
+	why: string,
+	at: number,
 };
 
 export type NewChat = {

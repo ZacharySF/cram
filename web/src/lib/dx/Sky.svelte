@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { dotGrid, driftLoop, paintBand, paintStars, paintStreak, shootingStar, type Rgb, type SkyColours } from './sky.ts';
+	import { dotGrid, driftLoop, paintBand, paintStars, paintStreak, shootingInk, shootingStar, type Rgb, type SkyColours } from './sky.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
 	 * the app's dither (sky.ts paints it). It drifts: the band and the faint stars hold still while brighter, nearer
-	 * stars slide slowly left, the nearest fastest, and every few minutes a shooting star crosses. Each depth is painted
+	 * stars slide slowly left, the nearest fastest, and every minute or two a shooting star crosses. Each depth is painted
 	 * once per window size and colours, one canvas pixel per dot, every dot the same whole number of device pixels
 	 * (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide by transform
 	 * one whole dot at a time, so the browser's compositor moves them and nothing is redrawn while the sky drifts;
@@ -112,7 +112,8 @@
 		};
 	});
 
-	// a shooting star every few minutes, none while the tab is hidden; a new sky each time the app opens
+	// a shooting star every minute or two, in the theme's accent and chat colour by turns; none while the tab is
+	// hidden; a new sky each time the app opens
 	$effect(() => {
 		const p = painted;
 		const el = streak;
@@ -123,11 +124,12 @@
 		let flight: Animation | null = null;
 		const next = () => (timer = window.setTimeout(fly, shootingStar(seed, n).wait));
 		const fly = () => {
-			const s = shootingStar(seed, n++);
+			const i = n++;
+			const s = shootingStar(seed, i);
 			if (!document.hidden) {
 				const span = Math.hypot(s.dx, s.dy);
 				const length = Math.round(0.07 * p.w);
-				const sprite = paintStreak(s.dx / span, s.dy / span, length, p.c.ink);
+				const sprite = paintStreak(s.dx / span, s.dy / span, length, shootingInk(i, p.c));
 				put(el, sprite.d, sprite.w, sprite.h, p.k, p.ratio);
 				const dot = p.k / p.ratio;
 				// the head starts at (x, y) and travels (dx, dy); the sprite rides along with it

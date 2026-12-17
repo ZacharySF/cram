@@ -1,7 +1,7 @@
 // node --test: the night sky behind every page (sky.ts): where its stars fall, the Milky Way, the drift and the shooting stars
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRIFT, SHOOTING, SKY_CELL, depthOf, dotGrid, driftLoop, dust, paintBand, paintStars, shootingStar, stars, type SkyColours } from './sky.ts';
+import { DRIFT, SHOOTING, SKY_CELL, depthOf, dotGrid, driftLoop, dust, paintBand, paintStars, shootingInk, shootingStar, stars, type SkyColours } from './sky.ts';
 
 const key = (s: { x: number; y: number }) => `${s.x.toFixed(3)},${s.y.toFixed(3)}`;
 
@@ -243,7 +243,7 @@ test('the drift: the far sky holds, nearer stars slide faster, one whole dot at 
 	}
 });
 
-test('shooting stars: the same seed gives the same ones, a few minutes apart, high in the sky and falling', () => {
+test('shooting stars: the same seed gives the same ones, a minute or more apart, high in the sky and falling', () => {
 	assert.deepEqual(shootingStar(42, 3), shootingStar(42, 3));
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	for (const s of list) {
@@ -258,4 +258,12 @@ test('shooting stars: the same seed gives the same ones, a few minutes apart, hi
 	assert.ok(new Set(list.map((s) => s.wait)).size > 150, 'never a fixed beat');
 	const other = Array.from({ length: 200 }, (_, n) => shootingStar(8, n));
 	assert.notDeepEqual(list, other);
+});
+
+test('shooting stars come about every two minutes, in the theme’s two colours by turns', () => {
+	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
+	const mean = list.reduce((t, s) => t + s.wait, 0) / list.length;
+	assert.ok(mean <= 130_000, `one every ${Math.round(mean / 1000)} s on average`);
+	const c: SkyColours = { ground: [0, 0, 0], ink: [255, 255, 255], accent: [255, 120, 80], chat: [60, 200, 190] };
+	assert.deepEqual([0, 1, 2, 3].map((n) => shootingInk(n, c)), [c.accent, c.chat, c.accent, c.chat]);
 });

@@ -17,8 +17,10 @@ use crate::error::{ApiErr, ApiResult};
 
 mod notes;
 mod pins;
+mod voice;
 
 pub use notes::*;
+pub use voice::*;
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
@@ -50,6 +52,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/031_unit_notes.sql"),
     include_str!("../migrations/032_levels.sql"),
     include_str!("../migrations/034_notes_marks.sql"),
+    include_str!("../migrations/035_voice.sql"),
     include_str!("../migrations/036_bank.sql"),
     include_str!("../migrations/037_habits.sql"),
 ];

@@ -119,6 +119,8 @@ import type {
 	NotesHighlight,
 	UnitPath,
 	UpdateCheck,
+	CourseVoice,
+	VoicePatch,
 	TogetherState,
 	WidgetReply
 } from './bindings.ts';
@@ -300,6 +302,14 @@ export interface Api {
 	removeHighlight(unitId: string, highlightId: string): Promise<NotesStudy>;
 	/** The quizzes the four-step path through a unit stands on. */
 	unitPath(unitId: string): Promise<UnitPath>;
+	/** The course's voice card: the book it comes from, its status, the card, where it is followed. */
+	voice(courseId: string): Promise<CourseVoice>;
+	/** Turns Voice on from a PDF book (replacing another book's card), or rewrites its card; Writing until it lands (VoiceChanged). */
+	writeVoice(courseId: string, sourceId: string): Promise<CourseVoice>;
+	/** Edits the card or flips a switch; a field left out stays as it was. */
+	patchVoice(courseId: string, patch: VoicePatch): Promise<CourseVoice>;
+	/** Turns Voice off; the card goes. */
+	voiceOff(courseId: string): Promise<CourseVoice>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -637,6 +647,10 @@ export const http: Api = {
 	addHighlight: (unitId, body) => call('POST', `/units/${enc(unitId)}/notes/highlights`, body),
 	removeHighlight: (unitId, highlightId) => call('DELETE', `/units/${enc(unitId)}/notes/highlights/${enc(highlightId)}`),
 	unitPath: (unitId) => call('GET', `/units/${enc(unitId)}/path`),
+	voice: (courseId) => call('GET', `/courses/${enc(courseId)}/voice`),
+	writeVoice: (courseId, sourceId) => call('POST', `/courses/${enc(courseId)}/voice`, { sourceId }),
+	patchVoice: (courseId, patch) => call('PATCH', `/courses/${enc(courseId)}/voice`, patch),
+	voiceOff: (courseId) => call('DELETE', `/courses/${enc(courseId)}/voice`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

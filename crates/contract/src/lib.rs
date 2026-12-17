@@ -26,6 +26,8 @@ mod notes_study;
 pub use notes_study::*;
 mod recipes;
 pub use recipes::*;
+mod voice;
+pub use voice::*;
 
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
@@ -1713,6 +1715,11 @@ pub enum Event {
     },
     /// How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`.
     LearningChanged,
+    /// A course's voice card started, finished or failed being written, was edited or turned off: refetch
+    /// `/api/courses/:id/voice`.
+    VoiceChanged {
+        course_id: Id,
+    },
 }
 
 // ───────────────────────────── requests ─────────────────────────────
@@ -3100,6 +3107,10 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         NewHighlight,
         NotesStudy,
         UnitPath,
+        CourseVoice,
+        VoiceStatus,
+        VoiceStart,
+        VoicePatch,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

@@ -527,7 +527,8 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
             let (description, parameters) = spec(name, types)
                 .or_else(|| crate::levels::maker::tool_spec(name))
                 .or_else(|| crate::notes::blocks::tool_spec(name))
-                .or_else(|| crate::levels::bank::tool_spec(name))?;
+                .or_else(|| crate::levels::bank::tool_spec(name))
+                .or_else(|| crate::voice::tool_spec(name))?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),

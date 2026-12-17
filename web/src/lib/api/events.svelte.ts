@@ -13,6 +13,7 @@ import type {
 	AgentInfo,
 	Card,
 	UnitNotes,
+	CourseVoice,
 	Chat,
 	ChatMessage,
 	Course,
@@ -99,6 +100,8 @@ export class CourseStore {
 	readonly messages = new Map<string, Resource<ChatMessage[]>>();
 	/** Notes per unit id, loaded when a unit is opened. */
 	readonly notes = new Map<string, Resource<UnitNotes>>();
+	/** The course's voice card, loaded by what shows it (Sources, Settings). */
+	readonly voice: Resource<CourseVoice>;
 	/** Assistant messages being written, by message id. */
 	streaming = $state<Record<string, Streaming>>({});
 	/** Single quizzes opened for taking, by id. */
@@ -136,6 +139,7 @@ export class CourseStore {
 		this.priming = new Resource(() => api.openPriming(id));
 		this.cram = new Resource(() => api.openCram(id));
 		this.sheet = new Resource(() => api.sheet(id));
+		this.voice = new Resource(() => api.voice(id));
 	}
 
 	/**
@@ -374,6 +378,9 @@ export class CourseStore {
 			case 'notesChanged':
 				void this.notes.get(e.unitId)?.load();
 				break;
+			case 'voiceChanged':
+				if (this.voice.value || this.voice.loading) void this.voice.load();
+				break;
 			case 'notesProgress': {
 				const list = this.notes.get(e.unitId)?.value?.progress;
 				if (list) {
@@ -477,6 +484,7 @@ class Live {
 			if (s.priming.value !== undefined) void s.priming.load();
 			if (s.cram.value !== undefined) void s.cram.load();
 			if (s.sheet.value) void s.sheet.load();
+			if (s.voice.value) void s.voice.load();
 		}
 	}
 }

@@ -268,6 +268,7 @@ for, so it adapts by itself.
 | POST `/units/:id/notes/marks` | `MarkPart` `{part, mark: got \| shaky \| null}` → `NotesStudy` (400 for a part the notes don't have; `PlanChanged`) |
 | POST `/units/:id/notes/highlights`, DELETE `/units/:id/notes/highlights/:hid` | `NewHighlight` `{quote, before, after}` → `NotesHighlight` / → `NotesStudy` (404 for no such highlight) |
 | GET `/units/:id/path` | → `UnitPath`: the latest checkpoint or practice quiz on just the unit (not a Fix) and the latest Fix since, for the four-step path |
+| GET/POST/PATCH/DELETE `/courses/:id/voice` | The course's textbook voice card (`CourseVoice`): turn it on from a PDF book or rewrite it (`VoiceStart`; Writing, then `VoiceChanged`), edit it or its Tutor / Notes / Quizzes switches (`VoicePatch`), turn it off. See [voice.md](voice.md) |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |
@@ -583,7 +584,11 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   the card unchanged) with two chances to fix it, and nothing is saved. The **question maker** (`levels/maker.rs`,
   prompts `question_maker.md` and `solver.md`) writes one question (a twin, a combo with a linked unit, an exam-style
   one, or a fresh spare) with `submit_question` (10 min), has a second process solve it blind with `submit_solution`
-  (5 min), and throws out a disagreement and writes once more (see [levels.md](levels.md)).
+  (5 min), and throws out a disagreement and writes once more (see [levels.md](levels.md)). The **voice writer**
+  (`voice.rs`, prompt `voice_writer.md`) gets 18 sample pages of a book and answers with `submit_voice`
+  (`WRITE_TIMEOUT`, two chances to fix a card missing a part); the card it writes is added to the tutor's, guide's,
+  quiz writer's and question maker's system prompts and the notes writer's message, each behind its switch (see
+  [voice.md](voice.md)).
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers

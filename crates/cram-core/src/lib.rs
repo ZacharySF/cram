@@ -20,6 +20,7 @@ pub mod quiz;
 pub mod readiness;
 pub mod session;
 pub mod share;
+pub mod voice;
 
 #[cfg(test)]
 mod testutil;

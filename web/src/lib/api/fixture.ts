@@ -95,11 +95,13 @@ import type {
 	Videos,
 	Widget,
 	Heard,
-	UnitNotes
+	UnitNotes,
+	CourseVoice
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday } from '../format.ts';
 import { ancestors, clozeAnswers, defaultQuizConfig, sameAnswer, topoOrder } from '../model.ts';
 import { createTogether } from './fixture-together.ts';
+import { noVoice } from '../components/voice/voice.ts';
 
 const now = () => Date.now();
 let seq = 0;
@@ -5157,6 +5159,23 @@ export function createFixture(): Api {
 				.filter((x) => x.config.unitIds.length === 1 && x.config.unitIds[0] === uid && (x.config.kind === 'checkpoint' || x.config.kind === 'practice'))
 				.sort((a, b) => b.createdAt - a.createdAt)[0];
 			return { unitId: uid, quizId: q?.id ?? null, fixQuizId: null };
+		},
+		async voice(courseId): Promise<CourseVoice> {
+			await tick();
+			if (!db.courses.some((c) => c.id === courseId)) throw new Error('That course no longer exists.');
+			return noVoice(courseId);
+		},
+		async writeVoice() {
+			await tick();
+			throw new Error('The voice card is written by an agent from your book’s pages; the demo course has no agent.');
+		},
+		async patchVoice() {
+			await tick();
+			throw new Error('Voice is off: turn it on from a book first.');
+		},
+		async voiceOff(courseId) {
+			await tick();
+			return noVoice(courseId);
 		},
 		async setStruggling(uid, b) {
 			await tick();

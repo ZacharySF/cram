@@ -86,15 +86,20 @@ impl Worker {
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
-        let (snap, sources, profile) = app
+        let (snap, sources, profile, voice) = app
             .db
-            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::learning(c)?)))
+            .call(move |c| {
+                Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::learning(c)?, db::course_voice(c, &id)?))
+            })
             .await
             .map_err(|e| e.message)?;
         // The quiz, card and notes writers follow how the learner learns (their recipe, rules, Simpler English).
         let learner = Learner { profile: profile.as_ref(), chat: None };
         let writes_for_them = matches!(prompt, Prompt::QuizWriter | Prompt::CardWriter | Prompt::NotesWriter);
-        let system = prompts::render(prompt, &snap.course, &[], &sources, writes_for_them.then_some(&learner), clock());
+        let mut system =
+            prompts::render(prompt, &snap.course, &[], &sources, writes_for_them.then_some(&learner), clock());
+        // the quiz writer and the question maker follow the book's voice card when its Quizzes switch is on
+        system.push_str(&crate::voice::system(prompt, voice.as_ref()));
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;

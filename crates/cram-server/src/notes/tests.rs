@@ -235,6 +235,34 @@ async fn notes_are_written_from_the_pages_checked_fixed_once_and_shortened() {
 }
 
 #[tokio::test]
+async fn the_writer_follows_the_book_s_voice_card_while_its_notes_switch_is_on() {
+    let (app, bin) = stubbed("voice");
+    let (unit, book) = fixture(&app).await;
+    calls(&bin, &[notes(&good(&book)), notes(&summary(&book)), notes(&good(&book)), notes(&summary(&book))]);
+    let (cid, b) = (unit.course_id.clone(), book.clone());
+    app.db
+        .call(move |c| {
+            db::set_voice_writing(c, &cid, &b, now_ms())?;
+            db::set_voice_written(c, &cid, "Symbols:\n- y′ for dy/dx", "pp. 1–2", now_ms())
+        })
+        .await
+        .expect("voice");
+    write(&app, unit.id.clone()).await.expect("started");
+    assert_eq!(settled(&app, &unit.id).await.status, NotesStatus::Ready);
+    assert!(read(&bin, "in.jsonl").contains("y′ for dy/dx"), "the card goes to the writer");
+
+    std::fs::remove_file(bin.join("in.jsonl")).expect("reset");
+    let cid = unit.course_id.clone();
+    let off = VoicePatch { notes: Some(false), ..Default::default() };
+    app.db.call(move |c| db::set_voice_marks(c, &cid, &off)).await.expect("switch");
+    write(&app, unit.id.clone()).await.expect("rewrite");
+    assert_eq!(settled(&app, &unit.id).await.status, NotesStatus::Ready);
+    let sent = read(&bin, "in.jsonl");
+    assert!(sent.contains("solving for y prime") && !sent.contains("y′ for dy/dx"), "{sent}");
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
 async fn misses_left_after_the_fix_are_kept_and_said() {
     let (app, bin) = stubbed("honest");
     let (unit, book) = fixture(&app).await;

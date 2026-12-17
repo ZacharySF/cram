@@ -21,6 +21,7 @@ const NOTES_WRITER: &str = include_str!("../../prompts/notes_writer.md");
 const QUESTION_MAKER: &str = include_str!("../../prompts/question_maker.md");
 const SOLVER: &str = include_str!("../../prompts/solver.md");
 const EXPLAIN_GRADER: &str = include_str!("../../prompts/explain_grader.md");
+const VOICE_WRITER: &str = include_str!("../../prompts/voice_writer.md");
 /// Added to a quick cram's Tutor prompt.
 const QUICK: &str = include_str!("../../prompts/quick.md");
 /// Added to the prompt of a Tutor chat without a unit: the learner picks the topic.
@@ -49,6 +50,8 @@ pub enum Prompt {
     Solver,
     /// Checks an explain-it-back answer in the notes against its key points.
     ExplainGrader,
+    /// Writes a course's textbook voice card from sample pages of its book (`crate::voice`).
+    VoiceWriter,
 }
 
 impl Prompt {
@@ -66,6 +69,7 @@ impl Prompt {
             Prompt::QuestionMaker => QUESTION_MAKER,
             Prompt::Solver => SOLVER,
             Prompt::ExplainGrader => EXPLAIN_GRADER,
+            Prompt::VoiceWriter => VOICE_WRITER,
         }
     }
 }
@@ -240,6 +244,7 @@ mod tests {
             QUESTION_MAKER,
             SOLVER,
             EXPLAIN_GRADER,
+            VOICE_WRITER,
             QUICK,
             TUTOR_OPEN,
         ] {

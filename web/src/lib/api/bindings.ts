@@ -86,6 +86,11 @@ export type AnswerInput = {
 	sure?: number | null,
 	/**  "Not sure" / "I don't know" instead of a choice (`response` is then ignored). */
 	pass?: AnswerPass | null,
+	/**
+	 *  Typed answers (a comfort setting): `response` is what was typed for a choice question that the client could
+	 *  not match to one choice, so the grader judges it instead of reading it as a pick.
+	 */
+	typed?: boolean,
 };
 
 /**  Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know". */

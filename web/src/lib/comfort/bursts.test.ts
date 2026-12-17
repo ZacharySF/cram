@@ -2,7 +2,7 @@
 // says when a break is due
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BURST_MIN, Pacer, slice, type Sliceable } from './bursts.ts';
+import { BURST_MIN, Pacer, pieceAt, slice, type Sliceable } from './bursts.ts';
 
 const MIN = 60_000;
 const b = (kind: Sliceable['kind'], minutes: number, status: Sliceable['status'] = 'pending'): Sliceable => ({ kind, minutes, status });
@@ -46,6 +46,17 @@ test('a planned break ends a piece and is no piece of its own; skipped blocks ta
 		pieces.map((p) => p.parts.map((x) => [x.block, x.minutes])),
 		[[[0, 6]], [[2, 6], [4, 3]]]
 	);
+});
+
+test('the piece the session is in, from the planned minutes done, and how far into it', () => {
+	const pieces = slice([b('learn', 25), b('break', 5), b('review', 8)]);
+	assert.deepEqual(pieceAt(pieces, 0), { index: 0, into: 0, minutes: 10 });
+	assert.deepEqual(pieceAt(pieces, 7), { index: 0, into: 7, minutes: 10 });
+	assert.deepEqual(pieceAt(pieces, 10), { index: 1, into: 0, minutes: 10 });
+	assert.deepEqual(pieceAt(pieces, 24), { index: 2, into: 4, minutes: 5 });
+	assert.deepEqual(pieceAt(pieces, 25), { index: 3, into: 0, minutes: 8 });
+	assert.deepEqual(pieceAt(pieces, 99), { index: 3, into: 8, minutes: 8 }, 'past the plan: the last piece, full');
+	assert.equal(pieceAt([], 3), null);
 });
 
 test('an empty session has no pieces', () => {

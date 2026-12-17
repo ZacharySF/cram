@@ -275,7 +275,7 @@ for, so it adapts by itself.
 | GET `/quizzes/:id/progress` | → `ProgressLine[]`: the writer's last 50 lines while the quiz is written (and after it failed, until the server restarts); each new one also arrives as `QuizProgress` |
 | POST `/quizzes/:id/stop` | → `Quiz`: stops the writer (its omp is killed) and the quiz fails as stopped, keeping its progress log; a quiz Writing with no writer (the server restarted under it) fails the same way; one no longer Writing comes back unchanged. Deleting a quiz being written stops its writer too, whether it is deleted by hand, with its course, or replaced by a renewed Prove it quiz |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
-| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
+| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background (also any `typed` answer to a choice question: Typed answers); with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
@@ -470,9 +470,47 @@ encrypts it, which is why its address comes first.
   Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with the
   devil's advocate switch and how strict. CRAM's one suggestion sits above them with Switch and Keep. The fold control
   folds the whole block to one line (recipe · rules · comfort), remembered on this computer. Bigger text sets
-  `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are kept
-  and shown only. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach · Socratic ·
-  Drill · Just answer) and the strictness, each its own menu, for that chat only, with "Use my recipe here".
+  `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are
+  under "Comfort" below. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach ·
+  Socratic · Drill · Just answer) and the strictness, each its own menu, for that chat only, with "Use my recipe
+  here".
+- **Comfort** (`lib/comfort/`: `comfort.svelte.ts` the settings in force, read by every screen they change; pure
+  parts in `typed.ts`, `calm.ts`, `bursts.ts`; components in `components/comfort/`). Simpler English is in the
+  agents' prompts (`learner_block`); the rest is in the web app:
+  - *Read it to me*: tutor messages (`dock/ChatView.svelte`), lesson steps (`LessonCard.svelte`) and unit notes get
+    Read it to me, then Pause / Go on and Stop (`ReadAloud.svelte`). `speech/reader.svelte.ts` reads the words on
+    screen (formulas as one word each, said the way `speech/speakable.ts` says maths; code blocks, pictures and
+    navigation skipped), lighting the word being said with the CSS Custom Highlight API (`::highlight(cram-reading)`)
+    and keeping it in view; `speech/words.ts` maps where the voice is to the word on screen. The voice is the Cat
+    tutor's (`speech/voice.ts`, shared with `cat/teacher.svelte.ts`): Piper from `/api/tts`, else the browser's Web
+    Speech voice (which reports each word), else a silent clock at a reading pace.
+  - *Short bursts*: study screens (a quiz, a review, a cram block, a tutor chat open in the dock) count the minutes
+    studied, once however many are open (`bursts.ts` `Pacer`, kept per tab); after 10 the next natural stop (a
+    question answered, a card graded, the tutor's turn over; at once in a cram session) opens the break screen
+    (`BurstBreak.svelte`: a 2-minute break, Back to it whenever). A planned break in a cram session counts as one.
+    The cram session shows which burst it is in (`slice` cuts its blocks into pieces of at most 10 minutes, the same
+    work in the same order). The plan is unchanged.
+  - *Calm mode*: no clocks or countdowns, softer words. Where: the course's line under its name and Home's exam
+    headline (the date, not "in N days"), Exam prep's exam line, the bell's exam reminder (the weekday), the
+    roadmap's status and its carried-over stop ("3 units carried into the days left", not "Behind by 3" / "Missed 3",
+    and not in the warning colour), a cram session's block timer, over-time line, break countdown and times of day,
+    a quiz's time limit (taken away, as with No timers) and its "written for 1:23" clock, the unit notes' writing
+    clock, a study room's shared countdown, the burst break's minutes; "Not yet" for "Not quite" (quiz, chat
+    questions, Find what you know), a practice quiz below the pass mark is "a practice round", a leech card "comes
+    back often" (card list and review), not "keeps slipping". CRAM has no streaks.
+  - *Typed answers*: choice questions in quizzes, chat question cards and Find what you know take a text box
+    (`TypedChoice.svelte`; the choices stay hidden until "Show the choices", to read, not click). `typed.ts`
+    `matchTyped` matches what was typed to the choices without an agent, strongest first: the same text (case,
+    spacing, a closing stop, typographic minus, superscripts, LaTeX taken out), the right side of an `=`, the same
+    value (numbers, fractions, percentages, and small expressions checked at a few points). Exactly one choice fitting
+    is sent as the pick; two or more, or none, are unsure: a quiz sends the words with `AnswerInput.typed` and the
+    grader judges them (`gradedBy` agent; shown as typed), a chat question sends them and the tutor judges (no
+    verdict on the card), and Find what you know (no agent mid-session) asks which of the fitting choices was meant.
+  - *No timers*: a quiz never counts down or ends itself (`timeLimitMin` ignored), and the New quiz sheet has no time
+    limit (a mock exam and the plan's mini mock start without one). Calm mode does the same.
+  - *Focus mode*: a tutor chat in the dock fills the screen (no sidebar, no tabs: its name and Show everything), a
+    cram session shows its stage alone, and a quiz or review leaves out the study-together bar, the room chat and the
+    title; Esc (or Show everything) is the one way out, for that one study (`comfort.leave`).
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
@@ -494,8 +532,8 @@ encrypts it, which is why its address comes first.
   held while a pointer is down or the wheel turns, still under reduced motion; the map's baked glows keep the chosen
   accent) and every tutor chat the learner opens (`ui.dock.open`, a dock tab) shows on the cat's stage
   (`CatStage.svelte`) over the course: the same chat (`ChatSession`, shared with ChatView), the tutor's words written
-  on a whiteboard as the cat says them with the Web Speech API (`teacher.svelte.ts`, `speakable.ts`), hopping per
-  word; silent and paced by a clock where there is no speech. Esc goes back to the dock on that chat.
+  on a whiteboard as the cat says them (`teacher.svelte.ts`, in the voice Read it to me uses: `speech/voice.ts`,
+  `speech/speakable.ts`), hopping per word; silent and paced by a clock where there is no speech. Esc goes back to the dock on that chat.
 
 ## Agents (omp RPC)
 

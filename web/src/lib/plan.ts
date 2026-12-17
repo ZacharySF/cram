@@ -51,7 +51,7 @@ const things = (n: number) => (n === 0 ? 'nothing left today' : n === 1 ? '1 thi
 const units = (n: number) => (n === 1 ? '1 unit' : `${n} units`);
 
 /** The plan's one status line; `null` in the time-aware modes, which have their own view. */
-export function status(p: Plan, examPassed: boolean): { tone: 'ok' | 'ahead' | 'behind' | 'done'; text: string } | null {
+export function status(p: Plan, examPassed: boolean, calm = false): { tone: 'ok' | 'ahead' | 'behind' | 'done'; text: string } | null {
 	if (!p.pace) return null;
 	const today = things(left(p.days[0]));
 	switch (p.pace.kind) {
@@ -60,16 +60,20 @@ export function status(p: Plan, examPassed: boolean): { tone: 'ok' | 'ahead' | '
 		case 'ahead':
 			return { tone: 'ahead', text: `Ahead by ${units(p.pace.units)}, the rest moved up · ${today}` };
 		case 'behind':
-			return { tone: 'behind', text: `Behind by ${units(p.pace.units)}, already moved into the days left · ${today}` };
+			// Calm mode: the same fact, neither scolding nor in the warning colour
+			return calm
+				? { tone: 'ok', text: `${units(p.pace.units)} carried into the days left · ${today}` }
+				: { tone: 'behind', text: `Behind by ${units(p.pace.units)}, already moved into the days left · ${today}` };
 		case 'done':
 			return { tone: 'done', text: examPassed ? 'The exam is over · reviews keep it fresh' : `Everything is learned · ${today}` };
 	}
 }
 
-/** "Final exam on Feb 1, in 47 days", "No exam date". */
-export function examLine(at: number | null, label: string, now = Date.now()): string {
+/** "Final exam on Feb 1, in 47 days", "No exam date"; in Calm mode no countdown: "Final exam on Feb 1". */
+export function examLine(at: number | null, label: string, now = Date.now(), calm = false): string {
 	if (at === null) return 'No exam date';
 	const d = daysUntil(at, now);
 	if (d < 0) return `${label} was ${shortDate(at)}`;
-	return `${label} on ${shortDate(at)}, ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}`;
+	if (d === 0) return `${label} on ${shortDate(at)}, today`;
+	return calm ? `${label} on ${shortDate(at)}` : `${label} on ${shortDate(at)}, ${d === 1 ? 'tomorrow' : `in ${d} days`}`;
 }

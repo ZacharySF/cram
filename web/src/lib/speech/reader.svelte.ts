@@ -13,7 +13,7 @@ import { layout, wordAt, type Layout, type Spoken } from './words.ts';
 const WORD_MS = 330;
 const HIGHLIGHT = 'cram-reading';
 /** elements read as nothing */
-const SKIP: Record<string, true> = { PRE: true, SVG: true, BUTTON: true, SCRIPT: true, STYLE: true, IMG: true, CANVAS: true, TEXTAREA: true, INPUT: true, SELECT: true, KBD: true };
+const SKIP: Record<string, true> = { NAV: true, PRE: true, SVG: true, BUTTON: true, SCRIPT: true, STYLE: true, IMG: true, CANVAS: true, TEXTAREA: true, INPUT: true, SELECT: true, KBD: true };
 const BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, figcaption, .katex-display';
 
 /** Each word on screen as a range over the page, with what the voice says for it. */

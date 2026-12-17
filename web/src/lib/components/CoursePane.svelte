@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Zap from '@lucide/svelte/icons/zap';
 	import { untrack } from 'svelte';
@@ -35,7 +36,7 @@
 		if (course.origin?.shareId) untrack(() => store.checkForUpdate());
 	});
 
-	const head = $derived(headline({ course, plan: store.plan.value, quizzes: store.quizzes.value, now: Date.now() }));
+	const head = $derived(headline({ course, plan: store.plan.value, quizzes: store.quizzes.value, now: Date.now(), calm: comfort.calm }));
 
 	// every unit on the exam, weighted by exam weight; one not started counts as 0 (cram-core readiness)
 	const ready = $derived(store.graph.value?.readiness);

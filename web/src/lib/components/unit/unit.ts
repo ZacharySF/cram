@@ -14,10 +14,13 @@ export function aboutLine(u: Unit, quick: boolean): string {
 	return [u.module || (quick ? '' : 'No module'), minutes(u.estMinutes), quick || !WEIGHT[u.weight] ? '' : `${WEIGHT[u.weight]} on the exam`].filter(Boolean).join(' · ');
 }
 
-/** Where a card stands: paused, keeps slipping, new, ready to review, or when it comes back ("back in 2 days"). */
-export function cardState(c: Card, now = Date.now()): string {
+/**
+ * Where a card stands: paused, keeps slipping (in Calm mode, comes back often), new, ready to review, or when it comes
+ * back ("back in 2 days").
+ */
+export function cardState(c: Card, now = Date.now(), calm = false): string {
 	if (c.suspended) return 'paused';
-	if (c.leech) return 'keeps slipping';
+	if (c.leech) return calm ? 'comes back often' : 'keeps slipping';
 	if (c.memory.phase === 'new') return 'new';
 	if (c.memory.due <= now) return 'ready to review';
 	return `back ${until(c.memory.due, now)}`;

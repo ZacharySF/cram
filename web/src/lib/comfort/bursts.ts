@@ -42,6 +42,18 @@ export function slice(blocks: readonly Sliceable[], burst = BURST_MIN): Piece[] 
 	return out;
 }
 
+/** The piece `done` planned minutes of work fall in, and how many of its minutes are behind; null with no pieces. */
+export function pieceAt(pieces: readonly Piece[], done: number): { index: number; into: number; minutes: number } | null {
+	if (!pieces.length) return null;
+	let start = 0;
+	for (const [index, p] of pieces.entries()) {
+		if (done < start + p.minutes) return { index, into: Math.max(0, done - start), minutes: p.minutes };
+		start += p.minutes;
+	}
+	const last = pieces[pieces.length - 1];
+	return { index: pieces.length - 1, into: last.minutes, minutes: last.minutes };
+}
+
 export type PacerSave = { worked: number; breakFrom: number | null };
 
 /** Minutes studied since the last break, across every study screen, with times passed in (ms). */

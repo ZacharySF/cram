@@ -98,3 +98,11 @@ test("today's line counts what is left to do, never time", () => {
 	assert.equal(todayLeft(plan([day(-1, [item({ kind: 'learn' })])]), NOW), 'Done for today');
 	assert.equal(todayLeft(undefined, NOW), null, 'still loading');
 });
+
+test('Calm mode: the exam headline is its date, never a count of days', () => {
+	const h = headline({ course: course({ examAt: NOW + 10 * DAY }), plan: undefined, quizzes: undefined, now: NOW, calm: true });
+	assert.equal(h.kind, 'exam');
+	assert.ok(h.value);
+	assert.doesNotMatch(h.value, /\bdays?\b/);
+	assert.match(headline({ course: course({ examAt: NOW + 10 * DAY }), plan: undefined, quizzes: undefined, now: NOW }).value ?? '', /10 days/);
+});

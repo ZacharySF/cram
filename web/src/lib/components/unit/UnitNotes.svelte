@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
@@ -75,6 +77,7 @@
 
 	// `#notes` (or a part's anchor) in the address: go there once the notes are on the page
 	let box = $state<HTMLElement>();
+	let readable = $state<HTMLElement>();
 	let arrived = false;
 	$effect(() => {
 		const hash = page.url.hash.slice(1);
@@ -95,6 +98,7 @@
 				</span>
 			{/if}
 			<span class="end">
+				{#if comfort.readAloud}<ReadAloud id={`notes:${unitId}:${form}`} target={() => readable} />{/if}
 				<Button variant="quiet" busy={starting} disabled={writing || agentOff} title={agentOff ? 'The agents are off' : 'Write them again from the pages'} onclick={write}>Rewrite</Button>
 			</span>
 		{/if}
@@ -107,7 +111,7 @@
 			<div class="state" role="status">
 				<Loader kind="scan" size={18} label="Writing notes" />
 				<b>Writing notes</b>
-				<span class="dx-faint">{elapsed} · usually 4–7 min</span>
+				<span class="dx-faint">{comfort.calm ? 'usually 4–7 min' : `${elapsed} · usually 4–7 min`}</span>
 				<span class="line dx-soft">{last}</span>
 			</div>
 		{:else if notes.status === 'failed'}
@@ -132,6 +136,8 @@
 					</ul>
 				</details>
 			{/if}
+			<!-- what Read it to me reads; no box of its own -->
+			<div class="readable" bind:this={readable}>
 			{#if form === 'summary' && !notes.summary}
 				<p class="dx-soft small">No Summary was written with these notes. Rewrite to try again.</p>
 			{:else if parsed?.ok}
@@ -140,11 +146,15 @@
 				<p class="dx-soft small">These notes don’t read as notes ({parsed.error}); here they are as written.</p>
 				<Markdown text={form === 'summary' ? notes.summary : notes.detailed} />
 			{/if}
+			</div>
 		{/if}
 	{/if}
 </section>
 
 <style>
+	.readable {
+		display: contents;
+	}
 	.notes {
 		display: grid;
 		gap: 16px;

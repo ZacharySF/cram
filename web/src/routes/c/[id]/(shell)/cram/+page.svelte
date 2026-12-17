@@ -24,11 +24,17 @@
 	import { DEPTH_ABOUT, DEPTH_LABEL, PLAN_KIND_LABEL, isCrunch } from '#lib/model.ts';
 	import { MIN, minutes, time } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { untrack } from 'svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
+	import { pieceAt, slice } from '#lib/comfort/bursts.ts';
 
 	/**
 	 * The cram session (docs/crunch.md § 8): the blocks Begin planned as a timeline, the active one on the stage with
 	 * its timer. Done moves on, Skip leaves a block for the plan, breaks count down quietly, the end is a recap. The
-	 * server holds the session, so a reload picks up here.
+	 * server holds the session, so a reload picks up here. Comfort settings: Short bursts show which 10-minute piece
+	 * this is and break between pieces; Calm mode drops every clock (the block's timer, the break's countdown, the
+	 * times of day); Focus mode leaves only the block on the stage, with Show everything (Esc) the way out.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -54,6 +60,27 @@
 	const plannedMin = $derived(s ? s.blocks.reduce((m, b) => m + (b.status === 'skipped' ? 0 : b.minutes), 0) : 0);
 	const endsAbout = $derived(s ? s.startedAt + plannedMin * MIN : 0);
 	const chat = $derived(active?.chatId ? g.chats.find((c) => c.id === active.chatId) : undefined);
+
+	// ── comfort ──
+	const focusKey = $derived(s ? `cram:${s.id}` : '');
+	const focused = $derived(open && comfort.focusing(focusKey));
+	const pieces = $derived(comfort.shortBursts && s ? slice(s.blocks) : []);
+	const studied = $derived(
+		s ? s.blocks.reduce((m, b) => m + (b.status === 'done' && b.kind !== 'break' ? b.minutes : 0), 0) + (active && active.kind !== 'break' ? Math.min(active.minutes, elapsed / MIN) : 0) : 0
+	);
+	const piece = $derived(pieceAt(pieces, studied));
+	// Short bursts: a block counts as study; ten minutes of it is a break, at once (the session is the pacing); a
+	// planned break is a break already, so the next piece starts fresh after it
+	$effect(() => {
+		if (comfort.shortBursts && active && active.kind !== 'break') return bursts.study();
+	});
+	$effect(() => {
+		void now;
+		if (comfort.shortBursts && active && active.kind !== 'break') untrack(() => bursts.stop());
+	});
+	$effect(() => {
+		if (comfort.shortBursts && active?.kind === 'break') untrack(() => bursts.back());
+	});
 
 	function clockText(ms: number): string {
 		const sec = Math.floor(ms / 1000);
@@ -141,6 +168,11 @@
 		const t = e.target as HTMLElement | null;
 		if (!active || !s || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[aria-modal="true"]')) return;
 		if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+		if (e.key === 'Escape' && focused) {
+			e.preventDefault();
+			comfort.leave(focusKey);
+			return;
+		}
 		if (e.key === 'd') {
 			e.preventDefault();
 			void step('done', ai);
@@ -154,7 +186,7 @@
 <svelte:window onkeydown={key} />
 <svelte:head><title>Session · {g.course.title}</title></svelte:head>
 
-<section class="page dx-pane">
+<section class="page dx-pane" class:focused>
 	{#if res.error && res.value === undefined}
 		<div class="dx-error" role="alert"><span>Couldn’t load the session: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
 	{:else if res.value === undefined}
@@ -173,9 +205,18 @@
 			<div class="titles">
 				<h1 class="dx-title">{open ? 'Session' : 'Session done'}</h1>
 				<p class="dx-label num">
-					{minutes(s.minutes)} · started {time(s.startedAt)}{open ? ` · ends about ${time(endsAbout)}` : s.finishedAt ? ` · ended ${time(s.finishedAt)}` : ''}
+					{minutes(s.minutes)}{#if !comfort.calm}{` · started ${time(s.startedAt)}`}{open ? ` · ends about ${time(endsAbout)}` : s.finishedAt ? ` · ended ${time(s.finishedAt)}` : ''}{/if}{#if piece && open}{` · burst ${piece.index + 1} of ${pieces.length}`}{/if}
 				</p>
+				{#if piece && open}
+					<div class="burst" title="This short burst">
+						<Meter value={piece.into / piece.minutes} label={`Short burst ${piece.index + 1} of ${pieces.length}`} />
+						{#if !comfort.calm}<span class="dx-label num">{Math.floor(piece.into)} of {piece.minutes} min</span>{/if}
+					</div>
+				{/if}
 			</div>
+			{#if focused}
+				<Button variant="quiet" onclick={() => comfort.leave(focusKey)}>Show everything <kbd class="k">esc</kbd></Button>
+			{/if}
 			{#if open}
 				{#if confirmStop}
 					<div class="row" transition:dissolve={{ duration: 140 }}>
@@ -217,16 +258,20 @@
 							<p class="kind dx-label"><Icon aria-hidden="true" /> {PLAN_KIND_LABEL[active.kind]}{active.depth && active.kind !== 'onceOver' ? ` · ${DEPTH_LABEL[active.depth]}` : ''}</p>
 							{#if active.kind === 'break'}
 								<h2 class="dx-title">{breakLeft > 0 ? 'Break' : 'Break’s over'}</h2>
-								<p class="countdown dx-figure num" role="timer" aria-live="off">{clockText(breakLeft)}</p>
+								{#if !comfort.calm}<p class="countdown dx-figure num" role="timer" aria-live="off">{clockText(breakLeft)}</p>{/if}
 								<p class="dx-soft">{breakLeft > 0 ? WHAT.break : upcoming ? `Next: ${upcoming.title}.` : 'That was the last block.'}</p>
 							{:else}
 								<h2 class="dx-title">{active.title}</h2>
 								<p class="dx-soft about">{active.depth ? DEPTH_ABOUT[active.depth] : (WHAT[active.kind] ?? '')}</p>
-								<div class="timer">
-									<span class="clock dx-figure num" role="timer" aria-live="off">{clockText(elapsed)}</span>
-									<span class="dx-label num">{over ? `${minutes(Math.max(1, Math.round((elapsed - budget) / MIN)))} past the ${minutes(active.minutes)} planned. Done when you’re ready.` : `of ${minutes(active.minutes)}`}</span>
-								</div>
-								<Meter value={budget ? elapsed / budget : 0} color={over ? ink.a3 : undefined} label="Time in this block" />
+								{#if comfort.calm}
+									<p class="dx-label">About {minutes(active.minutes)}. Done when you’re ready.</p>
+								{:else}
+									<div class="timer">
+										<span class="clock dx-figure num" role="timer" aria-live="off">{clockText(elapsed)}</span>
+										<span class="dx-label num">{over ? `${minutes(Math.max(1, Math.round((elapsed - budget) / MIN)))} past the ${minutes(active.minutes)} planned. Done when you’re ready.` : `of ${minutes(active.minutes)}`}</span>
+									</div>
+									<Meter value={budget ? elapsed / budget : 0} color={over ? ink.a3 : undefined} label="Time in this block" />
+								{/if}
 								{#if chat?.status === 'working'}<p class="dx-hint" role="status">The tutor is writing.</p>{/if}
 							{/if}
 							<div class="acts">
@@ -320,6 +365,28 @@
 		grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
 		gap: 22px;
 		min-block-size: 0;
+	}
+	/* Focus mode: the block alone on the stage */
+	.focused .body {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.focused .timeline {
+		display: none;
+	}
+	/* Short bursts: this piece, filling */
+	.burst {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		inline-size: min(320px, 100%);
+	}
+	.burst > :global(:first-child) {
+		flex: 1;
+	}
+	.k {
+		margin-inline-start: 6px;
+		font: 11px var(--dx-mono);
+		opacity: 0.7;
 	}
 	.timeline {
 		list-style: none;

@@ -309,6 +309,7 @@
 		--edge: var(--dx-line-2);
 		--pad: 3px;
 		position: relative;
+		isolation: isolate;
 		display: grid;
 		gap: 6px;
 		padding: 10px 16px 14px;
@@ -323,9 +324,9 @@
 		gap: 6px;
 		align-items: stretch;
 	}
+	/* not its own layer: the halo (z −1) sits behind the box's fill, the foot and words above it */
 	.field {
 		position: relative;
-		isolation: isolate;
 		flex: 1;
 		min-inline-size: 0;
 		display: grid;
@@ -1136,8 +1137,8 @@
 	}
 	/* one sweep of light around the edge, then it rests in the chat colour */
 	.fx-sweep .ring {
-		inset: -1px;
-		padding: 1px;
+		inset: -2px;
+		padding: 2px;
 		mask:
 			linear-gradient(#000 0 0),
 			linear-gradient(#000 0 0) content-box;

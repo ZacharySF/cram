@@ -35,7 +35,7 @@
 </script>
 
 {#snippet pop()}
-	{#if open}
+	{#if open && (look === 'text' || look === 'gauge' || look === 'auto')}
 		<div class="pop" role="dialog" aria-label="Effort">
 			<span class="dx-label">Effort</span>
 			{#each LEVELS as l (l)}
@@ -358,7 +358,6 @@
 	}
 	.menu {
 		inline-size: 170px;
-		inset-inline: auto -4px;
 	}
 	.row {
 		position: relative;

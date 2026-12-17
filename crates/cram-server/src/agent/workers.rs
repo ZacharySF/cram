@@ -649,17 +649,23 @@ struct Job {
     sources: Vec<Source>,
     logs: Vec<ReviewLog>,
     quiz: Quiz,
+    /// A checkpoint with Final mixed test on: written as one question per objective plus one joining them.
+    mixed_test: bool,
 }
 
 async fn load_job(app: &AppRef, course_id: &str, quiz_id: &str) -> Result<Job, String> {
     let (cid, qid) = (course_id.to_owned(), quiz_id.to_owned());
     app.db
         .call(move |c| {
+            let quiz = db::quiz(c, &qid)?;
+            let mixed_test = quiz.config.kind == QuizKind::Checkpoint
+                && cram_core::habits::on(db::learning(c)?.as_ref(), Habit::MixedTest);
             Ok(Job {
                 snap: Snapshot::load(c, &cid)?,
                 sources: db::agent_sources(c, &cid)?,
                 logs: db::logs(c, &cid)?,
-                quiz: db::quiz(c, &qid)?,
+                quiz,
+                mixed_test,
             })
         })
         .await
@@ -705,10 +711,11 @@ struct PlanArg {
 
 /// Writes the quiz's questions with `author`. An Auto quiz is planned first (unless it already has a plan): the
 /// accepted plan is stored and its length becomes the quiz's count, so progress reads "Writing N of M" from then on;
-/// then every batch writes its slice of the plan, one question per point. A quiz of a set count is allocated per
-/// unit (`quiz::allocate`) and written in batches as before.
+/// then every batch writes its slice of the plan, one question per point. A checkpoint shaped as a final mixed test
+/// gets CRAM's own plan the same way (`habits::checkpoint_plan`). A quiz of a set count is allocated per unit
+/// (`quiz::allocate`) and written in batches as before.
 async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<Vec<Question>, String> {
-    let Job { snap, sources, logs, mut quiz } = job;
+    let Job { snap, sources, logs, mut quiz, mixed_test } = job;
     let clk = clock();
     let ins = insights::build(&snap.view(), &logs, &snap.quizzes, clk);
     // What the writer is told about a unit, under a heading the caller gives.
@@ -743,6 +750,13 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
     );
     let instructions = quiz.config.instructions.trim().to_owned();
 
+    if mixed_test && quiz.plan.is_empty() {
+        let units: Vec<&Unit> = quiz.config.unit_ids.iter().filter_map(|u| snap.unit(u)).collect();
+        if let Some(plan) = cram_core::habits::checkpoint_plan(&units, &quiz.config.kinds) {
+            quiz = store_plan(app, &quiz.id, plan).await?;
+            author.note("A final mixed test: one question per objective, then one problem joining them");
+        }
+    }
     if quiz.config.auto_count && quiz.plan.is_empty() {
         let (scope, prereqs) = quiz::scope(&snap.view(), &quiz.config);
         if scope.is_empty() {
@@ -801,7 +815,7 @@ async fn write_with(app: &AppRef, job: Job, author: &mut impl Author) -> Result<
         author.note(&format!("Planned {} questions", quiz.plan.len()));
     }
 
-    let parts: Vec<Part> = if quiz.config.auto_count {
+    let parts: Vec<Part> = if !quiz.plan.is_empty() {
         plan_batches(&quiz.plan).into_iter().map(Part::Planned).collect()
     } else {
         let allocation: Vec<(Id, u8)> =
@@ -1802,6 +1816,41 @@ mod tests {
         assert!(units.iter().all(|u| written.iter().any(|w| &w.unit_id == u)), "every unit asked about");
         let stored = stored(&app, &q.id).await;
         assert_eq!((stored.config.count, stored.plan.len()), (10, 0));
+    }
+
+    /// `practice`'s quiz made a checkpoint of `count` questions on its first unit.
+    async fn checkpoint(app: &Arc<App>, count: u8) -> (Quiz, Vec<Id>) {
+        let (mut q, units) = practice(app, false, count).await;
+        q.config.kind = QuizKind::Checkpoint;
+        q.config.unit_ids = vec![units[0].clone()];
+        let stored = q.clone();
+        app.db.call(move |c| db::update_quiz(c, &stored)).await.expect("update");
+        (q, units)
+    }
+
+    #[tokio::test]
+    async fn a_checkpoint_is_written_as_a_final_mixed_test_unless_that_habit_is_off() {
+        let app = app();
+        let (q, units) = checkpoint(&app, 5).await;
+        let mut script = Script { plans: Vec::new(), asked: Vec::new() };
+        let job = load_job(&app, &q.course_id, &q.id).await.expect("job");
+        let written = write_with(&app, job, &mut script).await.expect("written");
+        assert_eq!(script.asked, ["submit_questions"], "the plan is CRAM's own, not the writer's");
+        assert_eq!(written.len(), 8, "one per objective (7) plus one joining them, over the set count");
+        assert!(written.iter().all(|w| w.unit_id == units[0]));
+        let kept = stored(&app, &q.id).await;
+        assert_eq!((kept.config.count, kept.plan.len()), (8, 8));
+        assert_eq!(kept.plan[7].difficulty, 3, "the joining problem comes last");
+
+        let off = cram_core::habits::defaults().into_iter().filter(|h| *h != Habit::MixedTest).collect();
+        crate::learning::patch(&app, LearningPatch { habits: Some(off), ..LearningPatch::default() })
+            .await
+            .expect("habit off");
+        let (q, _) = checkpoint(&app, 5).await;
+        let mut script = Script { plans: Vec::new(), asked: Vec::new() };
+        let job = load_job(&app, &q.course_id, &q.id).await.expect("job");
+        assert_eq!(write_with(&app, job, &mut script).await.expect("written").len(), 5, "the set count, as before");
+        assert!(stored(&app, &q.id).await.plan.is_empty());
     }
 
     fn question(id: &str, unit_id: &str, kind: QuestionKind, choices: &[&str], answer: &str) -> Question {

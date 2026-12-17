@@ -323,6 +323,8 @@ async fn a_missed_review_after_days_away_drops_a_level_once_a_day() {
                 right: true,
                 sure: false,
                 base: None,
+                said: String::new(),
+                feedback: String::new(),
             };
             record(c, old, clk).map(|_| ())
         })

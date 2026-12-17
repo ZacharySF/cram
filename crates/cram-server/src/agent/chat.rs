@@ -39,6 +39,8 @@ pub struct Live {
     sees_images: bool,
     st: Mutex<LiveState>,
     closing: AtomicBool,
+    /// The older unit of the one surprise question this process may still ask (`habits::session`).
+    surprise: Mutex<Option<Id>>,
 }
 
 /// What the agent is blocked on: a question widget or a lesson step waiting for the learner. A question's right
@@ -168,17 +170,19 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     }
 
     let id = chat_id.to_owned();
-    let (row, course, units, sources, profile) = app
+    let (row, course, units, sources, profile, start) = app
         .db
         .call(move |c| {
             let row = db::chat(c, &id)?;
             let course = db::course(c, &row.chat.course_id)?;
             let units = db::units(c, &course.id)?;
             let sources = db::agent_sources(c, &course.id)?;
-            Ok((row, course, units, sources, db::learning(c)?))
+            let profile = db::learning(c)?;
+            let start = crate::habits::session(c, &row, &course, &units, profile.as_ref())?;
+            Ok((row, course, units, sources, profile, start))
         })
         .await?;
-    let system = system_prompt(&row, &course, &units, &sources, profile.as_ref());
+    let system = system_prompt(&row, &course, &units, &sources, profile.as_ref()) + &start.block;
     let dir = app.prompts_dir(&course.id);
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::create_dir_all(app.chats_dir(&course.id)).await?;
@@ -225,6 +229,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
             guard: Guard::default(),
         }),
         closing: AtomicBool::new(false),
+        surprise: Mutex::new(start.surprise),
     });
     lock(&app.agents.pool).insert(chat_id.to_owned(), Arc::clone(&live));
     tokio::spawn(drive(Arc::clone(app), Arc::clone(&live), rx));
@@ -565,6 +570,7 @@ async fn host_tool(app: AppRef, live: Arc<Live>, call_id: String, tool: String, 
 }
 
 async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
+    let surprise = v.get("surprise").and_then(Value::as_bool) == Some(true);
     let a = match lesson::ask(v, live.question_types) {
         Ok(a) => a,
         Err(e) => return live.omp.tool_result(call_id, &e, true),
@@ -593,6 +599,13 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
     let (id, key, why) = (widget.id.clone(), a.answer, a.explanation);
     if let Err(e) = app.db.call(move |c| db::set_widget_key(c, &id, &key, &why)).await {
         tracing::warn!("chat {}: the question's answer key was not kept: {e}", live.chat_id);
+    }
+    // The chat's one surprise review: its answer counts on the older unit.
+    if let Some(unit_id) = surprise.then(|| lock(&live.surprise).take()).flatten() {
+        let (wid, cid) = (widget.id.clone(), live.chat_id.clone());
+        if let Err(e) = app.db.call(move |c| crate::habits::begin_surprise(c, &wid, &cid, &unit_id)).await {
+            tracing::warn!("chat {}: the surprise review was not kept: {e}", live.chat_id);
+        }
     }
     lock(&live.st).asks.insert(widget.id, Pending::Widget { call: call_id.to_owned() });
     set_status(app, &live.chat_id, ChatStatus::Asking, "").await;

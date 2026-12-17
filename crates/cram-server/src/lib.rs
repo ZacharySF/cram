@@ -11,6 +11,7 @@ mod cram;
 mod db;
 mod error;
 mod guard;
+mod habits;
 mod hear;
 mod lab;
 mod learning;

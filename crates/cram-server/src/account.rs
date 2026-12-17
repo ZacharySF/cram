@@ -126,7 +126,7 @@ impl App {
 
     /// `GET /api/account`: what this computer knows, at once. Signed in, the account is looked up again in the
     /// background (at most once a minute) and `AccountChanged` follows when it changed; the page never waits on the
-    /// account service.
+    /// account service. A lookup that lands after a newer save (an upload, an edit) is dropped.
     pub async fn account(self: &AppRef) -> ApiResult<Account> {
         let (row, pending) = self.db.call(|c| Ok((db::account(c)?, db::pending_listings(c)?))).await?;
         if let Some(token) = row.token.clone()
@@ -136,7 +136,7 @@ impl App {
             tokio::spawn(async move {
                 match app.checked(app.share.me(&token).await).await {
                     Ok(me) if known.as_ref() != Some(&me) => {
-                        if app.db.call(move |c| db::set_me(c, &me)).await.is_ok() {
+                        if app.db.call(move |c| db::refresh_me(c, known.as_ref(), &me)).await.unwrap_or(false) {
                             app.emit(Event::AccountChanged);
                         }
                     }

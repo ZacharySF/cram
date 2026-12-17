@@ -571,6 +571,17 @@ pub fn set_me(c: &Connection, me: &Me) -> ApiResult<()> {
     Ok(())
 }
 
+/// Saves a looked-up profile only while the stored one is still `known`, what it was when the lookup started: a
+/// lookup that lands after a newer save (an upload, an edit) is dropped instead of putting the older profile back.
+/// Answers whether it saved.
+pub fn refresh_me(c: &Connection, known: Option<&Me>, me: &Me) -> ApiResult<bool> {
+    if account(c)?.me.as_ref() != known {
+        return Ok(false);
+    }
+    set_me(c, me)?;
+    Ok(true)
+}
+
 pub fn sign_out(c: &Connection) -> ApiResult<()> {
     c.execute("UPDATE account SET token = NULL, me_json = NULL WHERE id = 1", [])?;
     Ok(())

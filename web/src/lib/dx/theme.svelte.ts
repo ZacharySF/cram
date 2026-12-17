@@ -5,14 +5,15 @@
  * the sweep, the field); the accent is the world's own or a colour the learner picks (a swatch or any hue), and it only
  * ever shows through the dither and the accent ink. Inside a course with a look of its own, that palette (accent and
  * all) stands in for the app's until you leave (`theme.course`). The chat colour tints your side of a chat. All of it
- * but the course's look, the dot style, reduced motion and the Cat tutor easter egg (whose rainbow turns the accent
- * round the hue wheel) persist in localStorage.
+ * but the course's look, the dot style, reduced motion, how wide unit pages read and the Cat tutor easter egg (whose
+ * rainbow turns the accent round the hue wheel) persist in localStorage.
  */
 
 import { getContext, setContext } from 'svelte';
 import type { PaletteId } from '../api/bindings.ts';
 import { hexHue } from './colour.ts';
 import { levelTile, rampTile } from './dither.ts';
+import { pageWidth, type PageWidth } from './width.ts';
 import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, markColours, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
 
 /**
@@ -49,6 +50,7 @@ type Saved = {
 	id?: unknown;
 	dots?: DotStyle;
 	motion?: MotionPref;
+	width?: unknown;
 	cat?: unknown;
 	catFound?: unknown;
 };
@@ -78,6 +80,8 @@ class Theme {
 	chatHue = $state(DEFAULT_CHAT_HUE);
 	dots = $state<DotStyle>('fine');
 	motion = $state<MotionPref>('system');
+	/** how wide a unit page reads: the whole room, or a centred readable column */
+	width = $state<PageWidth>('wide');
 	/** the Cat tutor easter egg is on: the accent turns through the rainbow and tutors are a cat at a whiteboard */
 	cat = $state(false);
 	/** the egg was found once: from then on it has a switch in Look and the palette */
@@ -100,6 +104,7 @@ class Theme {
 		if (finite(s.chatHue)) this.chatHue = wrap(s.chatHue);
 		if (s.dots && DOT_STYLES.includes(s.dots)) this.dots = s.dots;
 		if (s.motion === 'reduce' || s.motion === 'system') this.motion = s.motion;
+		this.width = pageWidth(s.width);
 		this.cat = s.cat === true;
 		this.catFound = s.catFound === true || this.cat;
 		if (this.cat) this.catHue = this.hue;
@@ -175,8 +180,8 @@ class Theme {
 
 	save() {
 		try {
-			const { world, accent, accentHue, chat, chatHue, dots, motion, cat, catFound } = this;
-			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion, cat, catFound }));
+			const { world, accent, accentHue, chat, chatHue, dots, motion, width, cat, catFound } = this;
+			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion, width, cat, catFound }));
 		} catch {
 			// storage full or disabled: the choice lasts for this tab
 		}

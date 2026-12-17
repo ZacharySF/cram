@@ -1,6 +1,6 @@
 // The unit page's words: where a unit lives, the line under its title, each card's state and the note under recall.
 import type { Card, Unit, UnitState } from '../../api/bindings.ts';
-import { minutes, pct, until } from '../../format.ts';
+import { chapterTitle, minutes, pct, until } from '../../format.ts';
 
 /** A unit's own page. */
 export function unitHref(courseId: string, unitId: string): string {
@@ -9,9 +9,9 @@ export function unitHref(courseId: string, unitId: string): string {
 
 const WEIGHT = ['', 'minor', 'important', 'central'];
 
-/** "Differentiation · 50 min · central on the exam"; a quick cram has no modules or exam weight. */
+/** "Differentiation · 50 min · central on the exam" (the module without its textbook sections); a quick cram has no modules or exam weight. */
 export function aboutLine(u: Unit, quick: boolean): string {
-	return [u.module || (quick ? '' : 'No module'), minutes(u.estMinutes), quick || !WEIGHT[u.weight] ? '' : `${WEIGHT[u.weight]} on the exam`].filter(Boolean).join(' · ');
+	return [u.module ? chapterTitle(u.module) : quick ? '' : 'No module', minutes(u.estMinutes), quick || !WEIGHT[u.weight] ? '' : `${WEIGHT[u.weight]} on the exam`].filter(Boolean).join(' · ');
 }
 
 /**

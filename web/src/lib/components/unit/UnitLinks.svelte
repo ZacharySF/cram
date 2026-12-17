@@ -5,6 +5,7 @@
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Prereq } from '#lib/api/bindings.ts';
 	import { ancestors } from '#lib/model.ts';
+	import { chapterTitle } from '#lib/format.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -26,7 +27,7 @@
 			const by = new Map<string, { id: string; title: string }[]>();
 			for (const u of g.units)
 				if (u.id !== unitId && !have.includes(u.id) && !skip.has(u.id)) {
-					const m = u.module || 'No module';
+					const m = u.module ? chapterTitle(u.module) : 'No module';
 					by.set(m, [...(by.get(m) ?? []), { id: u.id, title: u.title }]);
 				}
 			return [...by].map(([module, units]) => ({ module, units }));

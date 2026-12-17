@@ -37,7 +37,7 @@
 	{#if plan.value && crunch}
 		<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
 	{:else}
-		<TopicRoad {store} plan={plan.value ?? null} stopSize={64} labelSize={18} />
+		<TopicRoad {store} stopSize={64} labelSize={18} />
 	{/if}
 </section>
 
@@ -51,8 +51,8 @@
 		/* every row as tall as its content: the page scrolls, nothing in it shrinks */
 		grid-auto-rows: max-content;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 22px;
-		padding: 20px 22px 40px;
+		gap: 32px;
+		padding: 28px 32px 56px;
 	}
 	.head {
 		display: flex;
@@ -61,7 +61,7 @@
 		gap: 6px 18px;
 	}
 	.band {
-		padding: 18px 22px;
+		padding: 24px 28px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-sunk);
 	}

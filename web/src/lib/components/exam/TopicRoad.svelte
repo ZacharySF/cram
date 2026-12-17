@@ -4,12 +4,10 @@
 	import Flag from '@lucide/svelte/icons/flag';
 	import Button from '#lib/dx/Button.svelte';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Plan } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, nextUnit, openNotes, practice } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, nextUnit } from '#lib/actions.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { reducedMotion } from '#lib/dx/dither.ts';
-	import { dayStart, shortDate } from '#lib/format.ts';
-	import { ui } from '#lib/ui.svelte.ts';
+	import { chapterTitle } from '#lib/format.ts';
 	import { BAND_LABEL, bandMask } from './band.ts';
 	import { roadmap, rows, type RoadStop } from './roadmap.ts';
 
@@ -21,7 +19,6 @@
 	 */
 	let {
 		store,
-		plan,
 		stopSize = 28,
 		labelSize = 12,
 		per: perRow,
@@ -31,7 +28,6 @@
 		picked = $bindable(-1)
 	}: {
 		store: CourseStore;
-		plan: Plan | null;
 		/** a stop's side, px */
 		stopSize?: number;
 		/** a stop's name, px */
@@ -60,10 +56,10 @@
 	/** a stop's slot across, the room its name wraps in (112 at the smallest size) */
 	const slotW = $derived(line ? 640 : Math.max(112, Math.round(labelSize * 9.3), stopSize + 48));
 	const PAD = $derived(line ? stopSize / 2 + 4 : slotW / 2);
-	const ROW = $derived(line ? stopSize + 50 : 112 + (stopSize - 28) + (labelSize - 12) * 2.5 + (districts ? 28 : 0));
+	const ROW = $derived(line ? stopSize + 50 : 132 + (stopSize - 28) + (labelSize - 12) * 2.5 + (districts ? 28 : 0));
 	const TOP = $derived(44 + (stopSize - 28) / 2);
 	let width = $state(1000);
-	const per = $derived(perRow ?? Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / (slotW + 12)) + 1)));
+	const per = $derived(perRow ?? Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / (slotW + 28)) + 1)));
 	const firstOfChapter = (i: number) => i === 0 || all[i - 1].kind === 'checkpoint';
 	/** left to right, then right to left; with `districts` each chapter opens a new row */
 	const slots = $derived.by(() => {
@@ -144,13 +140,8 @@
 			buttons[back]?.focus();
 		}
 	}
-	function showOnMap(unitIds: string[]) {
-		ui.selected = unitIds;
-		void goto(`/c/${g.course.id}`);
-	}
 	const titleOf = $derived(new Map(g.units.map((u) => [u.id, u.title])));
-	const chapterName = (c: string) => c || 'Other units';
-	const last = $derived(plan?.days.length ? plan.days[plan.days.length - 1] : null);
+	const chapterName = (c: string) => (c ? chapterTitle(c) : 'Other units');
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -206,27 +197,18 @@
 			</ul>
 		</div>
 
-		<p class="end dx-label">
-			{all.filter((s) => s.kind === 'unit').length} topics · {all.filter((s) => s.kind === 'unit' && s.state === 'strong').length} strong
-			{#if last}· plan done {shortDate(dayStart(last.day))}{/if}
-			{#if g.course.examAt}· {g.course.examLabel || 'Exam'} {shortDate(g.course.examAt)}{/if}
-		</p>
-
 		{#if stop && panel}
 			<section class="detail" aria-live="polite" bind:this={detail}>
 				<header>
 					<span class="t">{stop.title}</span>
-					<span class="dx-label">{chapterName(stop.chapter)} · <i class="sw {stop.state}" style:mask={bandMask(stop.state)}></i>{BAND_LABEL[stop.state]}{picked === you ? ' · you are here' : ''}</span>
+					<span class="dx-label"><i class="sw {stop.state}" style:mask={bandMask(stop.state)}></i>{BAND_LABEL[stop.state]}</span>
 				</header>
 				{#if stop.kind === 'unit'}
 					{@const id = stop.unitId}
 					<div class="acts">
-						<Button variant="primary" onclick={() => void learnWithTutor(store, id)}>Learn with the tutor</Button>
-						<Button onclick={() => void goto(unitHref(g.course.id, id))}>Open unit</Button>
-						<Button onclick={() => void openNotes(store, id)}>Notes</Button>
-						<Button onclick={() => newQuiz(store, 'checkpoint', [id])}>Quiz it</Button>
-						<Button onclick={() => practice(store, id)}>Practise</Button>
-						<Button variant="quiet" onclick={() => showOnMap([id])}>Show on map</Button>
+						<Button variant="primary" onclick={() => void learnWithTutor(store, id)}>Learn</Button>
+						<Button onclick={() => newQuiz(store, 'checkpoint', [id])}>Quiz</Button>
+						<Button onclick={() => void goto(unitHref(g.course.id, id))}>Open</Button>
 					</div>
 				{:else}
 					{@const ids = stop.unitIds}
@@ -242,9 +224,8 @@
 						{/each}
 					</ul>
 					<div class="acts">
-						<Button variant="primary" onclick={() => newQuiz(store, 'checkpoint', ids)}>Take the checkpoint</Button>
-						<Button onclick={() => newQuiz(store, 'practice', ids)}>Practice quiz</Button>
-						<Button variant="quiet" onclick={() => showOnMap(ids)}>Show on map</Button>
+						<Button variant="primary" onclick={() => newQuiz(store, 'checkpoint', ids)}>Take it</Button>
+						<Button onclick={() => newQuiz(store, 'practice', ids)}>Practice</Button>
 					</div>
 				{/if}
 			</section>
@@ -440,13 +421,10 @@
 	.stop:focus-visible .tip {
 		display: block;
 	}
-	.end {
-		margin: 0;
-	}
 	.detail {
 		display: grid;
-		gap: 12px;
-		padding: 12px 14px;
+		gap: 16px;
+		padding: 20px 24px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-pane-solid);
 	}
@@ -479,7 +457,7 @@
 	.acts {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
+		gap: 10px;
 	}
 	.units {
 		list-style: none;

@@ -57,6 +57,15 @@ test('rows snake left to right then right to left', () => {
 	]);
 });
 
+test('a checkpoint is named for its chapter without the textbook sections', () => {
+	const sectioned = units.map((u) => ({ ...u, module: `${u.module} (§2.7-3.6)` }));
+	const cps = roadmap(sectioned, bands, 'a').stops.filter((s) => s.kind === 'checkpoint');
+	assert.deepEqual(
+		cps.map((s) => s.title),
+		['Checkpoint: Ch 1', 'Checkpoint: Ch 2']
+	);
+});
+
 test('a stretch of road is solid only when the stop it leaves is started', () => {
 	assert.deepEqual(roadmap(units, bands, 'd').solid, [true, true, true, true, false]);
 	assert.deepEqual(roadmap(units, new Map(), 'd').solid, [false, false, false, false, false]);

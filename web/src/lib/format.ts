@@ -89,6 +89,11 @@ export function pct(x: number): string {
 	return `${Math.round(x * 100)}%`;
 }
 
+/** A chapter's name without the textbook sections it came from: `3. Derivatives (§2.7-3.6)` → `3. Derivatives`. */
+export function chapterTitle(title: string): string {
+	return title.replace(/\s*\(§[^)]*\)\s*$/, '').trim() || title.trim();
+}
+
 export function capital(s: string): string {
 	return s.charAt(0).toUpperCase() + s.slice(1);
 }

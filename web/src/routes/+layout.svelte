@@ -45,7 +45,7 @@
 	// the tab's icon is the mark in the theme's colours too
 	$effect(() => {
 		const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
-		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, stops: theme.mark }))}`;
+		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, ...theme.mark }))}`;
 	});
 	// the Cat tutor's rainbow turns while it is on; with motion reduced it stays a still rainbow
 	$effect(() => {

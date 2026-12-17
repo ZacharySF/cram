@@ -1,15 +1,16 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { flushSync } from 'svelte';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import Select from '#lib/dx/Select.svelte';
 	import Slider from '#lib/dx/Slider.svelte';
 	import Toggle from '#lib/dx/Toggle.svelte';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SchedulerSettings from '#lib/components/settings/SchedulerSettings.svelte';
 	import SharingSettings from '#lib/components/settings/SharingSettings.svelte';
 	import LookPicker from '#lib/components/settings/LookPicker.svelte';
+	import { SECTIONS, changedSections, sectionFromHash, sectionHref, type SectionId } from '#lib/components/settings/sections.ts';
 	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
 	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
@@ -23,9 +24,11 @@
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * A course's settings as a short page: the name, the exam, the time each day, sharing, and the look; every other
-	 * setting under one "More settings", saved with the same Save; deleting the course last. Who can see it and the
-	 * look save on their own as soon as they change (they say so); the rest waits for Save.
+	 * A course's settings: an index of sections on the left, only the one picked showing beside it (sections.ts; the
+	 * URL's hash names it, so a link can open any section). Every section is one form with one Save, so an edit in a
+	 * section you have moved away from is kept and saved with the rest; the index marks the sections with unsaved
+	 * edits. Who can see it, the look, this device and the account save on their own as soon as they change (they say
+	 * so); deleting the course is the last section.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -57,6 +60,38 @@
 	const snap = () => JSON.stringify({ title, subject, noExam, examDay, examTime, examLabel, s: { ...s, look: undefined } });
 	let baseline = $state(snap());
 	const dirty = $derived(snap() !== baseline);
+	/** what each section Save covers holds, to mark the sections with unsaved edits */
+	const bySection = () => ({
+		general: { title, subject },
+		exam: { noExam, examDay, examTime, examLabel },
+		study: { flashcards: s.flashcards, pretest: s.pretest, questionTypes: s.questionTypes },
+		sessions: { bedtime: s.bedtime, wake: s.wake, sessionMinutes: s.sessionMinutes, newCardsPerDay: s.newCardsPerDay, mockExamDaysBefore: s.mockExamDaysBefore },
+		memory: { targetRetention: s.targetRetention, askConfidence: s.askConfidence, typedAnswers: s.typedAnswers },
+		unlocking: { masteryThreshold: s.masteryThreshold, gating: s.gating },
+		agents: { model: s.model, effort: s.effort }
+	});
+	type Saved = keyof ReturnType<typeof bySection>;
+	let savedSections = $state(structuredClone(bySection()));
+	const changed = $derived(changedSections(savedSections, bySection()));
+
+	/**
+	 * the section showing: the address's when a link lands here, then the one picked; picking rewrites the address in
+	 * place (shallow, so `page.url` keeps the hash it arrived with and this follows only real navigations)
+	 */
+	let current = $state<SectionId>(sectionFromHash(page.url.hash));
+	$effect(() => {
+		current = sectionFromHash(page.url.hash);
+	});
+	/** Shows section `id` in place, the address naming it without a new history entry; a modified click opens a tab. */
+	function pick(e: MouseEvent, id: SectionId) {
+		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		e.preventDefault();
+		show(id);
+	}
+	function show(id: SectionId) {
+		current = id;
+		replaceState(sectionHref(id), page.state);
+	}
 
 	const examAt = $derived(noExam ? null : fromInputs(examDay, examTime));
 	const models = $derived(live.agent.value?.models ?? []);
@@ -82,10 +117,15 @@
 			: `${Math.round((1 - x) * 100)}% fewer reviews than 90%, and you’d forget about ${forget} before each one.`;
 	});
 
-	// a field that fails validation inside the closed disclosure opens it, so the browser can show it
-	let more = $state<HTMLDetailsElement>();
+	// a field that fails validation in a hidden section shows its section, so the browser can point at it; the first
+	// invalid field wins, since the section showing then holds one
 	function reveal(e: Event) {
-		if (more && !more.open && more.contains(e.target as Node)) more.open = true;
+		const form = e.currentTarget as HTMLFormElement;
+		if (form.querySelector(`[data-section="${current}"] :invalid`)) return;
+		const id = (e.target as Element).closest<HTMLElement>('[data-section]')?.dataset.section;
+		if (!id) return;
+		show(sectionFromHash(id));
+		flushSync();
 	}
 
 	async function save(e: SubmitEvent) {
@@ -94,6 +134,7 @@
 		error = null;
 		saved = false;
 		const sent = snap();
+		const sentSections = structuredClone(bySection());
 		try {
 			const c = await api.patchCourse(store.id, {
 				title: title.trim() || init.title,
@@ -104,6 +145,7 @@
 			});
 			g.course = c;
 			baseline = sent;
+			savedSections = sentSections;
 			saved = true;
 			void store.plan.load();
 			void live.courses.load();
@@ -156,65 +198,81 @@
 </script>
 
 <section class="page dx-pane">
-	<form class="col" onsubmit={save} oninvalidcapture={reveal}>
-		<h1 class="dx-title">Settings</h1>
+	<h1 class="dx-title">Settings</h1>
+	<div class="split">
+		<nav class="index" aria-label="Settings sections">
+			{#each SECTIONS as sec (sec.id)}
+				{#if 'more' in sec}<p class="dx-label group">More</p>{/if}
+				<a href={sectionHref(sec.id)} class="dx-dith" aria-current={current === sec.id ? 'true' : undefined} onclick={(e) => pick(e, sec.id)}>
+					{sec.name}
+					{#if changed.includes(sec.id as Saved)}<span class="unsaved" title="Unsaved changes"></span><span class="sr-only">, unsaved changes</span>{/if}
+				</a>
+			{/each}
+		</nav>
 
-		<div class="two">
-			<label class="dx-field"><span class="dx-label">Name</span><input class="dx-input" bind:value={title} /></label>
-			<label class="dx-field"><span class="dx-label">Subject</span><input class="dx-input" bind:value={subject} /></label>
-		</div>
+		<div class="panel">
+			<form class="col" onsubmit={save} oninvalidcapture={reveal} hidden={current === 'delete'}>
+				<fieldset data-section="general" hidden={current !== 'general'}>
+					<legend>General</legend>
+					<div class="two">
+						<label class="dx-field"><span class="dx-label">Name</span><input class="dx-input" bind:value={title} /></label>
+						<label class="dx-field"><span class="dx-label">Subject</span><input class="dx-input" bind:value={subject} /></label>
+					</div>
+				</fieldset>
 
-		<fieldset>
-			<legend>Exam</legend>
-			{#if !noExam}
-				<div class="three">
-					<label class="dx-field"><span class="dx-label">Called</span><input class="dx-input" bind:value={examLabel} placeholder="Final exam" /></label>
-					<label class="dx-field"><span class="dx-label">Day</span><input class="dx-input" type="date" bind:value={examDay} required /></label>
-					<label class="dx-field"><span class="dx-label">Time</span><input class="dx-input" type="time" bind:value={examTime} required /></label>
-				</div>
-				<p class="dx-hint">{countdown(examAt).words}. Reviews are spaced so every card comes back in the 36 hours before it.</p>
-			{/if}
-			<Toggle bind:checked={noExam} label="No exam, just keep it fresh" hint="Plans a rolling two weeks instead of counting down." />
-		</fieldset>
+				<fieldset data-section="exam" hidden={current !== 'exam'}>
+					<legend>Exam</legend>
+					{#if !noExam}
+						<div class="three">
+							<label class="dx-field"><span class="dx-label">Called</span><input class="dx-input" bind:value={examLabel} placeholder="Final exam" /></label>
+							<label class="dx-field"><span class="dx-label">Day</span><input class="dx-input" type="date" bind:value={examDay} required /></label>
+							<label class="dx-field"><span class="dx-label">Time</span><input class="dx-input" type="time" bind:value={examTime} required /></label>
+						</div>
+						<p class="dx-hint">{countdown(examAt).words}. Reviews are spaced so every card comes back in the 36 hours before it.</p>
+					{/if}
+					<Toggle bind:checked={noExam} label="No exam, just keep it fresh" hint="Plans a rolling two weeks instead of counting down." />
+				</fieldset>
 
-		<fieldset>
-			<legend>How you study</legend>
-			<Toggle bind:checked={s.flashcards} label="Flashcards" hint="Off: no card reviews. Your cards wait until you turn it back on." />
-			<Toggle bind:checked={s.pretest} label="Pretest" hint="Off: new units start with the lesson, not Find what you know." />
-		</fieldset>
+				<fieldset data-section="study" hidden={current !== 'study'}>
+					<legend>How you study</legend>
+					<Toggle bind:checked={s.flashcards} label="Flashcards" hint="Off: no card reviews. Your cards wait until you turn it back on." />
+					<Toggle bind:checked={s.pretest} label="Pretest" hint="Off: new units start with the lesson, not Find what you know." />
+					<div class="dx-field">
+						<span class="dx-label">Question types</span>
+						<Segmented
+							options={[
+								{ value: 'multipleChoice' as QuestionTypes, label: 'Multiple choice' },
+								{ value: 'mixed' as QuestionTypes, label: 'Mixed' }
+							]}
+							bind:value={() => s.questionTypes ?? 'multipleChoice', (v) => (s.questionTypes = v)}
+							label="Question types"
+						/>
+						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, new quizzes and Find what you know follow it.</span>
+					</div>
+				</fieldset>
 
-		<fieldset>
-			<legend>Sharing</legend>
-			<CourseVisibility {store} />
-			<SharingSettings {store} />
-		</fieldset>
+				<fieldset data-section="sharing" hidden={current !== 'sharing'}>
+					<legend>Sharing</legend>
+					<CourseVisibility {store} />
+					<SharingSettings {store} />
+				</fieldset>
 
-		<fieldset>
-			<legend>Look</legend>
-			<LookPicker small {looks} value={g.course.settings.look ?? 'app'} label="This course’s look" onpick={setLook} />
-			{#if lookError}<p class="dx-hint" role="alert">{lookError}</p>{/if}
-			<p class="dx-hint">This course’s colours, inside it and on its pane on Home. Saved as soon as you pick. The app’s look is in <a href="/profile#look">your profile</a>.</p>
-		</fieldset>
+				<fieldset data-section="look" hidden={current !== 'look'}>
+					<legend>Look</legend>
+					<LookPicker small {looks} value={g.course.settings.look ?? 'app'} label="This course’s look" onpick={setLook} />
+					{#if lookError}<p class="dx-hint" role="alert">{lookError}</p>{/if}
+					<p class="dx-hint">This course’s colours, inside it and on its pane on Home. Saved as soon as you pick. The app’s look is in <a href="/profile#look">your profile</a>.</p>
+				</fieldset>
 
-		<details class="more" bind:this={more}>
-			<summary>
-				<ChevronRight class="chev" />
-				<span class="sum">
-					<span>More settings</span>
-					<span class="dx-hint">Sessions, questions, memory, unlocking, agents, this device, account</span>
-				</span>
-			</summary>
-
-			<div class="groups">
-				<fieldset>
+				<fieldset data-section="sessions" hidden={current !== 'sessions'}>
 					<legend>Sessions</legend>
 					<div class="two">
 						<label class="dx-field"><span class="dx-label">Bedtime</span><input class="dx-input num" type="time" bind:value={s.bedtime} required /></label>
 						<label class="dx-field"><span class="dx-label">Wake</span><input class="dx-input num" type="time" bind:value={s.wake} required /></label>
 					</div>
 					<p class="dx-hint">
-						Nothing is planned between {hmWords(s.bedtime || BEDTIME)} and {hmWords(s.wake || WAKE)}, and the night before the exam stays a full night. “Until
-						bed”, when you say how long you have, counts to your bedtime.
+						Nothing is planned between {hmWords(s.bedtime || BEDTIME)} and {hmWords(s.wake || WAKE)}, and the night before the exam stays a full night. “Until bed”,
+						when you say how long you have, counts to your bedtime.
 					</p>
 					<div class="two">
 						<label class="dx-field">
@@ -235,23 +293,7 @@
 					</div>
 				</fieldset>
 
-				<fieldset>
-					<legend>Questions</legend>
-					<div class="dx-field">
-						<span class="dx-label">Question types</span>
-						<Segmented
-							options={[
-								{ value: 'multipleChoice' as QuestionTypes, label: 'Multiple choice' },
-								{ value: 'mixed' as QuestionTypes, label: 'Mixed' }
-							]}
-							bind:value={() => s.questionTypes ?? 'multipleChoice', (v) => (s.questionTypes = v)}
-							label="Question types"
-						/>
-						<span class="dx-hint">{TYPES_HINT[s.questionTypes ?? 'multipleChoice']} The tutor, new quizzes and Find what you know follow it.</span>
-					</div>
-				</fieldset>
-
-				<fieldset>
+				<fieldset data-section="memory" hidden={current !== 'memory'}>
 					<legend>Memory</legend>
 					<div class="dx-field">
 						<span class="dx-label">Target recall</span>
@@ -267,7 +309,7 @@
 					<SchedulerSettings />
 				</fieldset>
 
-				<fieldset>
+				<fieldset data-section="unlocking" hidden={current !== 'unlocking'}>
 					<legend>Unlocking</legend>
 					<div class="dx-field">
 						<span class="dx-label">Checkpoint pass mark</span>
@@ -289,7 +331,7 @@
 					</div>
 				</fieldset>
 
-				<fieldset>
+				<fieldset data-section="agents" hidden={current !== 'agents'}>
 					<legend>Agents</legend>
 					<div class="dx-field">
 						<span class="dx-label" id="settings-model">Model</span>
@@ -299,7 +341,7 @@
 					<EffortSlider bind:value={s.effort} model={s.model} agent={live.agent.value} hint="The usual for this course; a chat, a quiz or a build can pick its own." />
 				</fieldset>
 
-				<fieldset>
+				<fieldset data-section="device" hidden={current !== 'device'}>
 					<legend>This device</legend>
 					<div class="dx-field">
 						<span class="dx-label">Dots</span>
@@ -309,7 +351,7 @@
 					<Toggle
 						checked={theme.motion === 'reduce'}
 						label="Reduce motion"
-						hint="Dissolves become instant. Your system setting is followed either way."
+						hint="The sky holds still and dissolves become instant. Your system setting is followed either way."
 						onchange={(v) => {
 							theme.motion = v ? 'reduce' : 'system';
 							theme.save();
@@ -317,40 +359,44 @@
 					/>
 				</fieldset>
 
-				<div class="group"><AccountSettings /></div>
-			</div>
-		</details>
+				<div data-section="account" hidden={current !== 'account'}><AccountSettings /></div>
 
-		<div class="save">
-			{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
-			<div class="row">
-				<Button variant="secondary" type="submit" busy={saving}>Save</Button>
-				{#if dirty}
-					<span class="dx-hint" role="status">Unsaved changes</span>
-				{:else if saved}
-					<span class="dx-hint" role="status">Saved. The plan is updated.</span>
+				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}
+					<div class="save">
+						{#if error}<div class="dx-error" role="alert"><span>Didn’t save: {error}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
+						<div class="row">
+							<Button variant="secondary" type="submit" busy={saving}>Save</Button>
+							{#if dirty}
+								<span class="dx-hint" role="status">Unsaved changes{changed.length ? `: ${changed.map((id) => SECTIONS.find((sec) => sec.id === id)?.name).join(', ')}` : ''}</span>
+							{:else if saved}
+								<span class="dx-hint" role="status">Saved. The plan is updated.</span>
+							{/if}
+						</div>
+					</div>
+				{/if}
+			</form>
+
+			<div class="col delete" hidden={current !== 'delete'}>
+				<h2 class="legend">{init.quick ? 'Delete this quick cram' : 'Delete course'}</h2>
+				{#if deleting && init.quick}
+					<p class="dx-hint">Its cards, review history, quizzes, chats and files all go.</p>
+					<div class="row">
+						<Button variant="quiet" onclick={() => (deleting = false)}>Keep it</Button>
+						<Button variant="secondary" onclick={remove}>Delete this quick cram</Button>
+					</div>
+				{:else if deleting}
+					<p class="dx-hint">Units, cards, review history, quizzes, chats and files all go. Type the course name to confirm.</p>
+					<input class="dx-input" bind:value={confirmText} placeholder={init.title} aria-label="Course name" />
+					<div class="row">
+						<Button variant="quiet" onclick={() => ((deleting = false), (confirmText = ''))}>Keep it</Button>
+						<Button variant="secondary" disabled={confirmText.trim() !== init.title} onclick={remove}>Delete {init.title}</Button>
+					</div>
+				{:else}
+					<p class="dx-hint">{init.quick ? 'Removes this quick cram and everything in it.' : `Removes ${init.title} and its progress.`}</p>
+					<div class="row"><Button variant="secondary" onclick={() => (deleting = true)}>Delete…</Button></div>
 				{/if}
 			</div>
 		</div>
-	</form>
-
-	<div class="col delete">
-		{#if deleting && init.quick}
-			<p class="dx-hint">Its cards, review history, quizzes, chats and files all go.</p>
-			<div class="row">
-				<Button variant="quiet" onclick={() => (deleting = false)}>Keep it</Button>
-				<Button variant="secondary" onclick={remove}>Delete this quick cram</Button>
-			</div>
-		{:else if deleting}
-			<p class="dx-hint">Units, cards, review history, quizzes, chats and files all go. Type the course name to confirm.</p>
-			<input class="dx-input" bind:value={confirmText} placeholder={init.title} aria-label="Course name" />
-			<div class="row">
-				<Button variant="quiet" onclick={() => ((deleting = false), (confirmText = ''))}>Keep it</Button>
-				<Button variant="secondary" disabled={confirmText.trim() !== init.title} onclick={remove}>Delete {init.title}</Button>
-			</div>
-		{:else}
-			<button type="button" class="quiet-link" onclick={() => (deleting = true)}>{init.quick ? 'Delete this quick cram…' : 'Delete this course…'}</button>
-		{/if}
 	</div>
 </section>
 
@@ -359,17 +405,65 @@
 		position: absolute;
 		inset: 0;
 		overflow: auto;
-		/* no bottom padding: the sticky Save would leave a gap under it; .delete carries the end space */
+		/* no bottom padding: the sticky Save would leave a gap under it; the panel carries the end space */
 		padding: 22px 24px 0;
 		display: grid;
 		align-content: start;
+		gap: 20px;
+	}
+	.split {
+		display: grid;
+		grid-template-columns: 190px minmax(0, 680px);
 		gap: 28px;
+		align-items: start;
+	}
+	/* the index: one row per section, the one showing marked like the sidebar's place */
+	.index {
+		position: sticky;
+		inset-block-start: 0;
+		display: grid;
+		gap: 2px;
+	}
+	.index a {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-block-size: 34px;
+		padding: 0 10px;
+		font-size: 13.5px;
+		color: var(--dx-ink-2);
+		text-decoration: none;
+		border-radius: var(--dx-r);
+	}
+	.index a:hover,
+	.index a[aria-current='true'] {
+		color: var(--dx-ink);
+	}
+	.index a[aria-current='true'] {
+		box-shadow: inset 2px 0 0 var(--dx-accent);
+	}
+	.index .group {
+		margin: 14px 10px 4px;
+	}
+	/* an edit not saved yet, in a section you may have moved away from */
+	.unsaved {
+		inline-size: 6px;
+		block-size: 6px;
+		margin-inline-start: auto;
+		background: var(--dx-accent);
+	}
+	.panel {
+		display: grid;
+		min-inline-size: 0;
+		padding-block-end: 40px;
 	}
 	.col {
 		display: grid;
 		gap: 30px;
 		inline-size: 100%;
-		max-inline-size: 680px;
+	}
+	[hidden] {
+		display: none !important;
 	}
 	fieldset {
 		margin: 0;
@@ -379,20 +473,17 @@
 		gap: 10px;
 		min-inline-size: 0;
 	}
-	/* floated, so the legend lays out as a plain first row of the grid; a section name, like Look's */
-	legend {
+	/* floated, so the legend lays out as a plain first row of the grid; a section name */
+	legend,
+	.legend {
 		float: left;
 		inline-size: 100%;
 		padding: 0;
-		margin-block-end: 4px;
+		margin: 0 0 4px;
 		font-family: var(--dx-pixel);
 		font-size: 18px;
+		font-weight: 400;
 		line-height: 1.2;
-		color: var(--dx-ink);
-	}
-	.groups legend {
-		font-family: var(--dx-mono);
-		font-size: 12.5px;
 		color: var(--dx-ink);
 	}
 	.dx-hint {
@@ -407,58 +498,6 @@
 		display: grid;
 		grid-template-columns: 1.4fr 1fr 0.8fr;
 		gap: 10px;
-	}
-	.more {
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.more summary {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-block-size: var(--dx-tap);
-		padding-block: 14px;
-		cursor: pointer;
-		list-style: none;
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--dx-ink);
-	}
-	.more summary::-webkit-details-marker {
-		display: none;
-	}
-	.more summary:hover :global(.chev) {
-		color: var(--dx-ink);
-	}
-	.more summary:focus-visible {
-		outline: 1px solid var(--dx-accent);
-		outline-offset: 2px;
-	}
-	.more :global(.chev) {
-		flex: none;
-		inline-size: 16px;
-		block-size: 16px;
-		color: var(--dx-ink-3);
-		transition: rotate 160ms var(--dx-ease);
-	}
-	.more[open] :global(.chev) {
-		rotate: 90deg;
-	}
-	.sum {
-		display: grid;
-		gap: 2px;
-	}
-	.groups {
-		display: grid;
-		padding-block: 6px 22px;
-	}
-	.groups fieldset,
-	.groups .group {
-		padding-block: 18px;
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.groups fieldset:first-child {
-		border-block-start: 0;
-		padding-block-start: 4px;
 	}
 	/* stays in reach as the page scrolls: a solid bar, so nothing reads through it */
 	.save {
@@ -479,26 +518,29 @@
 	}
 	.delete {
 		gap: 12px;
-		padding-block: 28px 40px;
 	}
-	.quiet-link {
-		justify-self: start;
-		background: none;
-		border: 0;
-		padding: 0;
-		font-family: var(--dx-sans);
-		font-size: 12.5px;
-		color: var(--dx-ink-3);
-		cursor: pointer;
-	}
-	.quiet-link:hover {
-		color: var(--dx-ink-2);
-		text-decoration: underline dotted;
-		text-underline-offset: 0.25em;
-	}
-	@media (max-width: 600px) {
+	@media (max-width: 760px) {
 		.page {
 			padding: 16px 12px 0;
+		}
+		/* the index becomes a row along the top that scrolls sideways */
+		.split {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 16px;
+		}
+		.index {
+			position: static;
+			display: flex;
+			overflow-x: auto;
+		}
+		.index a {
+			flex: none;
+		}
+		.index a[aria-current='true'] {
+			box-shadow: inset 0 -2px 0 var(--dx-accent);
+		}
+		.index .group {
+			display: none;
 		}
 		.three {
 			grid-template-columns: 1fr;

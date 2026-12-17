@@ -359,6 +359,15 @@
 							theme.save();
 						}}
 					/>
+					<Toggle
+						checked={theme.parts === 'left'}
+						label="Parts on the left"
+						hint="A unit’s parts listed down the empty margin beside its notes, not in a bar over them. Where there’s no room for the list, they stay on top."
+						onchange={(v) => {
+							theme.parts = v ? 'left' : 'top';
+							theme.save();
+						}}
+					/>
 				</fieldset>
 
 				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}

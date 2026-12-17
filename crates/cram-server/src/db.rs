@@ -214,7 +214,6 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         mastered_at: r.get("mastered_at")?,
         started_at: r.get("started_at")?,
         prior: opt_json(r.get("prior_json")?)?,
-        flag: r.get::<_, Option<String>>("flag")?.map(dec).transpose()?,
         struggling: r.get("struggling")?,
         created_at: r.get("created_at")?,
     })
@@ -783,11 +782,10 @@ pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {
 
 // ───────────────────────────── units and prereqs ─────────────────────────────
 
-/// Units with their local flag (Must cover / Not on my exam) and whether the learner is struggling with it: marked on
-/// its panel, or on one of its Find what you know questions.
-const UNITS: &str = "SELECT u.*, f.flag AS flag, (u.marked_struggling = 1 OR EXISTS (SELECT 1 FROM priming_questions p \
-     WHERE p.unit_id = u.id AND p.struggling = 1)) AS struggling FROM units u \
-     LEFT JOIN course_unit_flags f ON f.unit_id = u.id";
+/// Units with whether the learner is struggling with it: marked on its panel, or on one of its Find what you know
+/// questions.
+const UNITS: &str = "SELECT u.*, (u.marked_struggling = 1 OR EXISTS (SELECT 1 FROM priming_questions p \
+     WHERE p.unit_id = u.id AND p.struggling = 1)) AS struggling FROM units u";
 
 pub fn units(c: &Connection, course_id: &str) -> ApiResult<Vec<Unit>> {
     all(c, &format!("{UNITS} WHERE u.course_id = ?1 ORDER BY u.created_at, u.rowid"), [course_id], unit_row)
@@ -795,19 +793,6 @@ pub fn units(c: &Connection, course_id: &str) -> ApiResult<Vec<Unit>> {
 
 pub fn unit(c: &Connection, id: &str) -> ApiResult<Unit> {
     one(c, &format!("{UNITS} WHERE u.id = ?1"), [id], unit_row, "Unit")
-}
-
-/// Sets (or clears, with `None`) a unit's flag.
-pub fn set_unit_flag(c: &Connection, u: &Unit, flag: Option<UnitFlag>) -> ApiResult<()> {
-    match flag {
-        Some(f) => c.execute(
-            "INSERT INTO course_unit_flags (unit_id, course_id, flag) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(unit_id) DO UPDATE SET flag = excluded.flag",
-            params![u.id, u.course_id, enc(&f)],
-        )?,
-        None => c.execute("DELETE FROM course_unit_flags WHERE unit_id = ?1", [&u.id])?,
-    };
-    Ok(())
 }
 
 pub fn insert_unit(c: &Connection, u: &Unit) -> ApiResult<()> {
@@ -1737,53 +1722,7 @@ pub fn shareable_quizzes(c: &Connection, course_id: &str) -> ApiResult<Vec<Quiz>
     )
 }
 
-// ───────────────────────────── time-aware planning ─────────────────────────────
-
-/// When migration 006 moved the course from Strict to Auto gating, if it did.
-pub fn gating_auto_at(c: &Connection, course_id: &str) -> ApiResult<Option<Ms>> {
-    Ok(c.query_row("SELECT gating_auto_at FROM courses WHERE id = ?1", [course_id], |r| r.get(0)).optional()?.flatten())
-}
-
-fn cram_row(r: &Row) -> rusqlite::Result<CramSession> {
-    Ok(CramSession {
-        id: r.get("id")?,
-        course_id: r.get("course_id")?,
-        minutes: r.get("minutes")?,
-        blocks: from_json(r.get("blocks")?)?,
-        started_at: r.get("started_at")?,
-        finished_at: r.get("finished_at")?,
-    })
-}
-
-pub fn insert_cram(c: &Connection, s: &CramSession) -> ApiResult<()> {
-    c.execute(
-        "INSERT INTO cram_sessions (id, course_id, minutes, blocks, started_at, finished_at) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![s.id, s.course_id, s.minutes, to_json(&s.blocks), s.started_at, s.finished_at],
-    )?;
-    Ok(())
-}
-
-pub fn update_cram(c: &Connection, s: &CramSession) -> ApiResult<()> {
-    c.execute(
-        "UPDATE cram_sessions SET minutes = ?2, blocks = ?3, finished_at = ?4 WHERE id = ?1",
-        params![s.id, s.minutes, to_json(&s.blocks), s.finished_at],
-    )?;
-    Ok(())
-}
-
-pub fn cram(c: &Connection, id: &str) -> ApiResult<CramSession> {
-    one(c, "SELECT * FROM cram_sessions WHERE id = ?1", [id], cram_row, "Cram session")
-}
-
-/// The course's unfinished cram sessions, newest first.
-pub fn open_crams(c: &Connection, course_id: &str) -> ApiResult<Vec<CramSession>> {
-    all(
-        c,
-        "SELECT * FROM cram_sessions WHERE course_id = ?1 AND finished_at IS NULL ORDER BY started_at DESC, rowid DESC",
-        [course_id],
-        cram_row,
-    )
-}
+// ───────────────────────────── the cram sheet ─────────────────────────────
 
 /// A cram sheet section as stored: the agent-written body and the unit content hash it was written against.
 #[derive(Debug, Clone)]

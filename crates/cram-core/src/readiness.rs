@@ -11,12 +11,10 @@
 //! A unit is **strong** at 80% or more on at least 3 pieces of evidence (graded answers, reviewed cards, checks), or
 //! when mastered; **not started** with no evidence and no study; **shaky** otherwise.
 //!
-//! **Readiness** R = Σ wᵤ·pᵤ / Σ wᵤ over every unit on the exam (all but those marked Not on my exam), wᵤ its exam
-//! weight (1–3) and pᵤ its proficiency: a unit not started counts as 0.
+//! **Readiness** R = Σ wᵤ·pᵤ / Σ wᵤ over every unit, wᵤ its exam weight (1–3) and pᵤ its proficiency: a unit not
+//! started counts as 0.
 
 use std::collections::HashMap;
-
-use contract::UnitFlag;
 
 use crate::graph::{count, unit_states};
 use crate::{Clock, CourseView, Ms, Quiz, Readiness, TutorCheck};
@@ -57,7 +55,7 @@ pub fn build(view: &CourseView, quizzes: &[Quiz], checks: &[TutorCheck], clock: 
     }
 }
 
-/// Every unit on the exam, in `view.units` order.
+/// Every unit, in `view.units` order.
 fn units<'a>(view: &CourseView<'a>, quizzes: &[Quiz], checks: &[TutorCheck], clock: Clock) -> Vec<UnitReady<'a>> {
     let states = unit_states(view, clock);
     let quiz = latest_quiz_scores(view, quizzes);
@@ -70,7 +68,6 @@ fn units<'a>(view: &CourseView<'a>, quizzes: &[Quiz], checks: &[TutorCheck], clo
     view.units
         .iter()
         .zip(&states)
-        .filter(|(u, _)| u.flag != Some(UnitFlag::Excluded))
         .map(|(u, s)| {
             let q = quiz.get(u.id.as_str()).copied();
             let t = tutor.get(u.id.as_str()).copied();
@@ -247,34 +244,16 @@ mod tests {
 
     #[test]
     fn a_mixed_course_weights_units_by_exam_importance() {
-        let mut units = vec![
-            unit("a", "M", 3, NOW),
-            unit("b", "M", 1, NOW + 1),
-            unit("c", "M", 2, NOW + 2),
-            unit("d", "M", 2, NOW + 3),
-        ];
-        // Not on the exam: left out whatever its evidence.
-        units[3].flag = Some(UnitFlag::Excluded);
+        let units = vec![unit("a", "M", 3, NOW), unit("b", "M", 1, NOW + 1), unit("c", "M", 2, NOW + 2)];
         let quizzes = [quiz(
             "q",
             NOW - DAY,
-            &[
-                ("a", 1.0),
-                ("a", 1.0),
-                ("a", 1.0),
-                ("a", 0.6),
-                ("b", 0.5),
-                ("b", 0.5),
-                ("b", 0.5),
-                ("b", 0.5),
-                ("d", 0.0),
-            ],
+            &[("a", 1.0), ("a", 1.0), ("a", 1.0), ("a", 0.6), ("b", 0.5), ("b", 0.5), ("b", 0.5), ("b", 0.5)],
         )];
         let (r, per) = run(&units, &[], &quizzes, &[]);
         // (3 × 0.9 + 1 × 0.5 + 2 × 0) / (3 + 1 + 2)
         assert!(close(r.ready, 3.2 / 6.0), "{}", r.ready);
         assert_eq!((r.units_total, r.units_strong), (3, 1));
-        assert!(!per.contains_key("d"));
         assert_eq!(
             (per["a"].1, per["b"].1, per["c"].1),
             (ReadinessBand::Strong, ReadinessBand::Shaky, ReadinessBand::NotStarted)

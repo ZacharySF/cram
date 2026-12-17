@@ -223,8 +223,8 @@ for, so it adapts by itself.
    units roll forward and the days left rebalance, and finishing early pulls the next ones up; nothing is dropped.
 5. `pace`: yesterday's share (from the units left yesterday morning, by `mastered_at`) against the units finished
    yesterday, plus any finished today beyond today's share: `OnTrack`, `Ahead { units }` or `Behind { units }`
-   (already absorbed by step 4); `Done` when nothing is left to learn or prove, and after the exam. `None` in the
-   time-aware modes of [crunch.md](crunch.md).
+   (already absorbed by step 4); `Done` when nothing is left to learn or prove, and after the exam (then the plan is
+   today's due reviews only).
 6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
    Checkpoint done when passed today (or the unit mastered today).
 7. `notes`: plain sentences about the important decisions (for agents; the Exam prep page shows only the pace line).
@@ -300,10 +300,9 @@ for, so it adapts by itself.
 | POST `/quizzes/:id/questions/:qid/flag`, POST `/widgets/:id/flag`, POST `/priming/:id/questions/:qid/flag` | `QuestionFlag` (`flagged`) → `Quiz` / `ChatMessage` / `PrimingSession`: Flag: wrong or unclear, or Unflag (see "Flagged questions" below) |
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
-| PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
 | PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's More menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
-| `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
+| GET `/courses/:id/sheet`, POST `/courses/:id/sheet` | → `CramSheet`: the cram sheet (one section per unit, highest exam weight first, with the learner's confident misses; written by `sheet_writer` agents, assembled from card backs until then), and rewriting it (`SheetChanged` when it lands) |
 | GET `/courses/:id/chats` | → `Chat[]` |
 | GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
@@ -446,8 +445,8 @@ encrypts it, which is why its address comes first.
   as a block that switches courses; **Begin**; the sections; Collapse (`[`). Under 1140 px (or folded by hand) it
   floats as a slim rail of icons. On phones a top row holds the course and Begin and the sections move to a tab bar.
 - **Begin** is the one entry point: it continues the last unfinished thing (a tutor lesson, a review, a quiz, Find
-  what you know, a cram session), else starts today's first open plan item. Its arrow opens **What's next**: the
-  units open now, by the server's unit status (so Auto unlocking is respected), in the planner's order, then the ones
+  what you know), else starts today's first open plan item. Its arrow opens **What's next**: the
+  units open now, by the server's unit status (so the gating is respected), in the planner's order, then the ones
   a step away; it never repeats what Begin already offers and shows no counts.
 - **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
@@ -485,7 +484,7 @@ encrypts it, which is why its address comes first.
   More), the goals folded, the bar of the notes' parts (see [notes.md](notes.md)), the notes and the **Cards** (each
   with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); at the end **Your
   recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the level control),
-  **Before the exam** (the plan's depth, Must cover / Not on my exam), the pages the notes were written from,
+  the pages the notes were written from,
   **Sources** with locators and **On the map** (needs / unlocks, linked). Wide, or a centred readable column on this
   device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
@@ -507,8 +506,8 @@ encrypts it, which is why its address comes first.
   picker offers what Mixed allows.
 - **How you study** (`CourseSettings.flashcards`, `CourseSettings.pretest`, both on by default; Settings and the new
   course's study step; `lib/options.ts`): with flashcards off, `CourseView::studied` leaves the cards out of unit
-  states, the review queue, insights, readiness and the plan (no review, recap, warm-up or consolidation items),
-  agents get no card tools and quiz sure misses make no card; the sidebar drops Cram and Review and the unit page its
+  states, the review queue, insights, readiness and the plan (no review or consolidation items),
+  agents get no card tools and quiz sure misses make no card; the sidebar drops Review and the unit page its
   cards. With the pretest off the plan ignores priors (every unit learned in full) and offers no Find what you know or
   Prove it, agents can't make pretest or placement quizzes, and nothing in the app offers them. Nothing is deleted:
   turning an option back on restores everything.
@@ -534,20 +533,17 @@ encrypts it, which is why its address comes first.
     and keeping it in view; `speech/words.ts` maps where the voice is to the word on screen. The voice is the Cat
     tutor's (`speech/voice.ts`, shared with `cat/teacher.svelte.ts`): Piper from `/api/tts`, else the browser's Web
     Speech voice (which reports each word), else a silent clock at a reading pace.
-  - *Short bursts*: study screens (a quiz, a review, a cram block, a tutor chat open in the dock) count the minutes
-    studied, once however many are open (`bursts.ts` `Pacer`, kept per tab); after 10 the next natural stop (a
-    question answered, a card graded, the tutor's turn over; at once in a cram session) opens the break screen
-    (`BurstBreak.svelte`: a 2-minute break, Back to it whenever). A planned break in a cram session counts as one.
-    The cram session shows which burst it is in (`slice` cuts its blocks into pieces of at most 10 minutes, the same
-    work in the same order). The plan is unchanged.
+  - *Short bursts*: study screens (a quiz, a review, a tutor chat open in the dock) count the minutes studied, once
+    however many are open (`bursts.ts` `Pacer`, kept per tab); after 10 the next natural stop (a question answered, a
+    card graded, the tutor's turn over) opens the break screen (`BurstBreak.svelte`: a 2-minute break, Back to it
+    whenever). The plan is unchanged.
   - *Calm mode*: no clocks or countdowns, softer words. Where: the course's line under its name and Home's exam
     headline (the date, not "in N days"), Exam prep's exam line, the bell's exam reminder (the weekday), the
     roadmap's status and its carried-over stop ("3 units carried into the days left", not "Behind by 3" / "Missed 3",
-    and not in the warning colour), a cram session's block timer, over-time line, break countdown and times of day,
-    a quiz's time limit (taken away, as with No timers) and its "written for 1:23" clock, the unit notes' writing
-    clock, a study room's shared countdown, the burst break's minutes; "Not yet" for "Not quite" (quiz, chat
-    questions, Find what you know), a practice quiz below the pass mark is "a practice round", a leech card "comes
-    back often" (card list and review), not "keeps slipping". CRAM has no streaks.
+    and not in the warning colour), a quiz's time limit (taken away, as with No timers) and its "written for 1:23"
+    clock, the unit notes' writing clock, a study room's shared countdown, the burst break's minutes; "Not yet" for "Not
+    quite" (quiz, chat questions, Find what you know), a practice quiz below the pass mark is "a practice round", a
+    leech card "comes back often" (card list and review), not "keeps slipping". CRAM has no streaks.
   - *Typed answers*: choice questions in quizzes, chat question cards and Find what you know take a text box
     (`TypedChoice.svelte`; the choices stay hidden until "Show the choices", to read, not click). `typed.ts`
     `matchTyped` matches what was typed to the choices without an agent, strongest first: the same text (case,
@@ -557,9 +553,9 @@ encrypts it, which is why its address comes first.
     grader judges them (`gradedBy` agent; shown as typed), a chat question sends them and the tutor judges (no
     verdict on the card), and Find what you know (no agent mid-session) asks which of the fitting choices was meant.
   - *No timers*: a quiz never counts down or ends itself (`timeLimitMin` ignored), and the New quiz sheet has no time
-    limit (a mock exam and the plan's mini mock start without one). Calm mode does the same.
-  - *Focus mode*: a tutor chat in the dock fills the screen (no sidebar, no tabs: its name and Show everything), a
-    cram session shows its stage alone, and a quiz or review leaves out the study-together bar, the room chat and the
+    limit (a mock exam starts without one). Calm mode does the same.
+  - *Focus mode*: a tutor chat in the dock fills the screen (no sidebar, no tabs: its name and Show everything), and
+    a quiz or review leaves out the study-together bar, the room chat and the
     title; Esc (or Show everything) is the one way out, for that one study (`comfort.leave`).
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
@@ -701,8 +697,7 @@ planned; without them, no card review of any kind and a review quiz weighted tow
 day once something is learned, and a sure miss makes no card. Flashcard heavy adds a weekly quiz; Last-minute cram
 puts "Sure-but-wrong first" on every day with material and a mock exam when the course has none. Today's practice
 steps are done by a practice quiz of their difficulty finished today; a later step of a unit done marks the earlier
-ones done. Show me with its own tweaks is exactly the plan `plan::build` makes. In the time-aware plans only the
-`chat` and `cards` tweaks apply.
+ones done. Show me with its own tweaks is exactly the plan `plan::build` makes.
 
 **Suggestions** (`learning::suggest`, facts from `learning::signals` over the last two weeks): the first that holds of
 an exam within 3 days → Last-minute cram; 3+ quiz misses the learner was sure of, at least half of all misses → Quiz

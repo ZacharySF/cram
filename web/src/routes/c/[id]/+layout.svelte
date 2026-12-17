@@ -4,7 +4,6 @@
 	import Loader from '#lib/dx/Loader.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
-	import { isOpenCram } from '#lib/crunch.ts';
 	import { isOpen } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { viewTab } from '#lib/dock.svelte.ts';
@@ -14,10 +13,10 @@
 
 	/**
 	 * Every course screen: the course's live store is loaded here once; screens read it. Where the learner is (a chat
-	 * in the Tutor, a quiz, finding what you know, a cram session) is recorded for the play button's Continue; a
-	 * review records itself, with its count. While the Cat tutor easter egg is on, a tutor chat opened from anywhere in
-	 * the course shows on the cat's stage over it. A course with a look of its own wears it (accent, sweep, field and
-	 * every canvas) until you leave.
+	 * in the Tutor, a quiz, finding what you know) is recorded for the play button's Continue; a review records itself,
+	 * with its count. While the Cat tutor easter egg is on, a tutor chat opened from anywhere in the course shows on the
+	 * cat's stage over it. A course with a look of its own wears it (accent, sweep, field and every canvas) until you
+	 * leave.
 	 */
 	let { children }: { children: Snippet } = $props();
 
@@ -27,16 +26,12 @@
 		store.plan.ensure();
 		// an open "Find what you know" session resumes after a reload
 		store.priming.ensure();
-		// so does an open cram session
-		store.cram.ensure();
 	});
 	$effect(() => {
 		const id = store.id;
 		const rest = page.url.pathname.slice(`/c/${id}`.length);
 		const quiz = /^\/quiz\/([^/]+)/.exec(rest)?.[1];
 		if (quiz) lastSeen.mark(id, { kind: 'quiz', quizId: quiz });
-		// the Cram section counts only with a session open in it
-		else if (rest === '/cram' && isOpenCram(store.cram.value)) lastSeen.mark(id, { kind: 'cram' });
 		// on the course's other screens, what shows in the open dock: Find what you know (while open) or a chat
 		else if (!/^\/(review|sheet|building)/.test(rest) && ui.dock.isOpen(id)) {
 			if (ui.dock.at(id).active === viewTab('priming')) {

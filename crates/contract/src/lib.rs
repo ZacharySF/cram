@@ -103,12 +103,6 @@ pub struct CourseSettings {
     /// mix that includes typed, number, fill-in, explain and worked-problem questions.
     #[serde(default)]
     pub question_types: QuestionTypes,
-    /// When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep.
-    #[serde(default = "default_bedtime")]
-    pub bedtime: String,
-    /// When the learner wakes, `HH:MM` local.
-    #[serde(default = "default_wake")]
-    pub wake: String,
     /// The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
     /// the app. A palette this build doesn't know (saved by a newer one) reads as none.
     #[serde(default, deserialize_with = "lenient_look")]
@@ -146,12 +140,6 @@ fn lenient_look<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Palette
     })
 }
 
-fn default_bedtime() -> String {
-    "23:30".into()
-}
-fn default_wake() -> String {
-    "07:30".into()
-}
 fn allowed() -> bool {
     true
 }
@@ -167,14 +155,23 @@ pub enum QuestionTypes {
     Mixed,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Gating {
     Strict,
     Soft,
-    /// Strict while the plan fits with 4+ days left; when time is short a planned unit never stays locked and its
-    /// unmet prerequisites become a short refresher inside its lesson.
-    Auto,
+}
+
+/// Courses and `.cram` files saved while Auto gating existed say `auto`, which was Strict unless time was short: it
+/// reads as Strict.
+impl<'de> Deserialize<'de> for Gating {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "strict" | "auto" => Ok(Gating::Strict),
+            "soft" => Ok(Gating::Soft),
+            other => Err(serde::de::Error::unknown_variant(other, &["strict", "soft"])),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -248,9 +245,6 @@ pub struct Unit {
     /// What the learner already knew, from a priming session or set by hand. `None`: never primed (treated as New,
     /// which is how every course behaved before priming existed).
     pub prior: Option<Prior>,
-    /// Must cover / Not on my exam (local, never shared).
-    #[serde(default)]
-    pub flag: Option<UnitFlag>,
     /// The learner said "I'm struggling with this", on the unit's panel or on one of its Find what you know
     /// questions: the plan teaches it earlier and the tutor starts there (local, never shared).
     #[serde(default)]
@@ -859,29 +853,10 @@ pub struct Plan {
     #[specta(type = Num)]
     pub generated_at: Ms,
     pub days: Vec<PlanDay>,
-    /// How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead.
-    pub pace: Option<PlanPace>,
+    /// How the learner stands against the plan.
+    pub pace: PlanPace,
     /// Plain-language notes: "Mock exam on Dec 12".
     pub notes: Vec<String>,
-    /// The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it.
-    #[serde(default)]
-    pub mode: PlanMode,
-    /// Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam.
-    #[serde(default)]
-    pub usable_minutes: u32,
-    /// 0–1: share of "what's left on the exam" (weight × gap) this plan covers.
-    #[serde(default)]
-    #[specta(type = Num)]
-    pub coverage: f64,
-    /// How deep each unit not yet known gets covered, in learning order.
-    #[serde(default)]
-    pub units: Vec<UnitCoverage>,
-    /// One plain sentence for the top of the plan ("You have about 9 h before Thursday 8:00…").
-    #[serde(default)]
-    pub headline: String,
-    /// The unit one more hour would add or deepen next.
-    #[serde(default)]
-    pub one_more_hour: Option<Id>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -890,9 +865,6 @@ pub struct PlanDay {
     pub day: Day,
     pub items: Vec<PlanItem>,
     pub is_exam_day: bool,
-    /// Sleep window that day, `HH:MM`, shown as the bedtime line.
-    #[serde(default)]
-    pub bedtime: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -903,9 +875,6 @@ pub struct PlanItem {
     pub title: String,
     pub minutes: u16,
     pub done: bool,
-    /// How deep a Learn/Sprint item goes; `None` for other kinds.
-    #[serde(default)]
-    pub depth: Option<Depth>,
     /// How hard a Practice item's quiz is; `None` for other kinds.
     #[serde(default)]
     pub difficulty: Option<Difficulty>,
@@ -932,17 +901,8 @@ pub enum PlanItemKind {
     Prime,
     /// One short quiz proving the units marked "you know this" (day 1 or 2).
     ProveIt,
-    /// A once-over: essentials of one unit (cram-sheet section, one worked example, two recall cards).
+    /// A once-over: the essentials of one unit with the tutor (the Last-minute cram recipe's lesson).
     OnceOver,
-    /// Short recall of what was just learned.
-    Recap,
-    /// Last look before the exam: the cram sheet, then rapid recall.
-    LastLook,
-    /// Exam-morning warm-up.
-    Warmup,
-    /// A short mock over the covered units, the evening before.
-    MiniMock,
-    Break,
     /// Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part).
     Shaky,
 }
@@ -1035,8 +995,7 @@ pub struct ActivityPoint {
 
 // ───────────────────────────── readiness ─────────────────────────────
 
-/// How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
-/// weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
+/// How prepared the learner is for the course's exam: every unit, weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Readiness {
@@ -1694,11 +1653,6 @@ pub enum Event {
     },
     /// A priming session changed (questions ready, answer recorded, finished).
     PrimingChanged {
-        course_id: Id,
-        session_id: Id,
-    },
-    /// A cram session changed (started, block done, re-planned, stopped).
-    CramChanged {
         course_id: Id,
         session_id: Id,
     },
@@ -3042,17 +2996,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         ConfidentMiss,
         PrimingResult,
         PriorPatch,
-        PlanMode,
-        Depth,
-        UnitCoverage,
-        CramSession,
-        CramBlock,
-        CramBlockStatus,
-        StartCram,
         CramSheet,
         SheetSection,
-        UnitFlag,
-        UnitFlagPatch,
         UnitStruggling,
         SourcePatch,
         SchedulerInfo,
@@ -3165,96 +3110,7 @@ pub struct SchedulerInfo {
     pub error: String,
 }
 
-// ───────────────────────────── time-aware planning (docs/crunch.md) ─────────────────────────────
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum PlanMode {
-    /// Under an hour, or the exam starts within 90 minutes: no new topics.
-    LastLook,
-    /// Exam today.
-    Sprint,
-    /// Exam tomorrow.
-    OneNight,
-    /// 2–3 nights.
-    Short,
-    /// 4+ nights: the adaptive day-by-day plan.
-    #[default]
-    Full,
-    /// No exam date: rolling plan.
-    Open,
-    /// The exam is over.
-    After,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase")]
-pub enum Depth {
-    /// ~6–8 min: essentials, one worked example, two recall cards.
-    OnceOver,
-    /// One explanation, one worked example, one problem.
-    Condensed,
-    /// The full lesson.
-    Full,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct UnitCoverage {
-    pub unit_id: Id,
-    /// `None`: skipped (only when even once-overs of everything don't fit).
-    pub depth: Option<Depth>,
-    pub minutes: u16,
-    /// Unmet prerequisites folded into this unit's lesson as a short refresher.
-    pub refreshers: Vec<Id>,
-    pub pinned: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum CramBlockStatus {
-    Pending,
-    Active,
-    Done,
-    Skipped,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CramBlock {
-    /// OnceOver, Learn (with depth), Recap, Break, LastLook, Warmup, MiniMock, Review.
-    pub kind: PlanItemKind,
-    pub unit_id: Option<Id>,
-    pub title: String,
-    pub minutes: u16,
-    pub depth: Option<Depth>,
-    pub status: CramBlockStatus,
-    /// The tutor chat working on this block, once started.
-    pub chat_id: Option<Id>,
-    #[specta(type = Option<Num>)]
-    pub started_at: Option<Ms>,
-}
-
-/// What Begin starts: a timeline sized to "how long do you have right now".
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CramSession {
-    pub id: Id,
-    pub course_id: Id,
-    pub minutes: u16,
-    pub blocks: Vec<CramBlock>,
-    #[specta(type = Num)]
-    pub started_at: Ms,
-    #[specta(type = Option<Num>)]
-    pub finished_at: Option<Ms>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct StartCram {
-    /// "How long do you have right now?"
-    pub minutes: u16,
-}
+// ───────────────────────────── the cram sheet ─────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -3280,22 +3136,6 @@ pub struct CramSheet {
     pub updating: bool,
     #[specta(type = Num)]
     pub updated_at: Ms,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum UnitFlag {
-    /// Must cover: planned first, never skipped.
-    Pinned,
-    /// Not on my exam: never planned.
-    Excluded,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct UnitFlagPatch {
-    /// `None` clears it.
-    pub flag: Option<UnitFlag>,
 }
 
 /// "I'm struggling with this" on a whole unit (its panel), or taking it back. Marked, the plan teaches it earlier and

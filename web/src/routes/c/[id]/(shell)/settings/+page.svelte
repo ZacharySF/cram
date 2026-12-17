@@ -20,7 +20,6 @@
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CourseSettings, Gating, QuestionTypes } from '#lib/api/bindings.ts';
 	import { countdown, fromInputs, pct, toDateInput, toTimeInput } from '#lib/format.ts';
-	import { BEDTIME, WAKE, hmWords } from '#lib/crunch.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -40,15 +39,13 @@
 	let examDay = $state(toDateInput(init.examAt ?? Date.now() + 21 * 86_400_000));
 	let examTime = $state(toTimeInput(init.examAt ?? new Date().setHours(9, 0, 0, 0)));
 	let examLabel = $state(init.examLabel);
-	// courses saved before bedtime and wake existed get the defaults the planner already assumes
-	let s = $state<CourseSettings>({ bedtime: BEDTIME, wake: WAKE, effort: 'normal', questionTypes: 'multipleChoice', flashcards: true, pretest: true, ...structuredClone($state.snapshot(init.settings)) });
+	let s = $state<CourseSettings>({ effort: 'normal', questionTypes: 'multipleChoice', flashcards: true, pretest: true, ...structuredClone($state.snapshot(init.settings)) });
 
 	const TYPES_HINT: Record<QuestionTypes, string> = {
 		multipleChoice: 'Pick one of four: quick, and what most college exams ask. A quiz can still ask other kinds when you choose them for it.',
 		mixed: 'Also typed answers, numbers, fill in the blank, explaining it in your own words, and worked problems.'
 	};
 	const GATING_HINT: Record<Gating, string> = {
-		auto: 'Locked until mastered while the plan fits with 4 or more days left. When time is short, a planned unit always opens, and what it builds on comes as a short refresher inside its lesson.',
 		strict: 'A unit stays locked until everything it needs is mastered.',
 		soft: 'Every unit opens; the ones that aren’t ready say what they’re waiting on.'
 	};
@@ -65,7 +62,7 @@
 		general: { title, subject },
 		exam: { noExam, examDay, examTime, examLabel },
 		study: { flashcards: s.flashcards, pretest: s.pretest, questionTypes: s.questionTypes },
-		sessions: { bedtime: s.bedtime, wake: s.wake, sessionMinutes: s.sessionMinutes, newCardsPerDay: s.newCardsPerDay, mockExamDaysBefore: s.mockExamDaysBefore },
+		sessions: { sessionMinutes: s.sessionMinutes, newCardsPerDay: s.newCardsPerDay, mockExamDaysBefore: s.mockExamDaysBefore },
 		memory: { targetRetention: s.targetRetention, askConfidence: s.askConfidence, typedAnswers: s.typedAnswers },
 		unlocking: { masteryThreshold: s.masteryThreshold, gating: s.gating },
 		agents: { model: s.model, effort: s.effort }
@@ -272,14 +269,6 @@
 				<fieldset data-section="sessions" hidden={current !== 'sessions'}>
 					<legend>Sessions</legend>
 					<div class="two">
-						<label class="dx-field"><span class="dx-label">Bedtime</span><input class="dx-input num" type="time" bind:value={s.bedtime} required /></label>
-						<label class="dx-field"><span class="dx-label">Wake</span><input class="dx-input num" type="time" bind:value={s.wake} required /></label>
-					</div>
-					<p class="dx-hint">
-						Nothing is planned between {hmWords(s.bedtime || BEDTIME)} and {hmWords(s.wake || WAKE)}, and the night before the exam stays a full night. “Until bed”,
-						when you say how long you have, counts to your bedtime.
-					</p>
-					<div class="two">
 						<label class="dx-field">
 							<span class="dx-label">One session, minutes</span>
 							<input class="dx-input num" type="number" min="5" max="180" step="5" bind:value={s.sessionMinutes} />
@@ -325,7 +314,6 @@
 						<span class="dx-label">Prerequisites</span>
 						<Segmented
 							options={[
-								{ value: 'auto' as Gating, label: 'Auto' },
 								{ value: 'strict' as Gating, label: 'Locked until mastered' },
 								{ value: 'soft' as Gating, label: 'Open, with a note' }
 							]}

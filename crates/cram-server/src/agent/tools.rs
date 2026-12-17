@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use contract::*;
-use cram_core::{graph, insights, plan, quiz};
+use cram_core::{graph, insights, quiz};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -814,20 +814,6 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
             json!({ "prompt": q.prompt, "response": priming::shown(q, &a.response), "answer": priming::shown(q, &q.answer), "explanation": q.explanation, "objective": q.objective, "note": a.note })
         })
         .collect();
-    // The depth, minute budget and refreshers the plan gives this unit, when it is in the plan.
-    let crunch = plan::build(&s.view(), &logs, clk)
-        .units
-        .into_iter()
-        .find(|x| x.unit_id == unit.id && x.depth.is_some())
-        .map(|x| {
-            let refreshers: Vec<Value> = x
-                .refreshers
-                .iter()
-                .filter_map(|r| s.unit(r))
-                .map(|r| json!({ "id": r.id, "title": r.title, "objectives": r.objectives }))
-                .collect();
-            json!({ "depth": x.depth.as_ref().map(enc), "minutes": x.minutes, "refreshers": refreshers, "pinned": x.pinned })
-        });
     let out = json!({
         "unit": {
             "id": unit.id, "title": unit.title, "summary": unit.summary, "objectives": unit.objectives,
@@ -845,7 +831,6 @@ async fn unit_detail(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
         "prior": unit.prior.as_ref().map(|p| json!({ "level": enc(&p.level), "source": enc(&p.source), "missedObjectives": p.missed_objectives, "at": day_text(p.at) })),
         "primingAnswers": priming_answers,
         "primingConfidentMisses": confident_misses,
-        "crunch": crunch,
     });
     Ok(Outcome::ok(out, format!("Looked at {}", unit.title)))
 }
@@ -987,7 +972,6 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     mastered_at: None,
                     started_at: None,
                     prior: None,
-                    flag: None,
                     struggling: false,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };

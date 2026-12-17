@@ -8,12 +8,11 @@ import { page } from '$app/state';
 import { api } from './api/client.ts';
 import type { CourseStore } from './api/events.svelte.ts';
 import { live, message } from './api/events.svelte.ts';
-import type { Chat, ChatRole, CramSession, Difficulty, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
+import type { Chat, ChatRole, Difficulty, PrimingMode, QuizKind } from './api/bindings.ts';
 import { unitHref } from './components/unit/unit.ts';
 import { learning } from './learning.svelte.ts';
 import { startsWithNotes } from './components/unit/study.ts';
-import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
-import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
+import { ROLE_LABEL, defaultQuizConfig, quizKindLabel, topoOrder } from './model.ts';
 import { minutes, pct } from './format.ts';
 import { lastSeen } from './last.svelte.ts';
 import { nextChatEffort } from './effort.svelte.ts';
@@ -114,15 +113,11 @@ export async function deleteChats(store: CourseStore, chatIds: string[]): Promis
 	return true;
 }
 
-/** A review session; from a cram session (`back: 'cram'`) it is sized to the block and returns to the runner. */
-export function reviewUnits(courseId: string, unitIds: string[] = [], extra = false, from?: { back: 'cram'; minutes: number }): void {
+/** A review session, of these units (all when none) and, with `extra`, beyond what is due. */
+export function reviewUnits(courseId: string, unitIds: string[] = [], extra = false): void {
 	const q = new URLSearchParams();
 	if (unitIds.length) q.set('units', unitIds.join(','));
 	if (extra) q.set('extra', '1');
-	if (from) {
-		q.set('back', from.back);
-		q.set('minutes', String(from.minutes));
-	}
 	const s = q.toString();
 	void goto(`/c/${courseId}/review${s ? `?${s}` : ''}`);
 }
@@ -209,16 +204,6 @@ export async function openProveIt(store: CourseStore): Promise<void> {
 }
 
 /**
- * Begin's "How long do you have right now?". It lives in the course shell, so from a focus screen (review, quiz,
- * the cram sheet) it opens over the plan.
- */
-export async function askHowLong(courseId: string): Promise<void> {
-	const path = page.url.pathname;
-	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}/progress`);
-	ui.howLong = courseId;
-}
-
-/**
  * Opens Begin's chooser, What's next. It hangs off Begin in the course shell, so from a focus screen (review, quiz,
  * the cram sheet) it opens over the map.
  */
@@ -226,107 +211,6 @@ export async function chooseNext(courseId: string): Promise<void> {
 	const path = page.url.pathname;
 	if (!path.startsWith(`/c/${courseId}`) || /\/(review|quiz|sheet)(\/|$)/.test(path)) await goto(`/c/${courseId}`);
 	ui.whatsNext = courseId;
-}
-
-/** Must cover, Not on my exam, or neither (`null`). The plan is recomputed by the server. */
-export async function setFlag(store: CourseStore, unitId: string, flag: UnitFlag | null): Promise<void> {
-	const unit = store.graph.value?.units.find((u) => u.id === unitId);
-	const before = unit?.flag ?? null;
-	if (unit) unit.flag = flag;
-	try {
-		const u = await api.setFlag(unitId, { flag });
-		const g = store.graph.value;
-		const i = g?.units.findIndex((x) => x.id === u.id) ?? -1;
-		if (g && i >= 0) g.units[i] = u;
-		void store.plan.load();
-	} catch (e) {
-		if (unit) unit.flag = before;
-		ui.say(`Couldn’t change it: ${message(e)}`, { label: 'Retry', run: () => void setFlag(store, unitId, flag) });
-	}
-}
-
-/** Begin, answered: a cram session of `minutes`, its first block started, on the session runner. */
-export async function beginCram(store: CourseStore, minutes: number): Promise<void> {
-	try {
-		const s = await api.startCram(store.id, { minutes });
-		store.setCram(s);
-		await goto(`/c/${store.id}/cram`);
-		const i = nextIndex(s);
-		if (i >= 0) await startBlock(store, s, i);
-	} catch (e) {
-		ui.say(`Couldn’t start the session: ${message(e)}`, { label: 'Retry', run: () => void beginCram(store, minutes) });
-	}
-}
-
-/** Makes a block the active one; a block that teaches opens its tutor chat in the Tutor section right away. */
-export async function startBlock(store: CourseStore, s: CramSession, i: number): Promise<void> {
-	try {
-		const next = await api.startBlock(s.id, i);
-		store.setCram(next);
-		if (teaches(next.blocks[i])) openBlock(store, next, i);
-	} catch (e) {
-		ui.say(`Couldn’t start it: ${message(e)}`, { label: 'Retry', run: () => void startBlock(store, s, i) });
-	}
-}
-
-/** Units a recall block covers: for a recap, what this session taught so far; otherwise whatever is due. */
-function recallScope(s: CramSession, i: number): string[] {
-	if (s.blocks[i].kind !== 'recap') return [];
-	return [...new Set(s.blocks.slice(0, i).flatMap((b) => (b.status === 'done' && b.unitId ? [b.unitId] : [])))];
-}
-
-/** Opens where a block happens: the tutor chat, a recall review, the cram sheet, or the mini mock. */
-export function openBlock(store: CourseStore, s: CramSession, i: number): void {
-	const b = s.blocks[i];
-	const course = store.graph.value?.course;
-	switch (b.kind) {
-		case 'learn':
-		case 'onceOver':
-			if (b.chatId) {
-				if (!store.hasChat(b.chatId)) void store.graph.load();
-				ui.dock.open({ courseId: store.id, chatId: b.chatId });
-			} else if (b.unitId) void learnWithTutor(store, b.unitId);
-			break;
-		case 'review':
-		case 'recap':
-		case 'warmup':
-		case 'consolidate':
-			reviewUnits(store.id, recallScope(s, i), b.kind !== 'review', { back: 'cram', minutes: b.minutes });
-			break;
-		case 'lastLook':
-			void goto(`/c/${store.id}/sheet?back=cram`);
-			break;
-		case 'miniMock':
-			if (course) {
-				const covered = (store.plan.value?.units ?? []).filter((u) => u.depth !== null).map((u) => u.unitId);
-				ui.quizSheet = { courseId: store.id, config: { ...defaultQuizConfig('mock', [], course), unitIds: covered, count: 12, autoCount: false, timeLimitMin: Math.max(10, b.minutes) } };
-			}
-			break;
-		case 'mock':
-			newQuiz(store, 'mock', []);
-			break;
-		case 'checkpoint':
-			if (b.unitId) newQuiz(store, 'checkpoint', [b.unitId]);
-			break;
-		case 'notes':
-			if (b.unitId) void openNotes(store, b.unitId);
-			break;
-		case 'shaky':
-			if (b.unitId) openShaky(store, b.unitId);
-			break;
-		case 'practice':
-			practice(store, b.unitId, null);
-			break;
-		case 'proveIt':
-			void openProveIt(store);
-			break;
-		case 'prime':
-			void startPriming(store);
-			break;
-		case 'break':
-		case 'rest':
-			break;
-	}
 }
 
 /**
@@ -350,8 +234,8 @@ export function nextUnit(store: CourseStore): string | null {
 }
 
 /**
- * The one next thing to do today: a "Find what you know" already under way (some answers in), else a cram session
- * still open, else today's first open plan item in the plan's order (Find what you know on a course never primed,
+ * The one next thing to do today: a "Find what you know" already under way (some answers in), else today's first
+ * open plan item in the plan's order (Find what you know on a course never primed,
  * Learn a unit with the tutor, due reviews, Prove it, a checkpoint, a mock), else due reviews, else What's next.
  * `here`: the chat on screen; the Learn of a unit it teaches is already under way, so the step after it is next.
  */
@@ -363,14 +247,6 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 	const s = store.priming.value;
 	// an open session nobody answered in (opened by a stray click or key) never stands in front of the plan
 	if (isOpen(s) && s.answered > 0 && primable(g.course)) return { label: 'Find what you know', detail: `${s.answered} answered`, run: () => void startPriming(store) };
-	if (isCrunch(store.plan.value?.mode)) {
-		store.cram.ensure();
-		const c = store.cram.value;
-		if (isOpenCram(c)) {
-			const b = c.blocks[activeIndex(c)] ?? c.blocks[nextIndex(c)];
-			return { label: 'Back to the session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
-		}
-	}
 	// the plan decides what comes next: nothing to say until it loaded (unless it can't)
 	if (store.plan.value === undefined && !store.plan.error) return null;
 	const due = g.states.reduce((n, x) => n + x.cardsDue, 0);
@@ -399,8 +275,6 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 			case 'practice':
 				return { label: item.title, detail: `about ${minutes(item.minutes)}`, run: () => practice(store, uid, item.difficulty) };
 			case 'review':
-			case 'recap':
-			case 'warmup':
 				if (due > 0) return { label: 'Review', detail: minutes(item.minutes), run: () => reviewUnits(store.id) };
 				break;
 			case 'consolidate': {
@@ -416,11 +290,7 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 					return { label: 'Checkpoint', detail: title(uid), run: () => newQuiz(store, 'checkpoint', [uid]) };
 				break;
 			case 'mock':
-			case 'miniMock':
 				return { label: 'Mock exam', detail: 'the whole course', run: () => newQuiz(store, 'mock', []) };
-			case 'lastLook':
-				return { label: 'Last look', detail: 'the cram sheet', run: () => void goto(`/c/${store.id}/sheet`) };
-			case 'break':
 			case 'rest':
 				break;
 		}
@@ -446,9 +316,9 @@ export function withResumeSources(store: CourseStore): CourseStore {
 /**
  * The last thing the learner was on (`lastSeen`) while it is still unfinished, by the server's state: a tutor lesson
  * still teaching or waiting on them, a builder or guide chat only while a question it asked waits on them (a
- * finished build is not resumable), a quiz not handed in, an open "Find what you know" or cram session, a review with
- * cards left. `null` once it is finished or gone, and while that state is still loading. Inside a `$derived`, pass
- * the store through `withResumeSources` in a derived of its own first, or the quiz or chat it loads is never seen.
+ * finished build is not resumable), a quiz not handed in, an open "Find what you know", a review with cards left.
+ * `null` once it is finished or gone, and while that state is still loading. Inside a `$derived`, pass the store
+ * through `withResumeSources` in a derived of its own first, or the quiz or chat it loads is never seen.
  */
 export function resumeStep(store: CourseStore): Step | null {
 	const g = store.graph.value;
@@ -495,20 +365,8 @@ export function resumeStep(store: CourseStore): Step | null {
 			const detail = s.status === 'preparing' ? 'questions being written' : s.mode === 'selfSort' ? 'sorting the units' : s.answered ? `${s.answered} answered` : 'pick up where you left off';
 			return { label: 'Find what you know', detail, run: () => void startPriming(store) };
 		}
-		case 'cram': {
-			store.cram.ensure();
-			const s = store.cram.value;
-			if (!isOpenCram(s)) return null;
-			const b = s.blocks[activeIndex(s)] ?? s.blocks[nextIndex(s)];
-			return { label: 'Cram session', detail: b?.title ?? 'pick up where you left off', run: () => void goto(`/c/${store.id}/cram`) };
-		}
 		case 'review': {
 			const q = new URLSearchParams(last.query);
-			// a cram session's recall block is over with its session
-			if (q.get('back') === 'cram') {
-				store.cram.ensure();
-				if (!isOpenCram(store.cram.value)) return null;
-			}
 			const units = q.get('units')?.split(',').filter(Boolean) ?? [];
 			const due = g.states.filter((s) => !units.length || units.includes(s.unitId)).reduce((n, s) => n + s.cardsDue, 0);
 			const left = last.left ?? due;
@@ -534,7 +392,7 @@ export function lessonDone(store: CourseStore, c: Chat): boolean {
 /**
  * The play button: Continue the last thing the learner was on while it is unfinished, else Begin today's next step
  * (`nextStep`: the plan's next item, What's next once the plan has nothing left today).
- * `here` is what the screen shows now (a chat id, or `cram`): Continue never points at the place you are already on.
+ * `here` is what the screen shows now (a chat id): Continue never points at the place you are already on.
  */
 export function playStep(store: CourseStore, here: string | null = null): Play | null {
 	const last = lastSeen.of(store.id);

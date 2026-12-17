@@ -136,7 +136,7 @@ Endpoints (`/api`):
   `struggling: true`, and taking it back on any of them clears the whole unit. A unit never asked about can be marked
   from its panel (`PUT /units/:id/struggling`, `units.marked_struggling`); taking that back clears the unit's mark and
   its questions' marks too. `Unit.struggling` is true while the unit or any of its questions is marked: the plan
-  moves the unit as early as its prerequisites allow, crunch takes it first, and `unit_detail` lists the marked
+  moves the unit as early as its prerequisites allow, and `unit_detail` lists the marked
   questions under `struggling` so the tutor starts there. It is progress, so it is never shared.
 - **Flag: wrong or unclear** (the ⋯ beside "I'm struggling with this"): the question is bad, unlike struggling. The
   question on screen is flagged from this session (`flagged_in`): an answer to it still on its feedback is dropped, so

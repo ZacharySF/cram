@@ -1,13 +1,13 @@
-//! The cram sheet (docs/crunch.md § 6): one section per covered unit, in exam-value order, with the learner's own
-//! confident misses. Sections are written by `sheet_writer` agents in batches (like the priming bank), stored with
-//! the unit's content hash, and rewritten when the unit changes. Without agents, or until a section is written, it
-//! is assembled from the unit's card backs.
+//! The cram sheet: one section per unit, in exam-value order, with the learner's own confident misses. Sections are
+//! written by `sheet_writer` agents in batches (like the priming bank), stored with the unit's content hash, and
+//! rewritten when the unit changes. Without agents, or until a section is written, it is assembled from the unit's
+//! card backs.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use contract::*;
-use cram_core::{insights, plan};
+use cram_core::insights;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::Value;
@@ -57,16 +57,11 @@ struct Loaded {
     misses: HashMap<Id, Vec<String>>,
 }
 
-/// The units the sheet covers: the plan's covered units (else every unit not excluded), highest weight first,
-/// learning order within a weight.
-fn sheet_units(s: &Snapshot, p: &Plan) -> Vec<Id> {
-    let mut ids: Vec<Id> = p.units.iter().filter(|u| u.depth.is_some()).map(|u| u.unit_id.clone()).collect();
-    if ids.is_empty() {
-        ids = s.units.iter().filter(|u| u.flag != Some(UnitFlag::Excluded)).map(|u| u.id.clone()).collect();
-    }
-    let weight = |id: &Id| s.unit(id).map_or(0, |u| u.weight);
-    ids.sort_by_key(|id| std::cmp::Reverse(weight(id)));
-    ids
+/// The units the sheet covers: every unit, highest weight first, course order within a weight.
+fn sheet_units(s: &Snapshot) -> Vec<Id> {
+    let mut units: Vec<&Unit> = s.units.iter().collect();
+    units.sort_by_key(|u| std::cmp::Reverse(u.weight));
+    units.into_iter().map(|u| u.id.clone()).collect()
 }
 
 /// "prompt: you said X; it's Y." from priming and from reviews and quizzes, newest first, without repeats.
@@ -106,8 +101,7 @@ fn confident_misses(c: &Connection, s: &Snapshot, units: &[Id]) -> ApiResult<Has
 
 fn load(c: &Connection, course_id: &str) -> ApiResult<Loaded> {
     let snap = Snapshot::load(c, course_id)?;
-    let p = plan::build(&snap.view(), &db::logs(c, course_id)?, clock());
-    let units = sheet_units(&snap, &p);
+    let units = sheet_units(&snap);
     let misses = confident_misses(c, &snap, &units)?;
     Ok(Loaded { rows: db::sheet_rows(c, course_id)?, units, misses, snap })
 }
@@ -374,7 +368,6 @@ mod tests {
             mastered_at: None,
             started_at: None,
             prior: None,
-            flag: None,
             struggling: false,
             created_at: 0,
         }

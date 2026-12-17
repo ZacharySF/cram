@@ -16,8 +16,6 @@ class Ui {
 	quickCram = $state(false);
 	/** The New quiz sheet, prefilled. */
 	quizSheet = $state<{ courseId: string; config: QuizConfig } | null>(null);
-	/** Begin's "How long do you have right now?", for this course. */
-	howLong = $state<string | null>(null);
 	/** The What's next chooser, for this course. */
 	whatsNext = $state<string | null>(null);
 	/** The Share sheet, for this course. */

@@ -24,13 +24,12 @@
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
-	import UnitFlags from '#lib/components/crunch/UnitFlags.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Familiarity, UnitStatus } from '#lib/api/bindings.ts';
 	import { learnWithTutor, newQuiz, reviewUnits, startPriming } from '#lib/actions.ts';
-	import { ancestors, DEPTH_ABOUT, DEPTH_LABEL } from '#lib/model.ts';
-	import { minutes, pct, recallWords } from '#lib/format.ts';
+	import { ancestors } from '#lib/model.ts';
+	import { pct, recallWords } from '#lib/format.ts';
 	import { LEVELS, priorWords } from '#lib/priming.ts';
 	import { studies } from '#lib/options.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -53,9 +52,8 @@
 	 * A unit's own page. A short head: its level as a chip (which opens the staircase under the head), its title, one
 	 * line about it, the one step to take now and More (the other steps, every other way to study it, and changing the
 	 * unit itself). Then its summary cut to two lines, its goals folded under one line, a bar of the notes' parts that
-	 * stays on top, the notes (`#notes`) and its cards (`#cards`); at the end your recall, what you knew before, what the
-	 * plan does with it before the exam, its sources and the pages the notes were written from, and its place on the
-	 * map. Wide, or a centred readable column (`theme.width`). The route keys it on the unit, so another unit starts fresh.
+	 * stays on top, the notes (`#notes`) and its cards (`#cards`); at the end your recall, what you knew before, its
+	 * sources and the pages the notes were written from, and its place on the map. Wide, or a centred readable column (`theme.width`). The route keys it on the unit, so another unit starts fresh.
 	 */
 	let { store, unitId }: { store: CourseStore; unitId: string } = $props();
 	const hid = $props.id();
@@ -298,18 +296,6 @@
 		}
 	}
 
-	// what the plan does with this unit before the exam: its depth, skipped, or left out
-	const planned = $derived.by(() => {
-		const units = store.plan.value?.units;
-		if (!exam || !units || !unit) return null;
-		if (unit.flag === 'excluded') return { head: 'Not on your exam', text: 'Left out of the plan and the cram sheet.' };
-		const c = units.find((u) => u.unitId === unitId);
-		const fresh = opts.flashcards ? '; its cards keep it fresh.' : '.';
-		if (!c) return { head: 'Not planned', text: proven ? `Mastered${fresh}` : `You already know it${fresh}` };
-		if (!c.depth) return { head: 'Skipped for now', text: 'Not enough time before the exam. Must cover puts it in.' };
-		const refresh = c.refreshers.length ? ` Starts with a short refresher on ${c.refreshers.map(title).join(', ')}.` : '';
-		return { head: `${DEPTH_LABEL[c.depth]}, about ${minutes(c.minutes)}`, text: `${DEPTH_ABOUT[c.depth]}${refresh}` };
-	});
 </script>
 
 {#snippet unitLinks(ids: string[], waitingOn: string[] = [])}
@@ -361,8 +347,7 @@
 			<section class="why" aria-labelledby={`${hid}-why`}>
 				<p id={`${hid}-why`}><Lock size={13} aria-hidden="true" /><strong>Locked until you master {@render unitLinks(blockers)}.</strong></p>
 				<p class="dx-soft">
-					Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it{#if placing}, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}{/if}.{#if g.course.settings.gating === 'auto' && exam}
-						If time gets short before the exam, it opens on its own with a quick refresher first.{/if}
+					Pass {blockers.length === 1 ? 'its' : 'their'} checkpoint to open it{#if placing}, or Prove it if you already know {blockers.length === 1 ? 'it' : 'them'}{/if}.
 				</p>
 			</section>
 		{:else if blockers.length && !proven}
@@ -426,14 +411,6 @@
 							<Segmented options={LEVELS} value={unit.prior.level} onchange={setPrior} label="What you know of this unit" />
 						</div>
 					{/if}
-				</section>
-			{/if}
-
-			{#if planned}
-				<section class="block" aria-labelledby={`${hid}-planned`}>
-					<h2 id={`${hid}-planned`} class="dx-label">Before the exam</h2>
-					<p class="small dx-soft"><b>{planned.head}.</b> {planned.text}</p>
-					<UnitFlags {store} {unitId} />
 				</section>
 			{/if}
 

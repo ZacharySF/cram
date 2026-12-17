@@ -25,11 +25,7 @@ const KIND_WORD: Partial<Record<PlanItemKind, string>> = {
 	consolidate: 'Review',
 	prime: 'Find what you know',
 	proveIt: 'Prove it',
-	onceOver: 'Once-over',
-	recap: 'Recap',
-	lastLook: 'Last look',
-	warmup: 'Warm-up',
-	miniMock: 'Mini mock'
+	onceOver: 'Once-over'
 };
 
 function dayWords(day: string, now: number): string {

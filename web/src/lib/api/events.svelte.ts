@@ -18,7 +18,6 @@ import type {
 	ChatMessage,
 	Course,
 	CourseGraph,
-	CramSession,
 	CramSheet,
 	Event,
 	Insights,
@@ -119,8 +118,6 @@ export class CourseStore {
 	primingResult = $state<PrimingResult | null>(null);
 	/** How far the publish in progress got (`shareProgress` events); null when none runs. */
 	shareProgress = $state<ShareProgress | null>(null);
-	/** The open cram session (resumed after a reload), or the one just finished, for its recap. */
-	readonly cram: Resource<CramSession | null>;
 	/** The cram sheet, loaded when it is opened. */
 	readonly sheet: Resource<CramSheet>;
 
@@ -137,19 +134,8 @@ export class CourseStore {
 			return api.checkUpdate(id, force);
 		});
 		this.priming = new Resource(() => api.openPriming(id));
-		this.cram = new Resource(() => api.openCram(id));
 		this.sheet = new Resource(() => api.sheet(id));
 		this.voice = new Resource(() => api.voice(id));
-	}
-
-	/**
-	 * Takes a session the server sent. The open-session route forgets a session once it is finished, so `null` for the
-	 * session already showing keeps it (its last copy, with `finishedAt`, came from the response that finished it).
-	 */
-	setCram(s: CramSession | null, sessionId?: string): void {
-		const cur = this.cram.value;
-		if (s === null && cur && cur.id === sessionId) return;
-		this.cram.value = s;
 	}
 
 	/**
@@ -363,15 +349,6 @@ export class CourseStore {
 					() => void this.priming.load()
 				);
 				break;
-			case 'cramChanged':
-				void api.openCram(this.id).then(
-					(s) => {
-						this.setCram(s, e.sessionId);
-						if (this.plan.value) void this.plan.load();
-					},
-					() => void this.cram.load()
-				);
-				break;
 			case 'sheetChanged':
 				if (this.sheet.value || this.sheet.loading) void this.sheet.load();
 				break;
@@ -482,7 +459,6 @@ class Live {
 			for (const r of s.messages.values()) void r.load();
 			for (const r of s.notes.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();
-			if (s.cram.value !== undefined) void s.cram.load();
 			if (s.sheet.value) void s.sheet.load();
 			if (s.voice.value) void s.voice.load();
 		}

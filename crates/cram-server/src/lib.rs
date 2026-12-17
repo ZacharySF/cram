@@ -7,7 +7,6 @@ mod api;
 mod app;
 mod bundle;
 mod chat_images;
-mod cram;
 mod db;
 mod error;
 mod flags;

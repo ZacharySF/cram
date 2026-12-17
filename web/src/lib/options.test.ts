@@ -5,7 +5,7 @@ import { places, quizKinds, studies } from './options.ts';
 import { primable } from './priming.ts';
 
 const course = (flashcards: boolean, pretest: boolean, quick = false) => ({ quick, settings: { flashcards, pretest } });
-const NAV = [{ href: '' }, { href: '/tutor' }, { href: '/cram' }, { href: '/review' }, { href: '/quizzes' }, { href: '/progress' }, { href: '/settings' }];
+const NAV = [{ href: '' }, { href: '/tutor' }, { href: '/review' }, { href: '/quizzes' }, { href: '/progress' }, { href: '/settings' }];
 
 test('with flashcards off the card places go, and come back when they are on', () => {
 	assert.deepEqual(places(NAV, course(true, true)), NAV);

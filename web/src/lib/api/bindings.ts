@@ -481,10 +481,6 @@ export type CourseSettings = {
 	 *  mix that includes typed, number, fill-in, explain and worked-problem questions.
 	 */
 	questionTypes?: QuestionTypes,
-	/**  When the learner goes to bed, `HH:MM` local. The plan never schedules over sleep. */
-	bedtime?: string,
-	/**  When the learner wakes, `HH:MM` local. */
-	wake?: string,
 	/**
 	 *  The course's own look: its palette inside the course and on its pane on Home, over the app's. None follows
 	 *  the app. A palette this build doesn't know (saved by a newer one) reads as none.
@@ -531,31 +527,6 @@ export type CourseVoice = {
 	books: string[],
 };
 
-export type CramBlock = {
-	/**  OnceOver, Learn (with depth), Recap, Break, LastLook, Warmup, MiniMock, Review. */
-	kind: PlanItemKind,
-	unitId: string | null,
-	title: string,
-	minutes: number,
-	depth: Depth | null,
-	status: CramBlockStatus,
-	/**  The tutor chat working on this block, once started. */
-	chatId: string | null,
-	startedAt: number | null,
-};
-
-export type CramBlockStatus = "pending" | "active" | "done" | "skipped";
-
-/**  What Begin starts: a timeline sized to "how long do you have right now". */
-export type CramSession = {
-	id: string,
-	courseId: string,
-	minutes: number,
-	blocks: CramBlock[],
-	startedAt: number,
-	finishedAt: number | null,
-};
-
 /**  The one-page cram sheet for a course. */
 export type CramSheet = {
 	courseId: string,
@@ -567,14 +538,6 @@ export type CramSheet = {
 	updating: boolean,
 	updatedAt: number,
 };
-
-export type Depth = 
-/**  ~6–8 min: essentials, one worked example, two recall cards. */
-"onceOver" | 
-/**  One explanation, one worked example, one problem. */
-"condensed" | 
-/**  The full lesson. */
-"full";
 
 export type Difficulty = "easier" | "mixed" | "harder" | 
 /**  Weighted toward the learner's weakest objectives and confident errors. */
@@ -652,8 +615,6 @@ export type Event =
 { type: "shareProgress"; courseId: string; sent: number; total: number } | 
 /**  A priming session changed (questions ready, answer recorded, finished). */
 { type: "primingChanged"; courseId: string; sessionId: string } | 
-/**  A cram session changed (started, block done, re-planned, stopped). */
-{ type: "cramChanged"; courseId: string; sessionId: string } | 
 /**  The cram sheet was (re)written. */
 { type: "sheetChanged"; courseId: string } | 
 /**  A unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`. */
@@ -850,12 +811,7 @@ export type Friends = {
 	invites: OpenInvite[],
 };
 
-export type Gating = "strict" | "soft" | 
-/**
- *  Strict while the plan fits with 4+ days left; when time is short a planned unit never stays locked and its
- *  unmet prerequisites become a short refresher inside its lesson.
- */
-"auto";
+export type Gating = "strict" | "soft";
 
 export type GradeInput = {
 	cardId: string,
@@ -1502,30 +1458,16 @@ export type Plan = {
 	courseId: string,
 	generatedAt: number,
 	days: PlanDay[],
-	/**  How the learner stands against the plan; `None` in the time-aware modes (docs/crunch.md), which triage instead. */
-	pace: PlanPace | null,
+	/**  How the learner stands against the plan. */
+	pace: PlanPace,
 	/**  Plain-language notes: "Mock exam on Dec 12". */
 	notes: string[],
-	/**  The shape of the plan, chosen from the exam date and the nights left. Old clients may ignore it. */
-	mode?: PlanMode,
-	/**  Study minutes between now and the exam, minus sleep and a buffer. 0 without an exam. */
-	usableMinutes?: number,
-	/**  0–1: share of "what's left on the exam" (weight × gap) this plan covers. */
-	coverage?: number,
-	/**  How deep each unit not yet known gets covered, in learning order. */
-	units?: UnitCoverage[],
-	/**  One plain sentence for the top of the plan ("You have about 9 h before Thursday 8:00…"). */
-	headline?: string,
-	/**  The unit one more hour would add or deepen next. */
-	oneMoreHour?: string | null,
 };
 
 export type PlanDay = {
 	day: string,
 	items: PlanItem[],
 	isExamDay: boolean,
-	/**  Sleep window that day, `HH:MM`, shown as the bedtime line. */
-	bedtime?: string | null,
 };
 
 export type PlanItem = {
@@ -1534,8 +1476,6 @@ export type PlanItem = {
 	title: string,
 	minutes: number,
 	done: boolean,
-	/**  How deep a Learn/Sprint item goes; `None` for other kinds. */
-	depth?: Depth | null,
 	/**  How hard a Practice item's quiz is; `None` for other kinds. */
 	difficulty?: Difficulty | null,
 };
@@ -1558,34 +1498,10 @@ export type PlanItemKind =
 "prime" | 
 /**  One short quiz proving the units marked "you know this" (day 1 or 2). */
 "proveIt" | 
-/**  A once-over: essentials of one unit (cram-sheet section, one worked example, two recall cards). */
+/**  A once-over: the essentials of one unit with the tutor (the Last-minute cram recipe's lesson). */
 "onceOver" | 
-/**  Short recall of what was just learned. */
-"recap" | 
-/**  Last look before the exam: the cram sheet, then rapid recall. */
-"lastLook" | 
-/**  Exam-morning warm-up. */
-"warmup" | 
-/**  A short mock over the covered units, the evening before. */
-"miniMock" | "break" | 
 /**  Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part). */
 "shaky";
-
-export type PlanMode = 
-/**  Under an hour, or the exam starts within 90 minutes: no new topics. */
-"lastLook" | 
-/**  Exam today. */
-"sprint" | 
-/**  Exam tomorrow. */
-"oneNight" | 
-/**  2–3 nights. */
-"short" | 
-/**  4+ nights: the adaptive day-by-day plan. */
-"full" | 
-/**  No exam date: rolling plan. */
-"open" | 
-/**  The exam is over. */
-"after";
 
 /**
  *  How the learner stands against the plan, counted in units. The plan always follows what is done: units left
@@ -1986,10 +1902,7 @@ export type QuizStatus =
 /**  FSRS grade. The UI shows Again/Good by default with Hard/Easy one key away. */
 export type Rating = "again" | "hard" | "good" | "easy";
 
-/**
- *  How prepared the learner is for the course's exam: every unit on it (all but those marked Not on my exam),
- *  weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula.
- */
+/**  How prepared the learner is for the course's exam: every unit, weighted by exam weight. Computed by cram-core's `readiness` module, which states the formula. */
 export type Readiness = {
 	/**  0–1: the exam-weighted mean proficiency over every unit on the exam; a unit not started counts as 0. */
 	ready: number,
@@ -2377,11 +2290,6 @@ export type SourceRef = {
 	locator: string,
 };
 
-export type StartCram = {
-	/**  "How long do you have right now?" */
-	minutes: number,
-};
-
 /**
  *  `POST /api/together/duel` (the host): five multiple-choice questions from one of the course's quizzes, or with no
  *  quiz, five of the host's cards turned into four-choice questions.
@@ -2542,8 +2450,6 @@ export type Unit = {
 	 *  which is how every course behaved before priming existed).
 	 */
 	prior: Prior | null,
-	/**  Must cover / Not on my exam (local, never shared). */
-	flag?: UnitFlag | null,
 	/**
 	 *  The learner said "I'm struggling with this", on the unit's panel or on one of its Find what you know
 	 *  questions: the plan teaches it earlier and the tutor starts there (local, never shared).
@@ -2562,27 +2468,6 @@ export type UnitBelief = {
 	source: PriorSource,
 	asked: number,
 	missedObjectives: string[],
-};
-
-export type UnitCoverage = {
-	unitId: string,
-	/**  `None`: skipped (only when even once-overs of everything don't fit). */
-	depth: Depth | null,
-	minutes: number,
-	/**  Unmet prerequisites folded into this unit's lesson as a short refresher. */
-	refreshers: string[],
-	pinned: boolean,
-};
-
-export type UnitFlag = 
-/**  Must cover: planned first, never skipped. */
-"pinned" | 
-/**  Not on my exam: never planned. */
-"excluded";
-
-export type UnitFlagPatch = {
-	/**  `None` clears it. */
-	flag: UnitFlag | null,
 };
 
 export type UnitInput = {

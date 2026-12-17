@@ -20,7 +20,7 @@ const COURSE: Course = {
 	"settings": {
 		"targetRetention": 0.9,
 		"masteryThreshold": 0.8,
-		"gating": "auto",
+		"gating": "strict",
 		"newCardsPerDay": 20,
 		"sessionMinutes": 20,
 		"mockExamDaysBefore": 2,
@@ -29,8 +29,6 @@ const COURSE: Course = {
 		"model": "",
 		"effort": "normal",
 		"questionTypes": "multipleChoice",
-		"bedtime": "23:30",
-		"wake": "07:30",
 		"look": null,
 		"flashcards": true,
 		"pretest": true
@@ -108,7 +106,6 @@ export const UNIT: Unit = {
 		"missedObjectives": [],
 		"at": 1796812617038
 	},
-	"flag": "pinned",
 	"struggling": false,
 	"createdAt": 1796717763559
 };

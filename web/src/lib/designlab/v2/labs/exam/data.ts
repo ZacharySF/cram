@@ -55,7 +55,7 @@ export const GRAPH: CourseGraph = {
 		settings: {
 			targetRetention: 0.9,
 			masteryThreshold: 0.8,
-			gating: 'auto',
+			gating: 'strict',
 			newCardsPerDay: 20,
 			sessionMinutes: 20,
 			mockExamDaysBefore: 2,
@@ -64,8 +64,6 @@ export const GRAPH: CourseGraph = {
 			model: '',
 			effort: 'normal',
 			questionTypes: 'multipleChoice',
-			bedtime: '23:30',
-			wake: '07:30',
 			look: null,
 			flashcards: true,
 			pretest: true
@@ -125,7 +123,6 @@ const item = (kind: PlanItem['kind'], unit: number | null, title: string, minute
 	title,
 	minutes,
 	done: false,
-	depth: null,
 	difficulty
 });
 const review = () => item('practice', null, 'Review quiz', 10, 'adaptive');
@@ -162,12 +159,7 @@ export const PLAN: Plan = {
 		'2027-01-17 is a light consolidation day; no new learning in the last 2 days before the exam.',
 		'Prove it today checks the 10 units you already know.',
 		'All 5 units are learned by 2026-12-21.'
-	],
-	mode: 'full',
-	usableMinutes: 7740,
-	coverage: 1,
-	headline: '',
-	oneMoreHour: null
+	]
 };
 
 const RECALL = [

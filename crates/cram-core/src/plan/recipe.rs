@@ -4,7 +4,7 @@
 //! switch, which wins) it comes back as a review quiz every other day, weighted toward misses. Show me, then let me
 //! with its own tweaks is the plan as `plan::build` makes it.
 
-use contract::{Difficulty, PlanItemKind, PlanMode, QuizKind, RecipeId, Tweaks};
+use contract::{Difficulty, PlanItemKind, QuizKind, RecipeId, Tweaks};
 
 use crate::plan::{MOCK_MINUTES, reviews_cards};
 use crate::{Clock, CourseView, Id, Ms, Phase, Plan, PlanItem};
@@ -36,7 +36,7 @@ fn step(
     minutes: u16,
     difficulty: Option<Difficulty>,
 ) -> PlanItem {
-    PlanItem { kind, unit_id, title, minutes, done: false, depth: None, difficulty }
+    PlanItem { kind, unit_id, title, minutes, done: false, difficulty }
 }
 
 /// The steps before the checkpoint for a unit's Learn item. A lesson is a Notes step while chat is off; Notes first
@@ -127,8 +127,7 @@ fn mark_done(items: &mut [PlanItem], today: &[&QuizDone]) {
     }
 }
 
-/// Follows the recipe and its tweaks (see the module docs). In the time-aware plans (close to the exam) only the
-/// tutor and flashcard tweaks apply: their lessons become notes, their card reviews quizzes.
+/// Follows the recipe and its tweaks (see the module docs).
 pub fn follow_recipe(
     p: &mut Plan,
     view: &CourseView,
@@ -138,7 +137,6 @@ pub fn follow_recipe(
     clock: Clock,
 ) {
     let cards = tweaks.cards && view.course.settings.flashcards;
-    let classic = matches!(p.mode, PlanMode::Full | PlanMode::Open);
     let name = |id: &Option<Id>| {
         id.as_ref().and_then(|id| view.units.iter().find(|u| &u.id == id)).map_or("", |u| u.title.as_str())
     };
@@ -147,16 +145,13 @@ pub fn follow_recipe(
         for it in std::mem::take(&mut day.items) {
             match it.kind {
                 k if !cards && reviews_cards(k) => {}
-                PlanItemKind::Learn if classic => {
+                PlanItemKind::Learn => {
                     let n = name(&it.unit_id);
                     out.extend(lesson(recipe, tweaks, it, n));
                 }
-                PlanItemKind::Checkpoint if classic => {
+                PlanItemKind::Checkpoint => {
                     let n = name(&it.unit_id);
                     out.push(checkpoint(recipe, it, n));
-                }
-                PlanItemKind::Learn | PlanItemKind::OnceOver if !tweaks.chat => {
-                    out.push(PlanItem { kind: PlanItemKind::Notes, ..it });
                 }
                 _ => out.push(it),
             }
@@ -180,7 +175,8 @@ pub fn follow_recipe(
     let adaptive = |title: &str, minutes: u16| {
         step(PlanItemKind::Practice, None, title.to_owned(), minutes, Some(Difficulty::Adaptive))
     };
-    let cram = classic && recipe == RecipeId::Cram;
+    // Once the exam is over the plan is reviews only: no sure-but-wrong practice or mock any more.
+    let cram = recipe == RecipeId::Cram && view.course.exam_at.is_none_or(|at| at > clock.now);
     for (i, day) in p.days.iter_mut().enumerate() {
         if !material[i] {
             continue;
@@ -190,7 +186,7 @@ pub fn follow_recipe(
         } else if !cards && i % 2 == 0 {
             day.items.insert(0, adaptive("Review quiz", PRACTICE_MINUTES));
         }
-        if classic && recipe == RecipeId::Cards && i % 7 == 6 {
+        if recipe == RecipeId::Cards && i % 7 == 6 {
             day.items.push(step(
                 PlanItemKind::Practice,
                 None,

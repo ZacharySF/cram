@@ -13,15 +13,14 @@
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
-	 * The cram sheet (docs/crunch.md § 6): one page per course, the highest-value units first, each with its formulas,
-	 * method and traps, and the learner's own confident misses marked. Reads on a phone, prints on one sheet of paper.
-	 * Opened from a session's Last look it returns to the session.
+	 * The cram sheet: one page per course, the highest-value units first, each with its formulas, method and traps,
+	 * and the learner's own confident misses marked. Reads on a phone, prints on one sheet of paper.
 	 */
 	const id = $derived(page.params.id ?? '');
 	const store = $derived(live.course(id));
 	const g = $derived(store.graph.value!);
 	const sheet = $derived(store.sheet);
-	const back = $derived(page.url.searchParams.get('back') === 'cram' ? `/c/${id}/cram` : `/c/${id}/progress`);
+	const back = $derived(`/c/${id}/progress`);
 	const agentOff = $derived(live.agent.value?.available === false);
 
 	$effect(() => {

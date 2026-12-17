@@ -986,39 +986,6 @@ pub async fn go_over_quiz(app: &AppRef, chat_id: String, quiz_id: String) -> Api
     Ok(())
 }
 
-/// The Tutor chat for a cram block: the unit's latest Tutor chat, or a new one. `brief` (depth, minute budget and
-/// refreshers) is the new chat's first prompt; a resumed chat that isn't busy gets it as a note to pick up from there.
-pub async fn for_block(app: &AppRef, course_id: &str, unit_id: &str, brief: String) -> ApiResult<Chat> {
-    require_agent(app).await?;
-    let (cid, uid) = (course_id.to_owned(), unit_id.to_owned());
-    let existing = app.db.call(move |c| Ok(latest_tutor(&db::chats(c, &cid)?, &uid))).await?;
-    if let Some(chat) = existing {
-        if !matches!(chat.status, ChatStatus::Working | ChatStatus::Asking) {
-            set_status(app, &chat.id, ChatStatus::Working, "").await;
-            let text = format!("{brief}\nWe started this unit earlier in this chat: pick up from where we left off.");
-            deliver_later(app, &chat.id, text, None, false);
-        }
-        return Ok(chat);
-    }
-    let (uid, cid) = (unit_id.to_owned(), course_id.to_owned());
-    let (unit, course) = app.db.call(move |c| Ok((db::unit(c, &uid)?, db::course(c, &cid)?))).await?;
-    let title = format!("Learning {}", unit.title);
-    let row = new_row(course_id, title, ChatRole::Tutor, vec![unit.id.clone()], course.settings.effort);
-    let chat = insert_chat(app, row).await?;
-    set_status(app, &chat.id, ChatStatus::Working, "").await;
-    deliver_later(app, &chat.id, brief, None, false);
-    Ok(chat)
-}
-
-/// The newest Tutor chat on exactly this unit.
-pub fn latest_tutor(chats: &[ChatRow], unit_id: &str) -> Option<Chat> {
-    chats
-        .iter()
-        .rev()
-        .find(|r| r.chat.role == ChatRole::Tutor && r.chat.unit_ids.len() == 1 && r.chat.unit_ids[0] == unit_id)
-        .map(|r| r.chat.clone())
-}
-
 pub async fn build(app: &AppRef, course_id: String, req: BuildRequest) -> ApiResult<Chat> {
     require_agent(app).await?;
     let cid = course_id.clone();
@@ -1319,31 +1286,16 @@ pub async fn tell(app: &AppRef, chat_id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// Deletes the chat with every branch under it, stopping their agents. Open cram blocks working in one of them
-/// forget it, so "Open the tutor" starts a fresh chat. Holds the spawn lock so a chat whose agent is still starting
-/// can't leave that process behind.
+/// Deletes the chat with every branch under it, stopping their agents. Holds the spawn lock so a chat whose agent is
+/// still starting can't leave that process behind.
 pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
     let _spawning = app.agents.spawn_lock.lock().await;
-    let (rows, crams, pictures) = app
+    let (rows, pictures) = app
         .db
         .call(move |c| {
             let pictures = db::chat_tree_images(c, &chat_id)?;
             let rows = db::delete_chat(c, &chat_id)?;
-            let mut crams = db::open_crams(c, &rows[0].chat.course_id)?;
-            crams.retain_mut(|s| {
-                let mut hit = false;
-                for b in &mut s.blocks {
-                    if b.chat_id.as_ref().is_some_and(|id| rows.iter().any(|r| &r.chat.id == id)) {
-                        b.chat_id = None;
-                        hit = true;
-                    }
-                }
-                hit
-            });
-            for s in &crams {
-                db::update_cram(c, s)?;
-            }
-            Ok((rows, crams, pictures))
+            Ok((rows, pictures))
         })
         .await?;
     let lives: Vec<Arc<Live>> = {
@@ -1361,9 +1313,6 @@ pub async fn delete(app: &AppRef, chat_id: String) -> ApiResult<()> {
     }
     chat_images::remove(&app.chat_images_dir(&rows[0].chat.course_id), &pictures).await;
     app.emit(Event::GraphChanged { course_id: rows[0].chat.course_id.clone() });
-    for s in crams {
-        app.emit(Event::CramChanged { course_id: s.course_id, session_id: s.id });
-    }
     Ok(())
 }
 
@@ -1874,64 +1823,5 @@ mod tests {
         assert!(sees_images(&json!({ "model": { "id": "m", "input": ["text", "image"] } })));
         assert!(!sees_images(&json!({ "model": { "id": "m", "input": ["text"] } })));
         assert!(sees_images(&json!({ "model": { "id": "m" } })), "omp didn't say: the pictures go, omp decides");
-    }
-
-    #[tokio::test]
-    async fn deleting_a_cram_blocks_chat_lets_the_block_start_a_fresh_one() {
-        let app = app();
-        let course = app
-            .create_course(NewCourse {
-                title: "Calculus".into(),
-                subject: String::new(),
-                exam_at: None,
-                exam_label: String::new(),
-                settings: None,
-                visibility: None,
-            })
-            .await
-            .expect("course");
-        let tutor = new_row(&course.id, "Partial derivatives".into(), ChatRole::Tutor, vec![], Effort::Normal);
-        let mut branch = new_row(&course.id, "A branch".into(), ChatRole::Tutor, vec![], Effort::Normal);
-        branch.chat.parent_id = Some(tutor.chat.id.clone());
-        let other = new_row(&course.id, "Vectors".into(), ChatRole::Tutor, vec![], Effort::Normal);
-        let block = |chat: &ChatRow| CramBlock {
-            kind: PlanItemKind::Learn,
-            unit_id: None,
-            title: chat.chat.title.clone(),
-            minutes: 20,
-            depth: None,
-            status: CramBlockStatus::Active,
-            chat_id: Some(chat.chat.id.clone()),
-            started_at: None,
-        };
-        let session = CramSession {
-            id: new_id(),
-            course_id: course.id.clone(),
-            minutes: 60,
-            blocks: vec![block(&tutor), block(&branch), block(&other)],
-            started_at: now_ms(),
-            finished_at: None,
-        };
-        let (rows, s) = (vec![tutor.clone(), branch.clone(), other.clone()], session.clone());
-        app.db
-            .call(move |c| {
-                rows.iter().try_for_each(|r| db::insert_chat(c, r))?;
-                db::insert_cram(c, &s)
-            })
-            .await
-            .expect("insert");
-        let mut events = app.events.subscribe();
-
-        delete(&app, tutor.chat.id.clone()).await.expect("delete");
-
-        let sid = session.id.clone();
-        let after = app.db.call(move |c| db::cram(c, &sid)).await.expect("read");
-        let chats: Vec<Option<&str>> = after.blocks.iter().map(|b| b.chat_id.as_deref()).collect();
-        assert_eq!(chats, [None, None, Some(other.chat.id.as_str())], "blocks forget the deleted chats only");
-        let mut told = false;
-        while let Ok(e) = events.try_recv() {
-            told |= matches!(e, Event::CramChanged { ref session_id, .. } if *session_id == session.id);
-        }
-        assert!(told, "the session's change is announced");
     }
 }

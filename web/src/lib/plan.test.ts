@@ -5,21 +5,9 @@ import assert from 'node:assert/strict';
 import type { Plan, PlanDay, PlanItem, PlanItemKind } from './api/bindings.ts';
 import { counts, examLine, left, snake, status, stops } from './plan.ts';
 
-const it = (kind: PlanItemKind, done = false): PlanItem => ({ kind, unitId: null, title: kind, minutes: 30, done, depth: null });
-const day = (d: string, items: PlanItem[], isExamDay = false): PlanDay => ({ day: d, items, isExamDay, bedtime: null });
-const plan = (pace: Plan['pace'], days: PlanDay[], mode: Plan['mode'] = 'full'): Plan => ({
-	courseId: 'c',
-	generatedAt: 0,
-	days,
-	pace,
-	notes: [],
-	mode,
-	usableMinutes: 0,
-	coverage: 0,
-	units: [],
-	headline: '',
-	oneMoreHour: null
-});
+const it = (kind: PlanItemKind, done = false): PlanItem => ({ kind, unitId: null, title: kind, minutes: 30, done });
+const day = (d: string, items: PlanItem[], isExamDay = false): PlanDay => ({ day: d, items, isExamDay });
+const plan = (pace: Plan['pace'], days: PlanDay[]): Plan => ({ courseId: 'c', generatedAt: 0, days, pace, notes: [] });
 
 test('what is left today counts open steps, not done ones or rest', () => {
 	assert.equal(left(day('2026-12-16', [it('review', true), it('learn'), it('checkpoint'), it('learn', true)])), 2);
@@ -76,11 +64,7 @@ test('the road winds: rows of stops alternate direction', () => {
 
 test('the status line follows the pace and counts what is left today', () => {
 	const today = [day('d0', [it('learn'), it('checkpoint'), it('review', true)])];
-	const line = (pace: Plan['pace'], mode: Plan['mode'] = 'full', examPassed = false) => {
-		const s = status(plan(pace, today, mode), examPassed);
-		assert.ok(s);
-		return s;
-	};
+	const line = (pace: Plan['pace'], examPassed = false) => status(plan(pace, today), examPassed);
 	const on = line({ kind: 'onTrack' });
 	assert.equal(on.tone, 'ok');
 	assert.match(on.text, /\b2\b/);
@@ -91,21 +75,19 @@ test('the status line follows the pace and counts what is left today', () => {
 	assert.equal(ahead.tone, 'ahead');
 	assert.match(ahead.text, /\b4\b/);
 	assert.equal(line({ kind: 'done' }).tone, 'done');
-	assert.equal(line({ kind: 'done' }, 'after', true).tone, 'done');
+	assert.equal(line({ kind: 'done' }, true).tone, 'done');
 	// No hour or minute figures, whatever the items hold.
 	for (const s of [on, behind, ahead]) assert.doesNotMatch(s.text, /\d+\s*(h|min|minutes|hours?)\b/);
-	// The time-aware modes carry no pace: no line.
-	assert.equal(status(plan(null, today, 'short'), false), null);
 });
 
 test('Calm mode: a plan that slipped is carried over in a neutral tone, and the exam line has no countdown', () => {
 	const today = [day('d0', [it('learn'), it('checkpoint')])];
-	const behind = status(plan({ kind: 'behind', units: 3 }, today, 'full'), false, true);
+	const behind = status(plan({ kind: 'behind', units: 3 }, today), false, true);
 	assert.ok(behind);
 	assert.notEqual(behind.tone, 'behind');
 	assert.doesNotMatch(behind.text, /behind|miss|late/i);
 	assert.match(behind.text, /\b3\b/, 'the count is the fact and stays');
-	assert.deepEqual(status(plan({ kind: 'ahead', units: 2 }, today, 'full'), false, true), status(plan({ kind: 'ahead', units: 2 }, today, 'full'), false));
+	assert.deepEqual(status(plan({ kind: 'ahead', units: 2 }, today), false, true), status(plan({ kind: 'ahead', units: 2 }, today), false));
 	const now = new Date(2026, 11, 16, 12).getTime();
 	const feb1 = new Date(2027, 1, 1, 9).getTime();
 	assert.match(examLine(feb1, 'Final', now), /in 47 days/);

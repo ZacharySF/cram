@@ -13,7 +13,7 @@ export function studies(course: Options): { flashcards: boolean; pretest: boolea
 }
 
 /** The course's places that are only about cards. */
-const CARD_PLACES: Record<string, true> = { '/cram': true, '/review': true };
+const CARD_PLACES: Record<string, true> = { '/review': true };
 
 /** The course's places (sidebar, tab bar) it shows: without the card ones while flashcards are off. */
 export function places<T extends { href: string }>(nav: readonly T[], course: Options): T[] {

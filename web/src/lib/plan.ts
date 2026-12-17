@@ -34,7 +34,7 @@ export type Stop = { kind: 'day'; day: PlanDay; index: number } | { kind: 'pace'
 export function stops(p: Plan): Stop[] {
 	const days: Stop[] = p.days.map((day, index) => ({ kind: 'day', day, index }));
 	const pace = p.pace;
-	if (!days.length || !pace || (pace.kind !== 'behind' && pace.kind !== 'ahead')) return days;
+	if (!days.length || (pace.kind !== 'behind' && pace.kind !== 'ahead')) return days;
 	return [{ kind: 'pace', pace: pace.kind, units: pace.units }, ...days];
 }
 
@@ -50,9 +50,8 @@ export function snake(n: number, per: number): { row: number; col: number }[] {
 const things = (n: number) => (n === 0 ? 'nothing left today' : n === 1 ? '1 thing today' : `${n} things today`);
 const units = (n: number) => (n === 1 ? '1 unit' : `${n} units`);
 
-/** The plan's one status line; `null` in the time-aware modes, which have their own view. */
-export function status(p: Plan, examPassed: boolean, calm = false): { tone: 'ok' | 'ahead' | 'behind' | 'done'; text: string } | null {
-	if (!p.pace) return null;
+/** The plan's one status line. */
+export function status(p: Plan, examPassed: boolean, calm = false): { tone: 'ok' | 'ahead' | 'behind' | 'done'; text: string } {
 	const today = things(left(p.days[0]));
 	switch (p.pace.kind) {
 		case 'onTrack':

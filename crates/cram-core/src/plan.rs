@@ -2,14 +2,13 @@
 
 use std::collections::HashMap;
 
-use crate::crunch;
 use crate::fsrs::{self, Params};
 use crate::graph::{known_unproven, order_by, topo_order, unit_states};
 use crate::{
     Clock, CourseView, HOUR, Memory, Ms, Phase, Plan, PlanDay, PlanItem, PlanItemKind, PlanPace, Rating, ReviewLog,
     Unit, UnitState, UnitStatus, day_string,
 };
-use contract::{Familiarity, PlanMode, PrimingStatus};
+use contract::{Familiarity, PrimingStatus};
 
 mod recipe;
 mod shaky;
@@ -43,8 +42,7 @@ const NO_NEW_LEARNING_DAYS: i64 = 2;
 /// Simulated reviews per card are bounded (a Good streak quickly outgrows any horizon).
 const MAX_SIMULATED_REVIEWS: usize = 200;
 
-/// The plan from now to the exam. With 4+ nights (or no exam date), the adaptive day-by-day plan; otherwise the
-/// time-aware plan of docs/crunch.md. The time-aware fields are filled in every mode.
+/// The plan from now to the exam: the adaptive day-by-day plan, or reviews only once the exam is over.
 ///
 /// The course's options filter what is planned: with flashcards off, no card review of any kind (and no review
 /// time); with the pretest off, no "Find what you know" or Prove it, and every unit is learned in full whatever its
@@ -70,18 +68,27 @@ pub fn build(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
 }
 
 fn planned(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
-    let h = crunch::horizon(view.course, clock);
-    if !matches!(h.mode, PlanMode::Full | PlanMode::Open) {
-        let mut p = crunch::build(view, &h, logs, clock);
-        // After the exam nothing is learned any more: there is nothing to be behind or ahead on.
-        if h.mode == PlanMode::After {
-            p.pace = Some(PlanPace::Done);
-        }
-        return p;
+    if view.course.exam_at.is_some_and(|at| at <= clock.now) {
+        after(view, logs, clock)
+    } else {
+        classic(view, logs, clock)
     }
-    let mut p = classic(view, logs, clock);
-    crunch::describe_classic(&mut p, view, &h, clock);
-    p
+}
+
+/// Once the exam is over nothing is learned any more: today's due reviews only, and nothing to be behind or ahead on.
+fn after(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
+    let mut notes = Vec::new();
+    let review_seconds = review_pace(logs, &mut notes);
+    let now = clock.now;
+    let due = view.cards.iter().filter(|c| !c.suspended && c.memory.phase != Phase::New && c.memory.due <= now).count();
+    let mut day = PlanDay { day: day_string(clock.day_number(now)), items: Vec::new(), is_exam_day: false };
+    if due > 0 {
+        let minutes = review_minutes(due as u32, review_seconds) as u16;
+        day.items.push(item(PlanItemKind::Review, None, format!("Review {}", plural(due, "card")), minutes));
+    }
+    let cards = view.course.settings.flashcards;
+    notes.push(if cards { "The exam is over: reviews only, no new learning." } else { "The exam is over." }.into());
+    Plan { course_id: view.course.id.clone(), generated_at: now, days: vec![day], pace: PlanPace::Done, notes }
 }
 
 /// Adaptive day-by-day plan from today to the exam (exam day included, marked), or a rolling 14 days without one.
@@ -123,7 +130,7 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
             ));
         }
     } else {
-        // A passed exam is After mode (crunch), so no exam date here means none was set.
+        // A passed exam plans `after`, so no exam date here means none was set.
         notes.push(format!("No exam date: a steady {} a day.", plural(OPEN_PACE, "unit")));
     }
 
@@ -233,7 +240,6 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
             day: day_string(today + i as i64),
             items: Vec::new(),
             is_exam_day: Some(today + i as i64) == exam_day,
-            bedtime: None,
         })
         .collect();
     for (i, day) in days.iter_mut().enumerate() {
@@ -286,19 +292,7 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
     } else {
         pace(view, clock, exam_day.map(|_| learn_days + 1), progress, todays_share)
     };
-    Plan {
-        course_id: course.id.clone(),
-        generated_at: now,
-        days,
-        pace: Some(pace),
-        notes,
-        mode: PlanMode::Full,
-        usable_minutes: 0,
-        coverage: 0.0,
-        units: Vec::new(),
-        headline: String::new(),
-        one_more_hour: None,
-    }
+    Plan { course_id: course.id.clone(), generated_at: now, days, pace, notes }
 }
 
 /// Units to learn on a day with `left` units to go: an even share of the `days` learning days left (the larger
@@ -345,18 +339,18 @@ fn pace(
     }
 }
 
-pub(crate) fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, minutes: u16) -> PlanItem {
-    PlanItem { kind, unit_id, title, minutes, done: false, depth: None, difficulty: None }
+fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, minutes: u16) -> PlanItem {
+    PlanItem { kind, unit_id, title, minutes, done: false, difficulty: None }
 }
 
 pub(crate) fn plural(n: usize, word: &str) -> String {
     if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
 }
 
-/// A plan item done as a review of the course's cards (due reviews, recaps, warm-ups, the consolidation day): none
-/// is planned while the course's flashcards are off.
+/// A plan item done as a review of the course's cards (due reviews, the consolidation day): none is planned while
+/// the course's flashcards are off.
 pub fn reviews_cards(kind: PlanItemKind) -> bool {
-    matches!(kind, PlanItemKind::Review | PlanItemKind::Recap | PlanItemKind::Warmup | PlanItemKind::Consolidate)
+    matches!(kind, PlanItemKind::Review | PlanItemKind::Consolidate)
 }
 
 fn learn_minutes(unit: &Unit) -> u16 {
@@ -527,7 +521,7 @@ mod tests {
             p.days.iter().flat_map(|d| &d.items).filter(|it| it.unit_id.as_deref() == Some("u00")).collect();
         assert_eq!(long.len(), 2, "one Learn and one Checkpoint");
         // A course made today has nothing to be behind on.
-        assert_eq!(p.pace, Some(PlanPace::OnTrack));
+        assert_eq!(p.pace, PlanPace::OnTrack);
 
         // Prerequisites come first even when the even spread puts them on the same day.
         let prereqs = [edge("u13", "u00")];
@@ -541,7 +535,7 @@ mod tests {
         let p = plan(&open, &units(5), &[], &[]);
         assert_eq!(p.days.len(), 14);
         assert_eq!(learn_counts(&p)[..4], [2, 2, 1, 0]);
-        assert_eq!(p.pace, Some(PlanPace::OnTrack));
+        assert_eq!(p.pace, PlanPace::OnTrack);
         let p = plan(&open, &units(40), &[], &[]);
         assert!(learn_counts(&p).iter().all(|&n| n == OPEN_PACE), "{:?}", learn_counts(&p));
     }
@@ -558,19 +552,19 @@ mod tests {
             u.mastered_at = Some(NOW - DAY);
         }
         let p = plan(&course, &on_pace, &[], &[]);
-        assert_eq!(p.pace, Some(PlanPace::OnTrack));
+        assert_eq!(p.pace, PlanPace::OnTrack);
         assert_eq!(learn_counts(&p)[..7], [2, 2, 1, 1, 1, 1, 0]);
 
         // Nothing done yesterday: 2 behind, and the plan has already moved them into the days left.
         let p = plan(&course, &list, &[], &[]);
-        assert_eq!(p.pace, Some(PlanPace::Behind { units: 2 }));
+        assert_eq!(p.pace, PlanPace::Behind { units: 2 });
         assert_eq!(learn_counts(&p)[..7], [2, 2, 2, 2, 1, 1, 0]);
         assert_all_placed(&p, &list, 5);
 
         // Closer to the exam: yesterday's share was bigger, and still nothing is dropped.
         let late = Course { exam_at: Some(NOW + 6 * DAY), ..course.clone() };
         let p = plan(&late, &list, &[], &[]);
-        assert_eq!(p.pace, Some(PlanPace::Behind { units: 2 }));
+        assert_eq!(p.pace, PlanPace::Behind { units: 2 });
         assert_eq!(learn_counts(&p)[..5], [3, 3, 2, 2, 0]);
         assert_all_placed(&p, &list, 3);
 
@@ -580,7 +574,7 @@ mod tests {
         started[0].mastered_at = Some(NOW - HOUR);
         let checkpoints = [CheckpointResult { unit_id: "u00".into(), score: 0.9, passed: true, at: NOW - HOUR }];
         let p = build(&view(&course, &started, &[], &[], &checkpoints), &[], clock());
-        assert_eq!(p.pace, Some(PlanPace::Behind { units: 2 }));
+        assert_eq!(p.pace, PlanPace::Behind { units: 2 });
         let today: Vec<_> = p.days[0].items.iter().filter(|it| it.kind == PlanItemKind::Learn).collect();
         assert_eq!(today.len(), 2);
         assert!(today[0].done && today[0].unit_id.as_deref() == Some("u00"));
@@ -597,7 +591,7 @@ mod tests {
             u.mastered_at = Some(NOW - DAY);
         }
         let p = plan(&course, &list, &[], &[]);
-        assert_eq!(p.pace, Some(PlanPace::Ahead { units: 2 }));
+        assert_eq!(p.pace, PlanPace::Ahead { units: 2 });
         assert_eq!(learn_counts(&p)[..7], [1, 1, 1, 1, 1, 1, 0]);
 
         // 2 more today when 1 was due: 3 ahead, and the last learning day is free.
@@ -605,21 +599,53 @@ mod tests {
             u.mastered_at = Some(NOW - HOUR);
         }
         let p = plan(&course, &list, &[], &[]);
-        assert_eq!(p.pace, Some(PlanPace::Ahead { units: 3 }));
+        assert_eq!(p.pace, PlanPace::Ahead { units: 3 });
         assert_eq!(learn_counts(&p)[..7], [2, 1, 1, 1, 1, 0, 0]);
         assert!(p.days[0].items.iter().filter(|it| it.kind == PlanItemKind::Learn).all(|it| it.done));
     }
 
     #[test]
     fn after_the_exam_the_plan_is_reviews_only() {
-        let course = plain(Some(NOW - DAY));
         let list = units(6);
         let cards = [reviewed_card("k", "u00", 2.0, 5.0)];
-        let p = plan(&course, &list, &[], &cards);
-        assert_eq!(p.mode, PlanMode::After);
-        assert_eq!(p.pace, Some(PlanPace::Done));
-        let kinds: Vec<_> = p.days.iter().flat_map(|d| &d.items).map(|it| it.kind).collect();
-        assert_eq!(kinds, [PlanItemKind::Review]);
+        // Also when the exam was earlier today.
+        for exam in [NOW - DAY, NOW - HOUR] {
+            let p = plan(&plain(Some(exam)), &list, &[], &cards);
+            assert_eq!(p.pace, PlanPace::Done);
+            let kinds: Vec<_> = p.days.iter().flat_map(|d| &d.items).map(|it| it.kind).collect();
+            assert_eq!(kinds, [PlanItemKind::Review], "{exam}");
+            assert_eq!(p.notes, ["The exam is over: reviews only, no new learning."]);
+        }
+    }
+
+    #[test]
+    fn after_the_exam_without_flashcards_nothing_is_planned() {
+        let mut course = plain(Some(NOW - DAY));
+        course.settings.flashcards = false;
+        let cards = [reviewed_card("k", "u00", 2.0, 5.0)];
+        let p = plan(&course, &units(3), &[], &cards);
+        assert_eq!(p.pace, PlanPace::Done);
+        assert!(p.days.iter().all(|d| d.items.is_empty()));
+        assert_eq!(p.notes, ["The exam is over."]);
+    }
+
+    /// However close the exam is, the plan is the same day-by-day plan: every unit learned with its checkpoint on the
+    /// learning days left, and only the steps that plan has.
+    #[test]
+    fn an_exam_hours_or_days_away_keeps_the_day_by_day_plan() {
+        let list = units(5);
+        for exam in [NOW + 2 * HOUR, NOW + DAY, NOW + 2 * DAY, NOW + 3 * DAY] {
+            let p = plan(&plain(Some(exam)), &list, &[], &[]);
+            assert_all_placed(&p, &list, 0);
+            let kinds: Vec<_> = p.days.iter().flat_map(|d| &d.items).map(|it| it.kind).collect();
+            assert!(
+                kinds.iter().all(|k| matches!(
+                    k,
+                    PlanItemKind::Learn | PlanItemKind::Checkpoint | PlanItemKind::Review | PlanItemKind::Consolidate
+                )),
+                "{exam}: {kinds:?}"
+            );
+        }
     }
 
     #[test]
@@ -631,12 +657,12 @@ mod tests {
         let cards = [reviewed_card("k", "u00", 2.0, 5.0)];
         for exam in [Some(NOW + 10 * DAY), None] {
             let p = plan(&plain(exam), &list, &[], &cards);
-            assert_eq!(p.pace, Some(PlanPace::Done), "{exam:?}");
+            assert_eq!(p.pace, PlanPace::Done, "{exam:?}");
             assert!(learn_counts(&p).iter().all(|&n| n == 0));
             assert_eq!(p.days[0].items[0].kind, PlanItemKind::Review);
         }
         // No units at all: nothing to do either.
-        assert_eq!(plan(&plain(Some(NOW + 10 * DAY)), &[], &[], &[]).pace, Some(PlanPace::Done));
+        assert_eq!(plan(&plain(Some(NOW + 10 * DAY)), &[], &[], &[]).pace, PlanPace::Done);
     }
 
     #[test]
@@ -926,7 +952,7 @@ mod tests {
             (prove[0].0, prove[0].1.unit_id.as_deref(), prove[0].1.title.as_str(), prove[0].1.minutes),
             (0, None, "Prove it: 4 units", 20)
         );
-        assert_eq!(p.pace, Some(PlanPace::OnTrack));
+        assert_eq!(p.pace, PlanPace::OnTrack);
     }
 
     #[test]
@@ -967,10 +993,10 @@ mod tests {
         }
     }
 
-    /// A course with 4+ days left: the whole plan (days, pace, notes) as a snapshot. `CRAM_UPDATE_SNAPSHOT=1`
+    /// A course with an exam ahead: the whole plan (days, pace, notes) as a snapshot. `CRAM_UPDATE_SNAPSHOT=1`
     /// rewrites it.
     #[test]
-    fn full_mode_plan_matches_the_snapshot() {
+    fn plan_matches_the_snapshot() {
         let mut course = course(Some(NOW + 12 * DAY + 4 * HOUR));
         course.priming = contract::PrimingStatus::Done;
         let units = vec![
@@ -983,7 +1009,6 @@ mod tests {
         let prereqs = [edge("a", "b"), edge("b", "e"), edge("d", "e")];
         let cards = [reviewed_card("k1", "d", 4.0, 2.0), reviewed_card("k2", "d", 10.0, 1.0), new_card("k3", "a")];
         let p = plan(&course, &units, &prereqs, &cards);
-        assert_eq!(p.mode, contract::PlanMode::Full);
         let got =
             serde_json::to_string_pretty(&serde_json::json!({ "days": p.days, "pace": p.pace, "notes": p.notes }))
                 .unwrap();
@@ -994,7 +1019,7 @@ mod tests {
         assert_eq!(got, std::fs::read_to_string(path).unwrap());
     }
 
-    /// Card reviews of any kind in the plan: due reviews, recaps, warm-ups and the consolidation day.
+    /// Card reviews of any kind in the plan: due reviews and the consolidation day.
     fn reviewing(p: &Plan) -> usize {
         p.days.iter().flat_map(|d| &d.items).filter(|it| reviews_cards(it.kind)).count()
     }
@@ -1017,20 +1042,9 @@ mod tests {
             assert!(!learn_days(&off, id).is_empty(), "{id}");
             assert!(day_of_kind(&off, PlanItemKind::Checkpoint, Some(id)).is_some(), "{id}");
         }
-        // Close to the exam (the time-aware plan) and its cram session, the same.
+        // Close to the exam, the same.
         let near = Course { exam_at: Some(NOW + 2 * DAY), ..course.clone() };
-        let view = CourseView {
-            course: &near,
-            units: &units,
-            prereqs: &[],
-            cards: &cards,
-            checkpoints: &[],
-            weights: &crate::fsrs::DEFAULT_WEIGHTS,
-        };
-        let p = build(&view, &[], clock());
-        assert_ne!(p.mode, PlanMode::Full);
-        assert_eq!(reviewing(&p), 0);
-        assert!(crunch::session(&view, &p, 120, clock()).iter().all(|b| !reviews_cards(b.kind)));
+        assert_eq!(reviewing(&plan(&near, &units, &[], &cards)), 0);
 
         course.settings.flashcards = true;
         assert_eq!(plan(&course, &units, &[], &cards).days, on.days, "the same cards plan the same reviews");
@@ -1091,7 +1105,7 @@ mod tests {
         let near = Course { exam_at: Some(NOW + 2 * DAY), ..course.clone() };
         let p = plan(&near, &units, &[], &[]);
         assert!(items(&p, PlanItemKind::Prime).is_empty() && items(&p, PlanItemKind::ProveIt).is_empty());
-        assert!(p.units.iter().any(|u| u.unit_id == "a" && u.depth.is_some()), "the known unit is taught too");
+        assert!(!learn_days(&p, "a").is_empty(), "the known unit is taught too");
 
         course.settings.pretest = true;
         assert_eq!(plan(&course, &units, &[], &[]).days, on.days, "the answers given count again");

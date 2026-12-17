@@ -10,11 +10,12 @@
 	import { ink, theme } from '#lib/dx/theme.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Familiarity, Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
+	import type { Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
 	import { LEVEL_WORD, isOpen, primable } from '#lib/priming.ts';
 	import { STATUS_WORD, studiesUnit, topoOrder } from '#lib/model.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
-	import { pct } from '#lib/format.ts';
+	import { chapterTitle, pct } from '#lib/format.ts';
+	import { watchScreenSize } from '#lib/dx/screen.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { viewTab } from '#lib/dock.svelte.ts';
 	import ChatStack from './ChatStack.svelte';
@@ -23,11 +24,14 @@
 	import { studyRoute } from './route.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
 	import { labelSweep, moduleHues } from './hues.ts';
+	import { glowCovers, glowGrid, type GlowGrid, type GlowJob } from './glow.ts';
+	import { levelFill, statusFill } from './fills.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
-	 * modules named in the palette's hues. A unit's chats hang from its card as one tab; the chats about no unit sit in
-	 * the Course chats tray in the corner. One accent path runs from the unit you are on (You are here) to the one to
+	 * modules named in the palette's hues, each glowing in its hue behind its cards (glow.ts). A unit's chats hang from
+	 * its card as one tab; the chats about no unit sit in the Course chats tray in the corner. One accent path runs from
+	 * the unit you are on (You are here) to the one to
 	 * study next (route.ts), or marks where to start. Scroll or drag the ground to pan, zoom with Ctrl+wheel, pinch, or
 	 * the buttons; Fit frames it. Click a unit to open its page, Shift-click to select several, drag to pin it,
 	 * double-click to unpin, Shift-drag from one unit to another to add a prerequisite. Edges are focusable: Delete
@@ -73,9 +77,71 @@
 	let viewport = $state<HTMLElement>();
 	let vw = $state(0);
 	let vh = $state(0);
+	/** the screen scale, which the glows' dots are baked for */
+	let ratio = $state(1);
 	let k = $state(1);
 	let tx = $state(0);
 	let ty = $state(0);
+
+	// The module glows, in their label colours, are baked by a worker (glow.worker.ts) into a bitmap that sits in the
+	// world: panning, zooming and the zoom's glide only move and scale it. A new bake is asked for when the modules or
+	// colours change (while a card is dragged, a few times a second), a moment after the zoom settles (so its dots are
+	// whole device pixels again), and when a pan nears the edge of the bake.
+	let glowCanvas = $state<HTMLCanvasElement>();
+	let glowAt = $state<GlowGrid | null>(null);
+	let glowWorker = $state<Worker | null>(null);
+	$effect(() => {
+		const el = glowCanvas;
+		if (!el) return;
+		const out = el.getContext('bitmaprenderer')!;
+		const w = new Worker(new URL('./glow.worker.ts', import.meta.url), { type: 'module' });
+		w.onmessage = (e: MessageEvent<{ grid: GlowGrid; bitmap: ImageBitmap }>) => {
+			const { grid, bitmap } = e.data;
+			// resizing clears and reallocates the canvas: only when the bake's size changed
+			if (el.width !== grid.w || el.height !== grid.h) {
+				el.width = grid.w;
+				el.height = grid.h;
+			}
+			out.transferFromImageBitmap(bitmap);
+			glowAt = grid;
+		};
+		glowWorker = w;
+		return () => {
+			w.terminate();
+			glowWorker = null;
+			baked = null;
+		};
+	});
+	/** what the last bake asked for was made from, and when */
+	let baked: { bands: GlowJob['bands']; colours: string; zoom: number; ratio: number; grid: GlowGrid; at: number } | null = null;
+	/** the least time between bakes while the layout keeps changing (a card being dragged), in ms */
+	const REBAKE = 150;
+	$effect(() => {
+		const w = glowWorker;
+		if (!w || !vw || !vh) return;
+		const { bands, bounds } = L;
+		const colours = hues.map((h) => h.label);
+		const zoom = k;
+		const r = ratio;
+		const view = { x: -tx / zoom, y: -ty / zoom, w: vw / zoom, h: vh / zoom };
+		const bake = () => {
+			const grid = glowGrid(view, bounds, zoom, r);
+			baked = { bands, colours: colours.join(), zoom, ratio: r, grid, at: performance.now() };
+			w.postMessage({ grid, bands, colours } satisfies GlowJob);
+		};
+		if (!baked || baked.colours !== colours.join() || baked.ratio !== r) return bake();
+		if (baked.bands !== bands) {
+			const wait = baked.at + REBAKE - performance.now();
+			if (wait <= 0) return bake();
+			const id = setTimeout(bake, wait);
+			return () => clearTimeout(id);
+		}
+		if (baked.zoom !== zoom) {
+			const id = setTimeout(bake, 160);
+			return () => clearTimeout(id);
+		}
+		if (!glowCovers(baked.grid, view, bounds)) bake();
+	});
 	let touched = false;
 	let animate = $state(false);
 	let edgeSel = $state<string | null>(null);
@@ -90,7 +156,11 @@
 			vh = e.contentRect.height;
 		});
 		ro.observe(el);
-		return () => ro.disconnect();
+		const stop = watchScreenSize(el, (s) => (ratio = s.ratio));
+		return () => {
+			ro.disconnect();
+			stop();
+		};
 	});
 
 	/** Frames the map (view.ts): whole when it fits readably, else from its top, or down at the unit to look at. */
@@ -329,14 +399,14 @@
 	}
 
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? '';
-	const tint = (s: UnitStatus | undefined) => (s === 'fading' ? ink.a2 : s === 'learning' ? ink.a3 : ink.accent);
 	const builderBusy = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
 	/** A unit the learner said they know (not proven yet), or one that only needs a refresher. */
 	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
 		!primable(g.course) || !u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
 	/**
 	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
-	 * the accent, some of it in a3, new left plain, the one being asked marked; units outside it fade back.
+	 * the accent, some of it in a sparser accent (fills.ts), new left plain, the one being asked marked; units outside
+	 * it fade back.
 	 */
 	const session = $derived(isOpen(store.priming.value) ? store.priming.value : null);
 	const asking = $derived(session?.feedback?.question.unitId ?? session?.current?.unitId ?? null);
@@ -345,7 +415,6 @@
 			? new Map(session.beliefs.map((b) => [b.unitId, { level: b.level, inferred: b.source === 'inferred', asking: b.unitId === asking }]))
 			: null
 	);
-	const levelTint = (l: Familiarity | null) => (l === 'known' ? ink.accent : l === 'partial' ? ink.a3 : ink.a2);
 	// the route steps aside while Find what you know is on screen in the dock, asking about units
 	const asked = $derived(!!cells && ui.dock.isOpen(store.id) && ui.dock.at(store.id).active === viewTab('priming'));
 	const hereId = $derived(asked ? null : route.here);
@@ -367,13 +436,22 @@
 	tabindex="0"
 >
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
+		<canvas
+			class="glow"
+			aria-hidden="true"
+			bind:this={glowCanvas}
+			style:left={`${glowAt?.x ?? 0}px`}
+			style:top={`${glowAt?.y ?? 0}px`}
+			style:width={`${glowAt ? glowAt.w * glowAt.dot : 0}px`}
+			style:height={`${glowAt ? glowAt.h * glowAt.dot : 0}px`}
+		></canvas>
 		<svg class="lines" style:left={`${L.bounds.x - 40}px`} style:top={`${L.bounds.y - 40}px`} width={L.bounds.w + 80} height={L.bounds.h + 80} viewBox={`${L.bounds.x - 40} ${L.bounds.y - 40} ${L.bounds.w + 80} ${L.bounds.h + 80}`}>
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
 			</defs>
 			{#each L.bands as b, i (b.module)}
-				<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{b.module}</text>
+				<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{chapterTitle(b.module)}</text>
 			{/each}
 			{#each g.prereqs as p (`${p.from}>${p.to}`)}
 				{@const a = L.units.get(p.from)}
@@ -469,14 +547,16 @@
 					in:dissolve={{ duration: 420, dot: 3 }}
 				>
 					{#if c}
-						{#if c.level && c.level !== 'new'}
+						{@const f = levelFill(c.level)}
+						{#if f}
 							<div class="level" style:block-size="100%">
-								<DitherFill ramp="up" from={0.06} to={0.62} cell={3} colors={[levelTint(c.level)]} opacity={c.inferred ? 0.26 : 0.44} />
+								<DitherFill ramp="up" from={0.06} to={f.to} cell={3} colors={[ink[f.ink]]} opacity={c.inferred ? 0.26 : 0.44} />
 							</div>
 						{/if}
 					{:else}
+						{@const f = statusFill(s?.status)}
 						<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
-							<DitherFill ramp="up" from={0.06} to={0.5} cell={3} colors={[tint(s?.status)]} opacity={0.42} />
+							<DitherFill ramp="up" from={0.06} to={f.to} cell={3} colors={[ink[f.ink]]} opacity={0.42} />
 						</div>
 					{/if}
 					<div class="body">
@@ -583,6 +663,11 @@
 	.lines {
 		position: absolute;
 		overflow: visible;
+	}
+	.glow {
+		position: absolute;
+		pointer-events: none;
+		image-rendering: pixelated;
 	}
 	.module {
 		font-family: var(--dx-sans);
@@ -739,14 +824,15 @@
 		color: var(--dx-accent-ink);
 	}
 	.refresh .mark {
-		color: var(--dx-a3);
+		color: color-mix(in oklab, var(--dx-accent-ink) 70%, var(--dx-ink-2));
 	}
 	/* Find what you know, running in the dock */
 	.unit.prime.known {
 		border-color: var(--dx-accent);
 	}
+	/* some of it: the accent at half strength, like its fill */
 	.unit.prime.partial {
-		border-color: var(--dx-a3);
+		border-color: color-mix(in oklab, var(--dx-accent) 55%, var(--dx-line-2));
 	}
 	.unit.prime.new {
 		border-color: var(--dx-line-2);
@@ -788,7 +874,7 @@
 		color: var(--dx-a2);
 	}
 	.learning .status {
-		color: var(--dx-a3);
+		color: color-mix(in oklab, var(--dx-accent-ink) 70%, var(--dx-ink-2));
 	}
 	.title {
 		font-size: 15.5px;
@@ -894,8 +980,9 @@
 	.sw.p-known {
 		background: var(--dx-accent);
 	}
+	/* the accent dithered to half, as the cards it stands for */
 	.sw.p-partial {
-		background: var(--dx-a3);
+		background: repeating-conic-gradient(var(--dx-accent) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
 	}
 	.sw.p-new {
 		border: 1px solid var(--dx-line-3);

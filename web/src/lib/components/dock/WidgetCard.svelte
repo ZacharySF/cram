@@ -12,7 +12,7 @@
 	import { message } from '#lib/api/events.svelte.ts';
 	import JustTellMe from './JustTellMe.svelte';
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
-	import type { StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
+	import type { LikeWay, StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**
 	 * An agent's inline question (`ask_learner`). A choice question: click a choice or press 1–9 to pick it (it can
@@ -69,11 +69,11 @@
 	const likeable = $derived(widget.kind !== 'explainBack');
 	let making = $state(false);
 	let likeError = $state<string | null>(null);
-	async function like(harder: boolean) {
+	async function like(way: LikeWay) {
 		making = true;
 		likeError = null;
 		try {
-			await api.likeWidget(widget.id, { harder });
+			await api.likeWidget(widget.id, { way });
 		} catch (e) {
 			likeError = message(e);
 		} finally {

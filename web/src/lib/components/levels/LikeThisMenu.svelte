@@ -1,18 +1,26 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import type { LikeWay } from '#lib/api/bindings.ts';
 
 	/**
-	 * The ⋯ on a question: "New one like this" (same step) or "Harder one" (the next step). `pick` starts it; the
-	 * menu is off while one is being made (`busy`) or when there's no agent (`off`, its reason as the title).
+	 * The ⋯ on a question: a new one made one of four ways (docs/levels.md § New one like this). `pick` starts it;
+	 * the menu is off while one is being made (`busy`) or when there's no agent (`off`, its reason as the title).
 	 */
-	let { pick, busy = false, off }: { pick: (harder: boolean) => void; busy?: boolean; off?: string } = $props();
+	let { pick, busy = false, off }: { pick: (way: LikeWay) => void; busy?: boolean; off?: string } = $props();
+
+	const WAYS: { way: LikeWay; label: string }[] = [
+		{ way: 'same', label: 'New one like this' },
+		{ way: 'harder', label: 'Harder one' },
+		{ way: 'combo', label: 'Combine with another unit' },
+		{ way: 'exam', label: 'Exam style' }
+	];
 
 	let open = $state(false);
 	let root: HTMLElement | undefined = $state();
 
-	function choose(harder: boolean) {
+	function choose(way: LikeWay) {
 		open = false;
-		pick(harder);
+		pick(way);
 	}
 
 	function outside(e: PointerEvent) {
@@ -46,8 +54,9 @@
 	</button>
 	{#if open}
 		<span class="menu" role="menu">
-			<button type="button" role="menuitem" onclick={() => choose(false)}>New one like this</button>
-			<button type="button" role="menuitem" onclick={() => choose(true)}>Harder one</button>
+			{#each WAYS as w (w.way)}
+				<button type="button" role="menuitem" onclick={() => choose(w.way)}>{w.label}</button>
+			{/each}
 		</span>
 	{/if}
 </span>

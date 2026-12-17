@@ -2,8 +2,11 @@
 //! quizzes, chat question cards and card reviews (`cram_core::levels` holds the rule). Each first-try miss queues a
 //! twin, which the question maker (`maker`) writes and checks in the background, one at a time; Fix and the unit's
 //! next quiz serve the ready ones. "New one like this" uses the same maker on demand, for a quiz question or a chat
-//! question card. Every question a unit shows goes on its seen list, so a made one is never a repeat.
+//! question card (the same step, harder, combined with a linked unit, or exam style), served from the unit's spares
+//! (`bank`) when one is ready; the tutor's `new_question` asks the same checked questions. Every question a unit shows
+//! goes on its seen list, so a made one is never a repeat.
 
+pub mod bank;
 pub mod maker;
 #[cfg(test)]
 mod tests;
@@ -115,17 +118,19 @@ struct Made {
     level: u8,
     root: Option<Id>,
     base: Question,
+    way: LikeWay,
 }
 
 fn made(c: &Connection, id: &str) -> ApiResult<Option<Made>> {
-    let row: Option<(Id, Id, u8, Option<Id>, String)> = c
-        .query_row("SELECT id, unit_id, level, root, base_json FROM level_twins WHERE id = ?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    let row: Option<(Id, Id, u8, Option<Id>, String, String)> = c
+        .query_row("SELECT id, unit_id, level, root, base_json, way FROM level_twins WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })
         .optional()?;
-    row.map(|(id, unit_id, level, root, base)| {
+    row.map(|(id, unit_id, level, root, base, way)| {
         let base = serde_json::from_str(&base).map_err(|e| ApiErr::internal(format!("a made question: {e}")))?;
-        Ok(Made { id, unit_id, level, root, base })
+        let way = serde_json::from_value(serde_json::Value::String(way)).unwrap_or_default();
+        Ok(Made { id, unit_id, level, root, base, way })
     })
     .transpose()
 }
@@ -140,7 +145,7 @@ fn queue_twin(c: &Connection, unit_id: &str, base: &Question, level: u8, root: &
     if waiting {
         return Ok(());
     }
-    insert_made(c, &new_id(), unit_id, level, Some(root), base, None, QUEUED, not_before)
+    insert_made(c, &new_id(), unit_id, level, Some(root), base, None, QUEUED, not_before, LikeWay::Same)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -154,12 +159,13 @@ fn insert_made(
     question: Option<&Question>,
     status: &str,
     not_before: Ms,
+    way: LikeWay,
 ) -> ApiResult<()> {
     let json = |q: &Question| serde_json::to_string(q).unwrap_or_default();
     c.execute(
-        "INSERT INTO level_twins (id, unit_id, level, root, base_json, question_json, status, not_before, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![id, unit_id, level, root, json(base), question.map(json), status, not_before, now_ms()],
+        "INSERT INTO level_twins (id, unit_id, level, root, base_json, question_json, status, not_before, created_at, \
+         way) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![id, unit_id, level, root, json(base), question.map(json), status, not_before, now_ms(), db::enc(&way)],
     )?;
     Ok(())
 }
@@ -400,10 +406,9 @@ pub async fn answered_widget(app: &AppRef, m: &ChatMessage, correct: Option<bool
         })
         .await;
     match recorded {
-        Ok((made, queued)) => {
-            if queued {
-                kick(app);
-            }
+        Ok((made, _)) => {
+            // a miss queued a twin, or the unit is now being studied and keeps spares
+            kick(app);
             made
         }
         Err(e) => {
@@ -545,22 +550,44 @@ async fn quiz_me(app: &AppRef, unit_id: String) -> ApiResult<Quiz> {
 
 // ───────────────────────────── making questions ─────────────────────────────
 
-/// The maker's brief for a twin of `base` at `level`, on `unit_id`.
+/// The maker's brief for a question on `unit_id` at `level`, made `way` from `base` (or fresh, without one). A combo
+/// pairs the unit with `cram_core::bank::partner` (an error when the map joins it to none); exam style is modelled on
+/// `cram_core::bank::exam_model`. The seen list includes the unit's waiting spares, so a new one repeats none of them.
 fn brief(
     c: &Connection,
     unit_id: &str,
-    base: Question,
+    base: Option<Question>,
     level: u8,
-    harder: bool,
+    way: LikeWay,
     kinds: Vec<QuestionKind>,
 ) -> ApiResult<Brief> {
     let unit = db::unit(c, unit_id)?;
-    let titles: Vec<String> = db::prereqs(c, &unit.course_id)?
-        .into_iter()
+    let units = db::units(c, &unit.course_id)?;
+    let prereqs = db::prereqs(c, &unit.course_id)?;
+    let titles: Vec<String> = prereqs
+        .iter()
         .filter(|p| p.to == unit.id)
-        .filter_map(|p| db::unit(c, &p.from).ok().map(|u| u.title))
+        .filter_map(|p| units.iter().find(|u| u.id == p.from).map(|u| u.title.clone()))
         .collect();
-    Ok(Brief { base, level, harder, seen: seen(c, unit_id)?, unit, builds_on: titles, kinds })
+    let partner = match way {
+        LikeWay::Combo => Some(cram_core::bank::partner(&unit.id, &units, &prereqs).cloned().ok_or_else(|| {
+            ApiErr::conflict(format!(
+                "“{}” isn’t joined to another unit on the map, so there’s nothing to combine it with.",
+                unit.title
+            ))
+        })?),
+        _ => None,
+    };
+    let exam = match way {
+        LikeWay::Exam => {
+            let sources = db::agent_sources(c, &unit.course_id)?;
+            Some(maker::exam_lines(&cram_core::bank::exam_model(&unit, &sources)))
+        }
+        _ => None,
+    };
+    let mut seen = seen(c, unit_id)?;
+    seen.extend(bank::spare_keys(c, unit_id)?);
+    Ok(Brief { base, level, harder: way == LikeWay::Harder, seen, unit, builds_on: titles, partner, exam, kinds })
 }
 
 /// Data directories whose twin queue is being worked through (one worker per running server).
@@ -596,6 +623,27 @@ fn requeue_dropped(c: &Connection) -> ApiResult<()> {
     Ok(())
 }
 
+/// What the background maker does next: the oldest queued twin, else the next spare.
+enum Job {
+    Twin(Box<Made>, Id),
+    Spare { unit_id: Id, level: u8, course_id: Id },
+}
+
+impl Job {
+    fn course_id(&self) -> &str {
+        match self {
+            Job::Twin(_, course_id) | Job::Spare { course_id, .. } => course_id,
+        }
+    }
+}
+
+fn next_job(c: &Connection) -> ApiResult<Option<Job>> {
+    if let Some((twin, course_id)) = next_queued(c)? {
+        return Ok(Some(Job::Twin(Box::new(twin), course_id)));
+    }
+    Ok(bank::next_spare(c, now_ms())?.map(|(unit_id, level, course_id)| Job::Spare { unit_id, level, course_id }))
+}
+
 /// The oldest queued twin and its course.
 fn next_queued(c: &Connection) -> ApiResult<Option<(Made, Id)>> {
     let id: Option<Id> = c
@@ -608,8 +656,8 @@ fn next_queued(c: &Connection) -> ApiResult<Option<(Made, Id)>> {
     Ok(Some((m, course)))
 }
 
-/// Works through the queued twins in the background, one at a time; a second call while it runs does nothing.
-/// Without agents they stay queued for later.
+/// Works through the queued twins in the background, then fills the spare pools, one question at a time; a second
+/// call while it runs does nothing. Without agents the work waits for later.
 pub fn kick(app: &AppRef) {
     if !claim(app, true) {
         return;
@@ -620,11 +668,11 @@ pub fn kick(app: &AppRef) {
             tracing::warn!("levels: dropped twins were not queued again: {e}");
         }
         loop {
-            let next = app.db.call(|c| next_queued(c)).await.ok().flatten();
-            let Some((twin, course_id)) = next else {
+            let next = app.db.call(|c| next_job(c)).await.ok().flatten();
+            let Some(job) = next else {
                 claim(&app, false);
-                // one queued while this was stopping is picked up by its own kick, or here
-                let more = app.db.call(|c| next_queued(c)).await.ok().flatten().is_some();
+                // work that came while this was stopping is picked up by its own kick, or here
+                let more = app.db.call(|c| next_job(c)).await.ok().flatten().is_some();
                 if more && claim(&app, true) {
                     continue;
                 }
@@ -634,8 +682,14 @@ pub fn kick(app: &AppRef) {
                 claim(&app, false);
                 break;
             }
-            make_twin(&app, twin, &course_id).await;
-            app.emit(Event::GraphChanged { course_id });
+            let course_id = job.course_id().to_owned();
+            match job {
+                Job::Twin(twin, _) => {
+                    make_twin(&app, *twin, &course_id).await;
+                    app.emit(Event::GraphChanged { course_id });
+                }
+                Job::Spare { unit_id, level, .. } => bank::make_spare(&app, unit_id, level, &course_id).await,
+            }
         }
     });
 }
@@ -643,7 +697,7 @@ pub fn kick(app: &AppRef) {
 async fn make_twin(app: &AppRef, twin: Made, course_id: &str) {
     let (unit_id, base, level) = (twin.unit_id.clone(), twin.base.clone(), twin.level);
     let kinds = vec![base.kind];
-    let brief = match app.db.call(move |c| brief(c, &unit_id, base, level, false, kinds)).await {
+    let brief = match app.db.call(move |c| brief(c, &unit_id, Some(base), level, LikeWay::Same, kinds)).await {
         Ok(b) => b,
         Err(e) => {
             tracing::warn!("levels: no brief for a twin: {e}");
@@ -702,10 +756,55 @@ fn question_level(c: &Connection, quiz: &Quiz, q: &Question) -> ApiResult<u8> {
     Ok(quiz_level(c, &quiz.id)?.unwrap_or_else(|| rule::demand(q.kind, q.difficulty, quiz.config.kind)))
 }
 
-/// "New one like this" on a quiz question: made, then put right after it (in a quiz that is done by then, it waits
-/// for Fix instead). Progress goes on the quiz's progress log. The work goes on if the caller stops waiting.
-async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harder: bool) -> ApiResult<Question> {
-    agents_on(app).await?;
+/// The lines for making one `way`: (while it is made, once it is made).
+fn doing(way: LikeWay, brief: &Brief) -> (String, String) {
+    let (making, made) = match way {
+        LikeWay::Same => ("Making a new one like this", "Made a new one like this"),
+        LikeWay::Harder => ("Making a harder one", "Made a harder one"),
+        LikeWay::Exam => ("Making an exam-style one", "Made an exam-style one"),
+        LikeWay::Combo => {
+            let with = brief.partner.as_ref().map_or_else(String::new, |p| format!(" with “{}”", p.title));
+            return (format!("Making one combined{with}"), format!("Made one combined{with} · checked"));
+        }
+    };
+    (making.to_owned(), format!("{made} · checked"))
+}
+
+/// A waiting spare for `brief` when one fits: the same step or a harder one (combos and exam style are always made
+/// fresh), on its unit at its step, of a kind it may be. Taking one starts its refill.
+async fn spare_for(app: &AppRef, brief: &Brief, way: LikeWay) -> Option<Question> {
+    if !matches!(way, LikeWay::Same | LikeWay::Harder) {
+        return None;
+    }
+    let (unit_id, level, kinds) = (brief.unit.id.clone(), brief.level, brief.kinds.clone());
+    match app.db.call(move |c| bank::take_spare(c, &unit_id, level, &kinds)).await {
+        Ok(Some(q)) => {
+            kick(app);
+            Some(q)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!("levels: the spares were not read: {e}");
+            None
+        }
+    }
+}
+
+/// Makes one checked question for `brief` now, telling each step to `tell`.
+async fn make_now(
+    app: &AppRef,
+    course_id: &str,
+    brief: &Brief,
+    tell: impl FnMut(&str) + Send,
+) -> Result<Question, String> {
+    let mut hands = AgentHands::new(app, course_id, tell);
+    maker::make(&mut hands, brief).await.map_err(|e| format!("Couldn’t make one that checks out: {e}"))
+}
+
+/// "New one like this" on a quiz question, made `way`: a spare at once, else made now; then put right after it (in a
+/// quiz that is done by then, it waits for Fix instead). Progress goes on the quiz's progress log. The work goes on
+/// if the caller stops waiting.
+async fn like_question(app: &AppRef, quiz_id: String, question_id: String, way: LikeWay) -> ApiResult<Question> {
     let (qid, quid) = (quiz_id.clone(), question_id.clone());
     let (quiz, brief) = app
         .db
@@ -713,29 +812,37 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
             let quiz = db::quiz(c, &qid)?;
             let base =
                 quiz.questions.iter().find(|q| q.id == quid).cloned().ok_or_else(|| ApiErr::not_found("Question"))?;
-            let at = question_level(c, &quiz, &base)?;
-            let level = if harder { (at + 1).min(rule::TOP) } else { at };
+            let level = cram_core::bank::level_for(way, question_level(c, &quiz, &base)?);
             let unit_id = base.unit_id.clone();
             let kinds = vec![base.kind];
-            Ok((quiz.clone(), brief(c, &unit_id, base, level, harder, kinds)?))
+            Ok((quiz.clone(), brief(c, &unit_id, Some(base), level, way, kinds)?))
         })
         .await?;
+    let spare = spare_for(app, &brief, way).await;
+    if spare.is_none() {
+        agents_on(app).await?;
+    }
     let app = Arc::clone(app);
     let work = tokio::spawn(async move {
         let (cid, qid) = (quiz.course_id.clone(), quiz.id.clone());
-        tell_quiz(&app, &cid, &qid, if harder { "Making a harder one" } else { "Making a new one like this" });
-        let mut hands = AgentHands::new(&app, &cid, |line: &str| tell_quiz(&app, &cid, &qid, line));
-        let made = maker::make(&mut hands, &brief).await;
-        drop(hands);
+        let made = match spare {
+            Some(q) => {
+                tell_quiz(&app, &cid, &qid, "Took a checked one made earlier");
+                Ok(q)
+            }
+            None => {
+                tell_quiz(&app, &cid, &qid, &doing(way, &brief).0);
+                make_now(&app, &cid, &brief, |line: &str| tell_quiz(&app, &cid, &qid, line)).await
+            }
+        };
         let q = match made {
             Ok(q) => q,
             Err(e) => {
-                let e = format!("Couldn’t make one that checks out: {e}");
                 tell_quiz(&app, &cid, &qid, &e);
                 return Err(ApiErr::conflict(e));
             }
         };
-        let (base, level, kept) = (brief.base.clone(), brief.level, q.clone());
+        let (base, level, kept) = (brief.base.clone().unwrap_or_else(|| q.clone()), brief.level, q.clone());
         let placed = app
             .db
             .call(move |c| {
@@ -747,7 +854,8 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
                     quiz.questions.insert(at, q.clone());
                     db::update_quiz(c, &quiz)?;
                 }
-                insert_made(c, &q.id, &q.unit_id, level, None, &base, Some(&q), if open { PLACED } else { READY }, 0)?;
+                let status = if open { PLACED } else { READY };
+                insert_made(c, &q.id, &q.unit_id, level, None, &base, Some(&q), status, 0, way)?;
                 see(c, &q.unit_id, &q.prompt)?;
                 Ok(open)
             })
@@ -778,10 +886,9 @@ fn note_message(chat_id: &str, summary: &str, ok: bool) -> ChatMessage {
     }
 }
 
-/// "New one like this" on a chat question card: made and asked as a new card under it. A choice
-/// card gets a multiple-choice twin, a typed one a short or number answer; explain-back cards have no key to check.
-async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult<ChatMessage> {
-    agents_on(app).await?;
+/// "New one like this" on a chat question card, made `way` and asked as a new card under it. A choice card gets a
+/// multiple-choice one, a typed one a short or number answer; explain-back cards have no key to check.
+async fn like_widget(app: &AppRef, widget_id: String, way: LikeWay) -> ApiResult<ChatMessage> {
     let id = widget_id.clone();
     let (chat_id, course_id, brief, kind) = app
         .db
@@ -798,23 +905,46 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
             };
             let base = widget_question(&w, &key, &why, &unit_id);
             let at = made_from.map_or(if w.choices.is_empty() { 2 } else { 1 }, |mf| mf.level);
-            let level = if harder { (at + 1).min(rule::TOP) } else { at };
+            let level = cram_core::bank::level_for(way, at);
             let kinds = if w.choices.is_empty() {
                 vec![QuestionKind::Short, QuestionKind::Numeric]
             } else {
                 vec![QuestionKind::Mcq]
             };
-            Ok((m.chat_id, chat.course_id, brief(c, &unit_id, base, level, harder, kinds)?, w.kind))
+            Ok((m.chat_id, chat.course_id, brief(c, &unit_id, Some(base), level, way, kinds)?, w.kind))
         })
         .await?;
-    let mut note =
-        note_message(&chat_id, if harder { "Making a harder one…" } else { "Making a new one like this…" }, true);
-    let first = note.clone();
-    app.db.call(move |c| db::insert_message(c, &first)).await?;
-    app.emit(Event::ChatMessage { message: note.clone() });
+    ask_card(app, chat_id, course_id, brief, way, kind).await
+}
+
+/// Asks a checked question for `brief` in a chat as a new card (a choice card shown as `kind`): a spare at once, else
+/// made now under a quiet note that is updated in place. Its key is kept with the card, and it is recorded as made,
+/// so its answer counts on its own unit at its step.
+async fn ask_card(
+    app: &AppRef,
+    chat_id: String,
+    course_id: String,
+    brief: Brief,
+    way: LikeWay,
+    kind: WidgetKind,
+) -> ApiResult<ChatMessage> {
+    let spare = spare_for(app, &brief, way).await;
+    let (making, made_line) = doing(way, &brief);
+    let mut note = None;
+    if spare.is_none() {
+        agents_on(app).await?;
+        let first = note_message(&chat_id, &format!("{making}…"), true);
+        let stored = first.clone();
+        app.db.call(move |c| db::insert_message(c, &stored)).await?;
+        app.emit(Event::ChatMessage { message: first.clone() });
+        note = Some(first);
+    }
     let app = Arc::clone(app);
     let work = tokio::spawn(async move {
-        let made = maker::make(&mut AgentHands::new(&app, &course_id, |_: &str| {}), &brief).await;
+        let made = match spare {
+            Some(q) => Ok(q),
+            None => make_now(&app, &course_id, &brief, |_: &str| {}).await,
+        };
         let outcome = match made {
             Ok(q) => {
                 let widget = Widget {
@@ -840,13 +970,14 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
                     widget: Some(widget),
                     ..note_message(&chat_id, "", true)
                 };
-                let (base, level, stored) = (brief.base.clone(), brief.level, card.clone());
+                let base = brief.base.clone().unwrap_or_else(|| q.clone());
+                let (level, stored) = (brief.level, card.clone());
                 let kept = app
                     .db
                     .call(move |c| {
                         db::insert_message(c, &stored)?;
                         db::set_widget_key(c, &q.id, &key, &q.explanation)?;
-                        insert_made(c, &q.id, &q.unit_id, level, None, &base, Some(&q), PLACED, 0)?;
+                        insert_made(c, &q.id, &q.unit_id, level, None, &base, Some(&q), PLACED, 0, way)?;
                         see(c, &q.unit_id, &q.prompt)
                     })
                     .await;
@@ -858,17 +989,18 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
                     Err(e) => Err(e.message),
                 }
             }
-            Err(e) => Err(format!("Couldn’t make one that checks out: {e}")),
+            Err(e) => Err(e),
         };
-        let summary = match &outcome {
-            Ok(_) if harder => "Made a harder one · checked".to_owned(),
-            Ok(_) => "Made a new one like this · checked".to_owned(),
-            Err(e) => e.clone(),
-        };
-        note.tool = Some(ToolNote { name: "new_question".to_owned(), summary, ok: outcome.is_ok() });
-        let stored = note.clone();
-        if app.db.call(move |c| db::update_message(c, &stored)).await.is_ok() {
-            app.emit(Event::ChatMessage { message: note });
+        if let Some(mut note) = note {
+            let summary = match &outcome {
+                Ok(_) => made_line,
+                Err(e) => e.clone(),
+            };
+            note.tool = Some(ToolNote { name: "new_question".to_owned(), summary, ok: outcome.is_ok() });
+            let stored = note.clone();
+            if app.db.call(move |c| db::update_message(c, &stored)).await.is_ok() {
+                app.emit(Event::ChatMessage { message: note });
+            }
         }
         outcome.map_err(ApiErr::conflict)
     });
@@ -881,7 +1013,7 @@ fn made_in(c: &Connection, quiz_id: &str) -> ApiResult<Vec<MadeQuestion>> {
     let mut out = Vec::new();
     for q in &quiz.questions {
         if let Some(m) = made(c, &q.id)? {
-            out.push(MadeQuestion { question_id: q.id.clone(), level: m.level, twin: m.root.is_some() });
+            out.push(MadeQuestion { question_id: q.id.clone(), level: m.level, twin: m.root.is_some(), way: m.way });
         }
     }
     Ok(out)
@@ -930,6 +1062,8 @@ async fn move_level(State(app): S, Path(id): Path<String>, Json(m): Json<LevelMo
         })
         .await?;
     app.emit(Event::GraphChanged { course_id });
+    // a new step: its pool of spares
+    kick(&app);
     Ok(Json(level))
 }
 
@@ -949,10 +1083,10 @@ async fn made_questions(State(app): S, Path(id): Path<String>) -> J<Vec<MadeQues
 
 /// Answers once the new question is made and placed (the work goes on if the caller stops waiting).
 async fn like_in_quiz(State(app): S, Path((id, qid)): Path<(String, String)>, Json(b): Json<LikeThis>) -> J<Question> {
-    Ok(Json(like_question(&app, id, qid, b.harder).await?))
+    Ok(Json(like_question(&app, id, qid, b.way).await?))
 }
 
 /// Answers with the new card once it is asked.
 async fn like_in_chat(State(app): S, Path(id): Path<String>, Json(b): Json<LikeThis>) -> J<ChatMessage> {
-    Ok(Json(like_widget(&app, id, b.harder).await?))
+    Ok(Json(like_widget(&app, id, b.way).await?))
 }

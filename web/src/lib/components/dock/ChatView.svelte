@@ -442,6 +442,54 @@
 	.agent {
 		color: var(--dx-ink);
 	}
+	/* a table in a reply: a card per row, its first cell the card's title; the header row stays as a faint key */
+	.agent :global(table),
+	.agent :global(tbody) {
+		display: grid;
+		gap: 6px;
+	}
+	.agent :global(thead tr) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 12px;
+		font: 11px/1.4 var(--dx-mono);
+		color: var(--dx-ink-3);
+	}
+	.agent :global(thead th) {
+		border: 0;
+		padding: 0;
+	}
+	.agent :global(tbody tr) {
+		display: grid;
+		gap: 2px;
+		padding: 8px 12px;
+		border: 1px solid var(--dx-line-2);
+		background: var(--dx-sunk);
+	}
+	.agent :global(tbody td) {
+		border: 0;
+		padding: 0;
+	}
+	.agent :global(tbody td:first-child) {
+		font-weight: 650;
+	}
+	/* display maths numbered down each reply, the number at the right as in a book */
+	.agent {
+		counter-reset: eq;
+	}
+	.agent :global(.katex-display) {
+		position: relative;
+		counter-increment: eq;
+		padding-inline-end: 3em;
+	}
+	.agent :global(.katex-display)::after {
+		content: '(' counter(eq) ')';
+		position: absolute;
+		inset: 50% 0 auto auto;
+		translate: 0 -50%;
+		font: 12px var(--dx-mono);
+		color: var(--dx-ink-3);
+	}
 	/* a thin rule down the left of each reply, in the role's colour */
 	.msg > .agent {
 		padding-inline-start: 14px;

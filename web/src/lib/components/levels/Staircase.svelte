@@ -23,17 +23,17 @@
 	let busy = $state<'fix' | 'quiz' | LevelAction | null>(null);
 
 	const RULE = 'Moves up when 3 of your last 4 first tries are right, one of them from memory, and each miss has a fresh twin answered right.';
-	const right = $derived(l ? l.window.filter(Boolean).length : 0);
 	const line = $derived.by(() => {
 		if (!l || !n) return '';
 		if (n.top) return 'Top step';
 		if (n.ready) return `Ready for Level ${l.level + 1}`;
-		const parts = [`${right} of last 4 right`];
-		if (n.memory) parts.push('1 from memory');
-		if (n.fix) parts.push(`fix ${n.fix}`);
-		if (n.making) parts.push(`${n.making} ${n.making === 1 ? 'twin' : 'twins'} being made`);
-		if (n.later) parts.push(`${n.later} tomorrow`);
-		return `To Level ${l.level + 1} · ${parts.join(' · ')}`;
+		// what is still needed, nothing about what is done
+		const parts: string[] = [];
+		if (n.rights) parts.push(`${n.rights} more right${n.memory ? `, ${n.rights === 1 ? 'it' : '1 of them'} from memory` : ''}`);
+		else if (n.memory) parts.push('1 more right from memory');
+		if (n.fix) parts.push(`fix ${n.fix} ${n.fix === 1 ? 'miss' : 'misses'}`);
+		const waits = [n.making && `${n.making} ${n.making === 1 ? 'twin' : 'twins'} being made`, n.later && `${n.later} tomorrow`].filter(Boolean);
+		return `To Level ${l.level + 1}: ${parts.join(', ')}${waits.length ? ` (${waits.join(', ')})` : ''}`;
 	});
 
 	async function open(what: 'fix' | 'quiz') {
@@ -87,7 +87,7 @@
 				<Button variant="primary" busy={busy === 'fix'} onclick={() => open('fix')}>Fix ({l.fixable})</Button>
 			{/if}
 			{#if !compact}
-				<Button variant={l.fixable ? 'secondary' : 'primary'} busy={busy === 'quiz'} disabled={agentOff} title={agentOff ? 'The agents are off' : `Five questions at Level ${Math.min(5, l.level + 1)}`} onclick={() => open('quiz')}>Quiz me</Button>
+				<Button busy={busy === 'quiz'} disabled={agentOff} title={agentOff ? 'The agents are off' : `Five questions at Level ${Math.min(5, l.level + 1)}`} onclick={() => open('quiz')}>Quiz me</Button>
 			{/if}
 			{#if !n.top}
 				<Button variant="quiet" busy={busy === 'up'} onclick={() => act('up')}>Move up anyway</Button>

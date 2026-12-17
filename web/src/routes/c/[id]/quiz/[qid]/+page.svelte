@@ -560,7 +560,7 @@
 			{#key q.id}
 				<article class="question dx-pane" in:dissolve={{ duration: 200 }}>
 					<div class="qhead">
-						<p class="dx-label">Question {idx + 1} of {quiz.questions.length}{#if tag(q)}<span class="made"> · {tag(q)}</span>{/if}</p>
+						<p class="dx-label">Question {idx + 1} of {quiz.questions.length}{#if tag(q)}<span class="made">{` · ${tag(q)}`}</span>{/if}</p>
 						<LikeThisMenu pick={like} busy={making !== null} off={live.agent.value?.available === false ? 'The agents are off' : undefined} />
 					</div>
 					<div class="prompt"><Markdown text={q.kind === 'cloze' ? clozeHide(q.prompt) : q.prompt} /></div>

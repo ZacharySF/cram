@@ -213,6 +213,19 @@ async fn quiz_answers_move_a_unit_up_once_misses_are_fixed_by_twins() {
 }
 
 #[tokio::test]
+async fn a_miss_late_in_a_quiz_still_holds_the_unit_back() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    let qs: Vec<Question> = (0..4).map(|i| mcq(&unit.id, &format!("Limit {i}: x → ∞ of {i}x/(x+1)"))).collect();
+    let answers: Vec<(Question, bool, bool)> = qs.iter().enumerate().map(|(i, q)| (q.clone(), i < 3, i == 3)).collect();
+    take(&app, &course, &unit, &answers).await;
+    let l = level_of(&app, &unit).await;
+    assert_eq!(l.level, 0, "the whole quiz counts together: its miss needs a twin first");
+    assert_eq!(l.window, vec![true, true, true, false]);
+    assert_eq!(l.to_fix, 1);
+}
+
+#[tokio::test]
 async fn half_right_is_not_yet_and_pretests_do_not_count() {
     let app = app();
     let (course, unit) = calculus(&app).await;

@@ -210,13 +210,40 @@ struct Answered<'a> {
 /// the twins it calls for: one for a miss, and a second, a day later, after the first right twin of a sure miss.
 /// Answers whether a twin was queued.
 fn record(c: &Connection, a: Answered, clk: Clock) -> ApiResult<bool> {
+    let unit_id = a.unit_id.to_owned();
+    let Some(new) = insert_try(c, a, clk)? else { return Ok(false) };
+    settle_unit(c, &unit_id, &new.id, clk)?;
+    Ok(new.queued)
+}
+
+/// A first try as stored, and whether it queued a twin.
+struct Inserted {
+    id: Id,
+    right: bool,
+    queued: bool,
+}
+
+/// Applies the rule to the unit after the try `try_id` (see `rule::settle`).
+fn settle_unit(c: &Connection, unit_id: &str, try_id: &str, clk: Clock) -> ApiResult<()> {
+    let all = tries(c, unit_id)?;
+    let Some(new) = all.iter().find(|t| t.id == try_id) else { return Ok(()) };
+    let mut st = standing(c, unit_id)?;
+    if rule::settle(&mut st, &all, new, clk).is_some() {
+        save_standing(c, unit_id, &st)?;
+    }
+    Ok(())
+}
+
+/// Stores a first try (`None` for a second answer to the same question) and queues the twins it calls for, without
+/// applying the rule yet.
+fn insert_try(c: &Connection, a: Answered, clk: Clock) -> ApiResult<Option<Inserted>> {
     let tried: bool = c.query_row(
         "SELECT EXISTS (SELECT 1 FROM level_tries WHERE unit_id = ?1 AND source = ?2 AND ref = ?3)",
         params![a.unit_id, a.source, a.reference],
         |r| r.get(0),
     )?;
     if tried {
-        return Ok(false);
+        return Ok(None);
     }
     let made = made(c, &a.reference)?.filter(|m| m.unit_id == a.unit_id);
     let (demand, twin_of) = match &made {
@@ -234,31 +261,29 @@ fn record(c: &Connection, a: Answered, clk: Clock) -> ApiResult<bool> {
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![id, a.unit_id, a.source, a.reference, a.at, demand, a.right, a.sure, from_memory, twin_of],
     )?;
-    let all = tries(c, a.unit_id)?;
-    let Some(new) = all.iter().find(|t| t.id == id) else { return Ok(false) };
-    let mut st = standing(c, a.unit_id)?;
-    if rule::settle(&mut st, &all, new, clk).is_some() {
-        save_standing(c, a.unit_id, &st)?;
-    }
-    let Some(base) = a.base else { return Ok(false) };
+    let done = |queued| Ok(Some(Inserted { id: id.clone(), right: a.right, queued }));
+    let Some(base) = &a.base else { return done(false) };
     if !a.right {
-        queue_twin(c, a.unit_id, &base, demand, twin_of.as_ref().unwrap_or(&id), 0)?;
-        return Ok(true);
+        queue_twin(c, a.unit_id, base, demand, twin_of.as_ref().unwrap_or(&id), 0)?;
+        return done(true);
     }
     if let Some(root) = &twin_of {
+        let all = tries(c, a.unit_id)?;
         let sure_miss = all.iter().any(|t| t.id == *root && t.sure);
         let rights = all.iter().filter(|t| t.right && t.twin_of.as_ref() == Some(root)).count();
         if sure_miss && rights == 1 {
             let tomorrow = clk.start_of_day(&clk.day_of(a.at + 24 * 60 * 60 * 1000));
-            queue_twin(c, a.unit_id, &base, demand, root, tomorrow)?;
-            return Ok(true);
+            queue_twin(c, a.unit_id, base, demand, root, tomorrow)?;
+            return done(true);
         }
     }
-    Ok(false)
+    done(false)
 }
 
 /// A settled quiz's answers, each a first try of its question (Pretest and Placement quizzes measure what was known
-/// before learning, and don't count). Answers whether a twin was queued. Runs in the settling transaction.
+/// before learning, and don't count). The rule runs once per unit after all its answers are in, so a miss late in the
+/// quiz holds the unit back like an early one; it settles on the unit's first miss (a missed surprise) or else its
+/// last try. Answers whether a twin was queued. Runs in the settling transaction.
 pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
     if matches!(q.config.kind, QuizKind::Pretest | QuizKind::Placement) {
         return Ok(false);
@@ -267,6 +292,8 @@ pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
     let at = q.finished_at.unwrap_or(clk.now);
     let level = quiz_level(c, &q.id)?;
     let mut queued = false;
+    // per unit, in question order: the try the rule settles on
+    let mut settle_on: Vec<(Id, Inserted)> = Vec::new();
     for question in &q.questions {
         let Some(a) = q.answers.iter().find(|a| a.question_id == question.id) else { continue };
         let Some(score) = a.score else { continue };
@@ -283,7 +310,16 @@ pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
             sure: a.confidence == Some(Confidence::Sure),
             base: Some(question.clone()),
         };
-        queued |= record(c, answered, clk)?;
+        let Some(new) = insert_try(c, answered, clk)? else { continue };
+        queued |= new.queued;
+        match settle_on.iter_mut().find(|(u, _)| *u == question.unit_id) {
+            None => settle_on.push((question.unit_id.clone(), new)),
+            Some((_, kept)) if kept.right => *kept = new,
+            Some(_) => {}
+        }
+    }
+    for (unit_id, t) in &settle_on {
+        settle_unit(c, unit_id, &t.id, clk)?;
     }
     Ok(queued)
 }

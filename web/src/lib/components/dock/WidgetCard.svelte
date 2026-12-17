@@ -147,7 +147,7 @@
 	{@const pick = widget.choices.indexOf(reply.answer)}
 	<div class="card answered dx-pane" aria-label="Answered question">
 		<div class="head">
-			<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
+			<p class="dx-label">{typing ? HEAD.text : HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
 			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
 		</div>
 		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
@@ -186,7 +186,7 @@
 		}}
 	>
 		<div class="head">
-			<p class="dx-label">{HEAD[widget.kind]}</p>
+			<p class="dx-label">{typing ? HEAD.text : HEAD[widget.kind]}</p>
 			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
 		</div>
 		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}

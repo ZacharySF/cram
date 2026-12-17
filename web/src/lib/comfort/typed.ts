@@ -75,6 +75,11 @@ function clean(s: string): string {
 		.replace(/π/g, 'pi')
 		.replace(/\$/g, '')
 		.replace(/\\[()[\]]/g, ' ');
+	// one-character arguments may go without braces: \tfrac16 is \tfrac{1}{6}, \sqrt2 is \sqrt{2}
+	x = x
+		.replace(/\\([dt]?frac)\s*([^\s{\\])/g, '\\$1{$2}')
+		.replace(/\\([dt]?frac\{[^{}]*\})\s*([^\s{\\])/g, '\\$1{$2}')
+		.replace(/\\sqrt\s*([^\s{[\\])/g, '\\sqrt{$1}');
 	for (let i = 0; i < 8; i++) {
 		const before = x;
 		x = x

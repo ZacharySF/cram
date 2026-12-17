@@ -1940,7 +1940,14 @@ mod tests {
         let picked = answer(
             &app,
             q.id.clone(),
-            AnswerInput { question_id: "n".into(), response: "0".into(), elapsed_ms: 1, sure: Some(6), pass: None, typed: false },
+            AnswerInput {
+                question_id: "n".into(),
+                response: "0".into(),
+                elapsed_ms: 1,
+                sure: Some(6),
+                pass: None,
+                typed: false,
+            },
         )
         .await
         .expect("answer the rewritten one");

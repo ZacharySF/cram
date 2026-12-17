@@ -89,7 +89,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <section class="lesson dx-pane" aria-label={`Lesson step: ${lesson.title}`} tabindex="0" onkeydown={key} bind:this={card}>
-	<header>
+	<header data-read-skip>
 		<span class="kind dx-pixel">Lesson</span>
 		{#if lesson.outlineStep !== null}
 			<span class="dx-label num">Step {lesson.outlineStep + 1}{total ? ` of ${total}` : ''}</span>

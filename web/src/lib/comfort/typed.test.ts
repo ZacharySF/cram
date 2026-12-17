@@ -34,6 +34,9 @@ test('fractions match their decimals and LaTeX fractions', () => {
 });
 
 test('LaTeX-ish forms match what is typed plainly', () => {
+	assert.equal(pick('1/6', ['$0$', 'The limit does not exist, because substitution gives $\\tfrac00$', '$\\tfrac13$', '$\\tfrac16$']), 3, 'a fraction written without braces');
+	assert.equal(pick('1/x', ['$\\frac1{x^2}$', '$\\frac1x$', '$x$', '$\\sqrt2$']), 1);
+	assert.equal(pick('sqrt(2)', ['$\\frac1{x^2}$', '$\\frac1x$', '$x$', '$\\sqrt2$']), 3);
 	assert.equal(pick('x^2+1', ['$x^{2} - 1$', '$x^{2} + 1$', '$2x + 1$', '$x + 1$']), 1);
 	assert.equal(pick('x²+1', ['$x^{2} - 1$', '$x^{2} + 1$', '$2x + 1$', '$x + 1$']), 1);
 	assert.equal(pick('2x', ['$x^2$', '$2 \\cdot x$', '$x + 2$', '$2$']), 1);

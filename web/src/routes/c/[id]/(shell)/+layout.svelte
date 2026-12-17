@@ -114,9 +114,12 @@
 
 	// ── comfort: focus mode, and short bursts in a tutor chat ──
 	const activeChat = $derived(dockOpen ? store.chats.find((c) => c.id === ui.dock.activeChat(id)) : undefined);
-	const focusKey = $derived(
-		activeChat?.role === 'tutor' ? `chat:${activeChat.id}` : here.startsWith('/cram') && isOpenCram(store.cram.value) ? `cram:${store.cram.value.id}` : null
+	// on the session screen the session is the study, unless its block's own lesson is the chat showing
+	const cram = $derived(here.startsWith('/cram') && isOpenCram(store.cram.value) ? store.cram.value : null);
+	const lesson = $derived(
+		activeChat?.role === 'tutor' && (!cram || cram.blocks.some((b) => b.status === 'active' && b.chatId === activeChat.id)) ? activeChat : undefined
 	);
+	const focusKey = $derived(lesson ? `chat:${lesson.id}` : cram ? `cram:${cram.id}` : null);
 	const focused = $derived(focusKey !== null && !ui.dock.phone && comfort.focusing(focusKey));
 	/** a tutor lesson in focus: the dock fills the screen */
 	const lessonFocus = $derived(focused && focusKey?.startsWith('chat:'));

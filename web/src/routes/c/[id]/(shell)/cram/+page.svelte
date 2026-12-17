@@ -214,19 +214,19 @@
 					</div>
 				{/if}
 			</div>
-			{#if focused}
-				<Button variant="quiet" onclick={() => comfort.leave(focusKey)}>Show everything <kbd class="k">esc</kbd></Button>
-			{/if}
 			{#if open}
-				{#if confirmStop}
-					<div class="row" transition:dissolve={{ duration: 140 }}>
-						<span class="dx-hint">What’s left goes back into the plan.</span>
-						<Button variant="secondary" busy={busy === 'stop'} onclick={stop}>Stop here</Button>
-						<button type="button" class="dx-link" onclick={() => (confirmStop = false)}>Keep going</button>
-					</div>
-				{:else}
-					<Button variant="quiet" onclick={() => (confirmStop = true)}>{#snippet icon()}<Square />{/snippet}Stop</Button>
-				{/if}
+				<div class="row">
+					{#if focused}<Button variant="quiet" onclick={() => comfort.leave(focusKey)}>Show everything <kbd class="k">esc</kbd></Button>{/if}
+					{#if confirmStop}
+						<div class="row" transition:dissolve={{ duration: 140 }}>
+							<span class="dx-hint">What’s left goes back into the plan.</span>
+							<Button variant="secondary" busy={busy === 'stop'} onclick={stop}>Stop here</Button>
+							<button type="button" class="dx-link" onclick={() => (confirmStop = false)}>Keep going</button>
+						</div>
+					{:else}
+						<Button variant="quiet" onclick={() => (confirmStop = true)}>{#snippet icon()}<Square />{/snippet}Stop</Button>
+					{/if}
+				</div>
 			{/if}
 		</header>
 
@@ -372,6 +372,13 @@
 	}
 	.focused .timeline {
 		display: none;
+	}
+	.focused .stage {
+		justify-items: center;
+		align-content: center;
+	}
+	.focused .now {
+		inline-size: min(62ch, 100%);
 	}
 	/* Short bursts: this piece, filling */
 	.burst {

@@ -472,7 +472,11 @@ mod tests {
         assert_eq!(grade(&mut w, &mut r, "1/6", ""), Some(true), "matched to a choice: graded at once");
         let (mut w, mut r) = (widget(), reply("one sixth", None));
         assert_eq!(grade(&mut w, &mut r, "1/6", "Rationalize."), None, "not a choice: the tutor judges it");
-        assert_eq!((r.correct, w.answer, w.explanation), (None, None, None), "nothing revealed before the tutor reads it");
+        assert_eq!(
+            (r.correct, w.answer, w.explanation),
+            (None, None, None),
+            "nothing revealed before the tutor reads it"
+        );
     }
 
     #[test]

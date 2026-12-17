@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Chat, LessonProgress, Unit } from './api/bindings.ts';
-import { WHOLE_COURSE, filterHome, lastSession, lessonFinished, openTopic, tutorHome } from './tutorhome.ts';
+import { WHOLE_COURSE, filterHome, lastSession, lessonFinished, needsTopics, openTopic, tutorHome } from './tutorhome.ts';
 
 const unit = (id: string, module: string, done: Partial<Pick<Unit, 'masteredAt' | 'testedOut'>> = {}) =>
 	({ id, title: id, module, masteredAt: null, testedOut: false, ...done }) as Unit;
@@ -26,6 +26,13 @@ test('units with sessions sit in map order under their sections; units without a
 	);
 	const continuity = home.sections[0].topics[1];
 	assert.deepEqual([continuity.title, continuity.unit?.id, continuity.sessions.length], ['Continuity', 'Continuity', 2]);
+});
+
+test('the topic list shows only when some session is on a unit; whole-course sessions alone need none', () => {
+	const units = [unit('Vectors', ''), unit('Limits', '')];
+	assert.equal(needsTopics(tutorHome(units, [], [])), false, 'no sessions yet');
+	assert.equal(needsTopics(tutorHome(units, [chat('a', [], 1), chat('b', [], 2)], [])), false, 'all whole-course');
+	assert.equal(needsTopics(tutorHome(units, [chat('a', [], 1), chat('c', ['Limits'], 3)], [])), true, 'one on a unit');
 });
 
 test('a course of one module has no section headings', () => {

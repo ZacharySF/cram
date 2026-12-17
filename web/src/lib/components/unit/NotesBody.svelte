@@ -2,19 +2,37 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import Figure from '#lib/components/figure/Figure.svelte';
 	import NotesExample from './NotesExample.svelte';
+	import NotesExplain from './notes/NotesExplain.svelte';
+	import NotesOrder from './notes/NotesOrder.svelte';
+	import NotesPredict from './notes/NotesPredict.svelte';
+	import PagePeek from './notes/PagePeek.svelte';
+	import { peekTarget } from './notes/peek.ts';
 	import { linkCitations, partAnchor, type Form, type Notes } from './notes.ts';
 
 	/**
-	 * A unit's notes in one form, part by part. Every block reads in full; in Interactive notes worked examples reveal a
-	 * step at a time. Citations open the reader at their page, their quote as the link's tip.
+	 * A unit's notes in one form, part by part. Detailed and Summary read every block in full; Interactive notes make
+	 * them things to do: worked examples a step at a time, figures with sliders to drag, predicting output, steps put
+	 * in order, explaining back. A citation's page peeks in place (its quote marked on that page's text); a modified
+	 * click opens the reader at the page.
 	 */
-	let { notes, form, courseId }: { notes: Notes; form: Form; courseId: string } = $props();
+	let { notes, form, courseId, unitId }: { notes: Notes; form: Form; courseId: string; unitId: string } = $props();
 
 	const md = (s: string) => linkCitations(s, courseId);
-	const fenced = (lang: string, code: string) => `\`\`\`${lang}\n${code}\n\`\`\``;
+
+	let peek = $state<{ anchor: HTMLAnchorElement; sourceId: string; page: number; quote: string } | null>(null);
+	function cite(e: MouseEvent) {
+		if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		const a = (e.target as Element | null)?.closest('a[href]');
+		if (!(a instanceof HTMLAnchorElement)) return;
+		const t = peekTarget(a.getAttribute('href') ?? '');
+		if (!t) return;
+		e.preventDefault();
+		peek = peek?.anchor === a ? null : { anchor: a, ...t, quote: a.title };
+	}
 </script>
 
-<div class="body">
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the citations inside are links, which take Enter themselves) -->
+<div class="body" onclick={cite}>
 	{#if notes.lead}<div class="lead"><Markdown text={md(notes.lead)} /></div>{/if}
 	{#each notes.parts as p, i (i)}
 		<section class="part" id={partAnchor(i, p.title)} data-part={i}>
@@ -25,37 +43,23 @@
 				{:else if b.kind === 'example'}
 					<NotesExample problem={b.problem} steps={b.steps} {form} {courseId} />
 				{:else if b.kind === 'figure'}
-					<div class="fig"><Figure src={b.src} /></div>
+					<div class="fig"><Figure src={b.src} still={form !== 'interactive'} /></div>
 				{:else if b.kind === 'predict'}
-					<div class="box">
-						<span class="dx-label">Predict the output</span>
-						<Markdown text={fenced(b.lang, b.code)} />
-						<span class="dx-label">Output</span>
-						<pre class="out">{b.output}</pre>
-						{#if b.why}<div class="why"><Markdown text={md(b.why)} /></div>{/if}
-					</div>
+					<NotesPredict lang={b.lang} code={b.code} output={b.output} why={b.why} {form} {courseId} />
 				{:else if b.kind === 'order'}
-					<div class="box">
-						<span class="dx-label">Steps in order</span>
-						{#if b.title}<b><Markdown text={b.title} inline /></b>{/if}
-						<ol>
-							{#each b.steps as s, k (k)}<li><Markdown text={md(s)} inline /></li>{/each}
-						</ol>
-					</div>
+					<NotesOrder title={b.title} steps={b.steps} {form} {courseId} />
 				{:else if b.kind === 'explain'}
-					<div class="box">
-						<span class="dx-label">Explain it back</span>
-						<div class="prompt"><Markdown text={md(b.prompt)} /></div>
-						<span class="dx-label">Key points</span>
-						<ul>
-							{#each b.points as s, k (k)}<li><Markdown text={md(s)} inline /></li>{/each}
-						</ul>
-					</div>
+					<NotesExplain prompt={b.prompt} points={b.points} {form} {courseId} {unitId} />
 				{/if}
 			{/each}
 		</section>
 	{/each}
 </div>
+{#if peek}
+	{#key peek.anchor}
+		<PagePeek anchor={peek.anchor} sourceId={peek.sourceId} page={peek.page} quote={peek.quote} onclose={() => (peek = null)} />
+	{/key}
+{/if}
 
 <style>
 	.body {
@@ -75,14 +79,10 @@
 		font-weight: 650;
 		color: var(--dx-ink);
 	}
-	.text :global(p),
-	.prompt :global(p),
-	.why :global(p) {
+	.text :global(p) {
 		margin: 0 0 8px;
 	}
-	.text :global(p:last-child),
-	.prompt :global(p:last-child),
-	.why :global(p:last-child) {
+	.text :global(p:last-child) {
 		margin-block-end: 0;
 	}
 	/* a citation: the printed page, in the accent, opening the reader there */
@@ -94,30 +94,6 @@
 	}
 	.body :global(a[href*='/sources/']:hover) {
 		text-decoration: underline;
-	}
-	.box {
-		display: grid;
-		gap: 8px;
-		padding: 14px 16px;
-		border: 1px solid var(--dx-line-2);
-	}
-	.box ol,
-	.box ul {
-		display: grid;
-		gap: 4px;
-		margin: 0;
-		padding-inline-start: 22px;
-	}
-	.out {
-		margin: 0;
-		padding: 8px 12px;
-		background: var(--dx-sunk);
-		font: 13px var(--dx-mono);
-		white-space: pre-wrap;
-	}
-	.why {
-		font-size: 14px;
-		color: var(--dx-ink-2);
 	}
 	.fig {
 		max-inline-size: 560px;

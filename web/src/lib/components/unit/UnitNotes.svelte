@@ -135,7 +135,7 @@
 			{#if form === 'summary' && !notes.summary}
 				<p class="dx-soft small">No Summary was written with these notes. Rewrite to try again.</p>
 			{:else if parsed?.ok}
-				<NotesBody notes={parsed.notes} {form} courseId={store.id} />
+				<NotesBody notes={parsed.notes} {form} courseId={store.id} {unitId} />
 			{:else if parsed}
 				<p class="dx-soft small">These notes don’t read as notes ({parsed.error}); here they are as written.</p>
 				<Markdown text={form === 'summary' ? notes.summary : notes.detailed} />

@@ -109,6 +109,9 @@ import type {
 	SourcePatch,
 	UnitStruggling,
 	UnitNotes,
+	SourcePage,
+	ExplainInput,
+	ExplainResult,
 	UpdateCheck,
 	TogetherState,
 	WidgetReply
@@ -275,6 +278,10 @@ export interface Api {
 	unitNotes(unitId: string): Promise<UnitNotes>;
 	/** Writes (or rewrites) a unit's notes; Writing until they land (NotesChanged). */
 	writeNotes(unitId: string): Promise<UnitNotes>;
+	/** Checks an explain-it-back answer in a unit's notes: which of its key points it covers. */
+	explainBack(unitId: string, body: ExplainInput): Promise<ExplainResult>;
+	/** One PDF page's text, as CRAM extracted it (page peek). */
+	sourcePage(sourceId: string, page: number): Promise<SourcePage>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -603,6 +610,8 @@ export const http: Api = {
 	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
 	unitNotes: (unitId) => call('GET', `/units/${enc(unitId)}/notes`),
 	writeNotes: (unitId) => call('POST', `/units/${enc(unitId)}/notes`),
+	explainBack: (unitId, b) => call('POST', `/units/${enc(unitId)}/notes/explain`, b),
+	sourcePage: (sourceId, page) => call('GET', `/sources/${enc(sourceId)}/pages/${page}`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),

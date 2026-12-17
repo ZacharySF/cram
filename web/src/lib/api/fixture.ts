@@ -5094,6 +5094,14 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('Notes are written by an agent from your book’s pages; the demo course has no agent.');
 		},
+		async explainBack() {
+			await tick();
+			throw new Error('Answers are checked by an agent; the demo course has no agent.');
+		},
+		async sourcePage() {
+			await tick();
+			throw new Error('The demo course’s books have no page text.');
+		},
 		async setStruggling(uid, b) {
 			await tick();
 			const u = db.units.find((x) => x.id === uid);

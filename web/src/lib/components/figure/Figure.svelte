@@ -11,9 +11,9 @@
 	 * A ```figure block drawn in CRAM's look: hairline axes and grid, curves in the palette's sweep (CSS variables, so
 	 * every theme and the Cat tutor's board just work), regions in the ordered Bayer dither, labels as KaTeX laid over
 	 * the SVG, a crosshair readout of the curves under the pointer, and sliders under it that redraw it as they move.
-	 * A spec that won't draw says why, quietly.
+	 * A spec that won't draw says why, quietly. `still` draws it at its sliders' starting values, without the sliders.
 	 */
-	let { src }: { src: string } = $props();
+	let { src, still = false }: { src: string; still?: boolean } = $props();
 
 	const uid = $props.id();
 	const loaded = $derived.by(() => {
@@ -28,6 +28,10 @@
 	const frame = $derived(loaded.frame);
 
 	let values = $state<number[]>(untrack(() => loaded.m?.sliders.map((s) => s.value) ?? []));
+	// a still figure is back at the start
+	$effect(() => {
+		if (still) values = untrack(() => loaded.m?.sliders.map((s) => s.value) ?? []);
+	});
 	let width = $state(0);
 
 	/** tallest a plot gets; a narrower box keeps its shape */
@@ -310,7 +314,7 @@
 				{/each}
 			</ul>
 		{/if}
-		{#each m.sliders as s, i (s.name)}
+		{#each still ? [] : m.sliders as s, i (s.name)}
 			<div class="slide">
 				<span class="name">{@html tex(s.label)}</span>
 				<Slider

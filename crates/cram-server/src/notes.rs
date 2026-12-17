@@ -208,7 +208,7 @@ impl Library {
 }
 
 /// The pages as the book prints them, consecutive ones as a range: "pp. 208–215, 217" (PDF pages where unlabelled).
-fn pages(book: &Book, pdf: &[u32]) -> String {
+pub(crate) fn pages(book: &Book, pdf: &[u32]) -> String {
     let label = |p: u32| book.map.label(p).map_or_else(|| format!("PDF {p}"), str::to_owned);
     let mut runs: Vec<(u32, u32)> = Vec::new();
     for &p in pdf {
@@ -272,7 +272,8 @@ async fn library(app: &AppRef, unit: &Unit, sources: &[Source], tell: &mut impl 
 }
 
 /// The writer's message: the unit, its goals, every page it cites with both page numbers, and the sources it cites
-/// without page text. `voice` is the course's textbook voice card, when it has one.
+/// without page text. `voice` is the course's textbook voice card as the writer is told it (`voice::for_notes`), when
+/// it has one and its Notes switch is on.
 fn message(unit: &Unit, lib: &Library, voice: Option<&str>) -> String {
     let mut m = format!("Write the Detailed notes for the unit “{}”.\n", unit.title);
     if !unit.summary.trim().is_empty() {
@@ -282,8 +283,8 @@ fn message(unit: &Unit, lib: &Library, voice: Option<&str>) -> String {
     for (i, g) in unit.objectives.iter().enumerate() {
         m.push_str(&format!("{}. {g}\n", i + 1));
     }
-    if let Some(card) = voice {
-        m.push_str(&format!("\nThe book's voice (follow its symbols, example layout and names for rules):\n{card}\n"));
+    if let Some(block) = voice {
+        m.push_str(&format!("\n{block}"));
     }
     for (book, pdf) in lib.books.iter().filter(|(_, p)| !p.is_empty()) {
         m.push_str(&format!(
@@ -370,10 +371,13 @@ async fn summarize(app: &AppRef, unit: &Unit, detailed: &str, covered: &[u32]) -
 async fn run(app: &AppRef, unit: &Unit) -> Result<Written, String> {
     let mut tell = teller(app, unit);
     let cid = unit.course_id.clone();
-    let sources = app.db.call(move |c| db::agent_sources(c, &cid)).await.map_err(|e| e.message)?;
+    let (sources, voice) = app
+        .db
+        .call(move |c| Ok((db::agent_sources(c, &cid)?, db::course_voice(c, &cid)?)))
+        .await
+        .map_err(|e| e.message)?;
     let lib = library(app, unit, &sources, &mut tell).await;
-    // the course keeps no textbook voice card: the message is the book's pages alone
-    let message = message(unit, &lib, None);
+    let message = message(unit, &lib, crate::voice::for_notes(voice.as_ref()).as_deref());
     note(&mut tell, "Starting the notes writer");
     let goals = unit.objectives.clone();
     let mut worker = Worker::spawn(app, &unit.course_id, Prompt::NotesWriter, &[TOOL], None).await?;

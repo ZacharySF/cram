@@ -127,6 +127,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     db.call(|c| {
         db::reset_chat_statuses(c)?;
         db::fail_orphaned_notes(c)?;
+        db::fail_orphaned_voices(c)?;
         db::fail_orphaned_quizzes(c)
     })
     .await

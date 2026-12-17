@@ -46,6 +46,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/quick", post(create_quick).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/courses/{id}/voice", get(voice).post(write_voice).patch(patch_voice).delete(voice_off))
         .route("/courses/{id}/links", post(add_link))
         .route("/links/check", post(check_link))
         .route("/hear", post(hear))
@@ -721,6 +722,22 @@ async fn block_skip(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<Cr
 
 async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
     Ok(Json(cram::stop(&app, id).await?))
+}
+
+async fn voice(State(app): S, Path(id): Path<String>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::get(&app, id).await?))
+}
+
+async fn write_voice(State(app): S, Path(id): Path<String>, Json(b): Json<VoiceStart>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::write(&app, id, b.source_id).await?))
+}
+
+async fn patch_voice(State(app): S, Path(id): Path<String>, Json(b): Json<VoicePatch>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::patch(&app, id, b).await?))
+}
+
+async fn voice_off(State(app): S, Path(id): Path<String>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::turn_off(&app, id).await?))
 }
 
 async fn unit_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {

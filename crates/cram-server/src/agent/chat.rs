@@ -168,17 +168,20 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
     }
 
     let id = chat_id.to_owned();
-    let (row, course, units, sources, profile) = app
+    let (row, course, units, sources, profile, voice) = app
         .db
         .call(move |c| {
             let row = db::chat(c, &id)?;
             let course = db::course(c, &row.chat.course_id)?;
             let units = db::units(c, &course.id)?;
             let sources = db::agent_sources(c, &course.id)?;
-            Ok((row, course, units, sources, db::learning(c)?))
+            let voice = db::course_voice(c, &course.id)?;
+            Ok((row, course, units, sources, db::learning(c)?, voice))
         })
         .await?;
-    let system = system_prompt(&row, &course, &units, &sources, profile.as_ref());
+    let mut system = system_prompt(&row, &course, &units, &sources, profile.as_ref());
+    // tutor and guide chats follow the book's voice card when its Tutor switch is on
+    system.push_str(&crate::voice::system(Prompt::Chat(row.chat.role), voice.as_ref()));
     let dir = app.prompts_dir(&course.id);
     tokio::fs::create_dir_all(&dir).await?;
     tokio::fs::create_dir_all(app.chats_dir(&course.id)).await?;

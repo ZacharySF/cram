@@ -492,6 +492,30 @@ export type CourseSettings = {
 	pretest?: boolean,
 };
 
+/**  A course's voice card (`GET /courses/:id/voice`). */
+export type CourseVoice = {
+	courseId: string,
+	/**  The book the card comes from; `None` when Voice is off. */
+	sourceId: string | null,
+	/**  Its name; '' when off. */
+	sourceName: string,
+	status: VoiceStatus,
+	/**  The card, plain text, as written or as the learner edited it; '' until the first one lands. */
+	card: string,
+	/**  Why the last write failed; '' otherwise. */
+	error: string,
+	/**  The pages the writer read: "pp. 3, 45–46, 112"; '' before a card is written. */
+	read: string,
+	/**  Where the card is followed: tutor chats, the notes writer, the quiz and question writers. */
+	tutor: boolean,
+	notes: boolean,
+	quizzes: boolean,
+	/**  When the write running now (or the last one) started. */
+	startedAt: number | null,
+	/**  When `card` was written. */
+	writtenAt: number | null,
+};
+
 export type CramBlock = {
 	/**  OnceOver, Learn (with depth), Recap, Break, LastLook, Warmup, MiniMock, Review. */
 	kind: PlanItemKind,
@@ -632,7 +656,12 @@ export type Event =
  */
 { type: "togetherChanged"; together: TogetherState } | 
 /**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
-{ type: "learningChanged" };
+{ type: "learningChanged" } | 
+/**
+ *  A course's voice card started, finished or failed being written, was edited or turned off: refetch
+ *  `/api/courses/:id/voice`.
+ */
+{ type: "voiceChanged"; courseId: string };
 
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
@@ -2498,6 +2527,30 @@ export type Videos =
 
 /**  Who can see a course on your profile. Only published courses are listed; `Private` lists nothing. */
 export type Visibility = "private" | "friends" | "public";
+
+/**  `PATCH /courses/:id/voice`: the learner's edit of the card, or a switch. A field left out stays as it was. */
+export type VoicePatch = {
+	card?: string | null,
+	tutor?: boolean | null,
+	notes?: boolean | null,
+	quizzes?: boolean | null,
+};
+
+/**
+ *  `POST /courses/:id/voice`: turn Voice on from this book (a PDF source of the course), or rewrite its card. Another
+ *  book's card is replaced.
+ */
+export type VoiceStart = {
+	sourceId: string,
+};
+
+export type VoiceStatus = 
+/**  No book's voice is on. */
+"off" | 
+/**  The card is being written from the book's sample pages. */
+"writing" | "ready" | 
+/**  The last write failed (`error`); a card written before stays. */
+"failed";
 
 export type WeakObjective = {
 	unitId: string,

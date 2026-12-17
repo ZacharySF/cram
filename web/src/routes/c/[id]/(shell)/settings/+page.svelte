@@ -13,7 +13,6 @@
 	import VoiceSettings from '#lib/components/voice/VoiceSettings.svelte';
 	import { SECTIONS, changedSections, sectionFromHash, sectionHref, type SectionId } from '#lib/components/settings/sections.ts';
 	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
-	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
 	import { PALETTES, PALETTE_IDS, isPalette } from '#lib/dx/palettes.ts';
@@ -28,8 +27,8 @@
 	 * A course's settings: an index of sections on the left, only the one picked showing beside it (sections.ts; the
 	 * URL's hash names it, so a link can open any section). Every section is one form with one Save, so an edit in a
 	 * section you have moved away from is kept and saved with the rest; the index marks the sections with unsaved
-	 * edits. Who can see it, the look, this device and the account save on their own as soon as they change (they say
-	 * so); deleting the course is the last section.
+	 * edits. Who can see it, the look and this device save on their own as soon as they change (they say so); deleting
+	 * the course is the last section. The account lives on the profile page only.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -364,8 +363,6 @@
 						}}
 					/>
 				</fieldset>
-
-				<div data-section="account" hidden={current !== 'account'}><AccountSettings /></div>
 
 				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}
 					<div class="save">

@@ -12,6 +12,10 @@ test('a link’s hash opens its section; no hash or an unknown one opens the fir
 	assert.equal(sectionFromHash('sharing'), 'sharing', 'with or without the #');
 });
 
+test('the account lives on the profile page only, so an old link to it here opens the first section', () => {
+	assert.equal(sectionFromHash('#account'), SECTIONS[0].id);
+});
+
 test('a section’s link round-trips through its hash', () => {
 	for (const s of SECTIONS) assert.equal(sectionFromHash(new URL(sectionHref(s.id), 'http://x/c/1/settings').hash), s.id);
 });

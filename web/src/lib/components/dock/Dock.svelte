@@ -17,7 +17,8 @@
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatRole } from '#lib/api/bindings.ts';
 	import { DOCK_MIN, NEW_TAB, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
-	import { ROLE_ABOUT, ROLE_LABEL } from '#lib/model.ts';
+	import { ROLE_ABOUT, ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
+	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { deleteChats, startChat } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
@@ -205,6 +206,7 @@
 					{@const title = t.chat ? t.chat.title : t.draft ? 'New chat' : (t.view?.label ?? '')}
 					<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
 						<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
+							{#if t.chat || t.draft}{@const r = t.chat?.role ?? t.draft!.role}<span class="tile" style:background={hueAccent(ROLE_HUE[r])} aria-hidden="true">{ROLE_LABEL[r][0]}</span>{/if}
 							{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
 							<span class="name">{title}</span>
 							{#if t.chat?.status === 'working'}<Orbit size={14} label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
@@ -288,6 +290,16 @@
 </aside>
 
 <style>
+	/* each tab's role tile: guide, tutor or builder in its own colour */
+	.tile {
+		flex: none;
+		display: grid;
+		place-items: center;
+		inline-size: 15px;
+		block-size: 15px;
+		color: var(--dx-on-accent);
+		font: 10px/1 var(--dx-pixel);
+	}
 	.dock {
 		position: relative;
 		display: grid;

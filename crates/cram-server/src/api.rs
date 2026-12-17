@@ -32,7 +32,7 @@ use crate::guard::{self, Guard};
 use crate::learning;
 use crate::priming;
 use crate::share;
-use crate::{chat_images, cram, lab, quick, scheduler, sheet};
+use crate::{chat_images, cram, lab, notes, pagemap, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -62,6 +62,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/units", post(create_unit))
         .route("/units/{id}", patch(patch_unit).delete(delete_unit))
         .route("/units/{id}/start", post(start_unit))
+        .route("/units/{id}/notes", get(unit_notes).post(write_notes))
         .route("/prereqs", post(link).delete(unlink))
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
@@ -130,7 +131,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/profile/local", get(local_profile).put(put_local_profile))
         .route("/learning", get(learning_profile).patch(patch_learning))
         .route("/learning/catalog", get(learning_catalog))
-        .route("/learning/tune", get(tune_question).post(answer_tune))
+        .route("/learning/suggestion", get(learning_suggestion).post(answer_suggestion))
         .route("/profile/local/photo", get(local_photo).put(put_local_photo).delete(delete_local_photo))
         .route("/profile/courses/{share_id}", axum::routing::delete(remove_from_profile))
         .route("/auth/start", post(auth_start).delete(auth_cancel))
@@ -165,6 +166,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/events", get(events))
         .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
+        .merge(crate::levels::routes())
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)
@@ -401,6 +403,7 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
         })
         .await?;
     app.emit(Event::GraphChanged { course_id });
+    pagemap::soon(&app);
     Ok(Json(sources))
 }
 
@@ -479,6 +482,7 @@ async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
         .await?;
     if s.kind != SourceKind::Link {
         let _ = tokio::fs::remove_file(&s.path).await;
+        pagemap::forget(&app, &s).await;
     }
     app.emit(Event::GraphChanged { course_id: s.course_id });
     Ok(StatusCode::NO_CONTENT)
@@ -717,6 +721,14 @@ async fn block_skip(State(app): S, Path((id, i)): Path<(String, usize)>) -> J<Cr
 
 async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
     Ok(Json(cram::stop(&app, id).await?))
+}
+
+async fn unit_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
+    Ok(Json(notes::get(&app, id).await?))
+}
+
+async fn write_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
+    Ok(Json(notes::write(&app, id).await?))
 }
 
 async fn cram_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {
@@ -1047,17 +1059,12 @@ async fn patch_learning(State(app): S, Json(b): Json<LearningPatch>) -> J<Learni
     Ok(Json(learning::patch(&app, b).await?))
 }
 
-#[derive(Deserialize)]
-struct TuneQuery {
-    chat: String,
+async fn learning_suggestion(State(app): S) -> J<Option<RecipeSuggestion>> {
+    Ok(Json(learning::suggestion(&app).await?))
 }
 
-async fn tune_question(State(app): S, Query(q): Query<TuneQuery>) -> J<Option<TuneQuestion>> {
-    Ok(Json(learning::tune_question(&app, q.chat).await?))
-}
-
-async fn answer_tune(State(app): S, Json(b): Json<TuneAnswer>) -> J<TuneResult> {
-    Ok(Json(learning::answer_tune(&app, b).await?))
+async fn answer_suggestion(State(app): S, Json(b): Json<SuggestionAnswer>) -> J<LearningProfile> {
+    Ok(Json(learning::answer_suggestion(&app, b).await?))
 }
 
 /// `?v=<rev>` names one photo for good; the bare URL is whatever is there now.
@@ -1349,7 +1356,7 @@ mod tests {
             excerpt: String::new(),
             branch_message_id: None,
             effort: Effort::Normal,
-            mode: None,
+            style: None,
             strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),

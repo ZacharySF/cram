@@ -20,6 +20,7 @@ use contract::UnitFlag;
 
 use crate::graph::{count, unit_states};
 use crate::{Clock, CourseView, Ms, Quiz, Readiness, TutorCheck};
+use contract::{ReadinessBand, UnitReadiness};
 
 const QUIZ_WEIGHT: f64 = 0.5;
 const CARDS_WEIGHT: f64 = 0.3;
@@ -31,19 +32,12 @@ const STRONG_EVIDENCE: u32 = 3;
 /// Float slack at the boundary, so 0.6 + 0.2 is 80%.
 const EPS: f64 = 1e-9;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Band {
-    Strong,
-    Shaky,
-    NotStarted,
-}
-
 /// One unit on the exam: its proficiency, band and exam weight.
 #[derive(Debug, Clone, PartialEq)]
 struct UnitReady<'a> {
     unit_id: &'a str,
     score: f64,
-    band: Band,
+    band: ReadinessBand,
     weight: f64,
 }
 
@@ -55,7 +49,11 @@ pub fn build(view: &CourseView, quizzes: &[Quiz], checks: &[TutorCheck], clock: 
     Readiness {
         ready: ready.clamp(0.0, 1.0),
         units_total: count(units.len()),
-        units_strong: count(units.iter().filter(|u| u.band == Band::Strong).count()),
+        units_strong: count(units.iter().filter(|u| u.band == ReadinessBand::Strong).count()),
+        units: units
+            .iter()
+            .map(|u| UnitReadiness { unit_id: u.unit_id.to_owned(), score: u.score, band: u.band })
+            .collect(),
     }
 }
 
@@ -107,15 +105,15 @@ fn units<'a>(view: &CourseView<'a>, quizzes: &[Quiz], checks: &[TutorCheck], clo
         .collect()
 }
 
-fn band_of(score: f64, evidence: u32, started: bool, mastered: bool) -> Band {
+fn band_of(score: f64, evidence: u32, started: bool, mastered: bool) -> ReadinessBand {
     if mastered && evidence == 0 {
-        Band::Strong
+        ReadinessBand::Strong
     } else if evidence == 0 && !started && !mastered {
-        Band::NotStarted
+        ReadinessBand::NotStarted
     } else if score + EPS >= STRONG && (evidence >= STRONG_EVIDENCE || mastered) {
-        Band::Strong
+        ReadinessBand::Strong
     } else {
-        Band::Shaky
+        ReadinessBand::Shaky
     }
 }
 
@@ -217,7 +215,7 @@ mod tests {
         cards: &[Card],
         quizzes: &[Quiz],
         checks: &[TutorCheck],
-    ) -> (Readiness, HashMap<String, (f64, Band)>) {
+    ) -> (Readiness, HashMap<String, (f64, ReadinessBand)>) {
         let course = course(Some(NOW + 30 * DAY));
         let view = CourseView { course: &course, units, prereqs: &[], cards, checkpoints: &[], weights: W };
         let per = super::units(&view, quizzes, checks, clock())
@@ -235,9 +233,10 @@ mod tests {
     fn a_course_not_started_is_not_ready() {
         let units = [unit("a", "M", 3, NOW), unit("b", "M", 1, NOW + 1), unit("c", "M", 2, NOW + 2)];
         let (r, per) = run(&units, &[new_card("a1", "a"), new_card("b1", "b")], &[], &[]);
-        assert_eq!(r, Readiness { ready: 0.0, units_total: 3, units_strong: 0 });
-        assert!(per.values().all(|&(score, band)| score == 0.0 && band == Band::NotStarted), "{per:?}");
-        assert_eq!(run(&[], &[], &[], &[]).0, Readiness { ready: 0.0, units_total: 0, units_strong: 0 });
+        assert_eq!((r.ready, r.units_total, r.units_strong), (0.0, 3, 0));
+        assert!(per.values().all(|&(score, band)| score == 0.0 && band == ReadinessBand::NotStarted), "{per:?}");
+        let empty = run(&[], &[], &[], &[]).0;
+        assert_eq!((empty.ready, empty.units_total, empty.units_strong, empty.units.len()), (0.0, 0, 0, 0));
     }
 
     #[test]
@@ -270,7 +269,17 @@ mod tests {
         assert!(close(r.ready, 3.2 / 6.0), "{}", r.ready);
         assert_eq!((r.units_total, r.units_strong), (3, 1));
         assert!(!per.contains_key("d"));
-        assert_eq!((per["a"].1, per["b"].1, per["c"].1), (Band::Strong, Band::Shaky, Band::NotStarted));
+        assert_eq!(
+            (per["a"].1, per["b"].1, per["c"].1),
+            (ReadinessBand::Strong, ReadinessBand::Shaky, ReadinessBand::NotStarted)
+        );
+        // Each unit on the exam, in map order, with its band: the Exam prep gauge draws one tick per unit.
+        let listed: Vec<(&str, ReadinessBand)> = r.units.iter().map(|u| (u.unit_id.as_str(), u.band)).collect();
+        assert_eq!(
+            listed,
+            [("a", ReadinessBand::Strong), ("b", ReadinessBand::Shaky), ("c", ReadinessBand::NotStarted)]
+        );
+        assert!(close(r.units[1].score, 0.5));
     }
 
     #[test]
@@ -295,8 +304,8 @@ mod tests {
         let recall = crate::fsrs::recall(&cards[0].memory, NOW);
         assert!(close(per["a"].0, 0.5 * 0.5 + 0.3 * recall + 0.2 * 0.75), "{}", per["a"].0);
         // Only checks: they are the whole score, and two are too few to be strong anyway.
-        assert_eq!(per["b"], (0.5, Band::Shaky));
-        assert_eq!(per["c"], (0.0, Band::NotStarted));
+        assert_eq!(per["b"], (0.5, ReadinessBand::Shaky));
+        assert_eq!(per["c"], (0.0, ReadinessBand::NotStarted));
     }
 
     #[test]
@@ -312,9 +321,10 @@ mod tests {
         let per: HashMap<_, _> =
             super::units(&view, &quizzes, &[], clock()).into_iter().map(|u| (u.unit_id, (u.score, u.band))).collect();
         // The quiz is the whole score; the cards' recall neither adds nor counts as evidence.
-        assert_eq!(per["a"], (0.5, Band::Shaky));
-        assert_eq!(per["b"], (0.0, Band::NotStarted));
-        assert_eq!(build(&view, &quizzes, &[], clock()), Readiness { ready: 0.25, units_total: 2, units_strong: 0 });
+        assert_eq!(per["a"], (0.5, ReadinessBand::Shaky));
+        assert_eq!(per["b"], (0.0, ReadinessBand::NotStarted));
+        let r = build(&view, &quizzes, &[], clock());
+        assert_eq!((r.ready, r.units_total, r.units_strong), (0.25, 2, 0));
         // On again, the same cards count as before.
         course.settings.flashcards = true;
         let view =
@@ -324,17 +334,17 @@ mod tests {
 
     #[test]
     fn bands_at_their_boundaries() {
-        assert_eq!(band_of(0.8, 3, true, false), Band::Strong);
-        assert_eq!(band_of(0.6 + 0.2, 3, true, false), Band::Strong, "0.8000000000000002 rounds either way");
-        assert_eq!(band_of(0.799_999, 3, true, false), Band::Shaky);
+        assert_eq!(band_of(0.8, 3, true, false), ReadinessBand::Strong);
+        assert_eq!(band_of(0.6 + 0.2, 3, true, false), ReadinessBand::Strong, "0.8000000000000002 rounds either way");
+        assert_eq!(band_of(0.799_999, 3, true, false), ReadinessBand::Shaky);
         // Too little evidence to call it strong, however high.
-        assert_eq!(band_of(1.0, 2, true, false), Band::Shaky);
-        assert_eq!(band_of(0.0, 0, false, false), Band::NotStarted);
+        assert_eq!(band_of(1.0, 2, true, false), ReadinessBand::Shaky);
+        assert_eq!(band_of(0.0, 0, false, false), ReadinessBand::NotStarted);
         // Started with nothing measured yet; tried without starting (a Prove it).
-        assert_eq!(band_of(0.0, 0, true, false), Band::Shaky);
-        assert_eq!(band_of(0.3, 10, false, false), Band::Shaky);
+        assert_eq!(band_of(0.0, 0, true, false), ReadinessBand::Shaky);
+        assert_eq!(band_of(0.3, 10, false, false), ReadinessBand::Shaky);
         // Mastered (by hand, no quiz kept) is strong.
-        assert_eq!(band_of(1.0, 0, false, true), Band::Strong);
+        assert_eq!(band_of(1.0, 0, false, true), ReadinessBand::Strong);
     }
 
     #[test]
@@ -370,10 +380,10 @@ mod tests {
 
         let (r, per) = run(&units, &cards, &[], &[]);
         for i in 0..3 {
-            assert_eq!(per[&format!("k{i}")], (0.0, Band::NotStarted));
+            assert_eq!(per[&format!("k{i}")], (0.0, ReadinessBand::NotStarted));
         }
         // Started, five seeded cards and nothing measured: not strong, not ready.
-        assert_eq!(per["k3"], (0.0, Band::Shaky));
+        assert_eq!(per["k3"], (0.0, ReadinessBand::Shaky));
         // Only the unit really studied counts: one of five, at its recall.
         assert!(close(r.ready, per["s"].0 / 5.0), "{}", r.ready);
         assert!(r.ready < 0.2);

@@ -43,9 +43,16 @@ import type {
 	ImportChoice,
 	Invite,
 	Insights,
+	LevelMove,
+	LikeThis,
+	MadeQuestion,
+	Question,
+	UnitLevel,
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
+	RecipeSuggestion,
+	SuggestionAnswer,
 	LessonProgress,
 	LessonResponse,
 	Friends,
@@ -97,13 +104,11 @@ import type {
 	UnitPatch,
 	UnitFlagPatch,
 	TtsRequest,
-	TuneAnswer,
-	TuneQuestion,
-	TuneResult,
 	Transcriber,
 	Transcript,
 	SourcePatch,
 	UnitStruggling,
+	UnitNotes,
 	UpdateCheck,
 	TogetherState,
 	WidgetReply
@@ -178,6 +183,20 @@ export interface Api {
 	/** A comment the learner adds on the feedback after an answer (how sure comes with the answer itself). */
 	reflectAnswer(quizId: string, body: AnswerReflection): Promise<Answer>;
 	finishQuiz(id: string): Promise<Quiz>;
+	/** Every unit's level and what its next step needs (docs/levels.md). */
+	levels(courseId: string): Promise<UnitLevel[]>;
+	/** Move up anyway, Stay here, or let CRAM move it again. */
+	moveLevel(unitId: string, body: LevelMove): Promise<UnitLevel>;
+	/** Fix: a quiz of the unit's ready twins (409 when none is ready). */
+	fixLevel(unitId: string): Promise<Quiz>;
+	/** "Quiz me": a short quiz written at the unit's next step. */
+	quizAtLevel(unitId: string): Promise<Quiz>;
+	/** Which of a quiz's questions CRAM made, at which step. */
+	madeQuestions(quizId: string): Promise<MadeQuestion[]>;
+	/** "New one like this" on a quiz question: resolves with it once made, checked and put right after it (progress as `quizProgress`). */
+	likeQuestion(quizId: string, questionId: string, body: LikeThis): Promise<Question>;
+	/** "New one like this" on a chat question card: resolves with the new card's message once it is asked. */
+	likeWidget(widgetId: string, body: LikeThis): Promise<ChatMessage>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
@@ -252,6 +271,10 @@ export interface Api {
 	setFlag(unitId: string, body: UnitFlagPatch): Promise<Unit>;
 	/** "I'm struggling with this" on a whole unit, or taking it back (which also clears its questions' marks). */
 	setStruggling(unitId: string, body: UnitStruggling): Promise<Unit>;
+	/** A unit's notes: their status, the Detailed and Summary text, the checker's report, the writer's progress. */
+	unitNotes(unitId: string): Promise<UnitNotes>;
+	/** Writes (or rewrites) a unit's notes; Writing until they land (NotesChanged). */
+	writeNotes(unitId: string): Promise<UnitNotes>;
 	/** The scheduler every course shares: FSRS-7 with the default or the fitted weights, and reviews toward a fit. */
 	scheduler(): Promise<SchedulerInfo>;
 	/** Fits the scheduler to the reviews so far; resolves once it is done and the cards are rescheduled. */
@@ -275,15 +298,16 @@ export interface Api {
 	/** The profile kept on this computer (`null` until one is made); works without an online account. */
 	localProfile(): Promise<LocalProfile | null>;
 	putLocalProfile(body: LocalProfile): Promise<LocalProfile>;
-	/** The twelve dials, their groups and the named learning types (the one copy). */
+	/** The recipes, chat styles and comfort settings (the one copy). */
 	learningCatalog(): Promise<LearningCatalog>;
-	/** The learner's learning type, after the dials learned from any finished tutor session; `null` until they set a dial or start from a type. */
+	/** How the learner learns; `null` until they pick a recipe. */
 	learning(): Promise<LearningProfile | null>;
-	/** Turns dials (one `DialMove` each), loads a named type's dials, or undoes a move; the promises follow the dials. */
+	/** Any part of the profile; the first patch makes it. A new recipe brings its own tweaks. */
 	patchLearning(body: LearningPatch): Promise<LearningProfile>;
-	/** The one tuning question after this tutor chat, or `null` (nothing to ask, or already asked). */
-	tuneQuestion(chatId: string): Promise<TuneQuestion | null>;
-	answerTune(body: TuneAnswer): Promise<TuneResult>;
+	/** The one recipe switch CRAM suggests now, with why; `null` when nothing holds. */
+	learningSuggestion(): Promise<RecipeSuggestion | null>;
+	/** Switch to the suggested recipe, or Keep (that suggestion stays quiet for two weeks). */
+	answerSuggestion(body: SuggestionAnswer): Promise<LearningProfile>;
 	/**
 	 * Uploads the profile photo (PNG, JPEG or WebP, at most 5 MB) in place of the last one; `onProgress` hears the
 	 * share sent so far (0–1). Signed in without a profile on this computer, one is made from the online account.
@@ -515,6 +539,13 @@ export const http: Api = {
 	answer: (id, b) => call('POST', `/quizzes/${enc(id)}/answer`, b),
 	reflectAnswer: (id, b) => call('POST', `/quizzes/${enc(id)}/reflect`, b),
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
+	levels: (courseId) => call('GET', `/courses/${enc(courseId)}/levels`),
+	moveLevel: (unitId, b) => call('POST', `/units/${enc(unitId)}/level`, b),
+	fixLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/fix`),
+	quizAtLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/quiz`),
+	madeQuestions: (quizId) => call('GET', `/quizzes/${enc(quizId)}/made`),
+	likeQuestion: (quizId, questionId, b) => call('POST', `/quizzes/${enc(quizId)}/questions/${enc(questionId)}/like`, b),
+	likeWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/like`, b),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
@@ -570,6 +601,8 @@ export const http: Api = {
 	regenerateSheet: (courseId) => call('POST', `/courses/${enc(courseId)}/sheet`),
 	setFlag: (unitId, b) => call('PUT', `/units/${enc(unitId)}/flag`, b),
 	setStruggling: (unitId, b) => call('PUT', `/units/${enc(unitId)}/struggling`, b),
+	unitNotes: (unitId) => call('GET', `/units/${enc(unitId)}/notes`),
+	writeNotes: (unitId) => call('POST', `/units/${enc(unitId)}/notes`),
 	scheduler: () => call('GET', '/scheduler'),
 	fitScheduler: () => call('POST', '/scheduler/fit'),
 	account: () => call('GET', '/account'),
@@ -586,8 +619,8 @@ export const http: Api = {
 	learningCatalog: () => call('GET', '/learning/catalog'),
 	learning: () => call('GET', '/learning'),
 	patchLearning: (b) => call('PATCH', '/learning', b),
-	tuneQuestion: (chatId) => call('GET', `/learning/tune?chat=${enc(chatId)}`),
-	answerTune: (b) => call('POST', '/learning/tune', b),
+	learningSuggestion: () => call('GET', '/learning/suggestion'),
+	answerSuggestion: (b) => call('POST', '/learning/suggestion', b),
 	putLocalPhoto: (photo, onProgress) => upload('PUT', '/profile/local/photo', photo, onProgress),
 	deleteLocalPhoto: () => call('DELETE', '/profile/local/photo'),
 	patchMe: (b) => call('PATCH', '/account/me', b),

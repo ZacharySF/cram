@@ -42,8 +42,8 @@
 		];
 	}
 
-	/** How memory is holding, how well confidence matches reality, and what keeps going wrong: the second half of the
-	 * course's Plan & progress page. */
+	/** How memory is holding, how well confidence matches reality, and what keeps going wrong: the foot of the course's
+	 * Exam prep page. */
 	let { store }: { store: CourseStore } = $props();
 	const g = $derived(store.graph.value!);
 	const ins = $derived(store.insights);
@@ -126,7 +126,7 @@
 			<section class="block">
 				<h2 class="dx-label">Weakest objectives</h2>
 				<ul class="weak">
-					{#each v.weakObjectives as o (o.unitId + o.objective)}
+					{#each v.weakObjectives.slice(0, 10) as o (o.unitId + o.objective)}
 						<li>
 							<span><Markdown text={o.objective} inline /> <span class="dx-label">· {title(o.unitId)}</span></span>
 							<Meter value={o.score} label={`${o.objective}: ${pct(o.score)}`} />

@@ -10,6 +10,15 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod exam_prep;
+pub use exam_prep::*;
+mod levels;
+pub use levels::*;
+mod notes;
+pub use notes::*;
+mod recipes;
+pub use recipes::*;
+
 /// TypeScript `number` marker for values that are always finite / JS-safe.
 pub type Num = specta_typescript::Number;
 pub type Id = String;
@@ -874,6 +883,9 @@ pub struct PlanItem {
     /// How deep a Learn/Sprint item goes; `None` for other kinds.
     #[serde(default)]
     pub depth: Option<Depth>,
+    /// How hard a Practice item's quiz is; `None` for other kinds.
+    #[serde(default)]
+    pub difficulty: Option<Difficulty>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -881,6 +893,11 @@ pub struct PlanItem {
 pub enum PlanItemKind {
     /// First pass through a unit with the tutor.
     Learn,
+    /// Read the unit's notes (the unit page at `#notes`).
+    Notes,
+    /// A practice quiz: on the unit, or with no unit over what has been learned (a review quiz); `difficulty` says
+    /// how hard.
+    Practice,
     /// Spaced review (forecast from FSRS due dates).
     Review,
     Checkpoint,
@@ -933,7 +950,7 @@ pub struct Insights {
     pub calibration: Vec<CalibrationBin>,
     /// Recent mistakes, confident errors first.
     pub mistakes: Vec<Mistake>,
-    /// Objectives with the lowest quiz scores.
+    /// Every objective with graded quiz answers, the lowest mean score first.
     pub weak_objectives: Vec<WeakObjective>,
     /// Reviews per day over the last 30 days.
     pub activity: Vec<ActivityPoint>,
@@ -1005,6 +1022,8 @@ pub struct Readiness {
     pub units_total: u32,
     /// Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered.
     pub units_strong: u32,
+    /// Every unit on the exam, in map order.
+    pub units: Vec<UnitReadiness>,
 }
 
 // ───────────────────────────── agents ─────────────────────────────
@@ -1051,11 +1070,10 @@ pub struct Chat {
     pub branch_message_id: Option<Id>,
     /// How much effort this chat's agent puts in; follow-ups keep it.
     pub effort: Effort,
-    /// The learning type this chat teaches like, for this chat only (a `LearningTypeDef.id`); `None` follows the
-    /// learner's profile (`GET /api/learning`).
+    /// How the tutor talks in this chat only; `None` follows the learner's recipe (`GET /api/learning`).
     #[serde(default)]
-    pub mode: Option<String>,
-    /// How strict the tutor is in this chat only (0–100, overrides the profile's `push` dial); `None` follows the profile.
+    pub style: Option<ChatStyle>,
+    /// How strict the tutor is in this chat only (0–100, overrides the profile's strictness); `None` follows it.
     #[serde(default)]
     pub strictness: Option<u8>,
     pub status: ChatStatus,
@@ -1659,6 +1677,17 @@ pub enum Event {
     SheetChanged {
         course_id: Id,
     },
+    /// A unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`.
+    NotesChanged {
+        course_id: Id,
+        unit_id: Id,
+    },
+    /// The writer of a unit's notes did something: one more line for its progress.
+    NotesProgress {
+        course_id: Id,
+        unit_id: Id,
+        line: ProgressLine,
+    },
     /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
     /// `/api/auth/status` while one waits).
     AccountChanged,
@@ -1667,8 +1696,7 @@ pub enum Event {
     TogetherChanged {
         together: TogetherState,
     },
-    /// The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
-    /// learned from): refetch `/api/learning`.
+    /// How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`.
     LearningChanged,
 }
 
@@ -1812,13 +1840,13 @@ pub struct ChatPatch {
     /// Applies from the next omp start (the live one is restarted).
     #[specta(optional)]
     pub effort: Option<Effort>,
-    /// Teach this chat like this learning type (applies from the next omp start, like `effort`).
+    /// This chat's style (applies from the next omp start, like `effort`).
     #[specta(optional)]
-    pub mode: Option<String>,
-    /// This chat's strictness, 0–100 (overrides the profile's `push` dial).
+    pub style: Option<ChatStyle>,
+    /// This chat's strictness, 0–100 (overrides the profile's).
     #[specta(optional)]
     pub strictness: Option<u8>,
-    /// Drop this chat's `mode` and `strictness`: follow the learner's profile again. Applied before `mode`/`strictness`.
+    /// Drop this chat's `style` and `strictness`: follow the learner's profile again. Applied before them.
     #[specta(optional)]
     pub clear_teaching: Option<bool>,
 }
@@ -2337,239 +2365,6 @@ pub struct LocalProfile {
     /// (the face is the name's initials). Set by the server; ignored in a `PUT`.
     #[serde(default)]
     pub picture: String,
-}
-
-// ───────────────────────────── learning type ─────────────────────────────
-
-/// One of the twelve dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
-/// "visual / auditory" matching).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
-#[serde(rename_all = "camelCase")]
-pub enum DialId {
-    /// How a new idea starts: worked example first (0) or a question first (100).
-    Start,
-    /// What leads: words and symbols (0) or the picture (100).
-    See,
-    /// Why or how first: mechanics (0) or why it matters (100).
-    Hook,
-    /// Chunk size: bite-sized (0) or deep dive (100).
-    Pace,
-    /// Before teaching: jump right in (0) or a short diagnostic to find their level first (100).
-    Place,
-    /// How you prove it: drill (0) or explain it back (100).
-    Prove,
-    /// When they're right: move on (0) or defend it under pressure, devil's advocate (100).
-    Defend,
-    /// Review: stay on this topic (0) or surprise questions on earlier ones (100).
-    Review,
-    /// How hard it pushes: build momentum (0) or earn every level (100).
-    Push,
-    /// When they're stuck: explain after one try (0) or narrower questions, explain after three (100).
-    Stuck,
-    /// Feedback: encouraging (0) or blunt, no flattery (100).
-    Tone,
-    /// Show progress: keep it out of the way (0) or a 0–5 skill map after each level change (100).
-    Map,
-}
-
-/// Where a learner (or a type) sits on each dial, 0–100. Profiles stored before a dial existed are upgraded on read
-/// (`cram_core::learning::read_profile`).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Dials {
-    pub start: u8,
-    pub see: u8,
-    pub hook: u8,
-    pub pace: u8,
-    pub place: u8,
-    pub prove: u8,
-    pub defend: u8,
-    pub review: u8,
-    pub push: u8,
-    pub stuck: u8,
-    pub tone: u8,
-    pub map: u8,
-}
-
-/// One end of a dial: its short label and what the tutor then does.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DialPole {
-    pub label: String,
-    pub does: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DialDef {
-    pub id: DialId,
-    pub name: String,
-    pub low: DialPole,
-    pub high: DialPole,
-    /// Why the dial exists, in a line.
-    pub evidence: String,
-}
-
-/// Dials shown together on You ("How it teaches"), in the catalog's order.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DialGroup {
-    pub name: String,
-    pub dials: Vec<DialId>,
-}
-
-/// A named learning type: where it sits on each dial and what the tutor promises it.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LearningTypeDef {
-    /// "sparring" | "apprentice" | "cartographer" | "storyteller" | "tinkerer" | "sprinter".
-    pub id: String,
-    pub name: String,
-    pub motto: String,
-    pub dials: Dials,
-    /// Three things the tutor will do, in its voice.
-    pub promises: Vec<String>,
-    /// The teaching tradition it comes from.
-    pub lineage: String,
-}
-
-/// `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
-/// them).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LearningCatalog {
-    pub dials: Vec<DialDef>,
-    pub groups: Vec<DialGroup>,
-    pub types: Vec<LearningTypeDef>,
-}
-
-/// One of the two types nearest the learner's dials; the two shares sum to 100.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TypeShare {
-    pub type_id: String,
-    pub share: u8,
-}
-
-/// Something the tutor promises this learner, written from their current dials and fed to its system prompt word for
-/// word.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Promise {
-    pub id: String,
-    pub text: String,
-    /// The dial it comes from, if any.
-    pub dial: Option<DialId>,
-    /// A type id, or "you" for one written from the learner's own dials.
-    pub origin: String,
-}
-
-/// Who turned a dial.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum MoveSource {
-    /// The learner, on You (or undoing a move): their choice wins over sessions for a while.
-    Hand,
-    /// Loading a named type's dials as a starting point.
-    Preset,
-    /// The learner's answer to the tuning question after a session: their choice too.
-    Tune,
-    /// Worked out from what happened in a tutor session.
-    Session,
-}
-
-/// A dial turned: by hand on the profile, from a type, by a tuning answer, or from a tutor session.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DialMove {
-    /// Unique within the profile: what Undo names.
-    pub id: String,
-    pub dial: DialId,
-    pub from: u8,
-    pub to: u8,
-    #[specta(type = Num)]
-    pub at: Ms,
-    pub why: String,
-    pub source: MoveSource,
-    /// The tutor chat a session or tuning move came from.
-    pub chat_id: Option<Id>,
-    /// The learner undid it.
-    pub undone: bool,
-}
-
-/// `GET /api/learning`: the learner's own learning type, kept on this computer only.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LearningProfile {
-    pub dials: Dials,
-    /// The nearest two named types, nearest first.
-    pub mix: Vec<TypeShare>,
-    /// What the tutor will do, written from the current dials on every change.
-    pub promises: Vec<Promise>,
-    /// Every dial turn, oldest first (the last 100).
-    pub moves: Vec<DialMove>,
-    /// Tutor sessions after this count toward the dials (when the profile was made).
-    #[specta(type = Num)]
-    pub since: Ms,
-    #[specta(type = Num)]
-    pub updated_at: Ms,
-}
-
-/// `PATCH /api/learning`: turn dials, start from a named type, or undo a move.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LearningPatch {
-    #[serde(default)]
-    #[specta(optional)]
-    pub dials: Option<Dials>,
-    /// A `LearningTypeDef.id`: load that type's dials as a starting point (a `Preset` move each).
-    #[serde(default)]
-    #[specta(optional)]
-    pub preset: Option<String>,
-    /// A `DialMove.id` to undo: its dial goes back by what it moved.
-    #[serde(default)]
-    #[specta(optional)]
-    pub undo: Option<String>,
-    /// Recorded on every `DialMove` this makes ("You moved it").
-    #[serde(default)]
-    pub why: String,
-}
-
-/// `GET /api/learning/tune?chat=<id>`: the one question asked after a tutor session.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TuneQuestion {
-    pub id: String,
-    pub dial: DialId,
-    pub question: String,
-    pub choices: Vec<TuneChoice>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TuneChoice {
-    /// "Yes, show me sooner".
-    pub label: String,
-    /// How far it turns the question's dial (0 = leave it).
-    pub delta: i8,
-}
-
-/// `POST /api/learning/tune`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TuneAnswer {
-    pub id: String,
-    pub chat_id: Id,
-    /// Index into `TuneQuestion.choices`.
-    pub choice: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TuneResult {
-    pub profile: LearningProfile,
-    /// The dial the answer turned; `None` when it left things as they were.
-    pub moved: Option<DialMove>,
 }
 
 /// `POST /api/auth/start`: a sign-in waiting for the learner. They open `url` on any device (this computer, or their
@@ -3102,6 +2897,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         CalibrationBin,
         Mistake,
         WeakObjective,
+        UnitReadiness,
+        ReadinessBand,
         ActivityPoint,
         Readiness,
         ChatRole,
@@ -3136,6 +2933,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         BranchChat,
         SendMessage,
         Event,
+        UnitNotes,
+        NotesStatus,
+        NotesCheck,
         NewCourse,
         NewQuickCram,
         QuickCram,
@@ -3210,23 +3010,20 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Me,
         Account,
         LocalProfile,
-        DialId,
-        Dials,
-        DialPole,
-        DialDef,
-        LearningTypeDef,
+        RecipeId,
+        Tweaks,
+        Comfort,
+        ChatStyle,
+        RecipeDef,
+        StyleDef,
+        ComfortDef,
         LearningCatalog,
-        MoveSource,
-        TypeShare,
-        Promise,
-        DialMove,
+        SuggestionKind,
+        KeptSuggestion,
         LearningProfile,
-        DialGroup,
         LearningPatch,
-        TuneQuestion,
-        TuneChoice,
-        TuneAnswer,
-        TuneResult,
+        RecipeSuggestion,
+        SuggestionAnswer,
         ProfileOffer,
         AuthStart,
         SignInState,
@@ -3269,6 +3066,11 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         RoomTimerChange,
         StartDuel,
         DuelAnswer,
+        UnitLevel,
+        LevelAction,
+        LevelMove,
+        LikeThis,
+        MadeQuestion,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

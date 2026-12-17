@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import MapIcon from '@lucide/svelte/icons/map';
-	import CalendarDays from '@lucide/svelte/icons/calendar-days';
+	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import Layers from '@lucide/svelte/icons/layers';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
@@ -87,7 +87,7 @@
 		{ href: '/cram', label: 'Cram', icon: Timer, phone: false, group: 'Study' },
 		{ href: '/review', label: 'Review', icon: Layers, phone: true, group: 'Study' },
 		{ href: '/quizzes', label: 'Quizzes', icon: ListChecks, phone: false, group: 'Study' },
-		{ href: '/progress', label: 'Plan & progress', icon: CalendarDays, phone: true, group: 'Course' },
+		{ href: '/progress', label: 'Exam prep', icon: GraduationCap, phone: true, group: 'Course' },
 		{ href: '/sources', label: 'Sources', icon: FileStack, phone: false, group: 'Course' },
 		{ href: '/settings', label: 'Settings', icon: Settings, phone: false, group: 'Course' }
 	];

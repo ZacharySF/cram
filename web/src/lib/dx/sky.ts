@@ -1,21 +1,27 @@
 /**
  * The night sky behind every page (Sky.svelte), kept pure so it can be tested: where its stars fall, how bright they
- * are and what they're tinted, and the two faint glows (the main colour from the top left, the chat colour from the
- * bottom right). Positions are CSS px from the window's top left.
+ * are and what they're tinted, the Milky Way (a faint band of dust and tiny stars from low left to high right), how
+ * the sky drifts, and when a shooting star crosses it. Positions are in the dots the sky is painted in (`dotGrid`),
+ * from the window's top left.
  *
- * Everything is drawn in the app's dither: the glows are sparse dots wherever their strength beats `dust`, and so are
- * the bright stars' halos; the stars themselves are single square points.
+ * Everything is drawn in one dither: a dot lights wherever its strength beats `dust`, one hashed threshold per dot
+ * (white noise, so faint dust never repeats as a tile or bands); the band, its tints, its tiny stars and the bright
+ * stars' halos all draw from it. The stars themselves are single square points.
  *
- * Stars are placed per `SKY_CELL`-px cell, each cell from its own seeded random stream: none to three stars at random
+ * Stars are placed per `SKY_CELL`-dot cell, each cell from its own seeded random stream: none to three stars at random
  * spots, so the sky is irregular rather than a lattice, the same every time, and a resize only adds or drops whole
  * cells at the edges (a star never jumps).
+ *
+ * The sky drifts in three depths (`depthOf`): the band and the faint stars are far and hold still, brighter stars
+ * are nearer and slide left, the nearest fastest (`DRIFT`). A moving depth is painted once as a strip that repeats
+ * every `driftLoop` period, so sliding it one dot at a time and wrapping round never shows a seam.
  */
 
 /** A star: centre (`x`, `y`) in CSS px, brightness `a` (0–1), `tint` 0 ink, 1 the main colour, 2 the
  * chat colour, and `halo` the radius of its soft glow (0 for none; only the few bright ones have one). */
 export type Star = { x: number; y: number; a: number; tint: 0 | 1 | 2; halo: number };
 
-/** CSS px per placement cell. */
+/** Dots per placement cell. */
 export const SKY_CELL = 80;
 
 /** The sky everyone sees unless a caller picks another. */
@@ -89,28 +95,234 @@ export function dust(x: number, y: number, seed = SKY_SEED): number {
 	return cellSeed(seed ^ 0x2545f491, x, y) / 4294967296;
 }
 
-/** Each glow's centre as a share of the window and its spread as a share of the window's longer side. */
-const GLOWS = [
-	{ u: 0, v: -0.05, s: 0.28 },
-	{ u: 1, v: 1.05, s: 0.24 }
-] as const;
+export type Rgb = readonly [number, number, number];
+/** The colours the sky is painted in: the ground, star ink, the main colour and the chat colour. */
+export type SkyColours = { ground: Rgb; ink: Rgb; accent: Rgb; chat: Rgb };
 
-/**
- * The glows along each axis: glow `g` at (x, y) is `x[g][x] · y[g][y]` (a round Gaussian splits into a row and a
- * column), so painting a window costs one multiply per pixel.
- */
-export function glowAxes(width: number, height: number): { x: Float32Array[]; y: Float32Array[] } {
-	const side = Math.max(width, height);
-	const axis = (n: number, c: number, s: number) => Float32Array.from({ length: n }, (_, p) => Math.exp(-((p + 0.5 - c) ** 2) / (2 * s * s)));
-	return {
-		x: GLOWS.map((g) => axis(width, g.u * width, g.s * side)),
-		y: GLOWS.map((g) => axis(height, g.v * height, g.s * side))
-	};
+/** How far away a star is: 0 far (painted with the band, holds still), 1 middle, 2 near. Brighter is nearer. */
+export function depthOf(s: Star): 0 | 1 | 2 {
+	if (s.halo || s.a >= 0.6) return 2;
+	return s.a >= 0.35 ? 1 : 0;
 }
 
-/** How strongly each glow (main colour, chat colour) shows at (`x`, `y`), 0–1. */
-export function glowAt(x: number, y: number, width: number, height: number): [number, number] {
-	const side = Math.max(width, height);
-	const at = (g: (typeof GLOWS)[number]) => Math.exp(-((x - g.u * width) ** 2 + (y - g.v * height) ** 2) / (2 * (g.s * side) ** 2));
-	return [at(GLOWS[0]), at(GLOWS[1])];
+/** CSS px a second each depth slides left: the far sky holds, nearer stars faster. */
+export const DRIFT = [0, 1.2, 3] as const;
+
+/**
+ * How a moving depth loops for a window `dots` wide, its dots `k` device px square at screen scale `ratio`: the strip
+ * repeats every `period` dots (whole star cells, at least the window, so no star shows twice), and slides that far in
+ * `steps` steps of one dot each, `shift` CSS px in all, taking `seconds`. Then it starts over, looking the same.
+ */
+export function driftLoop(dots: number, k: number, ratio: number, depth: 1 | 2): { period: number; steps: number; shift: number; seconds: number } {
+	const period = Math.max(1, Math.ceil(dots / SKY_CELL)) * SKY_CELL;
+	const shift = (period * k) / ratio;
+	return { period, steps: period, shift, seconds: shift / DRIFT[depth] };
+}
+
+/** Lays `col` at strength `a` over the dot at `p` (a byte offset), see-through or not. */
+function lay(d: Uint8ClampedArray, p: number, col: Rgb, a: number) {
+	const under = d[p + 3] / 255;
+	const out = a + under * (1 - a);
+	if (out <= 0) return;
+	for (let ch = 0; ch < 3; ch++) d[p + ch] = (col[ch] * a + d[p + ch] * under * (1 - a)) / out;
+	d[p + 3] = out * 255;
+}
+
+/** A star at (`ox`, `oy`) dots in a `w` × `h` buffer: a point, the bright ones a small cross in a dithered halo. */
+function drawStar(d: Uint8ClampedArray, w: number, h: number, s: Star, ox: number, col: Rgb) {
+	const x = Math.floor(s.x) + ox;
+	const y = Math.floor(s.y);
+	const dot = (i: number, j: number, a: number) => {
+		if (i >= 0 && j >= 0 && i < w && j < h) lay(d, (j * w + i) * 4, col, a);
+	};
+	if (s.halo) {
+		const R = Math.ceil(s.halo);
+		// the halo thins out from the star; its threshold is keyed to the star, so a repeated star repeats exactly
+		for (let j = -R; j <= R; j++)
+			for (let i = -R; i <= R; i++) {
+				const q = (i * i + j * j) / (s.halo * s.halo);
+				if (q < 1 && HALO * (1 - q) ** 2 > dust(Math.floor(s.x) + i, y + j, 7)) dot(x + i, y + j, HALO_DOT * s.a);
+			}
+		dot(x + 1, y, 0.55 * s.a);
+		dot(x - 1, y, 0.55 * s.a);
+		dot(x, y + 1, 0.55 * s.a);
+		dot(x, y - 1, 0.55 * s.a);
+	}
+	dot(x, y, s.a);
+}
+
+/** a halo's dot density at the star and how strongly its dots show */
+const HALO = 0.6;
+const HALO_DOT = 0.5;
+
+/** Smooth value noise around 0.5 at (`x`, `y`) in lattice units, `oct` octaves, from `dust`. */
+function fbm(x: number, y: number, seed: number, oct: number) {
+	let sum = 0;
+	let amp = 0.5;
+	let f = 1;
+	let norm = 0;
+	for (let o = 0; o < oct; o++) {
+		const X = x * f;
+		const Y = y * f;
+		const xi = Math.floor(X);
+		const yi = Math.floor(Y);
+		const u = X - xi;
+		const v = Y - yi;
+		const su = u * u * (3 - 2 * u);
+		const sv = v * v * (3 - 2 * v);
+		const s = seed + o * 101;
+		const a = dust(xi, yi, s);
+		const b = dust(xi + 1, yi, s);
+		const c = dust(xi, yi + 1, s);
+		const e = dust(xi + 1, yi + 1, s);
+		sum += amp * (a + (b - a) * su + (c - a) * sv + (a - b - c + e) * su * sv);
+		norm += amp;
+		amp *= 0.5;
+		f *= 2;
+	}
+	return sum / norm;
+}
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (a: number, b: number, v: number) => {
+	const t = clamp01((v - a) / (b - a));
+	return t * t * (3 - 2 * t);
+};
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/** How strongly a band dust dot shows, and a band tiny star at its faintest. */
+const BAND_DOT = 0.24;
+/** Dots between samples of the band's slow clumps and dark rift, which are filled in between. */
+const COARSE = 4;
+
+/**
+ * The far sky, opaque, `w` × `h` dots: the ground, the Milky Way across it from low left to high right (its dust in the
+ * chat colour toward the top left edge and the main colour toward the bottom right, dithered across the middle so
+ * no line divides them, clumped and split by a faint dark rift, sprinkled with tiny stars), and the faint stars.
+ */
+export function paintBand(w: number, h: number, c: SkyColours, seed = SKY_SEED): Uint8ClampedArray<ArrayBuffer> {
+	const d = new Uint8ClampedArray(w * h * 4);
+	for (let p = 0; p < d.length; p += 4) {
+		d[p] = c.ground[0];
+		d[p + 1] = c.ground[1];
+		d[p + 2] = c.ground[2];
+		d[p + 3] = 255;
+	}
+	const y0 = h * 0.95;
+	const dx = w;
+	const dy = -h * 0.9;
+	const len = Math.hypot(dx, dy) || 1;
+	const spread = 0.13 * Math.min(w, h) + 0.045 * Math.max(w, h);
+	const upper = mix(c.ink, c.chat, 0.45);
+	const lower = mix(c.ink, c.accent, 0.35);
+	// the clumps and the rift change over hundreds of dots: sample them on a coarse grid and blend
+	const cw = Math.ceil(w / COARSE) + 2;
+	const ch = Math.ceil(h / COARSE) + 2;
+	const clumps = new Float32Array(cw * ch);
+	const lanes = new Float32Array(cw * ch);
+	for (let j = 0; j < ch; j++)
+		for (let i = 0; i < cw; i++) {
+			const x = i * COARSE;
+			const y = j * COARSE;
+			const along = (x * dx + (y - y0) * dy) / len;
+			const across = (x * dy - (y - y0) * dx) / len;
+			clumps[j * cw + i] = smooth(0.25, 0.8, fbm(x / 140, y / 140, seed + 22, 4));
+			lanes[j * cw + i] = Math.exp(-(((across + 0.12 * spread) / (0.22 * spread)) ** 2)) * smooth(0.4, 0.62, fbm(along / 260, across / 90, seed + 21, 3));
+		}
+	const sample = (g: Float32Array, x: number, y: number) => {
+		const i = Math.floor(x / COARSE);
+		const j = Math.floor(y / COARSE);
+		const u = x / COARSE - i;
+		const v = y / COARSE - j;
+		const p = j * cw + i;
+		return g[p] * (1 - u) * (1 - v) + g[p + 1] * u * (1 - v) + g[p + cw] * (1 - u) * v + g[p + cw + 1] * u * v;
+	};
+	for (let y = 0; y < h; y++)
+		for (let x = 0; x < w; x++) {
+			const across = (x * dy - (y - y0) * dx) / len;
+			const g = Math.exp(-((across / spread) ** 2));
+			if (g < 0.02) continue;
+			const clump = sample(clumps, x, y);
+			const rift = sample(lanes, x, y);
+			const t = dust(x, y, seed + 23);
+			const p = (y * w + x) * 4;
+			if (g * (0.05 + 0.17 * clump) * (1 - 0.75 * rift) > t) {
+				// the tint: chat above the middle line, main below, mixed in the same dither across the middle
+				const toChat = 1 - smooth(-0.7 * spread, 0.7 * spread, across);
+				lay(d, p, dust(x, y, seed + 25) < toChat ? upper : lower, BAND_DOT);
+			} else if (t > 1 - (0.004 + 0.014 * clump) * g * (1 - rift)) lay(d, p, c.ink, 0.35 + 0.5 * dust(x, y, seed + 24));
+		}
+	const tints = [c.ink, c.accent, c.chat];
+	for (const s of stars(w, h, seed)) if (depthOf(s) === 0) drawStar(d, w, h, s, 0, tints[s.tint]);
+	return d;
+}
+
+/**
+ * One moving depth's stars on a see-through strip `period + extra` dots wide and `h` tall: the stars of a
+ * `period`-wide sky, each drawn again a period to its left and right, so the strip repeats exactly every period.
+ */
+export function paintStars(period: number, extra: number, h: number, depth: 1 | 2, c: SkyColours, seed = SKY_SEED): Uint8ClampedArray<ArrayBuffer> {
+	const w = period + extra;
+	const d = new Uint8ClampedArray(w * h * 4);
+	const tints = [c.ink, c.accent, c.chat];
+	for (const s of stars(period, h, seed)) {
+		if (depthOf(s) !== depth) continue;
+		for (let ox = -period; ox < w; ox += period) drawStar(d, w, h, s, ox, tints[s.tint]);
+	}
+	return d;
+}
+
+/** How often a shooting star crosses: a wait drawn between these, in ms. */
+export const SHOOTING = { minWait: 120_000, maxWait: 300_000 } as const;
+
+/**
+ * Shooting star `n` of the sky seeded `seed`: it starts `wait` ms after the one before (or after the sky appears),
+ * at (`x`, `y`) as shares of the window's width and height, high in the sky, and travels (`dx`, `dy`) (shares of the
+ * window's width, falling, from either side) in `ms`.
+ */
+export function shootingStar(seed: number, n: number): { wait: number; x: number; y: number; dx: number; dy: number; ms: number } {
+	const next = rng(cellSeed(seed ^ 0x5f3759df, n, 0x51ee7));
+	const wait = SHOOTING.minWait + next() * (SHOOTING.maxWait - SHOOTING.minWait);
+	const x = 0.1 + 0.8 * next();
+	const y = 0.04 + 0.41 * next();
+	const side = next() < 0.5 ? -1 : 1;
+	const angle = ((12 + 23 * next()) * Math.PI) / 180;
+	const travel = 0.18 + 0.14 * next();
+	const ms = 600 + 500 * next();
+	return { wait, x, y, dx: side * Math.cos(angle) * travel, dy: Math.sin(angle) * travel, ms };
+}
+
+/**
+ * A shooting star's streak, `length` dots long along (`ux`, `uy`) (a unit vector, the way it flies), on a see-through
+ * sprite `w` × `h` dots: dithered dots thickening from nothing at the tail to two dots wide behind the head, a small
+ * cross. `head` is where the head is in the sprite.
+ */
+export function paintStreak(ux: number, uy: number, length: number, ink: Rgb): { w: number; h: number; d: Uint8ClampedArray<ArrayBuffer>; head: [number, number] } {
+	const pad = 2;
+	const w = Math.ceil(Math.abs(ux) * length) + 2 * pad + 1;
+	const h = Math.ceil(Math.abs(uy) * length) + 2 * pad + 1;
+	const tx = ux < 0 ? w - 1 - pad : pad;
+	const ty = uy < 0 ? h - 1 - pad : pad;
+	const d = new Uint8ClampedArray(w * h * 4);
+	const dot = (x: number, y: number, a: number) => {
+		if (x >= 0 && y >= 0 && x < w && y < h) lay(d, (y * w + x) * 4, ink, a);
+	};
+	// the second dot of the wide part sits beside the line, on the side away from the way it falls
+	const sx = Math.abs(uy) > Math.abs(ux) ? 1 : 0;
+	const sy = 1 - sx;
+	for (let i = 0; i <= length; i++) {
+		const f = i / length;
+		const x = Math.round(tx + ux * i);
+		const y = Math.round(ty + uy * i);
+		if (f ** 0.9 > dust(i, 0, 31)) dot(x, y, 0.35 + 0.65 * f);
+		if (f > 0.55 && (f - 0.55) * 2.2 > dust(i, 1, 31)) dot(x - sx, y - sy, 0.25 + 0.5 * f);
+	}
+	const hx = Math.round(tx + ux * length);
+	const hy = Math.round(ty + uy * length);
+	dot(hx + 1, hy, 0.6);
+	dot(hx - 1, hy, 0.6);
+	dot(hx, hy + 1, 0.6);
+	dot(hx, hy - 1, 0.6);
+	dot(hx, hy, 1);
+	return { w, h, d, head: [hx, hy] };
 }

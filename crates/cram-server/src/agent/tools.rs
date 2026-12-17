@@ -457,6 +457,17 @@ fn spec(name: &str, types: QuestionTypes) -> Option<(&'static str, Value)> {
                 "required": ["sections"]
             }),
         ),
+        "submit_notes" => (
+            "Deliver the unit's notes, whole, in CRAM's notes format: `## Title {goals N}` parts, citations with page \
+             and quote, and `:::` blocks.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "notes": { "type": "string", "description": "The whole notes, Markdown + KaTeX in the notes format." }
+                },
+                "required": ["notes"]
+            }),
+        ),
         "submit_grade" => (
             "Deliver the grade for the learner's answer.",
             json!({
@@ -511,7 +522,7 @@ pub fn definitions(names: &[&str], types: QuestionTypes) -> Value {
     let tools: Vec<Value> = names
         .iter()
         .filter_map(|name| {
-            let (description, parameters) = spec(name, types)?;
+            let (description, parameters) = spec(name, types).or_else(|| crate::levels::maker::tool_spec(name))?;
             Some(json!({
                 "name": name,
                 "label": name.replace('_', " "),
@@ -868,7 +879,8 @@ async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
     let clk = clock();
     let view = s.view();
     let ins = insights::build(&view, &logs, &s.quizzes, clk);
-    let p = plan::build(&view, &logs, clk);
+    let id = ctx.course_id.clone();
+    let p = ctx.app.db.call(move |c| crate::ops::plan_in(c, &id)).await.map_err(api)?;
     let titles: HashMap<&str, &str> = s.units.iter().map(|u| (u.id.as_str(), u.title.as_str())).collect();
     let states = graph::unit_states(&view, clk);
     let due: Vec<Value> = states

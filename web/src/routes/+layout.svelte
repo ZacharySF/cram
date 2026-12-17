@@ -30,6 +30,7 @@
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
+	import { learning } from '#lib/learning.svelte.ts';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -42,10 +43,17 @@
 	$effect(() => {
 		document.documentElement.dataset.motion = theme.motion;
 	});
+	// how the learner learns: Bigger text is one size step app-wide, and Continue reads the recipe's tweaks
+	$effect(() => {
+		void learning.load();
+	});
+	$effect(() => {
+		document.documentElement.dataset.text = learning.profile?.comfort.includes('biggerText') ? 'big' : '';
+	});
 	// the tab's icon is the mark in the theme's colours too
 	$effect(() => {
 		const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
-		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, stops: theme.mark }))}`;
+		if (icon) icon.href = `data:image/svg+xml,${encodeURIComponent(CramMark.svgMark({ px: 32, ...theme.mark }))}`;
 	});
 	// the Cat tutor's rainbow turns while it is on; with motion reduced it stays a still rainbow
 	$effect(() => {
@@ -75,7 +83,7 @@
 					keywords: 'tutor learn topic explain any no unit lesson',
 					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
 				},
-				{ id: 'cmd-plan', kind: 'command', label: 'Open plan & progress', keywords: 'plan insights progress', run: () => void goto(`/c/${s.id}/progress`) },
+				{ id: 'cmd-plan', kind: 'command', label: 'Open exam prep', keywords: 'exam prep plan readiness chapters insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
 				{
 					id: 'cmd-cram',
@@ -185,6 +193,10 @@
 </div>
 
 <style>
+	/* Bigger text (a comfort setting): everything a size up, layout included */
+	:global(:root[data-text='big']) {
+		zoom: 1.15;
+	}
 	.root {
 		position: relative;
 		min-block-size: 100dvh;

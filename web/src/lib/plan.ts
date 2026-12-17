@@ -1,19 +1,50 @@
 /**
- * The Plan & progress page's arithmetic: today, the next day with something on it, and the rest; what is left to do
- * today; and the one status line. Counts only, never hours or minutes: the plan has no time budget and spreads what is
- * left over the days left by itself (cram-core::plan).
+ * The Exam prep page's plan arithmetic: the road's stops (every plan day, after a stop for what was missed or done
+ * early) and how they wind, each day's steps by kind, what is left to do today, and the one status line. Counts only,
+ * never hours or minutes: the plan has no time budget and spreads what is left over the days left by itself
+ * (cram-core::plan).
  */
-import type { Plan, PlanDay } from './api/bindings.ts';
+import type { Plan, PlanDay, PlanItemKind } from './api/bindings.ts';
 import { daysUntil, shortDate } from './format.ts';
 
 /** Steps still open on a day (rest days hold none). */
 export const left = (d: PlanDay | undefined): number => d?.items.filter((i) => !i.done && i.kind !== 'rest').length ?? 0;
 
-/** Today, the next later day with something on it (or the exam), and every day after that. */
-export function sections(days: PlanDay[]): { today: PlanDay | undefined; next: PlanDay | undefined; later: PlanDay[] } {
-	const [today, ...rest] = days;
-	const i = rest.findIndex((d) => d.items.length > 0 || d.isExamDay);
-	return { today, next: i < 0 ? undefined : rest[i], later: i < 0 ? [] : rest.slice(i + 1) };
+export type Count = { kind: PlanItemKind; n: number; done: number };
+
+/** A day's steps by kind, in the order they first come, and how many of each are done; rest is no step. */
+export function counts(d: PlanDay): Count[] {
+	const out: Count[] = [];
+	for (const it of d.items) {
+		if (it.kind === 'rest') continue;
+		let c = out.find((x) => x.kind === it.kind);
+		if (!c) out.push((c = { kind: it.kind, n: 0, done: 0 }));
+		c.n++;
+		if (it.done) c.done++;
+	}
+	return out;
+}
+
+/**
+ * A stop on the road: a plan day (`index` 0 is today), or what the plan just absorbed, standing before today: units
+ * missed (already rolled into the days left) or done early (the rest moved up).
+ */
+export type Stop = { kind: 'day'; day: PlanDay; index: number } | { kind: 'pace'; pace: 'behind' | 'ahead'; units: number };
+
+export function stops(p: Plan): Stop[] {
+	const days: Stop[] = p.days.map((day, index) => ({ kind: 'day', day, index }));
+	const pace = p.pace;
+	if (!days.length || !pace || (pace.kind !== 'behind' && pace.kind !== 'ahead')) return days;
+	return [{ kind: 'pace', pace: pace.kind, units: pace.units }, ...days];
+}
+
+/** Where each of `n` stops sits on a road of rows `per` stops wide, every other row running back the other way. */
+export function snake(n: number, per: number): { row: number; col: number }[] {
+	return Array.from({ length: n }, (_, i) => {
+		const row = Math.floor(i / per);
+		const c = i % per;
+		return { row, col: row % 2 ? per - 1 - c : c };
+	});
 }
 
 const things = (n: number) => (n === 0 ? 'nothing left today' : n === 1 ? '1 thing today' : `${n} things today`);

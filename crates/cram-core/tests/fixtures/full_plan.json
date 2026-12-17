@@ -7,6 +7,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": true,
           "kind": "review",
           "minutes": 1,
@@ -15,6 +16,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "learn",
           "minutes": 30,
@@ -23,6 +25,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "checkpoint",
           "minutes": 10,
@@ -38,6 +41,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 4,
@@ -46,6 +50,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "learn",
           "minutes": 40,
@@ -54,6 +59,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "checkpoint",
           "minutes": 10,
@@ -69,6 +75,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 5,
@@ -77,6 +84,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "learn",
           "minutes": 30,
@@ -85,6 +93,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "checkpoint",
           "minutes": 10,
@@ -100,6 +109,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 4,
@@ -108,6 +118,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "learn",
           "minutes": 30,
@@ -116,6 +127,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "checkpoint",
           "minutes": 10,
@@ -155,6 +167,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 1,
@@ -170,6 +183,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 1,
@@ -178,6 +192,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "mock",
           "minutes": 45,
@@ -193,6 +208,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 2,
@@ -208,6 +224,7 @@
       "items": [
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "review",
           "minutes": 7,
@@ -216,6 +233,7 @@
         },
         {
           "depth": null,
+          "difficulty": null,
           "done": false,
           "kind": "consolidate",
           "minutes": 30,

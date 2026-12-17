@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use contract::*;
+use cram_core::learning::Learner;
 use cram_core::{fsrs, insights, quiz};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -85,12 +86,15 @@ impl Worker {
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
-        let (snap, sources) = app
+        let (snap, sources, profile) = app
             .db
-            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?)))
+            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::learning(c)?)))
             .await
             .map_err(|e| e.message)?;
-        let system = prompts::render(prompt, &snap.course, &[], &sources, None, clock());
+        // The quiz, card and notes writers follow how the learner learns (their recipe, rules, Simpler English).
+        let learner = Learner { profile: profile.as_ref(), chat: None };
+        let writes_for_them = matches!(prompt, Prompt::QuizWriter | Prompt::CardWriter | Prompt::NotesWriter);
+        let system = prompts::render(prompt, &snap.course, &[], &sources, writes_for_them.then_some(&learner), clock());
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;
@@ -444,6 +448,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                 match result {
                     Ok(questions) => {
                         q.questions = questions;
+                        crate::levels::on_written(c, &mut q)?;
                         q.status = QuizStatus::Ready;
                     }
                     Err(e) => {
@@ -1331,6 +1336,10 @@ pub async fn finish(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
 /// Settles a quiz; a settled Prove it quiz can leave Known units unproven, so the Prove it quiz is refreshed.
 async fn settle(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
     let quiz = app.settle_quiz(quiz_id).await?;
+    if quiz.status == QuizStatus::Done {
+        // its misses queued twins
+        crate::levels::kick(app);
+    }
     if quiz.status == QuizStatus::Done && quiz.config.kind == QuizKind::Placement {
         crate::priming::refresh_prove_it_later(app, &quiz.course_id);
     }
@@ -1458,7 +1467,7 @@ struct GradeArg {
     feedback: String,
 }
 
-fn parse_grade(v: Value) -> Result<Grade, String> {
+pub(crate) fn parse_grade(v: Value) -> Result<Grade, String> {
     let a: GradeArg = args("submit_grade", v)?;
     if !a.score.is_finite() || !(0.0..=1.0).contains(&a.score) {
         return Err("score must be a number from 0 to 1.".to_owned());

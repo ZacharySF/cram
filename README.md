@@ -139,7 +139,7 @@ When a checkpoint doesn't pass, the results lead with *Learn what you missed wit
 
 <img src="docs/screenshots/plan-v2.jpg" width="100%" alt="The Plan view: a note at the top saying Comfortable, everything fits before the exam with room to spare for a bad day, the mock exam on Saturday, Dec 19, three days out, and no new units in the last two days. Below, day columns from Today through Wednesday with minutes free and minutes planned: today is Review 9 cards and Prove it for the 2 units you know; the next days hold reviews, a refresher on Partial derivatives, checkpoints and Learn items for Extrema and Lagrange multipliers and Line integrals and Green's theorem.">
 
-The plan is recomputed every time something changes; it lives on the course's *Plan & progress* page, above your progress. What's left is spread evenly over the days left (two units a day without an exam date), so a skipped day just moves the work forward and an extra one pulls the next units up; nothing turns red and nothing is dropped. One line at the top says whether you're on track, ahead by a few units or behind by a few and already adjusted.
+The plan is recomputed every time something changes; it lives on the course's *Exam prep* page, under a gauge of how ready you are (one tick per unit: strong, shaky or not started) and above the chapters, which open down to each unit's objectives and how your quiz answers on them went. The plan is a road with a stop a day and you on today's; each stop counts its steps, and picking one lists them, ready to start. What's left is spread evenly over the days left (two units a day without an exam date), so a skipped day just moves the work forward and an extra one pulls the next units up; nothing turns red and nothing is dropped. One line at the top says whether you're on track, ahead by a few units or behind by a few and already adjusted, and a stop before today's on the road says the same.
 
 ### What you actually know
 
@@ -273,6 +273,10 @@ New course's first step, "Tell omp about this course", listens to you, and so do
 2. The first time you tap the mic, CRAM downloads the speech model `ggml-base.en.bin` (148 MB, English) into `models/` in the data folder and shows its progress. `CRAM_WHISPER_MODEL` picks another: a model name such as `small` (any language) or `medium.en`, downloaded the same way, or the absolute path of a model you already have.
 
 Without them New course and the mic say what to install, and you type instead.
+
+### Unit notes from your PDFs
+
+A unit's **Write notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf`; `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
 
 ### Cat tutor voices
 

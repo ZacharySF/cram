@@ -12,6 +12,7 @@ import type { ShareProgress } from '../share.ts';
 import type {
 	AgentInfo,
 	Card,
+	UnitNotes,
 	Chat,
 	ChatMessage,
 	Course,
@@ -26,6 +27,7 @@ import type {
 	PrimingSession,
 	ProgressLine,
 	Quiz,
+	UnitLevel,
 	UpdateCheck
 } from './bindings.ts';
 
@@ -89,10 +91,14 @@ export class CourseStore {
 	readonly quizzes: Resource<Quiz[]>;
 	readonly plan: Resource<Plan>;
 	readonly insights: Resource<Insights>;
+	/** Every unit's level (docs/levels.md), loaded by what shows it; refreshed whenever answers or twins may move it. */
+	readonly levels: Resource<UnitLevel[]>;
 	/** Cards per unit id, loaded when a unit is opened. Each resource is reactive; the maps only cache them. */
 	readonly cards = new Map<string, Resource<Card[]>>();
 	/** Messages per chat id, loaded when a chat is opened. */
 	readonly messages = new Map<string, Resource<ChatMessage[]>>();
+	/** Notes per unit id, loaded when a unit is opened. */
+	readonly notes = new Map<string, Resource<UnitNotes>>();
 	/** Assistant messages being written, by message id. */
 	streaming = $state<Record<string, Streaming>>({});
 	/** Single quizzes opened for taking, by id. */
@@ -121,6 +127,7 @@ export class CourseStore {
 		this.quizzes = new Resource(() => api.quizzes(id));
 		this.plan = new Resource(() => api.plan(id));
 		this.insights = new Resource(() => api.insights(id));
+		this.levels = new Resource(() => api.levels(id));
 		this.update = new Resource(() => {
 			const force = this.#forceUpdate;
 			this.#forceUpdate = false;
@@ -185,6 +192,17 @@ export class CourseStore {
 		if (!r) {
 			r = new Resource(() => api.cards(this.id, unitId));
 			this.cards.set(unitId, r);
+			later(r);
+		}
+		return r;
+	}
+
+	/** One unit's notes. */
+	notesOf(unitId: string): Resource<UnitNotes> {
+		let r = this.notes.get(unitId);
+		if (!r) {
+			r = new Resource(() => api.unitNotes(unitId));
+			this.notes.set(unitId, r);
 			later(r);
 		}
 		return r;
@@ -287,11 +305,13 @@ export class CourseStore {
 				break;
 			case 'graphChanged':
 				void this.graph.load();
+				if (this.levels.value) void this.levels.load();
 				break;
 			case 'cardsChanged': {
 				const targets = e.unitId ? [this.cards.get(e.unitId), this.cards.get('')] : [...this.cards.values()];
 				for (const r of targets) if (r) void r.load();
 				void this.graph.load();
+				if (this.levels.value) void this.levels.load();
 				if (this.insights.value) void this.insights.load();
 				break;
 			}
@@ -351,6 +371,19 @@ export class CourseStore {
 			case 'sheetChanged':
 				if (this.sheet.value || this.sheet.loading) void this.sheet.load();
 				break;
+			case 'notesChanged':
+				void this.notes.get(e.unitId)?.load();
+				break;
+			case 'notesProgress': {
+				const list = this.notes.get(e.unitId)?.value?.progress;
+				if (list) {
+					// like the server: a count right after a count replaces it, and the last 50 are kept
+					if (e.line.kind === 'count' && list.at(-1)?.kind === 'count') list[list.length - 1] = e.line;
+					else list.push(e.line);
+					if (list.length > 50) list.splice(0, list.length - 50);
+				}
+				break;
+			}
 		}
 	}
 }
@@ -440,6 +473,7 @@ class Live {
 			for (const r of s.quiz.values()) if (r.value) void r.load();
 			for (const r of s.progress.values()) void r.load();
 			for (const r of s.messages.values()) void r.load();
+			for (const r of s.notes.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();
 			if (s.cram.value !== undefined) void s.cram.load();
 			if (s.sheet.value) void s.sheet.load();

@@ -11,6 +11,9 @@ use crate::{
 };
 use contract::{Familiarity, PlanMode, PrimingStatus};
 
+mod recipe;
+pub use recipe::{QuizDone, follow_recipe};
+
 const OPEN_DAYS: i64 = 14;
 /// Units a day without an exam date: a steady rolling pace.
 const OPEN_PACE: usize = 2;
@@ -341,7 +344,7 @@ fn pace(
 }
 
 pub(crate) fn item(kind: PlanItemKind, unit_id: Option<String>, title: String, minutes: u16) -> PlanItem {
-    PlanItem { kind, unit_id, title, minutes, done: false, depth: None }
+    PlanItem { kind, unit_id, title, minutes, done: false, depth: None, difficulty: None }
 }
 
 pub(crate) fn plural(n: usize, word: &str) -> String {

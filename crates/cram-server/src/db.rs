@@ -15,7 +15,10 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
+mod notes;
 mod pins;
+
+pub use notes::*;
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
@@ -43,6 +46,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/023_learning_sessions.sql"),
     include_str!("../migrations/027_no_daily_minutes.sql"),
     include_str!("../migrations/029_update_check.sql"),
+    include_str!("../migrations/030_recipes.sql"),
+    include_str!("../migrations/031_unit_notes.sql"),
+    include_str!("../migrations/032_levels.sql"),
 ];
 
 #[derive(Clone)]
@@ -281,7 +287,7 @@ fn chat_row(r: &Row) -> rusqlite::Result<ChatRow> {
             excerpt: r.get("excerpt")?,
             branch_message_id: r.get("branch_message_id")?,
             effort: dec(r.get("effort")?)?,
-            mode: r.get("mode")?,
+            style: r.get::<_, Option<String>>("style")?.map(dec).transpose()?,
             strictness: r.get("strictness")?,
             status: dec(r.get("status")?)?,
             error: r.get("error")?,
@@ -508,8 +514,8 @@ pub fn set_photo(c: &Connection, ext: Option<&str>) -> ApiResult<()> {
     Ok(())
 }
 
-/// The learner's learning type, `None` until they set a dial or start from a type. Stored profiles of any version are
-/// upgraded as they are read (`cram_core::learning::read_profile`).
+/// How the learner learns, `None` until they pick a recipe. Parts a stored profile lacks read as its recipe's own
+/// (`cram_core::learning::read_profile`).
 pub fn learning(c: &Connection) -> ApiResult<Option<LearningProfile>> {
     let json: Option<String> = c.query_row("SELECT learning_json FROM account WHERE id = 1", [], |r| r.get(0))?;
     Ok(json.map(|s| cram_core::learning::read_profile(&s).map_err(conv)).transpose()?)
@@ -520,68 +526,25 @@ pub fn set_learning(c: &Connection, profile: &LearningProfile) -> ApiResult<()> 
     Ok(())
 }
 
-/// The tuning question asked after this chat, and whether it was answered.
-pub fn tune(c: &Connection, chat_id: &str) -> ApiResult<Option<(TuneQuestion, bool)>> {
-    Ok(c.query_row("SELECT question, answered_at IS NOT NULL FROM learning_tunes WHERE chat_id = ?1", [chat_id], |r| {
-        Ok((from_json(r.get(0)?)?, r.get(1)?))
-    })
-    .optional()?)
-}
-
-pub fn insert_tune(c: &Connection, chat_id: &str, question: &TuneQuestion, at: Ms) -> ApiResult<()> {
-    c.execute(
-        "INSERT INTO learning_tunes (chat_id, question, asked_at) VALUES (?1, ?2, ?3)",
-        params![chat_id, to_json(question), at],
-    )?;
-    Ok(())
-}
-
-pub fn answer_tune(c: &Connection, chat_id: &str, at: Ms) -> ApiResult<()> {
-    c.execute("UPDATE learning_tunes SET answered_at = ?2 WHERE chat_id = ?1", params![chat_id, at])?;
-    Ok(())
-}
-
-/// How far the dials have learned from this chat: `(through_at, checked_at)`.
-pub fn learning_session(c: &Connection, chat_id: &str) -> ApiResult<Option<(Ms, Ms)>> {
-    Ok(c.query_row("SELECT through_at, checked_at FROM learning_sessions WHERE chat_id = ?1", [chat_id], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })
-    .optional()?)
-}
-
-pub fn set_learning_session(c: &Connection, chat_id: &str, through_at: Ms, checked_at: Ms) -> ApiResult<()> {
-    c.execute(
-        "INSERT INTO learning_sessions (chat_id, through_at, checked_at) VALUES (?1, ?2, ?3) \
-         ON CONFLICT(chat_id) DO UPDATE SET through_at = excluded.through_at, checked_at = excluded.checked_at",
-        params![chat_id, through_at, checked_at],
-    )?;
-    Ok(())
-}
-
-/// Tutor chats with anything new since `after` and not looked at since: the ones a session pass reads.
-pub fn tutor_chats_to_learn(c: &Connection, after: Ms) -> ApiResult<Vec<ChatRow>> {
-    all(
-        c,
-        "SELECT ch.* FROM chats ch LEFT JOIN learning_sessions s ON s.chat_id = ch.id \
-         WHERE ch.role = ?1 AND ch.updated_at > ?2 AND (s.checked_at IS NULL OR ch.updated_at > s.checked_at) \
-         ORDER BY ch.updated_at",
-        params![enc(&ChatRole::Tutor), after],
-        chat_row,
-    )
-}
-
-/// "Why does that work?" side threads opened from this chat after `after`.
-pub fn why_branches(c: &Connection, chat_id: &str, after: Ms) -> ApiResult<u32> {
+/// Messages the learner wrote in tutor chats since `after`, and how many of them were exactly `text`.
+pub fn tutor_messages_since(c: &Connection, after: Ms, text: &str) -> ApiResult<(u32, u32)> {
     Ok(c.query_row(
-        "SELECT COUNT(*) FROM chats b WHERE b.parent_id = ?1 AND b.created_at > ?2 AND EXISTS \
-         (SELECT 1 FROM chat_messages m WHERE m.chat_id = b.id AND m.author = ?3 AND m.text = ?4)",
-        params![chat_id, after, enc(&Author::Learner), WHY_DOES_THAT_WORK],
-        |r| r.get(0),
+        "SELECT COUNT(*), COALESCE(SUM(m.text = ?3), 0) FROM chat_messages m JOIN chats ch ON ch.id = m.chat_id \
+         WHERE ch.role = ?1 AND m.author = ?2 AND m.at > ?4",
+        params![enc(&ChatRole::Tutor), enc(&Author::Learner), text, after],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
 }
 
-/// What "Why does that work?" under a lesson step asks in its side thread.
-pub const WHY_DOES_THAT_WORK: &str = "Why does that work?";
+/// Local days (by `clock`) with card reviews since `after`, over every course.
+pub fn review_days_since(c: &Connection, after: Ms, clock: cram_core::Clock) -> ApiResult<u32> {
+    let mut stmt = c.prepare("SELECT at FROM review_logs WHERE at > ?1")?;
+    let days: HashSet<String> = stmt
+        .query_map([after], |r| r.get::<_, Ms>(0))?
+        .map(|at| at.map(|at| clock.day_of(at)))
+        .collect::<Result<_, _>>()?;
+    Ok(u32::try_from(days.len()).unwrap_or(u32::MAX))
+}
 
 /// Signed in as `me` with `token` (skipping no longer applies). The first sign-in here with a profile made on this
 /// computer asks what to do with it.
@@ -1153,7 +1116,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
     let x = &row.chat;
     c.execute(
         "INSERT INTO chats (id, course_id, title, role, unit_ids, parent_id, excerpt, branch_message_id, status, error, \
-         session_file, created_at, updated_at, effort, mode, strictness) \
+         session_file, created_at, updated_at, effort, style, strictness) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
         params![
             x.id,
@@ -1170,7 +1133,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
             x.created_at,
             x.updated_at,
             enc(&x.effort),
-            x.mode,
+            x.style.as_ref().map(enc),
             x.strictness
         ],
     )?;
@@ -1179,7 +1142,7 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, mode=?8, strictness=?9 \
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, style=?8, strictness=?9 \
          WHERE id=?1",
         params![
             x.id,
@@ -1189,7 +1152,7 @@ pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
             x.error,
             x.updated_at,
             enc(&x.effort),
-            x.mode,
+            x.style.as_ref().map(enc),
             x.strictness
         ],
     )?;

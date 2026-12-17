@@ -5,7 +5,7 @@
  * planned unit when time is short, Open with a note never locks, and a unit marked Known counts as met.
  */
 import type { CourseGraph, Plan, Unit } from './api/bindings.ts';
-import { topoOrder } from './model.ts';
+import { studiesUnit, topoOrder } from './model.ts';
 
 export type NextUnit = {
 	unit: Unit;
@@ -31,7 +31,7 @@ function planOrder(g: CourseGraph, plan: Plan | null | undefined): string[] {
 		if (id && !out.includes(id)) out.push(id);
 	};
 	for (const c of plan?.units ?? []) if (c.depth !== null) add(c.unitId);
-	for (const d of plan?.days ?? []) for (const i of d.items) if (!i.done && (i.kind === 'learn' || i.kind === 'onceOver')) add(i.unitId);
+	for (const d of plan?.days ?? []) for (const i of d.items) if (!i.done && studiesUnit(i.kind)) add(i.unitId);
 	for (const id of topoOrder(g.units, g.prereqs)) add(id);
 	return out;
 }

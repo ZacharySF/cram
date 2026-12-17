@@ -9,13 +9,15 @@ export interface CramMarkElement extends HTMLElement {
 	reducedMotion: boolean | null;
 	/** three colours in place of the scheme's, solid C to the end of the dissolve; null keeps the scheme's */
 	stops: readonly string[] | null;
+	/** the exam dot's colour in place of the scheme's; null keeps the scheme's */
+	dot: string | null;
 	/** Plays the mark from the start; resolves when it rests. Reduced motion jumps to the end. */
 	play(): Promise<void>;
 }
 
 declare const CramMark: {
 	DURATION: number;
-	drawMark(ctx: CanvasRenderingContext2D, o: { variant?: MarkVariant; scheme?: MarkScheme; px: number; x?: number; y?: number; p?: number; tile?: boolean; stops?: readonly string[] }): void;
-	svgMark(o: { variant?: MarkVariant; scheme?: MarkScheme; px: number; p?: number; tile?: boolean; stops?: readonly string[] }): string;
+	drawMark(ctx: CanvasRenderingContext2D, o: { variant?: MarkVariant; scheme?: MarkScheme; px: number; x?: number; y?: number; p?: number; tile?: boolean; stops?: readonly string[]; dot?: string }): void;
+	svgMark(o: { variant?: MarkVariant; scheme?: MarkScheme; px: number; p?: number; tile?: boolean; stops?: readonly string[]; dot?: string }): string;
 };
 export default CramMark;

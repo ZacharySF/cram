@@ -249,12 +249,9 @@ export type Chat = {
 	branchMessageId: string | null,
 	/**  How much effort this chat's agent puts in; follow-ups keep it. */
 	effort: Effort,
-	/**
-	 *  The learning type this chat teaches like, for this chat only (a `LearningTypeDef.id`); `None` follows the
-	 *  learner's profile (`GET /api/learning`).
-	 */
-	mode?: string | null,
-	/**  How strict the tutor is in this chat only (0–100, overrides the profile's `push` dial); `None` follows the profile. */
+	/**  How the tutor talks in this chat only; `None` follows the learner's recipe (`GET /api/learning`). */
+	style?: ChatStyle | null,
+	/**  How strict the tutor is in this chat only (0–100, overrides the profile's strictness); `None` follows it. */
 	strictness?: number | null,
 	status: ChatStatus,
 	error: string,
@@ -297,11 +294,11 @@ export type ChatPatch = {
 	unitIds?: string[] | null,
 	/**  Applies from the next omp start (the live one is restarted). */
 	effort?: Effort | null,
-	/**  Teach this chat like this learning type (applies from the next omp start, like `effort`). */
-	mode?: string | null,
-	/**  This chat's strictness, 0–100 (overrides the profile's `push` dial). */
+	/**  This chat's style (applies from the next omp start, like `effort`). */
+	style?: ChatStyle | null,
+	/**  This chat's strictness, 0–100 (overrides the profile's). */
 	strictness?: number | null,
-	/**  Drop this chat's `mode` and `strictness`: follow the learner's profile again. Applied before `mode`/`strictness`. */
+	/**  Drop this chat's `style` and `strictness`: follow the learner's profile again. Applied before them. */
 	clearTeaching?: boolean | null,
 };
 
@@ -322,6 +319,17 @@ export type ChatStatus =
 "working" | 
 /**  Waiting on the learner to answer an inline question widget. */
 "asking" | "error";
+
+/**  How a tutor chat talks (the style half of its chip). */
+export type ChatStyle = 
+/**  Explains, then checks. */
+"teach" | 
+/**  Only questions. */
+"socratic" | 
+/**  Quick fire. */
+"drill" | 
+/**  No lesson: answers what is asked. */
+"answer";
 
 /**  Ask an agent to judge a typed answer (Explain cards, short answers). */
 export type CheckRequest = {
@@ -346,6 +354,19 @@ export type CheckedLink = {
 	url: string,
 	/**  Its host without `www.`, for the row: "khanacademy.org". */
 	host: string,
+};
+
+/**  A comfort setting: how things are shown and paced, never the teaching. */
+export type Comfort = "readAloud" | 
+/**  Everything a size up, app-wide. */
+"biggerText" | "shortBursts" | "calm" | 
+/**  Every agent writes short sentences and defines each term. */
+"simplerEnglish" | "typedAnswers" | "noTimers" | "focus";
+
+export type ComfortDef = {
+	id: Comfort,
+	name: string,
+	does: string,
 };
 
 /**  How sure the learner was before seeing the answer. */
@@ -516,92 +537,6 @@ export type Depth =
 /**  The full lesson. */
 "full";
 
-export type DialDef = {
-	id: DialId,
-	name: string,
-	low: DialPole,
-	high: DialPole,
-	/**  Why the dial exists, in a line. */
-	evidence: string,
-};
-
-/**  Dials shown together on You ("How it teaches"), in the catalog's order. */
-export type DialGroup = {
-	name: string,
-	dials: DialId[],
-};
-
-/**
- *  One of the twelve dials a learning type is made of. Each picks between two evidence-backed teaching methods (not
- *  "visual / auditory" matching).
- */
-export type DialId = 
-/**  How a new idea starts: worked example first (0) or a question first (100). */
-"start" | 
-/**  What leads: words and symbols (0) or the picture (100). */
-"see" | 
-/**  Why or how first: mechanics (0) or why it matters (100). */
-"hook" | 
-/**  Chunk size: bite-sized (0) or deep dive (100). */
-"pace" | 
-/**  Before teaching: jump right in (0) or a short diagnostic to find their level first (100). */
-"place" | 
-/**  How you prove it: drill (0) or explain it back (100). */
-"prove" | 
-/**  When they're right: move on (0) or defend it under pressure, devil's advocate (100). */
-"defend" | 
-/**  Review: stay on this topic (0) or surprise questions on earlier ones (100). */
-"review" | 
-/**  How hard it pushes: build momentum (0) or earn every level (100). */
-"push" | 
-/**  When they're stuck: explain after one try (0) or narrower questions, explain after three (100). */
-"stuck" | 
-/**  Feedback: encouraging (0) or blunt, no flattery (100). */
-"tone" | 
-/**  Show progress: keep it out of the way (0) or a 0–5 skill map after each level change (100). */
-"map";
-
-/**  A dial turned: by hand on the profile, from a type, by a tuning answer, or from a tutor session. */
-export type DialMove = {
-	/**  Unique within the profile: what Undo names. */
-	id: string,
-	dial: DialId,
-	from: number,
-	to: number,
-	at: number,
-	why: string,
-	source: MoveSource,
-	/**  The tutor chat a session or tuning move came from. */
-	chatId: string | null,
-	/**  The learner undid it. */
-	undone: boolean,
-};
-
-/**  One end of a dial: its short label and what the tutor then does. */
-export type DialPole = {
-	label: string,
-	does: string,
-};
-
-/**
- *  Where a learner (or a type) sits on each dial, 0–100. Profiles stored before a dial existed are upgraded on read
- *  (`cram_core::learning::read_profile`).
- */
-export type Dials = {
-	start: number,
-	see: number,
-	hook: number,
-	pace: number,
-	place: number,
-	prove: number,
-	defend: number,
-	review: number,
-	push: number,
-	stuck: number,
-	tone: number,
-	map: number,
-};
-
 export type Difficulty = "easier" | "mixed" | "harder" | 
 /**  Weighted toward the learner's weakest objectives and confident errors. */
 "adaptive";
@@ -682,6 +617,10 @@ export type Event =
 { type: "cramChanged"; courseId: string; sessionId: string } | 
 /**  The cram sheet was (re)written. */
 { type: "sheetChanged"; courseId: string } | 
+/**  A unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`. */
+{ type: "notesChanged"; courseId: string; unitId: string } | 
+/**  The writer of a unit's notes did something: one more line for its progress. */
+{ type: "notesProgress"; courseId: string; unitId: string; line: ProgressLine } | 
 /**
  *  Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
  *  `/api/auth/status` while one waits).
@@ -692,10 +631,7 @@ export type Event =
  *  left one: the whole state as `GET /api/together` answers it.
  */
 { type: "togetherChanged"; together: TogetherState } | 
-/**
- *  The learning profile changed (a dial turned, a type loaded, a move undone, a tuning answer, a session the dials
- *  learned from): refetch `/api/learning`.
- */
+/**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
 { type: "learningChanged" };
 
 /**  How much of a unit the learner already knows. */
@@ -976,7 +912,7 @@ export type Insights = {
 	calibration: CalibrationBin[],
 	/**  Recent mistakes, confident errors first. */
 	mistakes: Mistake[],
-	/**  Objectives with the lowest quiz scores. */
+	/**  Every objective with graded quiz answers, the lowest mean score first. */
 	weakObjectives: WeakObjective[],
 	/**  Reviews per day over the last 30 days. */
 	activity: ActivityPoint[],
@@ -995,6 +931,12 @@ export type Invite = {
 /**  `POST /api/together/join`: a `cram-room://ip:port/CODE` link, or `ip:port` and the code separated by a space. */
 export type JoinRoom = {
 	invite: string,
+};
+
+/**  A suggestion the learner answered Keep to: silent until `until`. */
+export type KeptSuggestion = {
+	kind: SuggestionKind,
+	until: number,
 };
 
 /**  One question's answer in the design lab. */
@@ -1041,51 +983,44 @@ export type LabResponses = {
 };
 
 /**
- *  `GET /api/learning/catalog`: the dials, their groups and the named types (the one copy; the web never hard-codes
- *  them).
+ *  `GET /api/learning/catalog`: the recipes, chat styles and comfort settings (the one copy; the web never
+ *  hard-codes them).
  */
 export type LearningCatalog = {
-	dials: DialDef[],
-	groups: DialGroup[],
-	types: LearningTypeDef[],
+	recipes: RecipeDef[],
+	styles: StyleDef[],
+	comfort: ComfortDef[],
+	/**  The most rules a profile keeps. */
+	maxRules: number,
+	/**  The longest a rule may be, in characters. */
+	maxRuleChars: number,
 };
 
-/**  `PATCH /api/learning`: turn dials, start from a named type, or undo a move. */
+/**  `PATCH /api/learning`: any of the parts. A new `recipe` brings its own tweaks unless `tweaks` comes with it. */
 export type LearningPatch = {
-	dials?: Dials | null,
-	/**  A `LearningTypeDef.id`: load that type's dials as a starting point (a `Preset` move each). */
-	preset?: string | null,
-	/**  A `DialMove.id` to undo: its dial goes back by what it moved. */
-	undo?: string | null,
-	/**  Recorded on every `DialMove` this makes ("You moved it"). */
-	why?: string,
+	recipe?: RecipeId | null,
+	tweaks?: Tweaks | null,
+	/**  The whole list (blank lines dropped). */
+	rules?: string[] | null,
+	comfort?: Comfort[] | null,
+	devilsAdvocate?: boolean | null,
+	strictness?: number | null,
 };
 
-/**  `GET /api/learning`: the learner's own learning type, kept on this computer only. */
+/**  `GET /api/learning`: how this learner learns, kept on this computer only. */
 export type LearningProfile = {
-	dials: Dials,
-	/**  The nearest two named types, nearest first. */
-	mix: TypeShare[],
-	/**  What the tutor will do, written from the current dials on every change. */
-	promises: Promise[],
-	/**  Every dial turn, oldest first (the last 100). */
-	moves: DialMove[],
-	/**  Tutor sessions after this count toward the dials (when the profile was made). */
-	since: number,
+	recipe: RecipeId,
+	tweaks: Tweaks,
+	/**  Up to `LearningCatalog.max_rules` short lines in their own words; tutor, quizzes and cards follow them. */
+	rules: string[],
+	comfort: Comfort[],
+	/**  The tutor sometimes pushes back on a right answer so they defend it. */
+	devilsAdvocate: boolean,
+	/**  How strict tutor chats are, 0–100 (a chat can override it). */
+	strictness: number,
+	/**  Suggestions answered Keep, each silent for a while. */
+	kept: KeptSuggestion[],
 	updatedAt: number,
-};
-
-/**  A named learning type: where it sits on each dial and what the tutor promises it. */
-export type LearningTypeDef = {
-	/**  "sparring" | "apprentice" | "cartographer" | "storyteller" | "tinkerer" | "sprinter". */
-	id: string,
-	name: string,
-	motto: string,
-	dials: Dials,
-	/**  Three things the tutor will do, in its voice. */
-	promises: string[],
-	/**  The teaching tradition it comes from. */
-	lineage: string,
 };
 
 /**  The learner-driven controls under a lesson step that answer it ("Why does that work?" opens a branch instead). */
@@ -1138,6 +1073,29 @@ export type LessonStep = {
 	response: LessonResponse | null,
 };
 
+/**  `POST /api/units/{id}/level`: the learner's say over the rule. */
+export type LevelAction = 
+/**  Move up anyway: one step up now, whatever the rule says. */
+"up" | 
+/**  Stay here: CRAM stops moving this unit up by itself. */
+"stay" | 
+/**  Let CRAM move it up again when the rule is met. */
+"release";
+
+export type LevelMove = {
+	action: LevelAction,
+};
+
+/**
+ *  "New one like this" on a quiz question (`POST /api/quizzes/{id}/questions/{qid}/like`) or a chat question card
+ *  (`POST /api/widgets/{id}/like`). Answered once it is made and checked: the question, put right after the one it was
+ *  made from, or the new card's message. Progress streams meanwhile (`QuizProgress`, a chat note updated in place).
+ */
+export type LikeThis = {
+	/**  The next level's demand instead of the same level. */
+	harder: boolean,
+};
+
 /**
  *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
  *  sign-in CRAM asks before putting any of it on the online profile (`Account.profile_offer`).
@@ -1151,6 +1109,15 @@ export type LocalProfile = {
 	 *  (the face is the name's initials). Set by the server; ignored in a `PUT`.
 	 */
 	picture?: string,
+};
+
+/**  Where a quiz's question came from, for the questions CRAM made itself (`GET /api/quizzes/{id}/made`). */
+export type MadeQuestion = {
+	questionId: string,
+	/**  1–5: the step it was written for. */
+	level: number,
+	/**  A twin of a miss (else a "New one like this"). */
+	twin: boolean,
 };
 
 /**  The signed-in account (`GET /v1/me` on the share service). */
@@ -1230,17 +1197,6 @@ export type Mistake = {
 	note: string,
 };
 
-/**  Who turned a dial. */
-export type MoveSource = 
-/**  The learner, on You (or undoing a move): their choice wins over sessions for a while. */
-"hand" | 
-/**  Loading a named type's dials as a starting point. */
-"preset" | 
-/**  The learner's answer to the tuning question after a session: their choice too. */
-"tune" | 
-/**  Worked out from what happened in a tutor session. */
-"session";
-
 export type NewChat = {
 	courseId: string,
 	role: ChatRole,
@@ -1284,6 +1240,37 @@ export type NextDue = {
 	good: number,
 	easy: number,
 };
+
+/**
+ *  What the checker found in the notes as stored: goals covered, quotes found on their pages, and what it still
+ *  found wrong after the writer's one fix.
+ */
+export type NotesCheck = {
+	/**  The unit's goals when the notes were written. */
+	goals: string[],
+	/**  The 1-based goals with a part. */
+	covered: number[],
+	/**  Quotes checked against the page they cite, and how many were there. */
+	quotes: number,
+	quotesFound: number,
+	/**  What was still wrong after the fix, one line each. */
+	misses: string[],
+	/**  The pages the writer was given, per book: "Stewart-Calculus.pdf pp. 208–215". */
+	read: string[],
+	/**
+	 *  Why quotes could not be checked against pages ('' when they could): a scan, a book without page numbers, no
+	 *  PDF tools on this computer.
+	 */
+	unchecked: string,
+};
+
+export type NotesStatus = 
+/**  Never written. */
+"missing" | 
+/**  The writer is at work; `progress` says what it is doing. */
+"writing" | "ready" | 
+/**  The last write failed (`error`); notes written before stay. */
+"failed";
 
 /**  An invite code you made that nobody used yet (the code itself is shown once, when made). */
 export type OpenInvite = {
@@ -1359,11 +1346,20 @@ export type PlanItem = {
 	done: boolean,
 	/**  How deep a Learn/Sprint item goes; `None` for other kinds. */
 	depth?: Depth | null,
+	/**  How hard a Practice item's quiz is; `None` for other kinds. */
+	difficulty?: Difficulty | null,
 };
 
 export type PlanItemKind = 
 /**  First pass through a unit with the tutor. */
 "learn" | 
+/**  Read the unit's notes (the unit page at `#notes`). */
+"notes" | 
+/**
+ *  A practice quiz: on the unit, or with no unit over what has been learned (a review quiz); `difficulty` says
+ *  how hard.
+ */
+"practice" | 
 /**  Spaced review (forecast from FSRS due dates). */
 "review" | "checkpoint" | "mock" | 
 /**  Light review of fading/weak units before the exam. */
@@ -1649,19 +1645,6 @@ export type ProgressLine = {
 	at: number,
 };
 
-/**
- *  Something the tutor promises this learner, written from their current dials and fed to its system prompt word for
- *  word.
- */
-export type Promise = {
-	id: string,
-	text: string,
-	/**  The dial it comes from, if any. */
-	dial: DialId | null,
-	/**  A type id, or "you" for one written from the learner's own dials. */
-	origin: string,
-};
-
 /**  Where in a source a card came from: the reader highlights `quote` on `page`. */
 export type Provenance = {
 	sourceId: string,
@@ -1795,6 +1778,58 @@ export type Readiness = {
 	unitsTotal: number,
 	/**  Units on the exam that are strong: 80% or better on at least three pieces of evidence, or mastered. */
 	unitsStrong: number,
+	/**  Every unit on the exam, in map order. */
+	units: UnitReadiness[],
+};
+
+export type ReadinessBand = 
+/**  80% or better on at least three pieces of evidence, or mastered. */
+"strong" | 
+/**  Started or tried, not yet strong. */
+"shaky" | 
+/**  No evidence and never studied. */
+"notStarted";
+
+export type RecipeDef = {
+	id: RecipeId,
+	name: string,
+	/**  "read deep, prove it". */
+	tag: string,
+	/**  The steps of a session, as shown on its card. */
+	steps: string[],
+	/**  One line of what is special about it. */
+	note: string,
+	/**  What its card starts with. */
+	tweaks: Tweaks,
+	/**  The chat style its tutor chats start in. */
+	style: ChatStyle,
+};
+
+/**  One of the eight study recipes. */
+export type RecipeId = 
+/**  In-depth notes → quiz → fix mistakes → level up. No flashcards: misses come back as quiz questions. */
+"deep" | 
+/**  Quiz → learn the misses → re-quiz from a new angle. */
+"quiz" | 
+/**  Solved example → half-solved → your turn → checkpoint. The default. */
+"show" | 
+/**  Questions only: check-in, one question at a time, surprise review, mixed test. */
+"socratic" | 
+/**  Short lesson → cards → daily review → weekly quiz. */
+"cards" | 
+/**  High-yield once-over → mock exam → sure-but-wrong first. */
+"cram" | 
+/**  Notes → quiz → review; the tutor only when asked. */
+"solo" | 
+/**  Easy problem → harder → harder → exam-level. */
+"ladder";
+
+/**  `GET /api/learning/suggestion`: the one recipe switch CRAM suggests now, with why. */
+export type RecipeSuggestion = {
+	kind: SuggestionKind,
+	recipe: RecipeId,
+	/**  "You pressed “Just tell me” 4 times in two weeks." */
+	reason: string,
 };
 
 /**  `POST /api/friends/invites/redeem`. */
@@ -2144,6 +2179,29 @@ export type StuckRung =
 /**  The full worked solution, then a similar problem. */
 "solution";
 
+export type StyleDef = {
+	id: ChatStyle,
+	name: string,
+	does: string,
+};
+
+/**  `POST /api/learning/suggestion`: Switch (to its recipe) or Keep (silences that suggestion for two weeks). */
+export type SuggestionAnswer = {
+	kind: SuggestionKind,
+	switch: boolean,
+};
+
+/**  A pattern CRAM watches for to suggest another recipe. */
+export type SuggestionKind = 
+/**  An exam within a few days → Last-minute cram. */
+"examClose" | 
+/**  Most quiz misses were answers they were sure of → Quiz first. */
+"sureButWrong" | 
+/**  "Just tell me" pressed again and again → Show me, then let me. */
+"justTellMe" | 
+/**  Studying without ever talking to the tutor → Solo, no chat. */
+"noTutor";
+
 export type TimerAction = "start" | "pause" | 
 /**  From the top: `minutes` when given, else the same length. */
 "restart";
@@ -2207,39 +2265,14 @@ export type TtsRequest = {
 	text?: string,
 };
 
-/**  `POST /api/learning/tune`. */
-export type TuneAnswer = {
-	id: string,
-	chatId: string,
-	/**  Index into `TuneQuestion.choices`. */
-	choice: number,
-};
-
-export type TuneChoice = {
-	/**  "Yes, show me sooner". */
-	label: string,
-	/**  How far it turns the question's dial (0 = leave it). */
-	delta: number,
-};
-
-/**  `GET /api/learning/tune?chat=<id>`: the one question asked after a tutor session. */
-export type TuneQuestion = {
-	id: string,
-	dial: DialId,
-	question: string,
-	choices: TuneChoice[],
-};
-
-export type TuneResult = {
-	profile: LearningProfile,
-	/**  The dial the answer turned; `None` when it left things as they were. */
-	moved: DialMove | null,
-};
-
-/**  One of the two types nearest the learner's dials; the two shares sum to 100. */
-export type TypeShare = {
-	typeId: string,
-	share: number,
+/**  What a recipe's card lets the learner flip: each recipe sets its own defaults (`RecipeDef.tweaks`). */
+export type Tweaks = {
+	/**  Each unit starts with its notes. */
+	notes: boolean,
+	/**  Flashcards: off, misses come back as quiz questions instead (the course's own Flashcards switch still wins). */
+	cards: boolean,
+	/**  The tutor teaches the lessons; off, the plan has no tutor steps and Continue never opens a chat. */
+	chat: boolean,
 };
 
 export type Unit = {
@@ -2324,6 +2357,54 @@ export type UnitInput = {
 	sourceRefs: SourceRef[],
 };
 
+/**
+ *  `GET /api/units/{id}/level` (and one per unit in `GET /api/courses/{id}/levels`): a unit's level and the move-up
+ *  rule's state. Level 0 is the floor (no step cleared yet); a unit at level `n` works on step `n + 1`.
+ */
+export type UnitLevel = {
+	unitId: string,
+	/**  0–5: steps cleared. */
+	level: number,
+	/**  "Stay here": CRAM doesn't move this unit up by itself; Move up does. */
+	held: boolean,
+	/**  The last (up to 4) first tries that count toward the next step, oldest first: right or not. */
+	window: boolean[],
+	/**  At least one right answer in `window` came from memory (a later day than the unit was last taught, or a review). */
+	fromMemory: boolean,
+	/**  Misses since the last level change still waiting for a fresh twin answered right first try. */
+	toFix: number,
+	/**  Twins ready to answer now (what Fix serves). */
+	fixable: number,
+	/**  Twins still being written and checked. */
+	making: number,
+	/**  Sure-but-wrong misses whose second twin comes a day later. */
+	later: number,
+	/**  The rule is met: a held unit waits for Move up; any other has already moved. */
+	ready: boolean,
+	/**  When the level last changed (0: never). */
+	since: number,
+};
+
+/**  A unit's notes (`GET /units/:id/notes`; `POST` writes them). */
+export type UnitNotes = {
+	unitId: string,
+	status: NotesStatus,
+	/**  The Detailed notes in the block grammar (docs/notes.md); Interactive is these with reveals. '' when none. */
+	detailed: string,
+	/**  The Detailed notes shortened, same grammar; '' when none. */
+	summary: string,
+	/**  The checker's report on `detailed`. */
+	check: NotesCheck | null,
+	/**  Why the last write failed; '' otherwise. */
+	error: string,
+	/**  The writer's lines while it writes (and after it failed, until CRAM restarts). */
+	progress: ProgressLine[],
+	/**  When the write running now (or the last one) started. */
+	startedAt: number | null,
+	/**  When `detailed` was written. */
+	writtenAt: number | null,
+};
+
 /**  Absent fields stay unchanged. */
 export type UnitPatch = {
 	title?: string | null,
@@ -2336,6 +2417,14 @@ export type UnitPatch = {
 	pos?: Pos | null,
 	/**  Returns the unit to automatic layout. */
 	clearPos?: boolean | null,
+};
+
+/**  One unit on the exam as readiness sees it (cram-core's `readiness` module states the rules). */
+export type UnitReadiness = {
+	unitId: string,
+	/**  0–1: the unit's proficiency, its evidence blended; 0 with none. */
+	score: number,
+	band: ReadinessBand,
 };
 
 export type UnitState = {

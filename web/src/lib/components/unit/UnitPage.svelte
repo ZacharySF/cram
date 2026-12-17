@@ -3,7 +3,6 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
 	import Layers from '@lucide/svelte/icons/layers';
-	import Check from '@lucide/svelte/icons/check';
 	import Lock from '@lucide/svelte/icons/lock';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
@@ -38,14 +37,19 @@
 	import UnitForm from './UnitForm.svelte';
 	import UnitLinks from './UnitLinks.svelte';
 	import SourceMark from './SourceMark.svelte';
+	import UnitNotes from './UnitNotes.svelte';
+	import UnitOutline from './UnitOutline.svelte';
+	import { parseNotes, type Form } from './notes.ts';
+	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
 
 	/**
 	 * A unit's own page. The head names it, says where it stands and offers Review (its due cards) and Learn. Under it,
-	 * what it covers and its cards, each with where it stands; beside them your recall, what you knew before, what the
-	 * plan does with it before the exam, its sources with where in each, and its place on the map. Study holds every
-	 * other way to learn, check or prove it; Edit changes the unit itself (details, needs and unlocks, a new card, the
-	 * struggling mark, delete). The route keys it on the unit, so another unit starts fresh.
+	 * an outline (its notes' parts, its cards, its goals ticked as the notes cover them) beside what it covers, its notes
+	 * (`#notes`) and its cards (`#cards`); on the right your recall, what you knew before, what the plan does with it
+	 * before the exam, its sources with where in each, and its place on the map. Study holds every other way to learn,
+	 * check or prove it; Edit changes the unit itself (details, needs and unlocks, a new card, the struggling mark,
+	 * delete). The route keys it on the unit, so another unit starts fresh.
 	 */
 	let { store, unitId }: { store: CourseStore; unitId: string } = $props();
 	const hid = $props.id();
@@ -72,6 +76,28 @@
 	const started = $derived(status === 'learning' || tutorChat);
 	const refs = $derived((unit?.sourceRefs ?? []).map((r) => ({ ...r, source: g.sources.find((s) => s.id === r.sourceId) })));
 	const target = $derived(g.course.settings.targetRetention);
+
+	// ── its notes: the form read last is kept for every unit ──
+	const FORM_KEY = 'cram.notes.form';
+	const FORMS: readonly string[] = ['detailed', 'summary', 'interactive'];
+	let form = $state<Form>((() => {
+		const v = localStorage.getItem(FORM_KEY);
+		return v && FORMS.includes(v) ? (v as Form) : 'detailed';
+	})());
+	$effect(() => localStorage.setItem(FORM_KEY, form));
+	const notesRes = $derived(store.notesOf(unitId));
+	const notes = $derived(notesRes.value);
+	const text = $derived(notes ? (form === 'summary' ? notes.summary : notes.detailed) : '');
+	const parsed = $derived(text ? parseNotes(text) : null);
+	// the outline lists the Detailed parts whichever form shows: Summary keeps their headings
+	const outlined = $derived.by(() => {
+		if (!notes?.detailed) return null;
+		const p = parseNotes(form === 'summary' && notes.summary ? notes.summary : notes.detailed);
+		return p.ok ? p.notes : null;
+	});
+	// as many as the cards list under the notes shows
+	const cardList = $derived(store.cardsOf(unitId));
+	const cardCount = $derived(opts.flashcards ? (cardList.value?.length ?? st?.cardsTotal ?? 0) : null);
 
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'Unit';
 	const mapHref = $derived(`/c/${store.id}?from=${encodeURIComponent(unitId)}`);
@@ -287,8 +313,10 @@
 				</Button>
 			</div>
 		</header>
+		<Staircase {store} unitId={unit.id} />
 
 		<div class="cols">
+			<UnitOutline notes={outlined} goals={unit.objectives} covered={notes?.check?.covered ?? null} cards={cardCount} read={notes?.check?.read ?? []} />
 			<div class="main">
 				{#if status === 'locked' && blockers.length}
 					<section class="why" aria-labelledby={`${hid}-why`}>
@@ -305,20 +333,15 @@
 					</p>
 				{/if}
 
-				<section class="block">
-					<h2 class="dx-label">What it covers</h2>
-					{#if unit.summary}<div class="summary"><Markdown text={unit.summary} /></div>{/if}
-					{#if unit.objectives.length}
-						<ul class="objectives" aria-label="By the end you can">
-							{#each unit.objectives as o, i (i)}<li><Check aria-hidden="true" /><Markdown text={o} inline /></li>{/each}
-						</ul>
-					{/if}
-					{#if !unit.summary && !unit.objectives.length}
-						<p class="dx-hint">Nothing written yet. <button type="button" class="dx-link" onclick={() => (editing = true)}>Add a summary</button></p>
-					{/if}
-				</section>
+				{#if unit.summary}
+					<div class="summary"><Markdown text={unit.summary} /></div>
+				{:else if !unit.objectives.length}
+					<p class="dx-hint">Nothing written yet. <button type="button" class="dx-link" onclick={() => (editing = true)}>Add a summary</button></p>
+				{/if}
 
-				{#if opts.flashcards}<UnitCards {store} {unit} bind:adding />{/if}
+				<UnitNotes {store} {unitId} {notes} {parsed} bind:form {agentOff} />
+
+				{#if opts.flashcards}<div id="cards" class="anchor"><UnitCards {store} {unit} bind:adding /></div>{/if}
 			</div>
 
 			<aside class="side">
@@ -501,11 +524,16 @@
 		flex-wrap: wrap;
 		gap: 10px;
 	}
+	/* the outline, then the notes and cards, then the side */
 	.cols {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 380px;
-		gap: 48px;
+		grid-template-columns: 200px minmax(0, 1fr) 320px;
+		align-items: start;
+		gap: 40px;
 		padding-block-start: 6px;
+	}
+	.anchor {
+		scroll-margin-block-start: 16px;
 	}
 	.main,
 	.side {
@@ -522,27 +550,6 @@
 	.summary {
 		font-size: 15.5px;
 		line-height: 1.6;
-	}
-	.objectives {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: 6px;
-		font-size: 14.5px;
-		color: var(--dx-ink-2);
-	}
-	.objectives li {
-		display: flex;
-		align-items: baseline;
-		gap: 10px;
-	}
-	.objectives :global(svg) {
-		flex: none;
-		inline-size: 14px;
-		block-size: 14px;
-		color: var(--dx-ink-3);
-		transform: translateY(2px);
 	}
 	.why {
 		display: grid;
@@ -649,23 +656,31 @@
 	a.waiting {
 		text-decoration-color: var(--dx-a2);
 	}
-	@container (max-width: 1080px) {
+	/* the side goes under the notes, beside the outline still */
+	@container (max-width: 1180px) {
 		.cols {
-			grid-template-columns: minmax(0, 1fr) 300px;
+			grid-template-columns: 180px minmax(0, 1fr);
 			gap: 32px;
+		}
+		.side {
+			grid-column: 2;
 		}
 		.screen {
 			padding-inline: 28px;
 		}
 	}
-	/* narrow: one column, your recall and the rest of the side right under the head, then what it covers and cards */
-	@container (max-width: 900px) {
+	/* narrow: one column; the outline above the notes, no longer pinned */
+	@container (max-width: 760px) {
 		.cols {
 			grid-template-columns: minmax(0, 1fr);
 			gap: 28px;
 		}
 		.side {
-			order: -1;
+			grid-column: auto;
+		}
+		.cols > :global(.rail) {
+			position: static;
+			max-block-size: none;
 		}
 	}
 	@container (max-width: 600px) {

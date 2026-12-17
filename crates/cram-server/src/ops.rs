@@ -500,6 +500,7 @@ impl App {
                 let tx = c.transaction()?;
                 db::update_card(&tx, &card)?;
                 db::insert_log(&tx, &course_id, &log)?;
+                crate::levels::record_review(&tx, &card, &log)?;
                 let started = unit.started_at.is_none();
                 if started {
                     unit.started_at = Some(clk.now);
@@ -645,12 +646,14 @@ pub fn link_in(c: &Connection, p: &Prereq) -> ApiResult<String> {
     Ok(from.course_id)
 }
 
-/// The course's plan, with the one-time gating notice for a week after the migration moved it to Auto.
+/// The course's plan as the learner's recipe has it (`learning::follow`), with the one-time gating notice for a
+/// week after the migration moved it to Auto.
 pub(crate) fn plan_in(c: &Connection, course_id: &str) -> ApiResult<Plan> {
     let s = Snapshot::load(c, course_id)?;
     let logs = db::logs(c, course_id)?;
     let clk = clock();
     let mut p = plan::build(&s.view(), &logs, clk);
+    crate::learning::follow(c, &s, &mut p, clk)?;
     if s.course.settings.gating == Gating::Auto
         && db::gating_auto_at(c, course_id)?.is_some_and(|at| clk.now - at < GATING_NOTICE_MS)
     {
@@ -696,6 +699,7 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
         }
     }
     seed_sure_misses(&tx, &mut q, now)?;
+    crate::levels::record_quiz(&tx, &q)?;
     db::update_quiz(&tx, &q)?;
     tx.commit()?;
     Ok(q)
@@ -705,14 +709,14 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
 /// (`Origin::Agent`) with the question's choices on it, scheduled like a confident error in review (due within a
 /// day), so it comes back even in a mastered unit. The card's id goes on the answer, which is how the results and the
 /// tutor know which misses already are cards. Deleted units are skipped, and nothing is made while the course's
-/// flashcards are off.
+/// flashcards are off or the learner's recipe has none (their misses come back in the review quizzes instead).
 fn seed_sure_misses(c: &Connection, q: &mut Quiz, now: Ms) -> ApiResult<()> {
     let misses: Vec<Question> = quiz::sure_misses(q).into_iter().cloned().collect();
     if misses.is_empty() {
         return Ok(());
     }
     let course = db::course(c, &q.course_id)?;
-    if !course.settings.flashcards {
+    if !course.settings.flashcards || db::learning(c)?.is_some_and(|l| !l.tweaks.cards) {
         return Ok(());
     }
     let params = fsrs::Params::with_weights(db::weights(c)?, course.settings.target_retention);

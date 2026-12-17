@@ -16,10 +16,14 @@ import ScrollText from '@lucide/svelte/icons/scroll-text';
 import Sunrise from '@lucide/svelte/icons/sunrise';
 import FileCheck from '@lucide/svelte/icons/file-check';
 import Coffee from '@lucide/svelte/icons/coffee';
+import BookOpen from '@lucide/svelte/icons/book-open';
+import PencilLine from '@lucide/svelte/icons/pencil-line';
 import type { PlanItemKind } from '#lib/api/bindings.ts';
 
 export const KIND_ICON = {
 	learn: GraduationCap,
+	notes: BookOpen,
+	practice: PencilLine,
 	review: Layers,
 	checkpoint: Flag,
 	mock: FileQuestion,

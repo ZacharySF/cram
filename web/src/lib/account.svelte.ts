@@ -148,7 +148,7 @@ class AccountStore {
 
 	/**
 	 * "Go offline": signs this computer out and remembers the choice, so nothing offers signing in again until the
-	 * learner asks (Settings › Account). Courses, progress and the profile on this computer stay.
+	 * learner asks (Google's button in the header of You). Courses, progress and the profile on this computer stay.
 	 */
 	async signOut(): Promise<void> {
 		await api.signOut();

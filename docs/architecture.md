@@ -318,9 +318,11 @@ for, so it adapts by itself.
 | POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
 | POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
 | POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
-| GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the rules limits; the one copy, in `cram_core::learning`) |
+| GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the ten tutor habits, the rules limits; the one copy, in `cram_core::learning` and `cram_core::habits`) |
 | GET `/learning` | → `LearningProfile \| null` (how the learner learns, `account.learning_json`; local only, never shared; null until a recipe is picked) |
-| PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; the first patch makes the profile; `LearningChanged`) |
+| PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, habits?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; `habits` is the whole list that is on; the first patch makes the profile; `LearningChanged`) |
+| GET `/units/:id/mistakes` | → `MistakeNote[]` (the unit's mistake memory, newest first; see "Tutor habits") |
+| DELETE `/mistakes/:id` | → 204 (forgets one; 404 when it is gone) |
 | GET `/learning/suggestion` | → `RecipeSuggestion \| null` (the one recipe switch CRAM suggests now with its reason; see "How you learn") |
 | POST `/learning/suggestion` | `SuggestionAnswer` `{kind, switch}` → `LearningProfile` (Switch: the suggested recipe with its tweaks; Keep: that suggestion is silent for two weeks; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
@@ -469,8 +471,9 @@ encrypts it, which is why its address comes first.
   shared store in `lib/learning.svelte.ts`): with no recipe yet, the recipe deck (`RecipeDeck.svelte`: the eight as a
   carousel, flick, wheel or arrow keys, the middle card flips to its tweaks; then the comfort tiles; then the recipe
   revealed with its steps lighting up; Save). After that, three panes: the recipe with its steps, tweak chips and
-  Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with the
-  devil's advocate switch and how strict. CRAM's one suggestion sits above them with Switch and Keep. The fold control
+  Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with how
+  strict; under them the tutor habits, one switch each with a short line, devil's advocate last. CRAM's one suggestion
+  sits above them with Switch and Keep. The fold control
   folds the whole block to one line (recipe · rules · comfort), remembered on this computer. Bigger text sets
   `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are kept
   and shown only. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach · Socratic ·
@@ -597,7 +600,7 @@ fix mistakes, level up; no flashcards), Quiz first, Show me then let me (the def
 heavy, Last-minute cram, Solo no chat, Problem ladder. Each starts with its own **tweaks** (`notes`: each unit starts
 with its notes; `cards`: flashcards; `chat`: tutor lessons) and its chats' style; the learner can flip them. The
 profile also keeps up to 8 **rules** in their own words (at most 120 characters each), the eight **comfort**
-settings, **devil's advocate** (on by default) and a strictness for tutor chats.
+settings, **devil's advocate** (on by default), the **tutor habits** (below) and a strictness for tutor chats.
 
 **The plan follows the recipe** (`plan::follow_recipe`, applied by `ops::plan_in` after `plan::build`). Each unit's
 Learn and Checkpoint become the recipe's steps: Deep notes and Solo a `Notes` step (the unit page at `#notes`; done
@@ -621,15 +624,47 @@ Switch takes the recipe with its tweaks; Keep silences that suggestion for 14 da
 
 **The prompt.** `learner_block` renders the `{{learner}}` section: the recipe with its steps and how it orders the
 teaching, the tweaks that differ from the recipe's own, Simpler English when it is on, and the rules word for word;
-a teaching chat adds its style (its own, else the recipe's), its strictness (gentle / firm / strict) and devil's
-advocate on or off. The section is written into the system prompt at every spawn, so a change closes idle teaching
-chats and their next turn resumes with it.
+a teaching chat adds the tutor habits said in the prompt, its style (its own, else the recipe's), its strictness
+(gentle / firm / strict) and devil's advocate on or off; the writers get only Five kinds of questions. The section is
+written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn resumes
+with it.
 
 Storage: `account.learning_json` (022) and `chats.strictness`; migration 030 maps each old learning-type profile to
 the recipe of its nearest type (Sparring → Socratic, Apprentice → Show me, Cartographer and Storyteller → Deep notes,
 Tinkerer → Quiz first, Sprinter → Flashcard heavy, else Show me) keeping its push dial as the strictness, turns
 `chats.mode` into `chats.style`, and drops the dials, the tuning questions (`learning_tunes`) and the session passes
 (`learning_sessions`).
+
+### Tutor habits (`cram_core::habits`, `habits.rs`)
+
+Ten switches on the profile (`LearningProfile.habits`, the ones on), all on by default except Check what you know
+first; a profile stored before them reads as the defaults. Devil's advocate stays its own switch and "levels need
+proof twice" is the levels rule (docs/levels.md).
+
+- **Said in the prompt while on** (`habits::line`): Ask before teaching (quick answer or a lesson first), Check what
+  you know first (3 questions easy to hard before teaching), One question at a time, Five kinds of questions (predict,
+  explain why, find the flaw, apply, connect; also told to the quiz, card and notes writers), Re-test from a new angle,
+  No flattery.
+- **This session** (`habits::session_block`, appended to a Tutor chat's system prompt at every spawn by
+  `habits::session`; not when the chat is set to just answer):
+  - *Mistake memory*: each of the chat's units' remembered misses, to start from.
+  - *Level 5: teach it back*: for a chat unit at level 5 or mastered, one level-up round: an edge case, then explain
+    it back (`ask_learner` kind `explainBack`, which the tutor judges; in a message when the course asks multiple
+    choice only).
+  - *Surprise review*: one question from the studied unit outside the chat that has gone longest without a first try,
+    at least 3 calendar days (`levels::SURPRISE_DAYS`, the drop rule's gap); a tie goes to the earlier unit; at most one
+    a day per chat. The tutor asks it with `ask_learner` `surprise: true`; that card's answer counts as a first try on
+    the older unit instead of the chat's (`surprise_reviews`), so a miss drops it a level.
+- **Mistake memory** (`mistake_notes`): every first-try miss that is not a twin's or a card review's is kept while the
+  habit is on: the question, what they answered, the right answer and the grader's feedback or the explanation, the
+  newest 5 per unit. A twin of it answered right removes it. The unit page lists them ("Mistakes to watch") with × to
+  delete.
+- **Final mixed test**: a checkpoint is written from CRAM's own plan (`habits::checkpoint_plan`): per unit one question
+  per objective, then one problem joining them (difficulty 3; a problem, else explain, else the allowed kind) when there
+  are two or more, over the set count; more than a checkpoint may hold is written as before. The results list the
+  objectives weakest first and mark the weakest three (`lib/habits.ts`).
+
+Storage: migration 037 (`mistake_notes`, `surprise_reviews`).
 
 ### Teach first (`agent/lesson.rs`)
 

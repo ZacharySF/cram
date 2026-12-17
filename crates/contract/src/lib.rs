@@ -14,6 +14,8 @@ mod bank;
 pub use bank::*;
 mod exam_prep;
 pub use exam_prep::*;
+mod habits;
+pub use habits::*;
 mod levels;
 pub use levels::*;
 mod notes;
@@ -3031,6 +3033,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LearningPatch,
         RecipeSuggestion,
         SuggestionAnswer,
+        Habit,
+        HabitDef,
+        MistakeNote,
         ProfileOffer,
         AuthStart,
         SignInState,

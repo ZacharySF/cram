@@ -161,7 +161,8 @@ fn ask_spec(types: QuestionTypes) -> (&'static str, Value) {
         "correct": { "type": "integer", "minimum": 1, "description": "1-based number of the right choice, shown only after they answer." },
         "explanation": { "type": "string", "description": "One or two sentences on why the right answer is right (and the tempting wrong one wrong), shown right after they answer. Markdown + KaTeX." },
         "askConfidence": { "type": "boolean", "description": "Ask how sure they are (1 to 10) before they answer." },
-        "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." }
+        "askThinking": { "type": "boolean", "description": "Show an optional think-out-loud field." },
+        "surprise": { "type": "boolean", "description": "Only for the one surprise review question your prompt names: its answer counts on that earlier unit." }
     });
     match types {
         QuestionTypes::MultipleChoice => {

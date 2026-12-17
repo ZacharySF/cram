@@ -21,8 +21,9 @@ page and on a finished quiz's results, one per unit the quiz touched.
   count one step higher. A mock exam's questions count one more again. A "Quiz me" quiz counts at the step it was
   written for, and a question CRAM made counts at the step it was made at.
 - **Chat question cards.** A card with a key counts once, on each unit its chat is on (a card CRAM made counts on its
-  own unit only). A choice card counts at step 1, a typed card at step 2. Explain-back and stuck replies can't be
-  graded, so they don't count.
+  own unit only, and the tutor's surprise review question on its older unit; see "Tutor habits" in
+  docs/architecture.md). A choice card counts at step 1, a typed card at step 2. Explain-back and stuck replies can't
+  be graded, so they don't count.
 - **Card reviews.** The first review of a card on a given day counts, at step 1 (a problem card at step 2). Any grade but
   Again is right. A missed review needs no twin, because FSRS brings the card back by itself.
 - **Right** means fully right. Half right, partly right, "Not sure" and "I don't know" count as not yet.

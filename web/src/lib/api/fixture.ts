@@ -141,6 +141,18 @@ const LEARNING_CATALOG: LearningCatalog = {
 		{ id: 'noTimers', name: 'No timers', does: 'no countdowns' },
 		{ id: 'focus', name: 'Focus mode', does: 'one thing at a time' }
 	],
+	habits: [
+		{ id: 'askFirst', name: 'Ask before teaching', does: 'Quick answer or a lesson: you say' },
+		{ id: 'checkFirst', name: 'Check what you know first', does: 'Questions before any teaching' },
+		{ id: 'oneQuestion', name: 'One question at a time', does: 'One question, then it stops' },
+		{ id: 'fiveKinds', name: 'Five kinds of questions', does: 'Predict, why, flaw, apply, connect' },
+		{ id: 'newAngle', name: 'Re-test from a new angle', does: 'Asked again another way after a fix' },
+		{ id: 'surpriseReview', name: 'Surprise review', does: 'An older unit drops in now and then' },
+		{ id: 'teachBack', name: 'Level 5: teach it back', does: 'Edge case, then explain it back' },
+		{ id: 'mixedTest', name: 'Final mixed test', does: 'Checkpoints: one per part + a joiner' },
+		{ id: 'mistakeMemory', name: 'Mistake memory', does: 'Starts from what you got wrong' },
+		{ id: 'noFlattery', name: 'No flattery', does: '“Not quite” and the gap, no praise' }
+	],
 	maxRules: 8,
 	maxRuleChars: 120
 };
@@ -3694,7 +3706,17 @@ export function createFixture(): Api {
 		return clone(p);
 	};
 	const tweaksOf = (r: RecipeId) => ({ ...LEARNING_CATALOG.recipes.find((x) => x.id === r)!.tweaks });
-	const newProfile = (recipe: RecipeId): LearningProfile => ({ recipe, tweaks: tweaksOf(recipe), rules: [], comfort: [], devilsAdvocate: true, strictness: 55, kept: [], updatedAt: now() });
+	const newProfile = (recipe: RecipeId): LearningProfile => ({
+		recipe,
+		tweaks: tweaksOf(recipe),
+		rules: [],
+		comfort: [],
+		devilsAdvocate: true,
+		habits: LEARNING_CATALOG.habits.map((h) => h.id).filter((h) => h !== 'checkFirst'),
+		strictness: 55,
+		kept: [],
+		updatedAt: now()
+	});
 	// `?learning=deep`: Deep notes with a rule, as after the deck
 	if (new URLSearchParams(location.search).get('learning') === 'deep') learning = { ...newProfile('deep'), rules: ['Always show a picture first'] };
 
@@ -4528,6 +4550,15 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('Nothing to fix right now: no twin is ready.');
 		},
+		// the demo records no first tries, so mistake memory stays empty
+		async mistakes() {
+			await tick();
+			return [];
+		},
+		async forgetMistake() {
+			await tick();
+			throw new Error('That mistake is already gone.');
+		},
 		async quizAtLevel(uid) {
 			const u = db.units.find((x) => x.id === uid);
 			if (!u) throw new Error('That unit no longer exists.');
@@ -5215,6 +5246,7 @@ export function createFixture(): Api {
 			if (rules) p.rules = rules;
 			if (b.comfort) p.comfort = [...new Set(b.comfort)];
 			if (b.devilsAdvocate != null) p.devilsAdvocate = b.devilsAdvocate;
+			if (b.habits) p.habits = LEARNING_CATALOG.habits.map((h) => h.id).filter((h) => b.habits!.includes(h));
 			if (b.strictness != null) p.strictness = b.strictness;
 			return learningChanged(p);
 		},

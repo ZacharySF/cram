@@ -210,6 +210,9 @@ struct Answered<'a> {
     sure: bool,
     /// What a twin of a miss is made from; `None` for card reviews, which need none.
     base: Option<Question>,
+    /// What they answered, as stored, and the grader's feedback: what mistake memory keeps of a miss.
+    said: String,
+    feedback: String,
 }
 
 /// Records a first try (a second answer to the same question is ignored), applies the rule to the unit, and queues
@@ -270,10 +273,14 @@ fn insert_try(c: &Connection, a: Answered, clk: Clock) -> ApiResult<Option<Inser
     let done = |queued| Ok(Some(Inserted { id: id.clone(), right: a.right, queued }));
     let Some(base) = &a.base else { return done(false) };
     if !a.right {
+        if twin_of.is_none() {
+            crate::habits::note_miss(c, a.unit_id, &id, base, &a.said, &a.feedback)?;
+        }
         queue_twin(c, a.unit_id, base, demand, twin_of.as_ref().unwrap_or(&id), 0)?;
         return done(true);
     }
     if let Some(root) = &twin_of {
+        crate::habits::fixed(c, root)?;
         let all = tries(c, a.unit_id)?;
         let sure_miss = all.iter().any(|t| t.id == *root && t.sure);
         let rights = all.iter().filter(|t| t.right && t.twin_of.as_ref() == Some(root)).count();
@@ -315,6 +322,8 @@ pub fn record_quiz(c: &Connection, q: &Quiz) -> ApiResult<bool> {
             right: rule::right(score),
             sure: a.confidence == Some(Confidence::Sure),
             base: Some(question.clone()),
+            said: a.response.clone(),
+            feedback: a.feedback.clone(),
         };
         let Some(new) = insert_try(c, answered, clk)? else { continue };
         queued |= new.queued;
@@ -343,6 +352,8 @@ pub fn record_review(c: &Connection, card: &Card, log: &ReviewLog) -> ApiResult<
         right: rule::review_right(log.rating),
         sure: log.confidence == Some(Confidence::Sure),
         base: None,
+        said: String::new(),
+        feedback: String::new(),
     };
     record(c, answered, clk).map(|_| ())
 }
@@ -370,7 +381,8 @@ fn widget_question(w: &Widget, key: &str, why: &str, unit_id: &str) -> Question 
 }
 
 /// A chat question card was answered and graded (`correct` is `None` when it can't be judged): a first try on each of
-/// its chat's units (a made card: on its own unit). Answers whether CRAM made the card, which the tutor isn't waiting on.
+/// its chat's units (a made card: on its own unit; a surprise review: on its older unit). Answers whether CRAM made the
+/// card, which the tutor isn't waiting on.
 pub async fn answered_widget(app: &AppRef, m: &ChatMessage, correct: Option<bool>) -> bool {
     let Some(w) = m.widget.clone() else { return false };
     let chat_id = m.chat_id.clone();
@@ -379,9 +391,10 @@ pub async fn answered_widget(app: &AppRef, m: &ChatMessage, correct: Option<bool
         .call(move |c| {
             let made = made(c, &w.id)?;
             let Some(right) = correct else { return Ok((made.is_some(), false)) };
-            let units = match &made {
-                Some(m) => vec![m.unit_id.clone()],
-                None => db::chat(c, &chat_id)?.chat.unit_ids,
+            let units = match (&made, crate::habits::surprise_unit(c, &w.id)?) {
+                (Some(m), _) => vec![m.unit_id.clone()],
+                (None, Some(older)) => vec![older],
+                (None, None) => db::chat(c, &chat_id)?.chat.unit_ids,
             };
             let (key, why) = db::widget_key(c, &w.id)?.unwrap_or_default();
             let clk = clock();
@@ -399,6 +412,8 @@ pub async fn answered_widget(app: &AppRef, m: &ChatMessage, correct: Option<bool
                     right,
                     sure: w.reply.as_ref().and_then(|r| r.confidence) == Some(Confidence::Sure),
                     base: Some(widget_question(&w, &key, &why, &unit_id)),
+                    said: w.reply.as_ref().map(|r| r.answer.clone()).unwrap_or_default(),
+                    feedback: String::new(),
                 };
                 queued |= record(c, answered, clk)?;
             }

@@ -8,16 +8,25 @@
 	import { isCrunch } from '#lib/model.ts';
 	import { examLine, status } from '#lib/plan.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { pct } from '#lib/format.ts';
 
 	/**
 	 * Exam prep: the exam as a road of topics (TopicRoad), the plan's status above it, a compact readiness gauge beside
-	 * it, and how memory is holding (InsightsContent). Crunch mode shows its own plan in place of the road.
+	 * it, and how memory is holding (InsightsContent), folded shut under a one-line summary. Crunch mode shows its own
+	 * plan in place of the road.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const plan = $derived(store.plan);
 	const examPassed = $derived(g.course.examAt !== null && g.course.examAt < Date.now());
 	const line = $derived(plan.value && !isCrunch(plan.value.mode) ? status(plan.value, examPassed, comfort.calm) : null);
+	/** the folded memory section's one line: recall now and the week's reviews, once insights are in */
+	const memoryLine = $derived.by(() => {
+		const v = store.insights.value;
+		if (!v) return 'Memory';
+		const now = v.forecast[0]?.recall;
+		return ['Memory', now === undefined ? null : `recall ${pct(now)}`, `${v.dueWeek} ${v.dueWeek === 1 ? 'review' : 'reviews'} this week`].filter(Boolean).join(' · ');
+	});
 </script>
 
 <svelte:head><title>Exam prep · {g.course.title}</title></svelte:head>
@@ -45,7 +54,10 @@
 		</aside>
 	</div>
 
-	<div class="progress"><InsightsContent {store} /></div>
+	<details class="progress">
+		<summary class="dx-label">{memoryLine}</summary>
+		<InsightsContent {store} />
+	</details>
 </section>
 
 <style>
@@ -68,7 +80,7 @@
 	}
 	.main {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 240px;
+		grid-template-columns: minmax(0, 1fr) 264px;
 		align-items: start;
 		gap: 24px;
 	}
@@ -103,6 +115,13 @@
 	.progress {
 		padding-block-start: 14px;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	.progress summary {
+		cursor: pointer;
+		color: var(--dx-ink-3);
+	}
+	.progress[open] summary {
+		margin-block-end: 14px;
 	}
 	@media (max-width: 760px) {
 		.page {

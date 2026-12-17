@@ -100,7 +100,7 @@
 	}
 	.counts {
 		display: flex;
-		gap: 16px;
+		gap: 14px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -114,6 +114,7 @@
 	}
 	.counts .dx-label {
 		display: inline-flex;
+		white-space: nowrap;
 		align-items: center;
 		gap: 6px;
 	}

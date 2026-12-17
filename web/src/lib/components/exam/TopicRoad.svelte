@@ -15,7 +15,7 @@
 
 	/**
 	 * The exam as a road of topics: every unit in course order, a checkpoint closing each chapter, each stop in its
-	 * readiness band (solid strong, dotted shaky, outline not started), you on the unit the plan is on now. Every stop is
+	 * readiness band (solid strong, dotted shaky, outline not started), the road solid out of every started stop, you on the unit the plan is on now. Every stop is
 	 * a button; picking one opens its actions below the road. Arrow keys walk the road, Esc closes the panel.
 	 */
 	let { store, plan }: { store: CourseStore; plan: Plan | null } = $props();
@@ -33,6 +33,8 @@
 	let width = $state(1000);
 	const per = $derived(Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / 124) + 1)));
 	const slots = $derived(rows(all.length, per));
+	/** room between two stops in a row, which a chapter label may not overrun into the next stop's you marker */
+	const gap = $derived((width - 2 * PAD) / (per - 1));
 	const x = (col: number) => PAD + (col * (width - 2 * PAD)) / (per - 1);
 	const y = (row: number) => TOP + row * ROW;
 	const height = $derived(y(slots.length ? slots[slots.length - 1].row : 0) + 70);
@@ -96,14 +98,14 @@
 		<div class="road" bind:clientWidth={width} style:block-size={`${height}px`}>
 			<svg {width} {height} aria-hidden="true">
 				{#each all.slice(0, -1) as _, i (i)}
-					<path class="seg" class:odd={chapterNo[i + 1] % 2 === 1} class:behind={you >= 0 && i < you} d={seg(i)} />
+					<path class="seg" class:odd={chapterNo[i + 1] % 2 === 1} class:solid={road.solid[i]} d={seg(i)} />
 				{/each}
 			</svg>
 			<ul class="stops" aria-label="Exam roadmap, a stop per topic">
 				{#each all as s, i (s.kind === 'unit' ? s.unitId : `cp:${s.chapter}`)}
 					{@const at = slots[i]}
 					<li style:inset-inline-start={`${x(at.col)}px`} style:inset-block-start={`${y(at.row)}px`}>
-						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1} class:edge={at.col === per - 1} title={chapterName(s.chapter)}>{chapterName(s.chapter)}</span>{/if}
+						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1} style:max-inline-size={`${at.col === per - 1 ? 112 : Math.min(180, gap - 16)}px`} title={chapterName(s.chapter)}>{chapterName(s.chapter)}</span>{/if}
 						<button
 							type="button"
 							class="stop dx-dith {s.state}"
@@ -199,7 +201,7 @@
 	.seg.odd {
 		stroke: var(--dx-ink-3);
 	}
-	.seg.behind {
+	.seg.solid {
 		stroke: var(--dx-accent);
 		stroke-width: 3;
 		stroke-dasharray: none;
@@ -221,14 +223,10 @@
 		inset-inline-start: 0;
 		justify-self: start;
 		inset-block-end: calc(100% + 2px);
-		max-inline-size: 180px;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		color: var(--dx-ink-2);
-	}
-	.chapter.edge {
-		max-inline-size: 112px;
 	}
 	.chapter.odd {
 		color: var(--dx-ink-3);

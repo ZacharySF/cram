@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick } from 'svelte';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Square from '@lucide/svelte/icons/square';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
@@ -8,66 +8,64 @@
 	import X from '@lucide/svelte/icons/x';
 	import Loader from '#lib/dx/Loader.svelte';
 	import EffortChip from './EffortChip.svelte';
-	import type { ChatSession } from './chat-session.svelte.ts';
-	import { ROLE_LABEL } from '#lib/model.ts';
+	import ListenView from './ListenView.svelte';
+	import { ChatSession } from './chat-session.svelte.ts';
+	import type { Compose } from './compose.svelte.ts';
+	import { filled, listen, voiceLevel, type ListenEvent, type ListenPhase } from './listen.ts';
 	import { MAX_PICTURES, picturesIn } from '#lib/pictures.ts';
 	import { Speech } from '#lib/speech/speech.svelte.ts';
 
 	/**
-	 * A chat's message box, pinned at the foot of the dock's ChatView and of the Cat tutor's stage: Enter sends, Shift
-	 * Enter breaks the line, Stop while the agent works, the effort chip under it. Pictures come in by pasting, by
-	 * dropping them on the chat (the view hands drops to the session) or with the picture button (the camera on a
-	 * phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus.
+	 * A chat's message box, pinned at the foot of the dock's ChatView, of a new chat (NewChatView) and of the Cat tutor's
+	 * stage: Enter sends, Shift Enter breaks the line, Stop while the agent works, the effort chip under it. Pictures
+	 * come in by pasting, by dropping them on the chat (the view hands drops to the session) or with the picture button
+	 * (the camera on a phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus.
 	 *
-	 * Send fills the box's right edge; the mic sits under it on the effort row. The mic dictates into the box (`Speech`, as
-	 * New course hears): the words arrive in the box as they are heard, after what was already typed, and the box
-	 * is the mic's while it listens; a second tap stops. Sending stops it too. Where this computer can't hear
-	 * (whisper.cpp or ffmpeg missing), the mic says what to install.
+	 * Send fills the box's right edge; the mic sits under it on the effort row. The mic opens the full-screen listening
+	 * view (ListenView) on the one speech engine (`Speech`, as New course hears): Done puts what it heard after what
+	 * was already typed, the cursor at the end, ready to edit or send; Cancel discards it. Where this computer can't
+	 * hear (whisper.cpp or ffmpeg missing), the mic says what to install.
 	 */
-	let { session, el = $bindable(), onsent }: { session: ChatSession; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
+	let { session, el = $bindable(), onsent }: { session: Compose; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
-	const chat = $derived(session.chat);
 	const full = $derived(session.pictures.length + session.preparing >= MAX_PICTURES);
 	let picker = $state<HTMLInputElement>();
 
-	// dictation: `base` is the box's words before the ones still arriving; `heed` is off once the words go elsewhere
-	let base = '';
-	let heed = $state(false);
+	// ── dictation, full screen: the sentences heard since the mic opened go into the box on Done
+	let phase = $state<ListenPhase>('idle');
+	let said = $state<string[]>([]);
 	/** The mic's error or install hint is showing (after a tap, until OK). */
 	let noticed = $state(false);
 	const speech = new Speech((s) => {
-		if (!heed) return;
-		base = joined(base, s);
-		write();
+		if (phase === 'listening' || phase === 'transcribing') said.push(s);
 	});
-	const dictating = $derived(speech.listening || speech.preparing);
-	const clock = $derived(`${Math.floor(speech.seconds / 60)}:${String(speech.seconds % 60).padStart(2, '0')}`);
-
-	function joined(...parts: string[]): string {
-		return parts
-			.map((p) => p.trim())
-			.filter(Boolean)
-			.join(' ');
-	}
-
-	function write() {
-		session.text = joined(base, speech.arriving);
-	}
-
-	// the words still arriving show in the box as they come
-	$effect(() => {
-		speech.arriving;
-		untrack(() => heed && write());
-	});
+	const level = $derived(voiceLevel(speech));
 
 	// another chat, or leaving: the mic stops and late words go nowhere
 	$effect(() => {
 		session;
 		void speech.probe();
 		return () => {
-			heed = false;
+			phase = 'idle';
 			speech.close();
 		};
+	});
+
+	async function step(event: ListenEvent) {
+		phase = listen(phase, event, speech);
+		if (phase === 'cancelled') phase = 'idle';
+		if (phase !== 'filled') return;
+		session.text = filled(session.text, said, '');
+		phase = 'idle';
+		await tick();
+		el?.focus();
+		el?.setSelectionRange(session.text.length, session.text.length);
+	}
+	// Done pressed: the view waits until the last words are written down
+	$effect(() => {
+		if (phase !== 'transcribing') return;
+		void [speech.listening, speech.preparing, speech.status, speech.arriving];
+		void step('settled');
 	});
 
 	function mic() {
@@ -75,25 +73,28 @@
 			noticed = true;
 			return;
 		}
-		if (dictating) return speech.stop();
-		base = session.text;
-		heed = true;
+		said = [];
 		noticed = true;
 		speech.start();
-		el?.focus();
+		void step('open');
+	}
+	function done() {
+		speech.stop();
+		void step('done');
+	}
+	function cancel() {
+		speech.close();
+		void step('cancel');
 	}
 
 	async function send(e?: SubmitEvent) {
 		e?.preventDefault();
-		if (session.ready && !session.sending) {
-			heed = false;
-			speech.close();
-		}
 		if (await session.send()) onsent?.();
 	}
 
 	/** A pasted picture (a screenshot, a copied photo) joins the draft; pasted words paste as usual. */
 	function paste(e: ClipboardEvent) {
+		if (!session.takesPictures) return;
 		const data = e.clipboardData;
 		const listed = picturesIn(data?.files);
 		// some browsers list a pasted picture only among the items
@@ -118,7 +119,7 @@
 <form class="compose" onsubmit={send}>
 	{#if session.sendError}<div class="dx-error" role="alert"><span>Didn’t send: {session.sendError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	{#if session.pictureError}<div class="dx-error" role="alert"><span>{session.pictureError}</span><button type="button" class="dx-link" onclick={() => (session.pictureError = null)}>OK</button></div>{/if}
-	{#if noticed && speech.error}<div class="note" role="note"><span>{@render words(speech.error)}</span><button type="button" class="dx-link" onclick={() => (noticed = false)}>OK</button></div>{/if}
+	{#if noticed && phase === 'idle' && speech.error}<div class="note" role="note"><span>{@render words(speech.error)}</span><button type="button" class="dx-link" onclick={() => (noticed = false)}>OK</button></div>{/if}
 	{#if session.pictures.length || session.preparing}
 		<ul class="pics" aria-label="Pictures to send">
 			{#each session.pictures as p, i (p.id)}
@@ -133,37 +134,25 @@
 		</ul>
 	{/if}
 	<div class="field" class:over={session.dragging}>
-		<button
-			type="button"
-			class="dx-icon attach"
-			aria-label="Add a picture"
-			title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'}
-			disabled={session.locked || full}
-			onclick={() => picker?.click()}><ImagePlus /></button
-		>
-		<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />
+		{#if session.takesPictures}
+			<button
+				type="button"
+				class="dx-icon attach"
+				aria-label="Add a picture"
+				title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'}
+				disabled={session.locked || full}
+				onclick={() => picker?.click()}><ImagePlus /></button
+			>
+			<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />
+		{/if}
 		<textarea
 			bind:this={el}
 			bind:value={session.text}
 			rows="1"
-			readonly={speech.listening || !!speech.arriving}
-			placeholder={speech.listening
-				? 'Listening…'
-				: session.agentOff
-				? 'The agents are off'
-				: session.locked
-					? 'Answer the question above first'
-					: session.lessonWaits
-						? 'Or tell the tutor what’s unclear'
-						: session.working
-							? 'Add a follow-up (sent when it’s done)'
-							: chat.excerpt && !session.messages.length
-								? 'What do you want to know about this passage?'
-								: `Ask the ${ROLE_LABEL[chat.role].toLowerCase()}…`}
+			placeholder={session.agentOff ? 'The agents are off' : session.locked ? 'Answer the question above first' : session.hint}
 			aria-label="Message"
 			disabled={session.locked}
 			onpaste={paste}
-			oninput={() => (base = session.text)}
 			onkeydown={(e) => {
 				if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 					e.preventDefault();
@@ -171,7 +160,7 @@
 				}
 			}}
 		></textarea>
-		{#if session.working}
+		{#if session instanceof ChatSession && session.working}
 			<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={() => session.stop()}><Square /></button>
 		{/if}
 		<div class="keys">
@@ -179,32 +168,30 @@
 		</div>
 	</div>
 	<div class="under">
-		{#if !session.agentOff}<EffortChip {chat} store={session.store} />{/if}
+		{#if !session.agentOff}<EffortChip {session} />{/if}
 		<span class="end">
-			{#if heed && (speech.listening || speech.status)}
-				<span class="heard" aria-live="polite">
-					{#if speech.listening}<i class="dot" aria-hidden="true"></i>Listening <span class="time">{clock}</span>{:else}{speech.status}{/if}
-				</span>
-			{/if}
 			{#if speech.supported}
 				<button
 					type="button"
 					class="key mic"
-					class:live={speech.listening}
+					class:live={phase !== 'idle'}
 					class:off={speech.unavailable}
-					style:--lv={speech.local ? Math.min(1, speech.loudness * 8) : speech.arriving ? 0.8 : 0.4}
-					aria-pressed={dictating}
-					aria-label={dictating ? 'Stop dictating' : speech.unavailable ? 'Dictation isn’t set up on this computer' : 'Dictate'}
-					title={dictating ? 'Stop dictating' : speech.unavailable ? (speech.error ?? 'Dictation isn’t set up') : 'Dictate into the box'}
+					style:--lv={level}
+					aria-label={speech.unavailable ? 'Dictation isn’t set up on this computer' : 'Dictate'}
+					title={speech.unavailable ? (speech.error ?? 'Dictation isn’t set up') : 'Dictate: talk, then Done puts the words in the box'}
 					disabled={session.locked}
 					onclick={mic}
 				>
-					{#if speech.preparing}<Loader kind="pulse" size={12} label="Getting the mic ready" />{:else if speech.unavailable}<MicOff />{:else}<Mic />{/if}
+					{#if speech.unavailable}<MicOff />{:else}<Mic />{/if}
 				</button>
 			{/if}
 		</span>
 	</div>
 </form>
+
+{#if phase === 'listening' || phase === 'transcribing'}
+	<ListenView {speech} {said} {level} {phase} ondone={done} oncancel={cancel} />
+{/if}
 
 <style>
 	.compose {
@@ -345,14 +332,21 @@
 		color: var(--dx-ink-3);
 		cursor: default;
 	}
-	/* the accent only once there is something to send */
-	.send:not(:disabled) {
+	/* the arrow drawn heavier than other icons, readable while there is nothing to send too */
+	.send :global(svg) {
+		stroke-width: 2.6;
+	}
+	.send:disabled {
+		color: var(--dx-ink-2);
+	}
+	/* the accent only once there is something to send, the arrow in the near-black made for accent fills */
+	.send:not(:disabled),
+	.send:not(:disabled):hover {
 		background: var(--dx-chat);
-		color: var(--dx-chat-ink);
+		color: var(--dx-on-accent);
 	}
 	.send:not(:disabled):hover {
 		background: color-mix(in oklch, var(--dx-chat) 85%, var(--dx-ink));
-		color: var(--dx-chat-ink);
 	}
 	/* the mic, on the effort row, under Send: same width, lined up with Send's right edge */
 	.mic {
@@ -405,36 +399,6 @@
 		font-size: 11.5px;
 		color: var(--dx-ink);
 		overflow-wrap: anywhere;
-	}
-	/* how the dictation goes, at the far end under the mic */
-	.heard {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 12.5px;
-		color: var(--dx-ink-3);
-	}
-	.heard .time {
-		font-family: var(--dx-mono);
-		font-size: 11.5px;
-		font-variant-numeric: tabular-nums;
-	}
-	.dot {
-		inline-size: 6px;
-		block-size: 6px;
-		border-radius: 999px;
-		background: var(--dx-chat);
-		animation: beat 1.2s ease-in-out infinite;
-	}
-	@keyframes beat {
-		50% {
-			opacity: 0.3;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.dot {
-			animation: none;
-		}
 	}
 	/* a size container, so the effort chip's popover can be no wider than the composer */
 	.under {

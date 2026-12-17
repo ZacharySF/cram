@@ -33,7 +33,6 @@
 	import Bell from '#lib/components/bell/Bell.svelte';
 	import QuizSheet from '#lib/components/QuizSheet.svelte';
 	import Dock from '#lib/components/dock/Dock.svelte';
-	import NewChatSheet from '#lib/components/dock/NewChatSheet.svelte';
 	import { EDGE_BASE, edgeGlow } from '#lib/components/dock/edge.ts';
 	import HowLong from '#lib/components/crunch/HowLong.svelte';
 	import WhatsNext from '#lib/components/WhatsNext.svelte';
@@ -478,7 +477,6 @@
 </div>
 
 {#if ui.quizSheet && ui.quizSheet.courseId === id}<QuizSheet {store} />{/if}
-{#if ui.newChat && ui.newChat.courseId === id}<NewChatSheet {store} />{/if}
 {#if ui.howLong === id}<HowLong {store} />{/if}
 {#if choosing}<WhatsNext {store} here={onScreen} anchor={ui.dock.phone ? anchors.top : anchors.rail} onclose={() => (ui.whatsNext = null)} />{/if}
 

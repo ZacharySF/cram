@@ -38,7 +38,7 @@ test('nothing is created until there is a first message', () => {
 	const d = { role: 'tutor' as const, unitIds: ['u1'] };
 	assert.equal(startBody('c', d, ''), null);
 	assert.equal(startBody('c', d, '   \n'), null);
-	assert.deepEqual(startBody('c', d, '  why?  ', 'high'), { courseId: 'c', role: 'tutor', unitIds: ['u1'], message: 'why?', effort: 'high' });
+	assert.deepEqual(startBody('c', d, '  why?  ', 'max'), { courseId: 'c', role: 'tutor', unitIds: ['u1'], message: 'why?', effort: 'max' });
 });
 
 test('the first message goes to the role and units picked in the draft', () => {

@@ -73,7 +73,7 @@ fn qpdf_string(s: &str) -> String {
         (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()).collect();
     match bytes.strip_prefix(&[0xfe, 0xff]) {
         Some(utf16) => {
-            let units: Vec<u16> = utf16.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            let units: Vec<u16> = utf16.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
             String::from_utf16_lossy(&units)
         }
         None => bytes.iter().map(|&b| char::from(b)).collect(),

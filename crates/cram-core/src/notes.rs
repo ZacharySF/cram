@@ -184,7 +184,10 @@ impl Parser {
 
     fn push(&mut self, at: usize, block: Block) -> Result<(), String> {
         match self.part.as_mut() {
-            Some(p) => Ok(p.blocks.push(block)),
+            Some(p) => {
+                p.blocks.push(block);
+                Ok(())
+            }
             None => Err(format!(
                 "Line {at}: a block sits before the first part; start a part with `## Title {{goals 1}}` first."
             )),
@@ -792,7 +795,7 @@ int main() { int a = 4; bump(a); std::cout << a; }
 
     #[test]
     fn quotes_are_found_through_a_messy_text_layer() {
-        let page = "Instead we can use the method of implicit differ-\nentiation. This consists\nof  differentiating both sides of the equation with respect to x and then solving the resul­ting “equation” for y9.";
+        let page = "Instead we can use the method of implicit differ-\nentiation. This consists\nof  differentiating both sides of the equation with respect to x and then solving the resul\u{AD}ting “equation” for y9.";
         assert!(quote_on(page, "the method of implicit differentiation"));
         assert!(quote_on(page, "differentiating both sides of the equation"));
         assert!(quote_on(page, "solving the resulting \"equation\""));

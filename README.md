@@ -209,7 +209,7 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 | Role | Does | Tools |
 | --- | --- | --- |
 | Builder | Reads the sources, designs units and prerequisites, seeds cards | `course_overview` `create_units` `link_prereqs` `update_unit` `add_link` `add_cards` … |
-| Tutor | Teaches one unit: probe, predict, check, explain back, worked examples | `unit_detail` `learner_profile` `ask_learner` `add_cards` `update_card` `make_quiz` … |
+| Tutor | Teaches one unit: probe, predict, check, explain back, worked examples | `unit_detail` `learner_profile` `ask_learner` `new_question` `add_cards` `update_card` `make_quiz` … |
 | Guide | Answers anything about the course and can change anything; every branch is a Guide | all of the above |
 | Quiz writer | Plans an Auto quiz (one point per distinct thing to test), then writes questions against the objectives and your sources, of the kinds the course's question types allow | `plan_questions` `submit_questions` |
 | Priming writer | Writes the Find what you know questions, three per unit | `submit_priming_questions` |

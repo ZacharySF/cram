@@ -283,8 +283,8 @@ for, so it adapts by itself.
 | POST `/units/:id/level` | `LevelMove` (`up` = Move up anyway, `stay` = Stay here, `release`) → `UnitLevel` |
 | POST `/units/:id/level/fix` | → `Quiz`: Ready, made of the unit's ready twins (409 when none is ready) |
 | POST `/units/:id/level/quiz` | → `Quiz`: "Quiz me", five questions written at the unit's next step |
-| GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this) and at which step |
-| POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis` → `Question` / `ChatMessage`: New one like this, answered once it is made, checked and put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
+| GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this), at which step and which way |
+| POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis {way: same \| harder \| combo \| exam}` → `Question` / `ChatMessage`: New one like this, answered once it is taken from the spares or made and checked, then put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
@@ -529,9 +529,9 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   cited sections, and the learner's ask, and answers with `submit_card` (`read` only, `--thinking low`, at most 2 at
   once); the card is checked (a front, a back unless cloze, every cloze blank closed and filled, figures that draw, not
   the card unchanged) with two chances to fix it, and nothing is saved. The **question maker** (`levels/maker.rs`,
-  prompts `question_maker.md` and `solver.md`) writes one twin with `submit_question` (10 min), has a second process
-  solve it blind with `submit_solution` (5 min), and throws out a disagreement and writes once more (see
-  [levels.md](levels.md)).
+  prompts `question_maker.md` and `solver.md`) writes one question (a twin, a combo with a linked unit, an exam-style
+  one, or a fresh spare) with `submit_question` (10 min), has a second process solve it blind with `submit_solution`
+  (5 min), and throws out a disagreement and writes once more (see [levels.md](levels.md)).
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
@@ -575,6 +575,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `start_unit` `{unitId}` | tutor | Marks the unit started. |
 | `attach_unit` `{unitId}` | tutor | Links this chat to the unit it teaches (a Tutor started without one), so its cards, mastery and checkpoint land there; a chat still called "Tutor" takes the unit's name. Only units of the chat's course. |
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
+| `new_question` `{unitId, harder?}` | tutor | A checked question from the levels bank (a spare, else made now; see [levels.md](levels.md)) at the unit's current step or the next, asked as a card and answered like `ask_learner`. Refused like `ask_learner` while teaching is owed. |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
 | `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |

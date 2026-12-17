@@ -1092,9 +1092,20 @@ export type LevelMove = {
  *  made from, or the new card's message. Progress streams meanwhile (`QuizProgress`, a chat note updated in place).
  */
 export type LikeThis = {
-	/**  The next level's demand instead of the same level. */
-	harder: boolean,
+	/**  Which maker: the same step, the next step, a combo with a linked unit, or exam style. */
+	way: LikeWay,
 };
+
+/**  Which maker a "New one like this" uses (the ⋯ on a question, or the tutor's `new_question`). */
+export type LikeWay = 
+/**  The same step, new numbers or setting. */
+"same" | 
+/**  The next step's demand. */
+"harder" | 
+/**  This unit together with one it builds on or leads to on the map; at the next step's demand. */
+"combo" | 
+/**  In the style of the course's past exams (or the textbook's end-of-section exercises); at step 4 or 5. */
+"exam";
 
 /**
  *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
@@ -1118,6 +1129,8 @@ export type MadeQuestion = {
 	level: number,
 	/**  A twin of a miss (else a "New one like this"). */
 	twin: boolean,
+	/**  How a "New one like this" was made (`Same` for a twin). */
+	way: LikeWay,
 };
 
 /**  The signed-in account (`GET /v1/me` on the share service). */

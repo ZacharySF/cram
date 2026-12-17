@@ -23,7 +23,7 @@
 	import { touched } from '#lib/levels.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Answer, AnswerPass, MadeQuestion, Question } from '#lib/api/bindings.ts';
+	import type { Answer, AnswerPass, LikeWay, MadeQuestion, Question } from '#lib/api/bindings.ts';
 	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
 	import { studies } from '#lib/options.ts';
 	import { minutes, pct } from '#lib/format.ts';
@@ -248,18 +248,19 @@
 			() => {}
 		);
 	});
+	const MADE: Record<LikeWay, string> = { same: 'New', harder: 'Harder', combo: 'Combo', exam: 'Exam style' };
 	const tag = (qq: Question) => {
 		const m = made.find((x) => x.questionId === qq.id);
-		return m ? `${m.twin ? 'Twin' : 'New'} · Level ${m.level} · checked` : '';
+		return m ? `${m.twin ? 'Twin' : MADE[m.way]} · Level ${m.level} · checked` : '';
 	};
-	async function like(harder: boolean) {
+	async function like(way: LikeWay) {
 		const from = q?.id;
 		if (!from || making) return;
 		making = from;
 		madeNote = null;
 		void store.progressOf(qid).load();
 		try {
-			await api.likeQuestion(qid, from, { harder });
+			await api.likeQuestion(qid, from, { way });
 			await res.load();
 			madeNote = { from, text: 'Added as the next question', failed: false };
 		} catch (e) {

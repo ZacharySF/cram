@@ -233,12 +233,12 @@
 		font-size: 16px;
 	}
 	.said dd {
-		color: var(--dx-ink-3);
+		color: var(--dx-wrong-ink);
 		text-decoration: line-through;
-		text-decoration-color: var(--dx-line-3);
+		text-decoration-color: var(--dx-wrong);
 	}
 	.answer dd {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
 	}
 	.why {
 		font-size: 15px;

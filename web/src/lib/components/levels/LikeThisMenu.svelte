@@ -1,18 +1,34 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import Flag from '@lucide/svelte/icons/flag';
 
 	/**
-	 * The ⋯ on a question: "New one like this" (same step) or "Harder one" (the next step). `pick` starts it; the
-	 * menu is off while one is being made (`busy`) or when there's no agent (`off`, its reason as the title).
+	 * The ⋯ on a question: "New one like this" (same step) or "Harder one" (the next step), and with `onflag` "Flag:
+	 * wrong or unclear" (or "Unflag" once `flagged`). `pick` starts a new one; those two are off while one is being made
+	 * (`busy`) or when there's no agent (`off`, its reason as the title), and gone for a flagged question. Without
+	 * `pick` the menu only flags.
 	 */
-	let { pick, busy = false, off }: { pick: (harder: boolean) => void; busy?: boolean; off?: string } = $props();
+	let {
+		pick,
+		busy = false,
+		off,
+		flagged = false,
+		onflag
+	}: { pick?: (harder: boolean) => void; busy?: boolean; off?: string; flagged?: boolean; onflag?: (flagged: boolean) => void } = $props();
 
 	let open = $state(false);
 	let root: HTMLElement | undefined = $state();
+	const likes = $derived(!!pick && !flagged);
+	const likeOff = $derived(busy || !!off);
 
 	function choose(harder: boolean) {
 		open = false;
-		pick(harder);
+		pick?.(harder);
+	}
+
+	function flag() {
+		open = false;
+		onflag?.(!flagged);
 	}
 
 	function outside(e: PointerEvent) {
@@ -35,19 +51,25 @@
 	<button
 		type="button"
 		class="dots"
+		class:flagged
 		aria-label="More"
 		aria-haspopup="menu"
 		aria-expanded={open}
-		disabled={busy || !!off}
-		title={off ?? (busy ? 'Making one…' : 'New one like this')}
+		disabled={likeOff && !onflag}
+		title={off ?? (busy ? 'Making one…' : onflag ? 'More' : 'New one like this')}
 		onclick={() => (open = !open)}
 	>
-		<Ellipsis size={16} aria-hidden="true" />
+		{#if flagged}<Flag size={14} aria-hidden="true" />{:else}<Ellipsis size={16} aria-hidden="true" />{/if}
 	</button>
 	{#if open}
 		<span class="menu" role="menu">
-			<button type="button" role="menuitem" onclick={() => choose(false)}>New one like this</button>
-			<button type="button" role="menuitem" onclick={() => choose(true)}>Harder one</button>
+			{#if likes}
+				<button type="button" role="menuitem" disabled={likeOff} title={off} onclick={() => choose(false)}>New one like this</button>
+				<button type="button" role="menuitem" disabled={likeOff} title={off} onclick={() => choose(true)}>Harder one</button>
+			{/if}
+			{#if onflag}
+				<button type="button" role="menuitem" onclick={flag}>{flagged ? 'Unflag' : 'Flag: wrong or unclear'}</button>
+			{/if}
 		</span>
 	{/if}
 </span>
@@ -73,6 +95,10 @@
 		color: var(--dx-ink-3);
 		cursor: default;
 	}
+	.dots.flagged {
+		border-color: var(--dx-wrong);
+		color: var(--dx-wrong-ink);
+	}
 	.menu {
 		position: absolute;
 		inset-block-start: calc(100% + 4px);
@@ -95,7 +121,11 @@
 		text-align: start;
 		cursor: pointer;
 	}
-	.menu button:hover,
+	.menu button:disabled {
+		color: var(--dx-ink-3);
+		cursor: default;
+	}
+	.menu button:not(:disabled):hover,
 	.menu button:focus-visible {
 		background: radial-gradient(color-mix(in oklch, var(--dx-accent) 45%, transparent) 0.7px, transparent 1.1px) 0 0 / 3px 3px;
 	}

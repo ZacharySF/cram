@@ -2909,6 +2909,7 @@ export function createFixture(): Api {
 				),
 				current: null,
 				feedback: null,
+				flagged: [],
 				answered: 0,
 				remainingEstimate: 0,
 				planMinutesBefore: learningMinutes(cid),
@@ -3058,6 +3059,28 @@ export function createFixture(): Api {
 		if (r.s.feedback?.question.unitId === unitId) r.s.feedback.question.struggling = f.struggling;
 		changed(r);
 		emit({ type: 'graphChanged', courseId: r.s.courseId });
+		return clone(r.s);
+	}
+
+	/** Flags the question on screen, or takes a flag of this session off. The demo has no writer: the unit's other
+	 * questions go on. */
+	function flagRun(sid: string, qid: string, flagged: boolean): PrimingSession {
+		const r = run(sid);
+		if (flagged) {
+			if (r.s.current?.id !== qid && r.waiting?.q.id !== qid) throw new Error('Only the question on screen can be flagged.');
+			if (r.waiting?.q.id === qid) {
+				r.waiting = null;
+				r.s.feedback = null;
+			}
+			r.asked.add(qid);
+			r.s.flagged = [...r.s.flagged, qid];
+		} else {
+			if (!r.s.flagged.includes(qid)) throw new Error('That question wasn’t flagged in this session.');
+			r.asked.delete(qid);
+			r.s.flagged = r.s.flagged.filter((x) => x !== qid);
+		}
+		refresh(r);
+		changed(r);
 		return clone(r.s);
 	}
 
@@ -3650,9 +3673,11 @@ export function createFixture(): Api {
 	}
 
 	function finalize(q: Quiz) {
-		const graded = q.answers.filter((a) => a.score !== null);
-		const pending = q.answers.some((a) => a.gradedBy === 'pending');
-		const total = q.questions.length;
+		// like the server: flagged questions (wrong or unclear) don't count
+		const flagged = new Set(q.flagged ?? []);
+		const graded = q.answers.filter((a) => a.score !== null && !flagged.has(a.questionId));
+		const pending = q.answers.some((a) => a.gradedBy === 'pending' && !flagged.has(a.questionId));
+		const total = Math.max(1, q.questions.filter((x) => !flagged.has(x.id)).length);
 		q.score = graded.length ? graded.reduce((s, a) => s + (a.score ?? 0), 0) / total : 0;
 		if (!pending && (q.status === 'grading' || q.status === 'done')) {
 			if (q.status === 'grading') seedSureMisses(q);
@@ -4547,6 +4572,23 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('New questions are made by an agent; the demo course has none.');
 		},
+		async flagQuestion(qid, questionId, b) {
+			await tick();
+			const q = quiz(qid);
+			if (q.status !== 'inProgress') throw new Error('Flags change only while the quiz is being taken.');
+			const rest = (q.flagged ?? []).filter((x) => x !== questionId);
+			q.flagged = b.flagged ? [...rest, questionId] : rest;
+			emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+			return clone(q);
+		},
+		async flagWidget(wid, b) {
+			await tick();
+			const m = db.messages.find((x) => x.widget?.id === wid);
+			if (!m?.widget?.reply) throw new Error('Answer the question first; then it can be flagged.');
+			m.widget.flagged = b.flagged;
+			emit({ type: 'chatMessage', message: clone(m) });
+			return clone(m);
+		},
 		async plan(cid) {
 			await tick();
 			return plan(cid);
@@ -4956,6 +4998,10 @@ export function createFixture(): Api {
 		async strugglingPriming(sid, b) {
 			await wait(80);
 			return strugglingRun(sid, b);
+		},
+		async flagPriming(sid, qid, b) {
+			await wait(80);
+			return flagRun(sid, qid, b.flagged);
 		},
 		async ratePriming(sid, b) {
 			await tick();

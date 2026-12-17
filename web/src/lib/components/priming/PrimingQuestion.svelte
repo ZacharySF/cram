@@ -1,11 +1,13 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import Minus from '@lucide/svelte/icons/minus';
+	import X from '@lucide/svelte/icons/x';
 	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import SureRail, { nudge } from '#lib/components/study/SureRail.svelte';
 	import type { PrimingAnswer, PrimingFeedback, PrimingQuestion } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -17,7 +19,8 @@
 	 * not quite, the right choice next to the pick and why, and an optional note on what they knew and didn't (the tutor
 	 * reads it; Enter is a new line there, Ctrl Enter goes on), then Next (Enter). "I'm struggling with this" works on
 	 * both slides and can be taken back: the question is fine, its unit moves up the plan and the tutor starts there.
-	 * `compact` lays it out for a side dock. Keyed by question id, so every question starts fresh.
+	 * The ⋯ beside it flags a bad question ("Flag: wrong or unclear", `onflag`): it goes, never counts and is never
+	 * asked again. `compact` lays it out for a side dock. Keyed by question id, so every question starts fresh.
 	 */
 	let {
 		question: q,
@@ -26,15 +29,17 @@
 		compact = false,
 		onanswer,
 		onnext,
-		onstruggling
+		onstruggling,
+		onflag
 	}: {
 		question: PrimingQuestion;
 		feedback: PrimingFeedback | null;
-		busy: 'answer' | 'next' | 'struggling' | null;
+		busy: 'answer' | 'next' | 'struggling' | 'flag' | null;
 		compact?: boolean;
 		onanswer: (a: PrimingAnswer) => void;
 		onnext: (note: string) => void;
 		onstruggling: (on: boolean) => void;
+		onflag: () => void;
 	} = $props();
 
 	let picked = $state<number | null>(null);
@@ -138,6 +143,7 @@
 			<LifeBuoy size={14} aria-hidden="true" />
 			<span>{q.struggling ? 'Struggling with this unit' : 'I’m struggling with this'}</span>
 		</button>
+		<LikeThisMenu {onflag} />
 	</header>
 
 	<div class="prompt" class:small={!!feedback}><Markdown text={q.prompt} /></div>
@@ -162,7 +168,7 @@
 		</div>
 	{:else}
 		<section class="after" in:dissolve={{ duration: 160 }}>
-			<p class="verdict" class:right={feedback.correct} role="status">
+			<p class="verdict" class:right={feedback.correct} class:wrong={!feedback.correct && !feedback.dontKnow && !feedback.notSure} role="status">
 				{#if feedback.dontKnow}
 					<Minus size={16} aria-hidden="true" /> Not learned yet
 				{:else if feedback.notSure}
@@ -170,7 +176,7 @@
 				{:else if feedback.correct}
 					<Check size={16} aria-hidden="true" /> Right
 				{:else}
-					<Minus size={16} aria-hidden="true" /> Not quite
+					<X size={16} aria-hidden="true" /> Not quite
 				{/if}
 				{#if feedback.sure}<span class="said dx-label">· you said {feedback.sure} / 10</span>{/if}
 			</p>
@@ -328,7 +334,10 @@
 		color: var(--dx-ink-2);
 	}
 	.verdict.right {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
+	}
+	.verdict.wrong {
+		color: var(--dx-wrong-ink);
 	}
 	.said {
 		text-transform: none;

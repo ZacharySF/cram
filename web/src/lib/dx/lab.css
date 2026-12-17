@@ -14,9 +14,15 @@
 	--dx-c: 0.014;
 	--dx-chat: var(--dx-accent);
 	--dx-chat-ink: var(--dx-accent-ink);
-	/* quiz feedback: right and wrong, by hue */
+	/* a right answer is purple and a wrong one orange, in every look and whatever the accent (a purple or orange accent
+	   included): fixed hues, never derived from the palette. Colour never marks it alone: a right one is solid with a
+	   check, a wrong one dashed with a cross. `--dx-right` / `--dx-wrong` fill and outline, the `-ink` ones are text */
 	--dx-right-h: 300;
 	--dx-wrong-h: 55;
+	--dx-right: oklch(0.7 0.17 var(--dx-right-h));
+	--dx-right-ink: oklch(0.82 0.11 var(--dx-right-h));
+	--dx-wrong: oklch(0.74 0.16 var(--dx-wrong-h));
+	--dx-wrong-ink: oklch(0.84 0.11 var(--dx-wrong-h));
 	--dx-ground: oklch(0.07 calc(var(--dx-c) * 0.9) var(--dx-h));
 	--dx-pane: oklch(0.12 var(--dx-c) var(--dx-h) / 0.92);
 	--dx-pane-solid: oklch(0.135 calc(var(--dx-c) * 1.1) var(--dx-h));

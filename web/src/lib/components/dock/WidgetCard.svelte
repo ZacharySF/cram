@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
+	import Flag from '@lucide/svelte/icons/flag';
 	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Button from '#lib/dx/Button.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
@@ -21,7 +22,8 @@
 	 * answer with the tutor's kept key and the card shows it at once: Right or Not quite, the right choice next to
 	 * the pick, and the tutor's why. "I'm stuck" sends no answer but the next rung of help (`rung`: hint, then the
 	 * next step, then the solution), with any work so far. `tellChat` (the tutor's latest open question) adds "Just
-	 * tell me" under it: the tutor explains outright, then asks one check.
+	 * tell me" under it: the tutor explains outright, then asks one check. Once answered, its ⋯ also flags it as wrong
+	 * or unclear (it stops counting toward levels and readiness), and unflags it.
 	 */
 	let { widget, rung = 'hint', tellChat }: { widget: Widget; rung?: StuckRung; tellChat?: string } = $props();
 
@@ -81,6 +83,15 @@
 		}
 	}
 
+	async function flag(on: boolean) {
+		likeError = null;
+		try {
+			await api.flagWidget(widget.id, { flagged: on });
+		} catch (e) {
+			likeError = message(e);
+		}
+	}
+
 	async function send(r: WidgetReply, what: 'answer' | 'stuck') {
 		if (busy) return;
 		busy = what;
@@ -136,16 +147,17 @@
 	<div class="card answered dx-pane" aria-label="Answered question">
 		<div class="head">
 			<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
-			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
+			{#if likeable || widget.reply}<LikeThisMenu pick={likeable ? like : undefined} busy={making} flagged={!!widget.flagged} onflag={widget.reply ? flag : undefined} />{/if}
 		</div>
 		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
+		{#if widget.flagged}<p class="flagline" role="status"><Flag size={13} aria-hidden="true" /> Flagged: doesn’t count</p>{/if}
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
 		{#if reply.stuck}
 			<p class="asked"><LifeBuoy size={14} aria-hidden="true" /> {RUNG[reply.stuck].asked}</p>
 			{#if reply.answer}<div class="given"><Markdown text={code ? asCode(reply.answer) : reply.answer} /></div>{/if}
 		{:else}
 			{#if verdict !== null}
-				<p class="verdict" class:right={verdict} role="status">
+				<p class="verdict" class:right={verdict} class:wrong={!verdict} role="status">
 					{#if verdict}<Check size={16} aria-hidden="true" /> Right{:else}<X size={16} aria-hidden="true" /> Not quite{/if}
 				</p>
 			{:else if !widget.reply}
@@ -242,7 +254,19 @@
 		color: var(--dx-ink-2);
 	}
 	.verdict.right {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
+	}
+	.verdict.wrong {
+		color: var(--dx-wrong-ink);
+	}
+	.flagline {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+		font-family: var(--dx-mono);
+		font-size: 12px;
+		color: var(--dx-wrong-ink);
 	}
 	.why {
 		padding: 8px 10px;

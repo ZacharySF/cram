@@ -30,6 +30,7 @@ mod sheet;
 mod together;
 mod transcribe;
 mod tts;
+mod voice;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;

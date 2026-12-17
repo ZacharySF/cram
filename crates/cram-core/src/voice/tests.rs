@@ -11,9 +11,8 @@ fn prose(n: u32) -> String {
 /// A book of `pages` pages (PDF page 1 first) with `sections` starting at their PDF pages; `short` pages hold only a
 /// figure caption.
 fn book(pages: u32, sections: &[u32], short: &[u32]) -> (PageMap, Vec<String>) {
-    let text: Vec<String> = (1..=pages)
-        .map(|p| if short.contains(&p) { format!("Figure {p}") } else { prose(p) })
-        .collect();
+    let text: Vec<String> =
+        (1..=pages).map(|p| if short.contains(&p) { format!("Figure {p}") } else { prose(p) }).collect();
     let map = PageMap {
         pages,
         texted: pages,
@@ -99,7 +98,7 @@ fn a_book_without_a_page_map_is_sampled_evenly() {
     assert!(ascending_and_unique(&got), "{got:?}");
     assert!(got.iter().all(|p| !short.contains(p)), "{got:?}");
     let gaps: Vec<u32> = got.windows(2).map(|w| w[1] - w[0]).collect();
-    assert!(gaps.iter().all(|&g| g >= 10 && g <= 40), "evenly spread: {got:?}");
+    assert!(gaps.iter().all(|g| (10..=40).contains(g)), "evenly spread: {got:?}");
     assert!(got[0] > 1 && *got.last().unwrap() < 400, "not the very first or last page: {got:?}");
 }
 

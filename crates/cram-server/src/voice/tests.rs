@@ -305,7 +305,8 @@ async fn edits_and_switches_are_kept() {
 
     let empty = patch(&app, course.id.clone(), VoicePatch { card: Some("  ".into()), ..Default::default() }).await;
     assert_eq!(empty.unwrap_err().status, axum::http::StatusCode::BAD_REQUEST);
-    let long = patch(&app, course.id.clone(), VoicePatch { card: Some("x".repeat(MAX_CHARS + 1)), ..Default::default() });
+    let long =
+        patch(&app, course.id.clone(), VoicePatch { card: Some("x".repeat(MAX_CHARS + 1)), ..Default::default() });
     assert_eq!(long.await.unwrap_err().status, axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(get(&app, course.id.clone()).await.expect("voice").card, edited);
     std::fs::remove_dir_all(&app.data).ok();

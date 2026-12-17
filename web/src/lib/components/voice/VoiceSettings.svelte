@@ -96,8 +96,7 @@
 	{/if}
 {:else}
 	<div class="row">
-		<span class="book">{v.sourceName}</span>
-		{#if v.read && !writing}<span class="dx-faint small">{v.read}</span>{/if}
+		<span class="book" title={v.read ? `Written from ${v.read}` : undefined}>{v.sourceName}</span>
 		<span class="end">
 			<Button variant="quiet" busy={busy === 'write'} disabled={writing || agentOff || busy !== null} title={agentOff ? 'The agents are off' : 'Write the card again from the book'} onclick={() => v.sourceId && write(v.sourceId)}>Rewrite</Button>
 			{#if confirmOff}
@@ -152,9 +151,6 @@
 	.book {
 		font-weight: 500;
 		color: var(--dx-ink);
-	}
-	.small {
-		font: 12px var(--dx-mono);
 	}
 	.end {
 		display: flex;

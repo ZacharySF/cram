@@ -257,6 +257,7 @@ for, so it adapts by itself.
 | POST `/units/:id/start` | → `Unit` (sets `started_at` if unset) |
 | GET `/units/:id/notes` | → `UnitNotes`: status (missing / writing / ready / failed with `error`), the Detailed and Summary notes, the checker's report, the writer's progress lines. See [notes.md](notes.md) |
 | POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
+| GET/POST/PATCH/DELETE `/courses/:id/voice` | The course's textbook voice card (`CourseVoice`): turn it on from a PDF book or rewrite it (`VoiceStart`; Writing, then `VoiceChanged`), edit it or its Tutor / Notes / Quizzes switches (`VoicePatch`), turn it off. See [voice.md](voice.md) |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |
@@ -531,7 +532,10 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   the card unchanged) with two chances to fix it, and nothing is saved. The **question maker** (`levels/maker.rs`,
   prompts `question_maker.md` and `solver.md`) writes one twin with `submit_question` (10 min), has a second process
   solve it blind with `submit_solution` (5 min), and throws out a disagreement and writes once more (see
-  [levels.md](levels.md)).
+  [levels.md](levels.md)). The **voice writer** (`voice.rs`, prompt `voice_writer.md`) gets 18 sample pages of a
+  book and answers with `submit_voice` (`WRITE_TIMEOUT`, two chances to fix a card missing a part); the card it writes
+  is added to the tutor's, guide's, quiz writer's and question maker's system prompts and the notes writer's message,
+  each behind its switch (see [voice.md](voice.md)).
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers

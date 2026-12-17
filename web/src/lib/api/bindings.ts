@@ -1120,6 +1120,12 @@ export type MadeQuestion = {
 	twin: boolean,
 };
 
+/**  `POST /api/units/{id}/notes/marks`: mark a part, or clear its mark (`mark: null`). */
+export type MarkPart = {
+	part: string,
+	mark: PartMark | null,
+};
+
 /**  The signed-in account (`GET /v1/me` on the share service). */
 export type Me = {
 	id: string,
@@ -1216,6 +1222,13 @@ export type NewCourse = {
 	visibility?: Visibility | null,
 };
 
+/**  `POST /api/units/{id}/notes/highlights`. */
+export type NewHighlight = {
+	quote: string,
+	before: string,
+	after: string,
+};
+
 /**  A web page or video added as a source (`POST /courses/{id}/links`). */
 export type NewLink = {
 	/**  `http(s)://` address. */
@@ -1264,6 +1277,28 @@ export type NotesCheck = {
 	unchecked: string,
 };
 
+/**
+ *  A highlight: the words highlighted and a little text either side (as read on the page, math as it shows), found
+ *  again by its words wherever they are in the notes; whose words are gone it is listed apart, never dropped.
+ */
+export type NotesHighlight = {
+	id: string,
+	quote: string,
+	before: string,
+	after: string,
+	createdAt: number,
+};
+
+/**
+ *  A part's mark. Parts are named by their title as written (`## <title> {goals …}`), so a mark follows a part that
+ *  keeps its title through a rewrite; a mark on a title the notes no longer have is not listed.
+ */
+export type NotesMark = {
+	part: string,
+	mark: PartMark,
+	at: number,
+};
+
 export type NotesStatus = 
 /**  Never written. */
 "missing" | 
@@ -1271,6 +1306,15 @@ export type NotesStatus =
 "writing" | "ready" | 
 /**  The last write failed (`error`); notes written before stay. */
 "failed";
+
+/**  `GET /api/units/{id}/notes/study` (and every change's answer): the unit's part marks and highlights. */
+export type NotesStudy = {
+	unitId: string,
+	/**  The marks on parts the Detailed notes have now, in no order. */
+	marks: NotesMark[],
+	/**  Oldest first. */
+	highlights: NotesHighlight[],
+};
 
 /**  An invite code you made that nobody used yet (the code itself is shown once, when made). */
 export type OpenInvite = {
@@ -1297,6 +1341,11 @@ export type OutlineStep = {
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
 export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
+
+/**  How sure the learner is of one part of the notes. */
+export type PartMark = "got" | 
+/**  The plan brings the unit back, opened at this part, before its next quiz. */
+"shaky";
 
 /**  Someone else, as friends lists and the inbox show them. */
 export type Person = {
@@ -1377,7 +1426,9 @@ export type PlanItemKind =
 /**  Exam-morning warm-up. */
 "warmup" | 
 /**  A short mock over the covered units, the evening before. */
-"miniMock" | "break";
+"miniMock" | "break" | 
+/**  Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part). */
+"shaky";
 
 export type PlanMode = 
 /**  Under an hour, or the exam starts within 90 minutes: no new topics. */
@@ -2417,6 +2468,18 @@ export type UnitPatch = {
 	pos?: Pos | null,
 	/**  Returns the unit to automatic layout. */
 	clearPos?: boolean | null,
+};
+
+/**
+ *  `GET /api/units/{id}/path`: the quizzes the four-step path stands on; the rest (notes, level, twins) the page
+ *  already reads.
+ */
+export type UnitPath = {
+	unitId: string,
+	/**  The latest checkpoint or practice quiz on just this unit, not a Fix quiz. */
+	quizId: string | null,
+	/**  The latest Fix quiz (twins of misses) on this unit, made after `quiz_id`. */
+	fixQuizId: string | null,
 };
 
 /**  One unit on the exam as readiness sees it (cram-core's `readiness` module states the rules). */

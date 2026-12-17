@@ -17,6 +17,7 @@ mod learning;
 mod levels;
 mod links;
 mod notes;
+mod notes_study;
 mod ops;
 mod pagemap;
 mod photo;

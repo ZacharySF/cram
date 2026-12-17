@@ -12,7 +12,9 @@ use crate::{
 use contract::{Familiarity, PlanMode, PrimingStatus};
 
 mod recipe;
+mod shaky;
 pub use recipe::{QuizDone, follow_recipe};
+pub use shaky::{ShakyUnit, bring_back};
 
 const OPEN_DAYS: i64 = 14;
 /// Units a day without an exam date: a steady rolling pace.

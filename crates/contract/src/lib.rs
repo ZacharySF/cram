@@ -16,6 +16,8 @@ mod levels;
 pub use levels::*;
 mod notes;
 pub use notes::*;
+mod notes_study;
+pub use notes_study::*;
 mod recipes;
 pub use recipes::*;
 
@@ -920,6 +922,8 @@ pub enum PlanItemKind {
     /// A short mock over the covered units, the evening before.
     MiniMock,
     Break,
+    /// Go back over the parts of a unit's notes marked Shaky (the unit page at its first shaky part).
+    Shaky,
 }
 
 /// How the learner stands against the plan, counted in units. The plan always follows what is done: units left
@@ -3071,6 +3075,13 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         LevelMove,
         LikeThis,
         MadeQuestion,
+        PartMark,
+        NotesMark,
+        MarkPart,
+        NotesHighlight,
+        NewHighlight,
+        NotesStudy,
+        UnitPath,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

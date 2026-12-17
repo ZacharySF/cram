@@ -1,7 +1,7 @@
 <script lang="ts">
 	import TopicRoad from '#lib/components/exam/TopicRoad.svelte';
 	import Detail from './Detail.svelte';
-	import { PLAN, STORE } from './data.ts';
+	import { STORE } from './data.ts';
 
 	/**
 	 * The real road (TopicRoad) on MATH 151, at the size and in the shape given. Its own action panel stays off, since
@@ -19,7 +19,7 @@
 </script>
 
 <div class="road">
-	<TopicRoad store={STORE} plan={PLAN} {stopSize} {labelSize} {per} {climb} {districts} panel={false} bind:picked />
+	<TopicRoad store={STORE} {stopSize} {labelSize} {per} {climb} {districts} panel={false} bind:picked />
 	{#if detail && picked >= 0}<Detail i={picked} />{/if}
 </div>
 

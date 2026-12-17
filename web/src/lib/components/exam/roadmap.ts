@@ -4,6 +4,7 @@
  * from stop `i` to the next is drawn solid, which it is only when stop `i` is started (strong or shaky).
  */
 import type { ReadinessBand } from '#lib/api/bindings.ts';
+import { chapterTitle } from '#lib/format.ts';
 
 type UnitLike = { id: string; title: string; module: string };
 export type RoadStop =
@@ -44,7 +45,7 @@ export function roadmap(
 		const list = byChapter.get(ch)!;
 		const states = list.map((u) => bands.get(u.id) ?? 'notStarted');
 		list.forEach((u, i) => stops.push({ kind: 'unit', unitId: u.id, title: u.title, chapter: ch, state: states[i] }));
-		stops.push({ kind: 'checkpoint', unitIds: list.map((u) => u.id), title: `Checkpoint: ${ch || 'Other units'}`, chapter: ch, state: chapterState(states) });
+		stops.push({ kind: 'checkpoint', unitIds: list.map((u) => u.id), title: `Checkpoint: ${ch ? chapterTitle(ch) : 'Other units'}`, chapter: ch, state: chapterState(states) });
 	}
 	let you = current ? stops.findIndex((s) => s.kind === 'unit' && s.unitId === current) : -1;
 	if (you < 0) you = stops.findIndex((s) => s.kind === 'unit' && s.state !== 'strong');

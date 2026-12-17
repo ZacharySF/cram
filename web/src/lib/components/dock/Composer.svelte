@@ -150,6 +150,7 @@
 			>
 			<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />
 		{/if}
+		<span class="prompt" aria-hidden="true">›</span>
 		<textarea
 			bind:this={el}
 			bind:value={session.text}
@@ -216,6 +217,15 @@
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
+		/* the terminal line, lifted a little off the dock as a slight floating card */
+		box-shadow: 0 2px 10px -4px color-mix(in oklch, black 45%, transparent);
+	}
+	.prompt {
+		align-self: flex-end;
+		padding: 0 2px 7px 6px;
+		font: 600 17px/1 var(--dx-mono);
+		color: var(--dx-chat);
+		user-select: none;
 	}
 	/* typing changes only the caret: a block in the chat colour */
 	.field textarea {
@@ -253,8 +263,7 @@
 		background: none;
 		border: 0;
 		outline: none;
-		font: inherit;
-		font-size: 15px;
+		font: 14px/1.45 var(--dx-mono);
 		color: var(--dx-ink);
 	}
 	.field textarea::placeholder {

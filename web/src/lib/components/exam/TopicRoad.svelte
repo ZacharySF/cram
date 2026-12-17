@@ -103,11 +103,14 @@
 				{#each all as s, i (s.kind === 'unit' ? s.unitId : `cp:${s.chapter}`)}
 					{@const at = slots[i]}
 					<li style:inset-inline-start={`${x(at.col)}px`} style:inset-block-start={`${y(at.row)}px`}>
-						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1}>{chapterName(s.chapter)}</span>{/if}
+						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1} class:edge={at.col === per - 1} title={chapterName(s.chapter)}>{chapterName(s.chapter)}</span>{/if}
 						<button
 							type="button"
-							class="stop dx-dith {s.state} {s.kind}"
+							class="stop dx-dith {s.state}"
+							class:cp={s.kind === 'checkpoint'}
 							class:you={i === you}
+							class:first={at.col === 0}
+							class:last={at.col === per - 1}
 							aria-pressed={picked === i}
 							aria-label={`${s.title}, ${BAND_LABEL[s.state]}${i === you ? ', you are here' : ''}`}
 							bind:this={buttons[i]}
@@ -154,7 +157,7 @@
 						{#each ids as id (id)}
 							{@const j = all.findIndex((s) => s.kind === 'unit' && s.unitId === id)}
 							<li>
-								<button type="button" class="unit dx-dith" onclick={() => pick(j)}>
+								<button type="button" class="member dx-dith" onclick={() => pick(j)}>
 									<i class="sw {bands.get(id) ?? 'notStarted'}" style:mask={bandMask(bands.get(id) ?? 'notStarted')}></i>
 									<span>{titleOf.get(id)}</span>
 								</button>
@@ -215,12 +218,17 @@
 	}
 	.chapter {
 		position: absolute;
+		inset-inline-start: 0;
+		justify-self: start;
 		inset-block-end: calc(100% + 2px);
-		max-inline-size: 140px;
+		max-inline-size: 180px;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		color: var(--dx-ink-2);
+	}
+	.chapter.edge {
+		max-inline-size: 112px;
 	}
 	.chapter.odd {
 		color: var(--dx-ink-3);
@@ -264,10 +272,10 @@
 	.shaky .node {
 		border-style: dotted;
 	}
-	.checkpoint .node {
+	.cp .node {
 		color: var(--dx-accent-ink);
 	}
-	.checkpoint.notStarted .node {
+	.cp.notStarted .node {
 		color: var(--dx-ink-3);
 	}
 	.node :global(svg) {
@@ -296,7 +304,7 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
-	.checkpoint .name {
+	.cp .name {
 		color: var(--dx-ink-2);
 	}
 	.you .name {
@@ -315,11 +323,17 @@
 		font-size: 12px;
 		color: var(--dx-ink);
 		pointer-events: none;
-		opacity: 0;
+		display: none;
+	}
+	.first .tip {
+		inset-inline-start: 0;
+	}
+	.last .tip {
+		inset-inline-end: 0;
 	}
 	.stop:hover .tip,
 	.stop:focus-visible .tip {
-		opacity: 1;
+		display: block;
 	}
 	.end {
 		margin: 0;
@@ -370,7 +384,7 @@
 		grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 		gap: 4px;
 	}
-	.unit {
+	.member {
 		display: flex;
 		align-items: center;
 		gap: 8px;

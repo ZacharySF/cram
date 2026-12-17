@@ -1266,7 +1266,9 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
                 return Ok((q.clone(), given.clone()));
             }
             if !quiz::counts(&q, &input.question_id) {
-                return Err(ApiErr::conflict("This question is flagged as wrong or unclear. Take the flag off to answer it."));
+                return Err(ApiErr::conflict(
+                    "This question is flagged as wrong or unclear. Take the flag off to answer it.",
+                ));
             }
             if q.config.ask_confidence && input.pass.is_none() && sure.is_none() {
                 return Err(ApiErr::bad("Set how sure you are, from 1 to 10, before checking."));

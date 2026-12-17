@@ -1122,14 +1122,14 @@
 		padding: 14px 16px;
 	}
 	.review li.good {
-		border-color: color-mix(in oklch, var(--dx-right) 60%, var(--dx-line));
+		border-color: color-mix(in oklab, var(--dx-right) 60%, var(--dx-line));
 	}
 	.review li.good > .dx-label {
 		color: var(--dx-right-ink);
 	}
 	.review li.bad {
 		border-style: dashed;
-		border-color: color-mix(in oklch, var(--dx-wrong) 60%, var(--dx-line));
+		border-color: color-mix(in oklab, var(--dx-wrong) 60%, var(--dx-line));
 	}
 	.review li.bad > .dx-label {
 		color: var(--dx-wrong-ink);

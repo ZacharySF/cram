@@ -157,8 +157,8 @@ pub fn sure_misses(quiz: &Quiz) -> Vec<&Question> {
         .filter(|q| {
             counts(quiz, &q.id)
                 && quiz.answers.iter().any(|a| {
-                a.question_id == q.id && a.confidence == Some(Confidence::Sure) && a.score.is_some_and(|s| s < 1.0)
-            })
+                    a.question_id == q.id && a.confidence == Some(Confidence::Sure) && a.score.is_some_and(|s| s < 1.0)
+                })
         })
         .collect()
 }
@@ -890,8 +890,10 @@ mod tests {
     #[test]
     fn flagged_questions_are_left_out_of_the_score() {
         // q1 answered wrong and q3 never answered, both flagged as wrong or unclear: neither counts.
-        let mut q =
-            quiz(4, vec![(0, Some(1.0), GradedBy::Auto), (1, Some(0.0), GradedBy::Auto), (2, Some(1.0), GradedBy::Auto)]);
+        let mut q = quiz(
+            4,
+            vec![(0, Some(1.0), GradedBy::Auto), (1, Some(0.0), GradedBy::Auto), (2, Some(1.0), GradedBy::Auto)],
+        );
         q.flagged = vec!["q1".into(), "q3".into()];
         assert_eq!(finalize(&q), (Some(1.0), Some(true)));
         assert!(counts(&q, "q0") && !counts(&q, "q1"));

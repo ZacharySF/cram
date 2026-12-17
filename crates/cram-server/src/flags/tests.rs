@@ -123,7 +123,8 @@ async fn flag_question(app: &Arc<App>, quiz_id: &str, qid: &str, flagged: bool) 
 }
 
 async fn flag_card(app: &Arc<App>, widget_id: &str, flagged: bool) -> ApiResult<ChatMessage> {
-    let Json(m) = flag_in_chat(State(Arc::clone(app)), Path(widget_id.to_owned()), Json(QuestionFlag { flagged })).await?;
+    let Json(m) =
+        flag_in_chat(State(Arc::clone(app)), Path(widget_id.to_owned()), Json(QuestionFlag { flagged })).await?;
     Ok(wire(m))
 }
 

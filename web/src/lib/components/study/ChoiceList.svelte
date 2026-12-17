@@ -133,7 +133,7 @@
 	li.row.right {
 		color: var(--dx-ink);
 		border-color: var(--dx-right);
-		background: color-mix(in oklch, var(--dx-right) 16%, var(--dx-sunk));
+		background: color-mix(in oklab, var(--dx-right) 16%, var(--dx-sunk));
 	}
 	li.row.right .key {
 		border-color: var(--dx-right);
@@ -145,7 +145,7 @@
 	li.row.missed {
 		border-style: dashed;
 		border-color: var(--dx-wrong);
-		background: color-mix(in oklch, var(--dx-wrong) 10%, var(--dx-sunk));
+		background: color-mix(in oklab, var(--dx-wrong) 10%, var(--dx-sunk));
 	}
 	li.row.missed .key {
 		border-style: dashed;

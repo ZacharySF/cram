@@ -734,7 +734,9 @@ async fn like_question(app: &AppRef, quiz_id: String, question_id: String, harde
             let base =
                 quiz.questions.iter().find(|q| q.id == quid).cloned().ok_or_else(|| ApiErr::not_found("Question"))?;
             if !cram_core::quiz::counts(&quiz, &quid) {
-                return Err(ApiErr::conflict("This question is flagged as wrong or unclear: no new one is made like it."));
+                return Err(ApiErr::conflict(
+                    "This question is flagged as wrong or unclear: no new one is made like it.",
+                ));
             }
             let at = question_level(c, &quiz, &base)?;
             let level = if harder { (at + 1).min(rule::TOP) } else { at };
@@ -812,7 +814,9 @@ async fn like_widget(app: &AppRef, widget_id: String, harder: bool) -> ApiResult
             let m = db::message_by_widget(c, &id)?;
             let w = m.widget.ok_or_else(|| ApiErr::not_found("Question"))?;
             if w.flagged {
-                return Err(ApiErr::conflict("This question is flagged as wrong or unclear: no new one is made like it."));
+                return Err(ApiErr::conflict(
+                    "This question is flagged as wrong or unclear: no new one is made like it.",
+                ));
             }
             let (key, why) = db::widget_key(c, &id)?
                 .ok_or_else(|| ApiErr::conflict("This question has no answer to check a new one against."))?;

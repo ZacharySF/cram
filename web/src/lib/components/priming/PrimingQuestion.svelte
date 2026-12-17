@@ -213,8 +213,11 @@
 </article>
 
 <style>
+	/* one track that never grows past the dock: a wide formula scrolls in its own block, and the top-right controls stay
+	   in view */
 	.q {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 20px;
 		min-inline-size: 0;
 	}
@@ -258,6 +261,7 @@
 		color: var(--dx-ink);
 	}
 	.prompt {
+		overflow-x: auto;
 		font-size: 21px;
 		line-height: 1.4;
 		color: var(--dx-ink);

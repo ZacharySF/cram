@@ -1144,7 +1144,8 @@ async fn the_writer_is_shown_what_was_flagged_as_what_not_to_write() {
     let (_, units) = course(&app).await;
     let flagged =
         BankQuestion { prompt: "What is lim 1/x\nat 0?".into(), ..fake_question(&units[0].id, PrimingTier::Core, "") };
-    let elsewhere = BankQuestion { prompt: "Not this unit".into(), ..fake_question(&units[1].id, PrimingTier::Core, "") };
+    let elsewhere =
+        BankQuestion { prompt: "Not this unit".into(), ..fake_question(&units[1].id, PrimingTier::Core, "") };
     let message = writer_message(&units[..1], &[], &[flagged, elsewhere], QuestionTypes::MultipleChoice);
     assert!(message.contains("What is lim 1/x at 0?") && !message.contains("Not this unit"), "{message}");
     let plain = writer_message(&units[..1], &[], &[], QuestionTypes::MultipleChoice);
@@ -1207,7 +1208,7 @@ async fn a_flagged_question_never_counts_is_never_asked_again_and_its_unit_is_re
     assert!(s.current.as_ref().is_some_and(|q| q.id != asked.id && q.unit_id == units[0].id));
     // Once the session is over the flag stays.
     let r = finish(&app, s.id.clone()).await.expect("finish");
-    assert_eq!(r.session.flagged, [asked.id.clone()]);
+    assert_eq!(r.session.flagged, std::slice::from_ref(&asked.id));
     assert!(flag_with(&app, s.id, asked.id, false, None).await.is_err(), "fixed once the session is over");
 }
 

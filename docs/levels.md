@@ -26,6 +26,9 @@ page and on a finished quiz's results, one per unit the quiz touched.
 - **Card reviews.** The first review of a card on a given day counts, at step 1 (a problem card at step 2). Any grade but
   Again is right. A missed review needs no twin, because FSRS brings the card back by itself.
 - **Right** means fully right. Half right, partly right, "Not sure" and "I don't know" count as not yet.
+- **Flagged questions don't count.** A quiz question flagged as wrong or unclear is no first try and gets no twin (a
+  flagged twin is dropped, so its miss gets a fresh one); a flagged chat card's first try is forgotten, with the twins
+  it queued, until the flag comes off. Neither gets a "New one like this". See architecture.md "Flagged questions".
 - **From memory** means on a later day than the unit was last taught (the latest tutor or guide message in a chat on
   it), or a unit never taught in CRAM. A card review is always from memory.
 

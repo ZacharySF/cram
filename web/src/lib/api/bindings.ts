@@ -1073,6 +1073,29 @@ export type LessonStep = {
 	response: LessonResponse | null,
 };
 
+/**  `POST /api/units/{id}/level`: the learner's say over the rule. */
+export type LevelAction = 
+/**  Move up anyway: one step up now, whatever the rule says. */
+"up" | 
+/**  Stay here: CRAM stops moving this unit up by itself. */
+"stay" | 
+/**  Let CRAM move it up again when the rule is met. */
+"release";
+
+export type LevelMove = {
+	action: LevelAction,
+};
+
+/**
+ *  "New one like this" on a quiz question (`POST /api/quizzes/{id}/questions/{qid}/like`) or a chat question card
+ *  (`POST /api/widgets/{id}/like`). Answered once it is made and checked: the question, put right after the one it was
+ *  made from, or the new card's message. Progress streams meanwhile (`QuizProgress`, a chat note updated in place).
+ */
+export type LikeThis = {
+	/**  The next level's demand instead of the same level. */
+	harder: boolean,
+};
+
 /**
  *  `GET`/`PUT /api/profile/local`: who the learner is, kept on this computer without an online account. On the first
  *  sign-in CRAM asks before putting any of it on the online profile (`Account.profile_offer`).
@@ -1086,6 +1109,15 @@ export type LocalProfile = {
 	 *  (the face is the name's initials). Set by the server; ignored in a `PUT`.
 	 */
 	picture?: string,
+};
+
+/**  Where a quiz's question came from, for the questions CRAM made itself (`GET /api/quizzes/{id}/made`). */
+export type MadeQuestion = {
+	questionId: string,
+	/**  1–5: the step it was written for. */
+	level: number,
+	/**  A twin of a miss (else a "New one like this"). */
+	twin: boolean,
 };
 
 /**  The signed-in account (`GET /v1/me` on the share service). */
@@ -2323,6 +2355,34 @@ export type UnitInput = {
 	weight: number,
 	module: string,
 	sourceRefs: SourceRef[],
+};
+
+/**
+ *  `GET /api/units/{id}/level` (and one per unit in `GET /api/courses/{id}/levels`): a unit's level and the move-up
+ *  rule's state. Level 0 is the floor (no step cleared yet); a unit at level `n` works on step `n + 1`.
+ */
+export type UnitLevel = {
+	unitId: string,
+	/**  0–5: steps cleared. */
+	level: number,
+	/**  "Stay here": CRAM doesn't move this unit up by itself; Move up does. */
+	held: boolean,
+	/**  The last (up to 4) first tries that count toward the next step, oldest first: right or not. */
+	window: boolean[],
+	/**  At least one right answer in `window` came from memory (a later day than the unit was last taught, or a review). */
+	fromMemory: boolean,
+	/**  Misses since the last level change still waiting for a fresh twin answered right first try. */
+	toFix: number,
+	/**  Twins ready to answer now (what Fix serves). */
+	fixable: number,
+	/**  Twins still being written and checked. */
+	making: number,
+	/**  Sure-but-wrong misses whose second twin comes a day later. */
+	later: number,
+	/**  The rule is met: a held unit waits for Move up; any other has already moved. */
+	ready: boolean,
+	/**  When the level last changed (0: never). */
+	since: number,
 };
 
 /**  A unit's notes (`GET /units/:id/notes`; `POST` writes them). */

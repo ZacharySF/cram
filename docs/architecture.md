@@ -279,6 +279,12 @@ for, so it adapts by itself.
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
+| GET `/courses/:id/levels`, GET `/units/:id/level` | → `UnitLevel[]` / `UnitLevel`: each unit's level 0–5 and what its next step needs (see [levels.md](levels.md)) |
+| POST `/units/:id/level` | `LevelMove` (`up` = Move up anyway, `stay` = Stay here, `release`) → `UnitLevel` |
+| POST `/units/:id/level/fix` | → `Quiz`: Ready, made of the unit's ready twins (409 when none is ready) |
+| POST `/units/:id/level/quiz` | → `Quiz`: "Quiz me", five questions written at the unit's next step |
+| GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this) and at which step |
+| POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis` → `Question` / `ChatMessage`: New one like this, answered once it is made, checked and put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
@@ -522,7 +528,10 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   writer** (`rewrite.rs`, prompt `card_writer.md`) behind "Change this card" gets one card, its unit, objectives and
   cited sections, and the learner's ask, and answers with `submit_card` (`read` only, `--thinking low`, at most 2 at
   once); the card is checked (a front, a back unless cloze, every cloze blank closed and filled, figures that draw, not
-  the card unchanged) with two chances to fix it, and nothing is saved.
+  the card unchanged) with two chances to fix it, and nothing is saved. The **question maker** (`levels/maker.rs`,
+  prompts `question_maker.md` and `solver.md`) writes one twin with `submit_question` (10 min), has a second process
+  solve it blind with `submit_solution` (5 min), and throws out a disagreement and writes once more (see
+  [levels.md](levels.md)).
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers

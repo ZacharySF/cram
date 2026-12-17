@@ -14,6 +14,7 @@ mod guard;
 mod hear;
 mod lab;
 mod learning;
+mod levels;
 mod links;
 mod notes;
 mod ops;
@@ -151,6 +152,8 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
 
     // PDF sources get their page maps in the background, one book at a time.
     pagemap::soon(&app);
+    // Twins queued before a restart are made now.
+    levels::kick(&app);
 
     // Profile listing changes reach the account service in the background, retried until they do.
     tokio::spawn(account::run_listings(Arc::clone(&app)));

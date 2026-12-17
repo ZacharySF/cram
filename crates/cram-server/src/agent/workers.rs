@@ -448,6 +448,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                 match result {
                     Ok(questions) => {
                         q.questions = questions;
+                        crate::levels::on_written(c, &mut q)?;
                         q.status = QuizStatus::Ready;
                     }
                     Err(e) => {
@@ -1335,6 +1336,10 @@ pub async fn finish(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
 /// Settles a quiz; a settled Prove it quiz can leave Known units unproven, so the Prove it quiz is refreshed.
 async fn settle(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
     let quiz = app.settle_quiz(quiz_id).await?;
+    if quiz.status == QuizStatus::Done {
+        // its misses queued twins
+        crate::levels::kick(app);
+    }
     if quiz.status == QuizStatus::Done && quiz.config.kind == QuizKind::Placement {
         crate::priming::refresh_prove_it_later(app, &quiz.course_id);
     }
@@ -1462,7 +1467,7 @@ struct GradeArg {
     feedback: String,
 }
 
-fn parse_grade(v: Value) -> Result<Grade, String> {
+pub(crate) fn parse_grade(v: Value) -> Result<Grade, String> {
     let a: GradeArg = args("submit_grade", v)?;
     if !a.score.is_finite() || !(0.0..=1.0).contains(&a.score) {
         return Err("score must be a number from 0 to 1.".to_owned());

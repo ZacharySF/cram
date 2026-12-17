@@ -11,6 +11,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
 	import JustTellMe from './JustTellMe.svelte';
+	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import type { StuckRung, Widget, WidgetKind, WidgetReply } from '#lib/api/bindings.ts';
 
 	/**
@@ -62,6 +63,23 @@
 		if (needsSure && sure === null) return 'Set how sure you are (← →), then check';
 		return picks ? 'Enter checks' : 'Ctrl Enter checks';
 	});
+
+	// "New one like this" (⋯): made and checked by the server, then asked as a new card under this one; a note in the
+	// chat says how it went. Explain-back cards have no key to check a new one against.
+	const likeable = $derived(widget.kind !== 'explainBack');
+	let making = $state(false);
+	let likeError = $state<string | null>(null);
+	async function like(harder: boolean) {
+		making = true;
+		likeError = null;
+		try {
+			await api.likeWidget(widget.id, { harder });
+		} catch (e) {
+			likeError = message(e);
+		} finally {
+			making = false;
+		}
+	}
 
 	async function send(r: WidgetReply, what: 'answer' | 'stuck') {
 		if (busy) return;
@@ -116,7 +134,11 @@
 	{@const verdict = widget.reply?.correct ?? null}
 	{@const pick = widget.choices.indexOf(reply.answer)}
 	<div class="card answered dx-pane" aria-label="Answered question">
-		<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
+		<div class="head">
+			<p class="dx-label">{HEAD[widget.kind]} · {reply.stuck ? 'stuck' : 'answered'}</p>
+			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
+		</div>
+		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
 		{#if reply.stuck}
 			<p class="asked"><LifeBuoy size={14} aria-hidden="true" /> {RUNG[reply.stuck].asked}</p>
@@ -150,7 +172,11 @@
 			submit();
 		}}
 	>
-		<p class="dx-label">{HEAD[widget.kind]}</p>
+		<div class="head">
+			<p class="dx-label">{HEAD[widget.kind]}</p>
+			{#if likeable}<LikeThisMenu pick={like} busy={making} />{/if}
+		</div>
+		{#if likeError}<p class="dx-hint">{likeError}</p>{/if}
 		<div class="prompt"><Markdown text={widget.prompt} /></div>
 		{#if picks}
 			<ChoiceList choices={widget.choices} bind:picked disabled={!!busy} />
@@ -188,6 +214,15 @@
 	}
 	.open {
 		border-color: color-mix(in oklch, var(--dx-accent) 45%, var(--dx-line-2));
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+	}
+	.head .dx-label {
+		margin: 0;
 	}
 	.answered {
 		background: var(--dx-sunk);

@@ -500,6 +500,7 @@ impl App {
                 let tx = c.transaction()?;
                 db::update_card(&tx, &card)?;
                 db::insert_log(&tx, &course_id, &log)?;
+                crate::levels::record_review(&tx, &card, &log)?;
                 let started = unit.started_at.is_none();
                 if started {
                     unit.started_at = Some(clk.now);
@@ -698,6 +699,7 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
         }
     }
     seed_sure_misses(&tx, &mut q, now)?;
+    crate::levels::record_quiz(&tx, &q)?;
     db::update_quiz(&tx, &q)?;
     tx.commit()?;
     Ok(q)

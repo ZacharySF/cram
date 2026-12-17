@@ -40,6 +40,7 @@
 	import UnitNotes from './UnitNotes.svelte';
 	import UnitOutline from './UnitOutline.svelte';
 	import { parseNotes, type Form } from './notes.ts';
+	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { aboutLine, recallNote, unitHref } from './unit.ts';
 
 	/**
@@ -312,6 +313,7 @@
 				</Button>
 			</div>
 		</header>
+		<Staircase {store} unitId={unit.id} />
 
 		<div class="cols">
 			<UnitOutline notes={outlined} goals={unit.objectives} covered={notes?.check?.covered ?? null} cards={cardCount} read={notes?.check?.read ?? []} />

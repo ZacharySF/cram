@@ -12,6 +12,8 @@ use specta::Type;
 
 mod exam_prep;
 pub use exam_prep::*;
+mod levels;
+pub use levels::*;
 mod notes;
 pub use notes::*;
 mod recipes;
@@ -3064,6 +3066,11 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         RoomTimerChange,
         StartDuel,
         DuelAnswer,
+        UnitLevel,
+        LevelAction,
+        LevelMove,
+        LikeThis,
+        MadeQuestion,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)
 }

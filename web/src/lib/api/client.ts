@@ -43,6 +43,11 @@ import type {
 	ImportChoice,
 	Invite,
 	Insights,
+	LevelMove,
+	LikeThis,
+	MadeQuestion,
+	Question,
+	UnitLevel,
 	LearningCatalog,
 	LearningPatch,
 	LearningProfile,
@@ -178,6 +183,20 @@ export interface Api {
 	/** A comment the learner adds on the feedback after an answer (how sure comes with the answer itself). */
 	reflectAnswer(quizId: string, body: AnswerReflection): Promise<Answer>;
 	finishQuiz(id: string): Promise<Quiz>;
+	/** Every unit's level and what its next step needs (docs/levels.md). */
+	levels(courseId: string): Promise<UnitLevel[]>;
+	/** Move up anyway, Stay here, or let CRAM move it again. */
+	moveLevel(unitId: string, body: LevelMove): Promise<UnitLevel>;
+	/** Fix: a quiz of the unit's ready twins (409 when none is ready). */
+	fixLevel(unitId: string): Promise<Quiz>;
+	/** "Quiz me": a short quiz written at the unit's next step. */
+	quizAtLevel(unitId: string): Promise<Quiz>;
+	/** Which of a quiz's questions CRAM made, at which step. */
+	madeQuestions(quizId: string): Promise<MadeQuestion[]>;
+	/** "New one like this" on a quiz question: resolves with it once made, checked and put right after it (progress as `quizProgress`). */
+	likeQuestion(quizId: string, questionId: string, body: LikeThis): Promise<Question>;
+	/** "New one like this" on a chat question card: resolves with the new card's message once it is asked. */
+	likeWidget(widgetId: string, body: LikeThis): Promise<ChatMessage>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
@@ -520,6 +539,13 @@ export const http: Api = {
 	answer: (id, b) => call('POST', `/quizzes/${enc(id)}/answer`, b),
 	reflectAnswer: (id, b) => call('POST', `/quizzes/${enc(id)}/reflect`, b),
 	finishQuiz: (id) => call('POST', `/quizzes/${enc(id)}/finish`),
+	levels: (courseId) => call('GET', `/courses/${enc(courseId)}/levels`),
+	moveLevel: (unitId, b) => call('POST', `/units/${enc(unitId)}/level`, b),
+	fixLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/fix`),
+	quizAtLevel: (unitId) => call('POST', `/units/${enc(unitId)}/level/quiz`),
+	madeQuestions: (quizId) => call('GET', `/quizzes/${enc(quizId)}/made`),
+	likeQuestion: (quizId, questionId, b) => call('POST', `/quizzes/${enc(quizId)}/questions/${enc(questionId)}/like`, b),
+	likeWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/like`, b),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),

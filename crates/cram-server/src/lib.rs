@@ -29,6 +29,7 @@ mod scheduler;
 mod share;
 mod share_client;
 mod sheet;
+mod titles;
 mod together;
 mod transcribe;
 mod tts;
@@ -162,13 +163,15 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
     // Profile listing changes reach the account service in the background, retried until they do.
     tokio::spawn(account::run_listings(Arc::clone(&app)));
 
-    // Detect omp in the background; `/api/agent` waits for the answer.
+    // Detect omp in the background; `/api/agent` waits for the answer. With it, courses named before the short-title
+    // rule get their long titles shortened, once.
     {
         let app = Arc::clone(&app);
         tokio::spawn(async move {
             let info = app.agents.info(&app).await;
             if info.available {
                 tracing::info!("omp {} ready with {} models", info.version, info.models.len());
+                titles::shorten_all(&app).await;
             } else {
                 tracing::warn!("agents unavailable: {}", info.error);
             }

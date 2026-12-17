@@ -77,7 +77,7 @@ export function stars(width: number, height: number, seed = SKY_SEED): Star[] {
 				const m = next();
 				const u = next();
 				const t = next();
-				const tint = t < 0.72 ? 0 : t < 0.92 ? 1 : 2;
+				const tint = t < 0.6 ? 0 : t < 0.88 ? 1 : 2;
 				// drawn from the stream whether or not the star is kept, so a cell's stars never depend on the window
 				if (x >= width || y >= height) continue;
 				if (m >= 1 - BRIGHT) out.push({ x, y, a: 0.75 + 0.25 * u, tint, halo: 4 + 4 * u });
@@ -108,6 +108,33 @@ export function depthOf(s: Star): 0 | 1 | 2 {
 /** CSS px a second each depth slides left: the far sky holds, nearer stars faster. */
 export const DRIFT = [0, 1.2, 3] as const;
 
+/** How long one twinkle (a slow fade out and back in) takes, in ms. */
+export const TWINKLE = { minPeriod: 5_000, maxPeriod: 11_000 } as const;
+/** The chance a star twinkles, by depth: the faint far ones never (too faint to see fade), the bright near ones most. */
+const TWINKLES = [0, 0.18, 0.42] as const;
+/** How many beats a depth's twinkling stars share out, a few stars scattered across the sky to each. */
+export const BEATS = 8;
+
+/**
+ * Twinkle: a star that slowly fades out and back in, once every `period` ms, starting `delay` ms (≤ 0) into its
+ * cycle, dimming to `low` of its brightness at the bottom. A seeded few of the brighter stars twinkle, keyed to where
+ * the star is, so the same stars always do; none while the sky holds `still`. Each takes one of its depth's `BEATS`
+ * beats (`beat`), each beat its own period and phase: a beat is one animation for all its stars, so the sky runs a
+ * handful of animations rather than one per star, and the few stars on a beat lie far apart.
+ */
+export type Twinkle = { beat: number; period: number; delay: number; low: number };
+
+export function twinkleOf(s: Star, still: boolean, seed = SKY_SEED): Twinkle | null {
+	if (still) return null;
+	const depth = depthOf(s);
+	const pick = rng(cellSeed(seed ^ 0x7a1e5, Math.floor(s.x * 64), Math.floor(s.y * 64)));
+	if (pick() >= TWINKLES[depth]) return null;
+	const beat = Math.floor(pick() * BEATS);
+	const next = rng(cellSeed(seed ^ 0xbea75, beat, depth));
+	const period = TWINKLE.minPeriod + next() * (TWINKLE.maxPeriod - TWINKLE.minPeriod);
+	return { beat, period, delay: -next() * period, low: 0.1 + 0.2 * next() };
+}
+
 /**
  * How a moving depth loops for a window `dots` wide, its dots `k` device px square at screen scale `ratio`: the strip
  * repeats every `period` dots (whole star cells, at least the window, so no star shows twice), and slides that far in
@@ -128,10 +155,10 @@ function lay(d: Uint8ClampedArray, p: number, col: Rgb, a: number) {
 	d[p + 3] = out * 255;
 }
 
-/** A star at (`ox`, `oy`) dots in a `w` × `h` buffer: a point, the bright ones a small cross in a dithered halo. */
-function drawStar(d: Uint8ClampedArray, w: number, h: number, s: Star, ox: number, col: Rgb) {
+/** A star moved (`ox`, `oy`) dots in a `w` × `h` buffer: a point, the bright ones a small cross in a dithered halo. */
+function drawStar(d: Uint8ClampedArray, w: number, h: number, s: Star, ox: number, oy: number, col: Rgb) {
 	const x = Math.floor(s.x) + ox;
-	const y = Math.floor(s.y);
+	const y = Math.floor(s.y) + oy;
 	const dot = (i: number, j: number, a: number) => {
 		if (i >= 0 && j >= 0 && i < w && j < h) lay(d, (j * w + i) * 4, col, a);
 	};
@@ -141,7 +168,7 @@ function drawStar(d: Uint8ClampedArray, w: number, h: number, s: Star, ox: numbe
 		for (let j = -R; j <= R; j++)
 			for (let i = -R; i <= R; i++) {
 				const q = (i * i + j * j) / (s.halo * s.halo);
-				if (q < 1 && HALO * (1 - q) ** 2 > dust(Math.floor(s.x) + i, y + j, 7)) dot(x + i, y + j, HALO_DOT * s.a);
+				if (q < 1 && HALO * (1 - q) ** 2 > dust(Math.floor(s.x) + i, Math.floor(s.y) + j, 7)) dot(x + i, y + j, HALO_DOT * s.a);
 			}
 		dot(x + 1, y, 0.55 * s.a);
 		dot(x - 1, y, 0.55 * s.a);
@@ -213,8 +240,8 @@ export function paintBand(w: number, h: number, c: SkyColours, seed = SKY_SEED):
 	const dy = -h * 0.9;
 	const len = Math.hypot(dx, dy) || 1;
 	const spread = 0.13 * Math.min(w, h) + 0.045 * Math.max(w, h);
-	const upper = mix(c.ink, c.chat, 0.45);
-	const lower = mix(c.ink, c.accent, 0.35);
+	const upper = mix(c.ink, c.chat, 0.65);
+	const lower = mix(c.ink, c.accent, 0.52);
 	// the clumps and the rift change over hundreds of dots: sample them on a coarse grid and blend
 	const cw = Math.ceil(w / COARSE) + 2;
 	const ch = Math.ceil(h / COARSE) + 2;
@@ -253,27 +280,54 @@ export function paintBand(w: number, h: number, c: SkyColours, seed = SKY_SEED):
 			} else if (t > 1 - (0.004 + 0.014 * clump) * g * (1 - rift)) lay(d, p, c.ink, 0.35 + 0.5 * dust(x, y, seed + 24));
 		}
 	const tints = [c.ink, c.accent, c.chat];
-	for (const s of stars(w, h, seed)) if (depthOf(s) === 0) drawStar(d, w, h, s, 0, tints[s.tint]);
+	for (const s of stars(w, h, seed)) if (depthOf(s) === 0) drawStar(d, w, h, s, 0, 0, tints[s.tint]);
 	return d;
 }
 
 /**
  * One moving depth's stars on a see-through strip `period + extra` dots wide and `h` tall: the stars of a
  * `period`-wide sky, each drawn again a period to its left and right, so the strip repeats exactly every period.
+ * Unless the sky holds `still`, its twinkling stars are left out: they are drawn as sprites (`twinkleSprites`).
  */
-export function paintStars(period: number, extra: number, h: number, depth: 1 | 2, c: SkyColours, seed = SKY_SEED): Uint8ClampedArray<ArrayBuffer> {
+export function paintStars(period: number, extra: number, h: number, depth: 1 | 2, c: SkyColours, seed = SKY_SEED, still = true): Uint8ClampedArray<ArrayBuffer> {
 	const w = period + extra;
 	const d = new Uint8ClampedArray(w * h * 4);
 	const tints = [c.ink, c.accent, c.chat];
 	for (const s of stars(period, h, seed)) {
-		if (depthOf(s) !== depth) continue;
-		for (let ox = -period; ox < w; ox += period) drawStar(d, w, h, s, ox, tints[s.tint]);
+		if (depthOf(s) !== depth || twinkleOf(s, still, seed)) continue;
+		for (let ox = -period; ox < w; ox += period) drawStar(d, w, h, s, ox, 0, tints[s.tint]);
 	}
 	return d;
 }
 
-/** How often a shooting star crosses: a wait drawn between these, in ms (one every forty seconds or so). */
-export const SHOOTING = { minWait: 20_000, maxWait: 60_000 } as const;
+/**
+ * The twinkling stars of one moving depth's strip (see `paintStars`), each as its own small see-through sprite `w` × `h`
+ * dots at (`x`, `y`) on the strip, once for every place the strip shows the star, so each can fade on its own
+ * `twinkle` while sliding with its layer.
+ */
+export function twinkleSprites(period: number, extra: number, h: number, depth: 1 | 2, c: SkyColours, still: boolean, seed = SKY_SEED): { x: number; y: number; w: number; h: number; d: Uint8ClampedArray<ArrayBuffer>; twinkle: Twinkle }[] {
+	const W = period + extra;
+	const tints = [c.ink, c.accent, c.chat];
+	const out = [];
+	for (const s of stars(period, h, seed)) {
+		const twinkle = depthOf(s) === depth && twinkleOf(s, still, seed);
+		if (!twinkle) continue;
+		const R = s.halo ? Math.ceil(s.halo) : 0;
+		const size = 2 * R + 1;
+		const x0 = Math.floor(s.x) - R;
+		const y0 = Math.floor(s.y) - R;
+		for (let ox = -period; ox < W; ox += period) {
+			if (x0 + ox + size <= 0 || x0 + ox >= W) continue;
+			const d = new Uint8ClampedArray(size * size * 4);
+			drawStar(d, size, size, s, -x0, -y0, tints[s.tint]);
+			out.push({ x: x0 + ox, y: y0, w: size, h: size, d, twinkle });
+		}
+	}
+	return out;
+}
+
+/** How often a shooting star crosses: a wait drawn between these, in ms (one every twenty-five seconds or so). */
+export const SHOOTING = { minWait: 12_000, maxWait: 40_000 } as const;
 
 /**
  * Shooting star `n` of the sky seeded `seed`: it starts `wait` ms after the one before (or after the sky appears),

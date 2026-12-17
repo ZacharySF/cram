@@ -785,6 +785,28 @@ fn unit_titles(units: &[Unit], ids: &[Id]) -> Vec<String> {
     ids.iter().filter_map(|id| units.iter().find(|u| &u.id == id)).map(|u| u.title.clone()).collect()
 }
 
+/// Units were renamed (`before` → `after`): the course's chats still named for their units take the new names.
+pub(crate) fn follow_unit_titles(
+    c: &rusqlite::Connection,
+    course_id: &str,
+    before: &[Unit],
+    after: &[Unit],
+) -> ApiResult<()> {
+    for mut row in db::chats(c, course_id)? {
+        let ids = &row.chat.unit_ids;
+        if ids.is_empty() {
+            continue;
+        }
+        let was = chat_title(row.chat.role, &unit_titles(before, ids), "");
+        let now = chat_title(row.chat.role, &unit_titles(after, ids), "");
+        if row.chat.title == was && was != now {
+            row.chat.title = now;
+            db::update_chat(c, &row.chat)?;
+        }
+    }
+    Ok(())
+}
+
 /// The text on one line, cut to `max` characters with an ellipsis.
 pub(crate) fn clip(text: &str, max: usize) -> String {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -927,7 +949,7 @@ pub const OPEN_TUTOR_TITLE: &str = "Tutor";
 
 /// A new chat's title: a Tutor's from its units, else from the topic typed as its first message, else "Tutor"; a
 /// Guide's from the question or its units.
-fn chat_title(role: ChatRole, units: &[String], message: &str) -> String {
+pub(crate) fn chat_title(role: ChatRole, units: &[String], message: &str) -> String {
     match role {
         ChatRole::Builder => "Building the map".to_owned(),
         ChatRole::Tutor if !units.is_empty() => format!("Learning {}", units.join(", ")),

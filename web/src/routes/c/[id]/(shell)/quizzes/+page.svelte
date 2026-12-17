@@ -9,7 +9,7 @@
 	import { pct } from '#lib/format.ts';
 	import { planning, quizKindLabel } from '#lib/model.ts';
 	import DuelButton from '#lib/components/together/DuelButton.svelte';
-	import { groupQuizzes, shortMeta, shortTitle } from './quizlist.ts';
+	import { groupQuizzes, quizName, shortMeta } from './quizlist.ts';
 
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -17,10 +17,11 @@
 	const agentOff = $derived(live.agent.value?.available === false);
 
 	const groups = $derived(groupQuizzes(store.quizzes.value ?? []));
-	const meta = (q: Quiz) =>
+	const unitTitles = (q: Quiz) => q.config.unitIds.map((id) => g.units.find((u) => u.id === id)?.title ?? 'a removed unit');
+	const meta = (q: Quiz, title: string) =>
 		shortMeta({
-			units: q.config.unitIds.map((id) => g.units.find((u) => u.id === id)?.title ?? 'a removed unit'),
-			title: q.title,
+			units: unitTitles(q),
+			title,
 			count: q.config.count,
 			auto: planning(q),
 			at: q.createdAt
@@ -71,11 +72,12 @@
 				<h2 class="dx-label gh">{label} <span class="num">{grp.quizzes.length}</span></h2>
 				<ul class="list">
 					{#each grp.quizzes as q (q.id)}
+						{@const title = quizName(q.title, label, unitTitles(q))}
 						<li>
 							<a class="row" href={`/c/${store.id}/quiz/${q.id}`}>
 								<span class="main">
-									<span class="title">{shortTitle(q.title, label)}</span>
-									<span class="dx-label">{meta(q)}</span>
+									<span class="title">{title}</span>
+									<span class="dx-label">{meta(q, title)}</span>
 								</span>
 								<span class="state" class:pass={q.passed === true} class:quiet={q.status === 'ready'}>
 									{#if q.status === 'writing' || q.status === 'grading'}<Loader kind="spiral" size={12} label={state(q)} />{/if}

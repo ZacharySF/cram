@@ -1,7 +1,7 @@
 // node --test: the Quizzes page's grouping and short rows (quizlist.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupQuizzes, shortMeta, shortTitle } from './quizlist.ts';
+import { groupQuizzes, quizName, shortMeta, shortTitle } from './quizlist.ts';
 
 const q = (id: string, kind: string, createdAt: number) => ({ id, createdAt, config: { kind } });
 
@@ -42,4 +42,15 @@ test('the meta line is short: count, short date, units only when they add someth
 	assert.equal(shortMeta({ units: ['Limits', 'Derivatives', 'Integrals'], title: 'Mixed', count: 8, auto: false, at: day }), 'Limits + 2 more · 8 questions · Dec 16');
 	assert.equal(shortMeta({ units: ['Limits', 'Derivatives'], title: 'Limits, Derivatives', count: 1, auto: false, at: day }), '1 question · Dec 16');
 	assert.equal(shortMeta({ units: [], title: 'Whole course', count: 8, auto: true, at: day }), 'Auto · Dec 16');
+});
+
+test('a unit quiz is named from its units as they are called now', () => {
+	assert.equal(quizName('Checkpoint: Limits at infinity and asymptotes', 'Checkpoint', ['Limits at infinity']), 'Limits at infinity');
+	assert.equal(
+		quizName('Practice: Computing limits: graphs, algebra + 8 more', 'Practice', ['Computing limits', ...Array(9).fill('x')]),
+		'Computing limits + 9 more'
+	);
+	assert.equal(quizName('Mock exam', 'Mock exam', []), 'Mock exam', 'whole course keeps its title');
+	assert.equal(quizName('Prove it', 'Placement', ['Computing limits', 'Continuity']), 'Prove it', 'a name of its own stays');
+	assert.equal(quizName('Practice: Old', 'Practice', []), 'Old');
 });

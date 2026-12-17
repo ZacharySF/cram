@@ -40,3 +40,14 @@ export function shortMeta(m: { units: readonly string[]; title: string; count: n
 	parts.push(shortDate(m.at));
 	return parts.join(' · ');
 }
+
+/**
+ * A quiz's name on the list. Titles are stored when the quiz is made, from the unit names of the time; a generated
+ * "Kind: units" title is rebuilt from the units' current titles. Whole-course quizzes and quizzes with a name of
+ * their own ("Prove it") keep theirs.
+ */
+export function quizName(title: string, label: string, units: readonly string[]): string {
+	const [first] = units;
+	if (!first || !title.toLowerCase().startsWith(label.toLowerCase())) return shortTitle(title, label);
+	return units.length > 1 ? `${first} + ${units.length - 1} more` : first;
+}

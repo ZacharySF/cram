@@ -1,32 +1,27 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import CrunchPlan from '#lib/components/crunch/CrunchPlan.svelte';
-	import Gauge from '#lib/components/exam/Gauge.svelte';
+	import MeterCard from '#lib/components/exam/MeterCard.svelte';
 	import TopicRoad from '#lib/components/exam/TopicRoad.svelte';
-	import InsightsContent from '#lib/components/insights/InsightsContent.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { isCrunch } from '#lib/model.ts';
 	import { examLine, status } from '#lib/plan.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
-	import { pct } from '#lib/format.ts';
 
 	/**
-	 * Exam prep: the exam as a road of topics (TopicRoad), the plan's status above it, a compact readiness gauge beside
-	 * it, and how memory is holding (InsightsContent), folded shut under a one-line summary. Crunch mode shows its own
-	 * plan in place of the road.
+	 * Exam prep: under the title line a band with the meter (readiness and how memory is holding, MeterCard) beside the
+	 * plan's status and today's list; under it, the main thing, the exam as a road of topics (TopicRoad) at full width.
+	 * Crunch mode shows its own plan in place of the road.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const plan = $derived(store.plan);
 	const examPassed = $derived(g.course.examAt !== null && g.course.examAt < Date.now());
-	const line = $derived(plan.value && !isCrunch(plan.value.mode) ? status(plan.value, examPassed, comfort.calm) : null);
-	/** the folded memory section's one line: recall now and the week's reviews, once insights are in */
-	const memoryLine = $derived.by(() => {
-		const v = store.insights.value;
-		if (!v) return 'Memory';
-		const now = v.forecast[0]?.recall;
-		return ['Memory', now === undefined ? null : `recall ${pct(now)}`, `${v.dueWeek} ${v.dueWeek === 1 ? 'review' : 'reviews'} this week`].filter(Boolean).join(' · ');
-	});
+	const crunch = $derived(plan.value !== undefined && isCrunch(plan.value.mode));
+	const line = $derived(plan.value && !crunch ? status(plan.value, examPassed, comfort.calm) : null);
+	/** today's steps, in the plan's order; crunch mode lists its own */
+	const today = $derived(crunch ? [] : (plan.value?.days[0]?.items.filter((i) => i.kind !== 'rest') ?? []));
+	const planError = $derived(plan.error && !plan.value);
 </script>
 
 <svelte:head><title>Exam prep · {g.course.title}</title></svelte:head>
@@ -37,27 +32,31 @@
 		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam', Date.now(), comfort.calm)}</span>
 	</header>
 
-	<div class="main">
-		<section class="block" aria-label="Plan">
-			{#if line}<p class="status {line.tone}" data-testid="plan-status">{line.text}</p>{/if}
-			{#if plan.error && !plan.value}
-				<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
-			{/if}
-			{#if plan.value && isCrunch(plan.value.mode)}
-				<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
-			{:else}
-				<TopicRoad {store} plan={plan.value ?? null} />
-			{/if}
-		</section>
-		<aside class="meter" aria-label="Readiness">
-			<Gauge readiness={g.readiness} units={g.units} />
-		</aside>
-	</div>
+	<section class="band">
+		<MeterCard {store} />
+		{#if line || planError || today.length}
+			<section class="plan" aria-label="Plan">
+				{#if line}<p class="status {line.tone}" data-testid="plan-status">{line.text}</p>{/if}
+				{#if planError}
+					<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
+				{/if}
+				{#if today.length}
+					<div class="today">
+						<span class="dx-label">Today</span>
+						<ol>
+							{#each today as it, i (i)}<li class:done={it.done} title={it.title}>{it.title}</li>{/each}
+						</ol>
+					</div>
+				{/if}
+			</section>
+		{/if}
+	</section>
 
-	<details class="progress">
-		<summary class="dx-label">{memoryLine}</summary>
-		<InsightsContent {store} />
-	</details>
+	{#if plan.value && crunch}
+		<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
+	{:else}
+		<TopicRoad {store} plan={plan.value ?? null} stopSize={64} labelSize={18} />
+	{/if}
 </section>
 
 <style>
@@ -65,10 +64,12 @@
 		position: absolute;
 		inset: 0;
 		overflow: auto;
+		container-type: inline-size;
 		display: grid;
 		align-content: start;
 		/* every row as tall as its content: the page scrolls, nothing in it shrinks */
 		grid-auto-rows: max-content;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 22px;
 		padding: 20px 22px 40px;
 	}
@@ -78,16 +79,26 @@
 		flex-wrap: wrap;
 		gap: 6px 18px;
 	}
-	.main {
+	.band {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 264px;
-		align-items: start;
-		gap: 24px;
-	}
-	.meter {
-		padding: 14px 16px;
+		grid-template-columns: minmax(0, 1fr) minmax(240px, 0.5fr);
+		align-items: center;
+		gap: 18px 32px;
+		padding: 18px 22px;
 		border: 1px solid var(--dx-line-2);
-		background: var(--dx-pane-solid);
+		background: var(--dx-sunk);
+	}
+	.band:not(:has(.plan)) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.plan {
+		display: grid;
+		align-content: center;
+		gap: 12px;
+		min-inline-size: 0;
+		padding-inline-start: 32px;
+		border-inline-start: 1px solid var(--dx-line);
+		align-self: stretch;
 	}
 	.status {
 		margin: 0;
@@ -104,36 +115,52 @@
 	.status.behind {
 		color: var(--dx-a2);
 	}
-	.block {
+	.today {
 		display: grid;
-		gap: 10px;
+		gap: 6px;
+	}
+	.today ol {
+		display: grid;
+		gap: 3px;
+		margin: 0;
+		padding-inline-start: 18px;
+		font-size: 13px;
+		color: var(--dx-ink-2);
+	}
+	.today li {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.today li.done {
+		text-decoration: line-through;
+		color: var(--dx-ink-3);
 	}
 	.crunch {
 		position: relative;
 		block-size: min(820px, calc(100vh - 80px));
 	}
-	.progress {
-		padding-block-start: 14px;
-		border-block-start: 1px solid var(--dx-line);
-	}
-	.progress summary {
-		cursor: pointer;
-		color: var(--dx-ink-3);
-	}
-	.progress[open] summary {
-		margin-block-end: 14px;
+	/* too narrow for the two side by side: the meter, then the status and today's list under it */
+	@container (max-width: 900px) {
+		.band {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.plan {
+			padding: 16px 0 0;
+			border-inline-start: 0;
+			border-block-start: 1px solid var(--dx-line);
+		}
+		.today ol {
+			grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+			column-gap: 28px;
+		}
 	}
 	@media (max-width: 760px) {
 		.page {
 			padding-inline: 12px;
 		}
-		.main {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.meter {
-			order: -1;
-			justify-self: center;
-			inline-size: min(100%, 280px);
+		.band {
+			padding: 14px;
 		}
 	}
 </style>

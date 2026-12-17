@@ -1,14 +1,11 @@
-type Card = { id: string; widget: { reply: unknown } | null; lesson?: { response: unknown } | null };
+type Card = { id: string; widget: { reply: unknown } | null; lesson?: unknown };
 
 /**
- * The message whose card waits pinned just above a chat's box, else null: the newest card, while it is open. A
- * question is open until answered; a lesson step until a choice is made, and only while the tutor listens for it
- * (not while it works, nor with a question still open before it). An older open card is superseded by a newer one.
+ * The message whose question waits pinned just above a chat's box, else null: the newest card, while it is a
+ * question not yet answered. Lesson steps stay in the transcript, and a newer card (a question or a lesson step)
+ * supersedes an older open question.
  */
-export function pinnedCard(log: readonly Card[], working: boolean): string | null {
+export function pinnedCard(log: readonly Card[]): string | null {
 	const last = log.findLast((m) => m.widget || m.lesson);
-	if (!last) return null;
-	if (last.widget) return last.widget.reply ? null : last.id;
-	const listens = !working && !last.lesson?.response && !log.some((m) => m.widget && !m.widget.reply);
-	return listens ? last.id : null;
+	return last?.widget && !last.widget.reply ? last.id : null;
 }

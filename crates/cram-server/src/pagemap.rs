@@ -192,8 +192,10 @@ pub async fn sweep(app: AppRef) {
         remember(id, map);
     }
     for s in sources.iter().filter(|s| !mapped.contains(&s.id)) {
-        if let Err(e) = book(&app, s).await {
-            tracing::warn!("page map of {}: {e}", s.name);
+        match book(&app, s).await {
+            // a mapped book may lend its voice now (`voice`)
+            Ok(_) => app.emit(contract::Event::VoiceChanged { course_id: s.course_id.clone() }),
+            Err(e) => tracing::warn!("page map of {}: {e}", s.name),
         }
     }
 }

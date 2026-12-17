@@ -46,6 +46,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/quick", post(create_quick).layer(DefaultBodyLimit::disable()))
         .route("/courses/{id}/graph", get(graph))
         .route("/courses/{id}/sources", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/courses/{id}/voice", get(voice).post(write_voice).patch(patch_voice).delete(voice_off))
         .route("/courses/{id}/links", post(add_link))
         .route("/links/check", post(check_link))
         .route("/hear", post(hear))
@@ -63,6 +64,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/units/{id}", patch(patch_unit).delete(delete_unit))
         .route("/units/{id}/start", post(start_unit))
         .route("/units/{id}/notes", get(unit_notes).post(write_notes))
+        .route("/units/{id}/notes/explain", post(explain_back))
+        .route("/sources/{id}/pages/{n}", get(source_page))
         .route("/prereqs", post(link).delete(unlink))
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
@@ -119,6 +122,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/export", post(export))
         .route("/courses/{id}/publish", post(publish).delete(unpublish))
         .route("/courses/{id}/update", get(check_update).post(apply_update))
+        .route("/courses/{id}/probes", get(probe_bank).post(make_probes))
         .route(
             "/import/preview",
             post(import_preview).layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES as usize + 1024 * 1024)),
@@ -167,6 +171,9 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
         .merge(crate::levels::routes())
+        .merge(crate::habits::routes())
+        .merge(crate::notes_study::routes())
+        .merge(crate::flags::routes())
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)
@@ -723,12 +730,36 @@ async fn stop_cram(State(app): S, Path(id): Path<String>) -> J<CramSession> {
     Ok(Json(cram::stop(&app, id).await?))
 }
 
+async fn voice(State(app): S, Path(id): Path<String>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::get(&app, id).await?))
+}
+
+async fn write_voice(State(app): S, Path(id): Path<String>, Json(b): Json<VoiceStart>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::write(&app, id, b.source_id).await?))
+}
+
+async fn patch_voice(State(app): S, Path(id): Path<String>, Json(b): Json<VoicePatch>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::patch(&app, id, b).await?))
+}
+
+async fn voice_off(State(app): S, Path(id): Path<String>) -> J<CourseVoice> {
+    Ok(Json(crate::voice::turn_off(&app, id).await?))
+}
+
 async fn unit_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
     Ok(Json(notes::get(&app, id).await?))
 }
 
 async fn write_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
     Ok(Json(notes::write(&app, id).await?))
+}
+
+async fn explain_back(State(app): S, Path(id): Path<String>, Json(b): Json<ExplainInput>) -> J<ExplainResult> {
+    Ok(Json(notes::blocks::explain(&app, id, b).await?))
+}
+
+async fn source_page(State(app): S, Path((id, n)): Path<(String, u32)>) -> J<SourcePage> {
+    Ok(Json(notes::blocks::source_page(&app, id, n).await?))
 }
 
 async fn cram_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {
@@ -935,6 +966,14 @@ async fn unpublish(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCod
 struct UpdateQuery {
     #[serde(default)]
     force: bool,
+}
+
+async fn probe_bank(State(app): S, Path(id): Path<String>) -> J<ProbeBank> {
+    Ok(Json(share::probe_bank(&app, id).await?))
+}
+
+async fn make_probes(State(app): S, Path(id): Path<String>) -> J<ProbeBank> {
+    Ok(Json(share::make_probes(&app, id).await?))
 }
 
 async fn check_update(State(app): S, Path(id): Path<String>, Query(q): Query<UpdateQuery>) -> J<UpdateCheck> {

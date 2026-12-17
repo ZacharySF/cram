@@ -10,6 +10,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import MapView from '#lib/components/map/MapView.svelte';
 	import { unitHref } from '#lib/components/unit/unit.ts';
+	import { draftFor } from '#lib/components/dock/new-chat.ts';
 	import UpdateBanner from '#lib/components/share/UpdateBanner.svelte';
 	import PrimingOffer from '#lib/components/priming/PrimingOffer.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -131,7 +132,7 @@
 			<span class="dx-label num">{ui.selected.length} selected</span>
 			{#if studies(g.course).flashcards}<Button variant="secondary" onclick={() => reviewUnits(store.id, [...ui.selected], true)}>Review these</Button>{/if}
 			<Button variant="secondary" disabled={agentOff} onclick={() => newQuiz(store, 'practice', [...ui.selected])}>Quiz on these</Button>
-			<Button variant="quiet" disabled={agentOff} onclick={() => (ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role: 'guide' })}>Chat about these</Button>
+			<Button variant="quiet" disabled={agentOff} onclick={() => ui.dock.open({ courseId: store.id, draft: draftFor(ui.selected, 'guide'), focus: true })}>Chat about these</Button>
 			<button type="button" class="dx-icon" aria-label="Clear the selection" onclick={() => (ui.selected = [])}><X /></button>
 		</div>
 	{/if}

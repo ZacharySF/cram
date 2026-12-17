@@ -11,6 +11,7 @@ import { live, message } from './api/events.svelte.ts';
 import type { Chat, ChatRole, CramSession, Difficulty, PrimingMode, QuizKind, UnitFlag } from './api/bindings.ts';
 import { unitHref } from './components/unit/unit.ts';
 import { learning } from './learning.svelte.ts';
+import { startsWithNotes } from './components/unit/study.ts';
 import { ROLE_LABEL, defaultQuizConfig, isCrunch, quizKindLabel, topoOrder } from './model.ts';
 import { activeIndex, isOpenCram, nextIndex, teaches } from './crunch.ts';
 import { minutes, pct } from './format.ts';
@@ -92,20 +93,24 @@ export function chatTree(chats: Chat[], chatId: string): string[] {
 }
 
 /**
- * Deletes a chat with every branch under it (the server stops their agents). Their tabs close, so the dock shows the
- * next chat, and Continue forgets them. Answers whether it was deleted.
+ * Deletes chats, each with every branch under it (the server stops their agents), one after another; pass the chats
+ * picked, not their branches. Their tabs close, so the dock shows the next chat, and Continue forgets them. A failure
+ * stops there and says so, offering to retry the rest. Answers whether all of them were deleted.
  */
-export async function deleteChat(store: CourseStore, chatId: string): Promise<boolean> {
-	const gone = chatTree(store.chats, chatId);
-	try {
-		await api.deleteChat(chatId);
-	} catch (e) {
-		ui.say(`Couldn’t delete the chat: ${message(e)}`, { label: 'Retry', run: () => void deleteChat(store, chatId) });
-		return false;
+export async function deleteChats(store: CourseStore, chatIds: string[]): Promise<boolean> {
+	for (const [i, chatId] of chatIds.entries()) {
+		const gone = chatTree(store.chats, chatId);
+		try {
+			await api.deleteChat(chatId);
+		} catch (e) {
+			const rest = chatIds.slice(i);
+			ui.say(`Couldn’t delete ${rest.length === 1 ? 'the chat' : `${rest.length} of the chats`}: ${message(e)}`, { label: 'Retry', run: () => void deleteChats(store, rest) });
+			return false;
+		}
+		lastSeen.forgetChats(store.id, gone);
+		for (const id of gone) ui.dock.closeTab(store.id, id);
+		store.removeChats(gone);
 	}
-	lastSeen.forgetChats(store.id, gone);
-	for (const id of gone) ui.dock.closeTab(store.id, id);
-	store.removeChats(gone);
 	return true;
 }
 
@@ -129,10 +134,19 @@ export function newQuiz(store: CourseStore, kind: QuizKind, unitIds: string[], d
 	ui.quizSheet = { courseId: store.id, config: difficulty ? { ...config, difficulty } : config };
 }
 
-/** A plan's Notes step: the unit page at its notes; the unit counts as started, so the step is done. */
-export function openNotes(store: CourseStore, unitId: string): void {
+/**
+ * A plan's Notes step: the unit page at its notes, or the four-step path through the unit (Notes → Quiz → Fix →
+ * Level) when the recipe starts with notes. The unit counts as started, so the step is done.
+ */
+export async function openNotes(store: CourseStore, unitId: string): Promise<void> {
 	api.startUnit(unitId).catch((e: unknown) => ui.say(`Couldn’t mark the unit started: ${message(e)}`));
-	void goto(`${unitHref(store.id, unitId)}#notes`);
+	await learning.load();
+	await goto(startsWithNotes(learning.profile) ? `${unitHref(store.id, unitId)}/path` : `${unitHref(store.id, unitId)}#notes`);
+}
+
+/** A plan's Shaky parts step: the unit's notes, at the first part marked Shaky. */
+export function openShaky(store: CourseStore, unitId: string): void {
+	void goto(`${unitHref(store.id, unitId)}#shaky`);
 }
 
 /** A plan's Practice step: a practice quiz on its unit (or what has been learned), as hard as the step says. */
@@ -295,7 +309,10 @@ export function openBlock(store: CourseStore, s: CramSession, i: number): void {
 			if (b.unitId) newQuiz(store, 'checkpoint', [b.unitId]);
 			break;
 		case 'notes':
-			if (b.unitId) openNotes(store, b.unitId);
+			if (b.unitId) void openNotes(store, b.unitId);
+			break;
+		case 'shaky':
+			if (b.unitId) openShaky(store, b.unitId);
 			break;
 		case 'practice':
 			practice(store, b.unitId, null);
@@ -374,7 +391,10 @@ export function nextStep(store: CourseStore, here: string | null = null): Step |
 					return { label: `Learn: ${title(uid)}`, detail: `about ${minutes(item.minutes)} with the tutor`, run: () => void learnWithTutor(store, uid), unitIds: [uid] };
 				break;
 			case 'notes':
-				if (uid) return { label: `Notes: ${title(uid)}`, detail: `about ${minutes(item.minutes)}`, run: () => openNotes(store, uid), unitIds: [uid] };
+				if (uid) return { label: `Notes: ${title(uid)}`, detail: `about ${minutes(item.minutes)}`, run: () => void openNotes(store, uid), unitIds: [uid] };
+				break;
+			case 'shaky':
+				if (uid) return { label: `Shaky parts: ${title(uid)}`, detail: `about ${minutes(item.minutes)}`, run: () => openShaky(store, uid), unitIds: [uid] };
 				break;
 			case 'practice':
 				return { label: item.title, detail: `about ${minutes(item.minutes)}`, run: () => practice(store, uid, item.difficulty) };

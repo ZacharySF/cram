@@ -168,6 +168,8 @@ pub mod learning {
 pub mod plan {
     /// The plan as the recipe has it: each unit's steps, review always kept (see "How you learn").
     pub fn follow_recipe(p: &mut Plan, view: &CourseView, recipe: RecipeId, tweaks: Tweaks, quizzes: &[QuizDone], clock: Clock);
+    /// A "Shaky parts" step per unit with parts of its notes marked Shaky (docs/notes.md § "Studying the notes").
+    pub fn bring_back(p: &mut Plan, view: &CourseView, shaky: &[ShakyUnit], clock: Clock);
 }
 ```
 
@@ -226,6 +228,9 @@ for, so it adapts by itself.
 6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
    Checkpoint done when passed today (or the unit mastered today).
 7. `notes`: plain sentences about the important decisions (for agents; the Exam prep page shows only the pace line).
+8. After the recipe (below), a unit with parts of its notes marked Shaky gets a short **Shaky parts** step just before
+   its next quiz in the plan (its checkpoint or a practice quiz on it), else first thing today; see
+   [notes.md](notes.md) § "Studying the notes".
 
 ## HTTP API (`/api`, JSON; errors are `ApiError` with 4xx/5xx)
 
@@ -257,6 +262,13 @@ for, so it adapts by itself.
 | POST `/units/:id/start` | → `Unit` (sets `started_at` if unset) |
 | GET `/units/:id/notes` | → `UnitNotes`: status (missing / writing / ready / failed with `error`), the Detailed and Summary notes, the checker's report, the writer's progress lines. See [notes.md](notes.md) |
 | POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
+| POST `/units/:id/notes/explain` | `ExplainInput` (an explain-it-back block's prompt and key points, the answer) → `ExplainResult` (each key point covered or not, one line of feedback), from a grader at low effort. 400 for an empty answer, 503 without omp |
+| GET `/sources/:id/pages/:n` | → `SourcePage`: PDF page `n`'s text from the page map's cache, its printed label and the book's page count (page peek). 400 for a source that isn't a PDF, 404 past the last page |
+| GET `/units/:id/notes/study` | → `NotesStudy`: the Got it / Shaky marks on parts the Detailed notes have now, and the highlights (see [notes.md](notes.md) § "Studying the notes") |
+| POST `/units/:id/notes/marks` | `MarkPart` `{part, mark: got \| shaky \| null}` → `NotesStudy` (400 for a part the notes don't have; `PlanChanged`) |
+| POST `/units/:id/notes/highlights`, DELETE `/units/:id/notes/highlights/:hid` | `NewHighlight` `{quote, before, after}` → `NotesHighlight` / → `NotesStudy` (404 for no such highlight) |
+| GET `/units/:id/path` | → `UnitPath`: the latest checkpoint or practice quiz on just the unit (not a Fix) and the latest Fix since, for the four-step path |
+| GET/POST/PATCH/DELETE `/courses/:id/voice` | The course's textbook voice card (`CourseVoice`): turn it on from a PDF book or rewrite it (`VoiceStart`; Writing, then `VoiceChanged`), edit it or its Tutor / Notes / Quizzes switches (`VoicePatch`), turn it off. See [voice.md](voice.md) |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |
 | DELETE `/prereqs` | `Prereq` → 204 |
 | GET `/courses/:id/cards?unit=` | → `Card[]` |
@@ -275,7 +287,7 @@ for, so it adapts by itself.
 | GET `/quizzes/:id/progress` | → `ProgressLine[]`: the writer's last 50 lines while the quiz is written (and after it failed, until the server restarts); each new one also arrives as `QuizProgress` |
 | POST `/quizzes/:id/stop` | → `Quiz`: stops the writer (its omp is killed) and the quiz fails as stopped, keeping its progress log; a quiz Writing with no writer (the server restarted under it) fails the same way; one no longer Writing comes back unchanged. Deleting a quiz being written stops its writer too, whether it is deleted by hand, with its course, or replaced by a renewed Prove it quiz |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
-| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
+| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background (also any `typed` answer to a choice question: Typed answers); with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 |
@@ -283,8 +295,9 @@ for, so it adapts by itself.
 | POST `/units/:id/level` | `LevelMove` (`up` = Move up anyway, `stay` = Stay here, `release`) → `UnitLevel` |
 | POST `/units/:id/level/fix` | → `Quiz`: Ready, made of the unit's ready twins (409 when none is ready) |
 | POST `/units/:id/level/quiz` | → `Quiz`: "Quiz me", five questions written at the unit's next step |
-| GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this) and at which step |
-| POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis` → `Question` / `ChatMessage`: New one like this, answered once it is made, checked and put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
+| GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this), at which step and which way |
+| POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis {way: same \| harder \| combo \| exam}` → `Question` / `ChatMessage`: New one like this, answered once it is taken from the spares or made and checked, then put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
+| POST `/quizzes/:id/questions/:qid/flag`, POST `/widgets/:id/flag`, POST `/priming/:id/questions/:qid/flag` | `QuestionFlag` (`flagged`) → `Quiz` / `ChatMessage` / `PrimingSession`: Flag: wrong or unclear, or Unflag (see "Flagged questions" below) |
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
@@ -294,7 +307,7 @@ for, so it adapts by itself.
 | GET `/courses/:id/chats` | → `Chat[]` |
 | GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
-| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, style?, strictness?, clearTeaching?}` → `Chat` (`style`: `teach` / `socratic` / `drill` / `answer` for this chat; `strictness` 0–100 over the profile's; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
+| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, style?, strictness?, clearTeaching?, role?}` → `Chat` (`style`: `teach` / `socratic` / `drill` / `answer` for this chat; `strictness` 0–100 over the profile's; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it; `role` only while the chat has no messages and no agent at it, else 409; a chat still named for its role and units is renamed for the new ones) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
 | POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
@@ -316,9 +329,11 @@ for, so it adapts by itself.
 | POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
 | POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
 | POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
-| GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the rules limits; the one copy, in `cram_core::learning`) |
+| GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the ten tutor habits, the rules limits; the one copy, in `cram_core::learning` and `cram_core::habits`) |
 | GET `/learning` | → `LearningProfile \| null` (how the learner learns, `account.learning_json`; local only, never shared; null until a recipe is picked) |
-| PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; the first patch makes the profile; `LearningChanged`) |
+| PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, habits?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; `habits` is the whole list that is on; the first patch makes the profile; `LearningChanged`) |
+| GET `/units/:id/mistakes` | → `MistakeNote[]` (the unit's mistake memory, newest first; see "Tutor habits") |
+| DELETE `/mistakes/:id` | → 204 (forgets one; 404 when it is gone) |
 | GET `/learning/suggestion` | → `RecipeSuggestion \| null` (the one recipe switch CRAM suggests now with its reason; see "How you learn") |
 | POST `/learning/suggestion` | `SuggestionAnswer` `{kind, switch}` → `LearningProfile` (Switch: the suggested recipe with its tweaks; Keep: that suggestion is silent for two weeks; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
@@ -330,6 +345,30 @@ links, in a separate `links.json`; readers accept 1 and 2 and an older CRAM says
 `cram-core::share` merge rules and the share service at `cram.songseeker.cc` (`share/`) are specified in
 [sharing.md](sharing.md). So are the optional account routes (`/account…`, `/auth/start|status|signout`,
 `/profile/…`, `/users/:id`, `/friends…` with invites and blocks, `/inbox…`, `/courses/:id/send`).
+
+### Flagged questions
+
+The ⋯ at the top right of a question (a quiz question, an answered chat question card, the Find what you know question
+on screen) holds **Flag: wrong or unclear**, beside "I'm struggling with this", which stays the learner's own signal
+about a unit. A flag says the question is bad (`flags.rs`, `QuestionFlag`, migration 040):
+
+- **It doesn't count.** A quiz's flagged questions (`Quiz.flagged`) are left out of its score and pass
+  (`cram_core::quiz::counts`), its level first tries, readiness, insights, the tutor's latest-quiz results and the
+  cards made from sure misses. A flagged chat card (`Widget.flagged`) loses its level first try (and the twins it
+  queued) and is no tutor check for readiness. In Find what you know the answer on screen is dropped before it counts.
+- **It is never asked again.** A flagged quiz question can't be answered while flagged, is skipped when the quiz
+  resumes, gets no twin and no "New one like this", and stays on its unit's seen list. A flagged bank question
+  (`priming_questions.flagged_in`) is never asked in any session.
+- **It is replaced where CRAM writes its own.** Find what you know rewrites the unit's unasked questions when the
+  session still needs the unit and an agent can write, the writer shown the flagged ones as what not to write; a
+  flagged twin is dropped so its miss gets a fresh one. In a quiz the question stays in place, marked, and the results
+  say how many were flagged.
+- **It can come off** until the quiz is finished or the session ends (a chat card's flag any time). Taking a chat
+  card's flag off records its answer again.
+
+Right and wrong answers are marked by fixed hues in every look (`--dx-right` purple, `--dx-wrong` orange, with `-ink`
+text variants in `lab.css`), never derived from the accent, and always with a second cue: a right choice is solid with
+a check, a wrong pick dashed with a cross.
 
 ### Accounts are optional
 
@@ -416,9 +455,16 @@ encrypts it, which is why its address comes first.
   Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
   keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, where a faint accent
   strip always shows it is there; from about 240 px away it brightens and swells smoothly with a handle level with the
-  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
-  into the box (`lib/speech/`, shared with New course). Screens open things there with `ui.dock.open(…)`; on phones
-  every open size is a full-screen layer. Quick cram lands in it.
+  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, opens a
+  full-screen listening view (`ListenView.svelte`, phases in `listen.ts`; speech from `lib/speech/`, shared with New
+  course): the dithered wave moves with the voice, the words arrive live, Done puts them in the box and Cancel or Esc
+  drops them. Screens open things there with `ui.dock.open(…)`; on phones every open size is a full-screen layer.
+  Quick cram lands in it. A new chat (+, All chats, the palette, Chat about these on the map) opens at once as a draft
+  tab (`ui.dock.open({ draft })`, `new-chat.ts`): nothing exists on the server until its first message creates it, so
+  no agent runs and All chats never fills with empty chats. The role chip on top of a chat is a button (Tutor, Guide,
+  Builder): before the first message it switches the role (and units attach beside it); after, it opens a new chat
+  of that role on the same units. All chats ticks many chats to delete at once (`chat-select.ts`): shift-click for a
+  range, tick all, one confirmation; a branch under a ticked chat goes with it.
 - **Map** (`components/map/`): the units top to bottom by prerequisites, modules as glows. A unit's chats hang from
   its card as one tab (titles on hover, a click opens the newest); chats about no unit sit in the **Course chats**
   tray in the corner (`chats.ts`). One accent path runs from **You are here** (the lesson last open, else the unit
@@ -467,12 +513,51 @@ encrypts it, which is why its address comes first.
   shared store in `lib/learning.svelte.ts`): with no recipe yet, the recipe deck (`RecipeDeck.svelte`: the eight as a
   carousel, flick, wheel or arrow keys, the middle card flips to its tweaks; then the comfort tiles; then the recipe
   revealed with its steps lighting up; Save). After that, three panes: the recipe with its steps, tweak chips and
-  Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with the
-  devil's advocate switch and how strict. CRAM's one suggestion sits above them with Switch and Keep. The fold control
+  Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with how
+  strict; under them the tutor habits, one switch each with a short line, devil's advocate last. CRAM's one suggestion
+  sits above them with Switch and Keep. The fold control
   folds the whole block to one line (recipe · rules · comfort), remembered on this computer. Bigger text sets
-  `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are kept
-  and shown only. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach · Socratic ·
-  Drill · Just answer) and the strictness, each its own menu, for that chat only, with "Use my recipe here".
+  `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are
+  under "Comfort" below. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach ·
+  Socratic · Drill · Just answer) and the strictness, each its own menu, for that chat only, with "Use my recipe
+  here".
+- **Comfort** (`lib/comfort/`: `comfort.svelte.ts` the settings in force, read by every screen they change; pure
+  parts in `typed.ts`, `calm.ts`, `bursts.ts`; components in `components/comfort/`). Simpler English is in the
+  agents' prompts (`learner_block`); the rest is in the web app:
+  - *Read it to me*: tutor messages (`dock/ChatView.svelte`), lesson steps (`LessonCard.svelte`) and unit notes get
+    Read it to me, then Pause / Go on and Stop (`ReadAloud.svelte`). `speech/reader.svelte.ts` reads the words on
+    screen (formulas as one word each, said the way `speech/speakable.ts` says maths; code blocks, pictures and
+    navigation skipped), lighting the word being said with the CSS Custom Highlight API (`::highlight(cram-reading)`)
+    and keeping it in view; `speech/words.ts` maps where the voice is to the word on screen. The voice is the Cat
+    tutor's (`speech/voice.ts`, shared with `cat/teacher.svelte.ts`): Piper from `/api/tts`, else the browser's Web
+    Speech voice (which reports each word), else a silent clock at a reading pace.
+  - *Short bursts*: study screens (a quiz, a review, a cram block, a tutor chat open in the dock) count the minutes
+    studied, once however many are open (`bursts.ts` `Pacer`, kept per tab); after 10 the next natural stop (a
+    question answered, a card graded, the tutor's turn over; at once in a cram session) opens the break screen
+    (`BurstBreak.svelte`: a 2-minute break, Back to it whenever). A planned break in a cram session counts as one.
+    The cram session shows which burst it is in (`slice` cuts its blocks into pieces of at most 10 minutes, the same
+    work in the same order). The plan is unchanged.
+  - *Calm mode*: no clocks or countdowns, softer words. Where: the course's line under its name and Home's exam
+    headline (the date, not "in N days"), Exam prep's exam line, the bell's exam reminder (the weekday), the
+    roadmap's status and its carried-over stop ("3 units carried into the days left", not "Behind by 3" / "Missed 3",
+    and not in the warning colour), a cram session's block timer, over-time line, break countdown and times of day,
+    a quiz's time limit (taken away, as with No timers) and its "written for 1:23" clock, the unit notes' writing
+    clock, a study room's shared countdown, the burst break's minutes; "Not yet" for "Not quite" (quiz, chat
+    questions, Find what you know), a practice quiz below the pass mark is "a practice round", a leech card "comes
+    back often" (card list and review), not "keeps slipping". CRAM has no streaks.
+  - *Typed answers*: choice questions in quizzes, chat question cards and Find what you know take a text box
+    (`TypedChoice.svelte`; the choices stay hidden until "Show the choices", to read, not click). `typed.ts`
+    `matchTyped` matches what was typed to the choices without an agent, strongest first: the same text (case,
+    spacing, a closing stop, typographic minus, superscripts, LaTeX taken out), the right side of an `=`, the same
+    value (numbers, fractions, percentages, and small expressions checked at a few points). Exactly one choice fitting
+    is sent as the pick; two or more, or none, are unsure: a quiz sends the words with `AnswerInput.typed` and the
+    grader judges them (`gradedBy` agent; shown as typed), a chat question sends them and the tutor judges (no
+    verdict on the card), and Find what you know (no agent mid-session) asks which of the fitting choices was meant.
+  - *No timers*: a quiz never counts down or ends itself (`timeLimitMin` ignored), and the New quiz sheet has no time
+    limit (a mock exam and the plan's mini mock start without one). Calm mode does the same.
+  - *Focus mode*: a tutor chat in the dock fills the screen (no sidebar, no tabs: its name and Show everything), a
+    cram session shows its stage alone, and a quiz or review leaves out the study-together bar, the room chat and the
+    title; Esc (or Show everything) is the one way out, for that one study (`comfort.leave`).
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
@@ -494,8 +579,8 @@ encrypts it, which is why its address comes first.
   held while a pointer is down or the wheel turns, still under reduced motion; the map's baked glows keep the chosen
   accent) and every tutor chat the learner opens (`ui.dock.open`, a dock tab) shows on the cat's stage
   (`CatStage.svelte`) over the course: the same chat (`ChatSession`, shared with ChatView), the tutor's words written
-  on a whiteboard as the cat says them with the Web Speech API (`teacher.svelte.ts`, `speakable.ts`), hopping per
-  word; silent and paced by a clock where there is no speech. Esc goes back to the dock on that chat.
+  on a whiteboard as the cat says them (`teacher.svelte.ts`, in the voice Read it to me uses: `speech/voice.ts`,
+  `speech/speakable.ts`), hopping per word; silent and paced by a clock where there is no speech. Esc goes back to the dock on that chat.
 
 ## Agents (omp RPC)
 
@@ -529,9 +614,13 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   cited sections, and the learner's ask, and answers with `submit_card` (`read` only, `--thinking low`, at most 2 at
   once); the card is checked (a front, a back unless cloze, every cloze blank closed and filled, figures that draw, not
   the card unchanged) with two chances to fix it, and nothing is saved. The **question maker** (`levels/maker.rs`,
-  prompts `question_maker.md` and `solver.md`) writes one twin with `submit_question` (10 min), has a second process
-  solve it blind with `submit_solution` (5 min), and throws out a disagreement and writes once more (see
-  [levels.md](levels.md)).
+  prompts `question_maker.md` and `solver.md`) writes one question (a twin, a combo with a linked unit, an exam-style
+  one, or a fresh spare) with `submit_question` (10 min), has a second process solve it blind with `submit_solution`
+  (5 min), and throws out a disagreement and writes once more (see [levels.md](levels.md)). The **voice writer**
+  (`voice.rs`, prompt `voice_writer.md`) gets 18 sample pages of a book and answers with `submit_voice`
+  (`WRITE_TIMEOUT`, two chances to fix a card missing a part); the card it writes is added to the tutor's, guide's,
+  quiz writer's and question maker's system prompts and the notes writer's message, each behind its switch (see
+  [voice.md](voice.md)).
 - **How long a worker may take** (`workers::Patience`): the quiz writer, which the learner can stop while it plans or
   writes, takes as long as it needs (`Unlimited`): a quiet agent is thinking, not stuck, so it ends early only when
   omp's process exits (the error quotes its last stderr lines), the model reports an error, or it is stopped. Writers
@@ -575,6 +664,7 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 | `start_unit` `{unitId}` | tutor | Marks the unit started. |
 | `attach_unit` `{unitId}` | tutor | Links this chat to the unit it teaches (a Tutor started without one), so its cards, mastery and checkpoint land there; a chat still called "Tutor" takes the unit's name. Only units of the chat's course. |
 | `make_quiz` `{kind, unitIds, count?, kinds?, difficulty?, instructions?}` | tutor, guide | Creates a quiz (the learner takes it in the Quiz view; the chat gets a link line). |
+| `new_question` `{unitId, harder?}` | tutor | A checked question from the levels bank (a spare, else made now; see [levels.md](levels.md)) at the unit's current step or the next, asked as a card and answered like `ask_learner`. Refused like `ask_learner` while teaching is owed. |
 | `submit_questions` `{questions:[{unitId,kind,prompt,choices,answer,tolerance,explanation,objective,difficulty}]}` | quiz_writer | Delivers quiz questions. |
 | `submit_grade` `{score, verdict, feedback}` | grader | Delivers a grade. |
 | `submit_heard` `{course, subject, examAt, examLabel, minutesPerDay, topics, worries, materialHints}` | hearer | Delivers what the learner said about a new course. |
@@ -594,11 +684,12 @@ fix mistakes, level up; no flashcards), Quiz first, Show me then let me (the def
 heavy, Last-minute cram, Solo no chat, Problem ladder. Each starts with its own **tweaks** (`notes`: each unit starts
 with its notes; `cards`: flashcards; `chat`: tutor lessons) and its chats' style; the learner can flip them. The
 profile also keeps up to 8 **rules** in their own words (at most 120 characters each), the eight **comfort**
-settings, **devil's advocate** (on by default) and a strictness for tutor chats.
+settings, **devil's advocate** (on by default), the **tutor habits** (below) and a strictness for tutor chats.
 
 **The plan follows the recipe** (`plan::follow_recipe`, applied by `ops::plan_in` after `plan::build`). Each unit's
 Learn and Checkpoint become the recipe's steps: Deep notes and Solo a `Notes` step (the unit page at `#notes`; done
-once the unit is started), Quiz first a practice quiz then "Learn the misses", Show me and Socratic the tutor lesson as
+once the unit is started; when the recipe starts with notes, the plan's Notes step opens the four-step path through the
+unit instead, docs/notes.md), Quiz first a practice quiz then "Learn the misses", Show me and Socratic the tutor lesson as
 before, Flashcard heavy a short lesson, Last-minute cram a once-over, Problem ladder three practice quizzes rising
 (easier, mixed, harder); the checkpoint ends every unit. `chat` off turns every lesson into Notes, so Solo plans no
 tutor step (and Continue never resumes a tutor chat); `notes` on puts a Notes step in front. **Review is always
@@ -618,15 +709,47 @@ Switch takes the recipe with its tweaks; Keep silences that suggestion for 14 da
 
 **The prompt.** `learner_block` renders the `{{learner}}` section: the recipe with its steps and how it orders the
 teaching, the tweaks that differ from the recipe's own, Simpler English when it is on, and the rules word for word;
-a teaching chat adds its style (its own, else the recipe's), its strictness (gentle / firm / strict) and devil's
-advocate on or off. The section is written into the system prompt at every spawn, so a change closes idle teaching
-chats and their next turn resumes with it.
+a teaching chat adds the tutor habits said in the prompt, its style (its own, else the recipe's), its strictness
+(gentle / firm / strict) and devil's advocate on or off; the writers get only Five kinds of questions. The section is
+written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn resumes
+with it.
 
 Storage: `account.learning_json` (022) and `chats.strictness`; migration 030 maps each old learning-type profile to
 the recipe of its nearest type (Sparring → Socratic, Apprentice → Show me, Cartographer and Storyteller → Deep notes,
 Tinkerer → Quiz first, Sprinter → Flashcard heavy, else Show me) keeping its push dial as the strictness, turns
 `chats.mode` into `chats.style`, and drops the dials, the tuning questions (`learning_tunes`) and the session passes
 (`learning_sessions`).
+
+### Tutor habits (`cram_core::habits`, `habits.rs`)
+
+Ten switches on the profile (`LearningProfile.habits`, the ones on), all on by default except Check what you know
+first; a profile stored before them reads as the defaults. Devil's advocate stays its own switch and "levels need
+proof twice" is the levels rule (docs/levels.md).
+
+- **Said in the prompt while on** (`habits::line`): Ask before teaching (quick answer or a lesson first), Check what
+  you know first (3 questions easy to hard before teaching), One question at a time, Five kinds of questions (predict,
+  explain why, find the flaw, apply, connect; also told to the quiz, card and notes writers), Re-test from a new angle,
+  No flattery.
+- **This session** (`habits::session_block`, appended to a Tutor chat's system prompt at every spawn by
+  `habits::session`; not when the chat is set to just answer):
+  - *Mistake memory*: each of the chat's units' remembered misses, to start from.
+  - *Level 5: teach it back*: for a chat unit at level 5 or mastered, one level-up round: an edge case, then explain
+    it back (`ask_learner` kind `explainBack`, which the tutor judges; in a message when the course asks multiple
+    choice only).
+  - *Surprise review*: one question from the studied unit outside the chat that has gone longest without a first try,
+    at least 3 calendar days (`levels::SURPRISE_DAYS`, the drop rule's gap); a tie goes to the earlier unit; at most one
+    a day per chat. The tutor asks it with `ask_learner` `surprise: true`; that card's answer counts as a first try on
+    the older unit instead of the chat's (`surprise_reviews`), so a miss drops it a level.
+- **Mistake memory** (`mistake_notes`): every first-try miss that is not a twin's or a card review's is kept while the
+  habit is on: the question, what they answered, the right answer and the grader's feedback or the explanation, the
+  newest 5 per unit. A twin of it answered right removes it. The unit page lists them ("Mistakes to watch") with × to
+  delete.
+- **Final mixed test**: a checkpoint is written from CRAM's own plan (`habits::checkpoint_plan`): per unit one question
+  per objective, then one problem joining them (difficulty 3; a problem, else explain, else the allowed kind) when there
+  are two or more, over the set count; more than a checkpoint may hold is written as before. The results list the
+  objectives weakest first and mark the weakest three (`lib/habits.ts`).
+
+Storage: migration 037 (`mistake_notes`, `surprise_reviews`).
 
 ### Teach first (`agent/lesson.rs`)
 

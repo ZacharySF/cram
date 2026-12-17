@@ -102,7 +102,7 @@ CRAM is built around what actually works instead. It reads your course material 
 
 Every chat is a real [oh-my-pi](https://github.com/can1357/oh-my-pi) session. Agents don't just talk about your course: they call CRAM's tools to add units, link prerequisites, write and rewrite cards, create quizzes and ask you questions inline. Every tool call shows up in the chat as one quiet line, like "Added 3 cards to Partial derivatives", so you always know what changed. On the map each unit's chats (branches too) hang from its card, and course-wide chats such as the builder sit in the Course chats tray.
 
-Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. **All chats** lists every chat in the course with branches under their parent; delete one there (it asks first, and its branches go with it). Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Low, Medium, Normal, Extra high, Max) sets how hard an agent thinks, per course or per chat.
+Chats live in the **agent dock** on the right, one tab per open chat. Drag its edge to size it, or pick beside the screen, half and half, or full screen; it remembers per course. **All chats** lists every chat in the course with branches under their parent; delete one there, or tick several (shift-click for a range) and delete them at once (it asks first, and branches go with their chat). **+** opens a new chat straight away; its role chip switches between Tutor, Guide and Builder until you send the first message. Press `/` anywhere in a course to open it with the cursor in the box, and `[` to fold the sidebar. Select a sentence in a chat for *New chat from this*: the branch opens in a new tab with the passage quoted, waiting for your question. *Effort* (Low, Medium, Normal, Extra high, Max) sets how hard an agent thinks, per course or per chat.
 
 **Tutor** in the course sidebar lists your tutor sessions by topic: the units that have sessions, in map order under their module, plus *Whole course*, each with its count. Pick one to see its sessions, newest first, with where each stopped (*Step 2 of 5*, *Finished*); a session opens in the dock. Each topic has *New session*, and the top has a filter and *Continue last session*.
 
@@ -158,9 +158,9 @@ The forecast shows where your recall goes if you stop reviewing today, which is 
   </tr>
 </table>
 
-Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the sources. Sources are off by default, since most textbooks aren't yours to hand out; that choice covers web links too, and the sheet lists them before anything is published. Page references always come along. Your own progress never leaves your machine.
+Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the sources. Sources are off by default, since most textbooks aren't yours to hand out; that choice covers web links too, and the sheet lists them before anything is published. Page references always come along. Turn on **Works without AI** and the course's Find what you know questions go in with their answers, so a friend without omp is still placed; if the course has none yet, the sheet offers to write them. A published link also shows as a QR code for a phone to scan. Your own progress never leaves your machine.
 
-Whoever opens the link presses **Open in CRAM**, sees what's in it, and gets the map and cards with fresh progress. Links in a shared course are listed there too, and agents only open them once you allow it. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
+Whoever opens the link presses **Open in CRAM**, sees what's in it, and picks **Take it as it is** (no AI at all) or **Edit it for me** (Find what you know first, so the plan fits them), with the map and cards and fresh progress either way. Links in a shared course are listed there too, and agents only open them once you allow it. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
 
 ### Friends, if you want them
 
@@ -209,7 +209,7 @@ Each chat runs as an `omp --mode rpc` child process with a system prompt for its
 | Role | Does | Tools |
 | --- | --- | --- |
 | Builder | Reads the sources, designs units and prerequisites, seeds cards | `course_overview` `create_units` `link_prereqs` `update_unit` `add_link` `add_cards` … |
-| Tutor | Teaches one unit: probe, predict, check, explain back, worked examples | `unit_detail` `learner_profile` `ask_learner` `add_cards` `update_card` `make_quiz` … |
+| Tutor | Teaches one unit: probe, predict, check, explain back, worked examples | `unit_detail` `learner_profile` `ask_learner` `new_question` `add_cards` `update_card` `make_quiz` … |
 | Guide | Answers anything about the course and can change anything; every branch is a Guide | all of the above |
 | Quiz writer | Plans an Auto quiz (one point per distinct thing to test), then writes questions against the objectives and your sources, of the kinds the course's question types allow | `plan_questions` `submit_questions` |
 | Priming writer | Writes the Find what you know questions, three per unit | `submit_priming_questions` |
@@ -277,6 +277,8 @@ Without them New course and the mic say what to install, and you type instead.
 ### Unit notes from your PDFs
 
 A unit's **Write notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf`; `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
+
+**Voice** on a PDF book's row on Sources has CRAM read 18 sample pages of it and write a short card (its symbols, how its worked examples are laid out, its tone, its names for rules) that the tutor, notes and quizzes follow, each behind a switch in Settings › Voice, where the card can also be edited (see [docs/voice.md](docs/voice.md)).
 
 ### Cat tutor voices
 

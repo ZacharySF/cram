@@ -18,8 +18,9 @@
 
 	/**
 	 * You › How you learn: three panes (the recipe with its tweaks and Change, the learner's rules, the comfort tiles
-	 * with devil's advocate and how strict), CRAM's one suggestion above them with Switch and Keep. The whole block
-	 * folds to one line with one control, remembered on this computer. With no recipe yet the deck is the block.
+	 * with how strict), the tutor habits under them (one switch each, devil's advocate last), CRAM's one suggestion
+	 * above them with Switch and Keep. The whole block folds to one line with one control, remembered on this computer.
+	 * With no recipe yet the deck is the block.
 	 */
 	$effect(() => {
 		void learning.load();
@@ -175,11 +176,20 @@
 						{/each}
 					</div>
 					<div class="tutor">
-						<Toggle label="Devil’s advocate" checked={profile.devilsAdvocate} disabled={busy !== null} onchange={(v) => void save('devil', { devilsAdvocate: v }, 'change that')} />
 						<Segmented label="How strict" options={STRICT.map((s) => ({ value: s.label, label: s.label }))} value={strictLevel(profile.strictness).label} onchange={(v) => void save('strict', { strictness: STRICT.find((s) => s.label === v)?.value ?? 55 }, 'change that')} />
 					</div>
 				</article>
 			</div>
+
+			<article class="pane dx-pane" aria-labelledby="habits-title">
+				<header class="ph"><h3 id="habits-title" class="dx-label">Tutor habits</h3><span class="dx-label">{profile.habits.length + (profile.devilsAdvocate ? 1 : 0)}/{catalog.habits.length + 1} on</span></header>
+				<ul class="habits">
+					{#each catalog.habits as h (h.id)}
+						<li><Toggle label={h.name} hint={h.does} checked={profile.habits.includes(h.id)} disabled={busy !== null} onchange={() => void save('habit', { habits: toggle(profile.habits, h.id) }, 'change that')} /></li>
+					{/each}
+					<li><Toggle label="Devil’s advocate" hint="Pushes back even when you’re right" checked={profile.devilsAdvocate} disabled={busy !== null} onchange={(v) => void save('devil', { devilsAdvocate: v }, 'change that')} /></li>
+				</ul>
+			</article>
 		</div>
 	{/if}
 	{#if error}<p class="dx-error" role="alert">{error}</p>{/if}
@@ -401,5 +411,13 @@
 		gap: 12px;
 		padding-block-start: 12px;
 		border-block-start: 1px solid var(--dx-line);
+	}
+	.habits {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+		gap: 4px 20px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
 </style>

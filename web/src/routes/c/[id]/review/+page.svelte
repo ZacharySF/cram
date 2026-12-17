@@ -22,12 +22,15 @@
 	import RoomBar from '#lib/components/together/RoomBar.svelte';
 	import RoomChat from '#lib/components/together/RoomChat.svelte';
 	import StudyTogether from '#lib/components/together/StudyTogether.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
 
 	/**
 	 * Review in focus: the card fills the page, a full-width row of keys runs under it, no chrome but a thin dithered
 	 * progress line. Say how sure on the 1–10 rail when asked (1–9, 0 for 10, or ← →), type the answer when the card
 	 * wants it, Space reveals, then grade: Again (1) / Good (2), with Hard (Shift 1) and Easy (Shift 2) one key away.
-	 * Lapsed cards come back before the end. The end is in words.
+	 * Lapsed cards come back before the end. The end is in words. Comfort settings: Short bursts break between cards;
+	 * Focus mode leaves the card alone (no study-together bar or chat), Esc the way out.
 	 */
 	const id = $derived(page.params.id ?? '');
 	const store = $derived(live.course(id));
@@ -99,6 +102,11 @@
 	const askSure = $derived(course.settings.askConfidence);
 	const needSure = $derived(askSure && sure === null);
 	const done = $derived(queue !== null && at >= items.length);
+	const focused = $derived(comfort.focusing(`review:${id}`));
+	// Short bursts: reviewing counts as study
+	$effect(() => {
+		if (comfort.shortBursts && queue !== null && !done) return bursts.study();
+	});
 	// what the play button's Continue comes back to: this review and how many cards are left in it
 	$effect(() => {
 		if (queue) lastSeen.mark(id, { kind: 'review', query: page.url.search, left: Math.max(0, items.length - at) });
@@ -154,9 +162,10 @@
 				comeBack++;
 				items.push({ ...item, card: r.card, reason: 'relearn' });
 			}
-			if (r.becameLeech) ui.say('That one keeps slipping. The tutor can rewrite it from the unit’s card list.');
+			if (r.becameLeech) ui.say(comfort.calm ? 'That one comes back often. The tutor can rewrite it from the unit’s card list.' : 'That one keeps slipping. The tutor can rewrite it from the unit’s card list.');
 			at++;
 			reset();
+			bursts.stop();
 		} catch (e) {
 			gradeError = message(e);
 		} finally {
@@ -260,10 +269,14 @@
 	</div>
 	<header class="top">
 		<a class="dx-icon" href={leave} aria-label="Leave the review" title="Leave (Esc)"><X /></a>
-		<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
-		<StudyTogether courseId={id} />
+		{#if focused}
+			<span class="dx-label">Esc leaves</span>
+		{:else}
+			<span class="dx-label">{course.title} · review{units.length ? ` · ${units.length === 1 ? (g.units.find((u) => u.id === units[0])?.title ?? 'one unit') : `${units.length} units`}` : ''}</span>
+			<StudyTogether courseId={id} />
+		{/if}
 	</header>
-	<RoomBar mode="Review" course={course.title} done={at} total={items.length} />
+	{#if !focused}<RoomBar mode="Review" course={course.title} done={at} total={items.length} />{/if}
 
 	<main class="stage">
 		{#if loadError}
@@ -411,7 +424,7 @@
 			{/key}
 		{/if}
 	</main>
-	<RoomChat />
+	{#if !focused}<RoomChat />{/if}
 </div>
 
 <style>
@@ -530,11 +543,11 @@
 		font-weight: 650;
 	}
 	.verdict.correct strong {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
 	}
 	.verdict.partial strong,
 	.verdict.incorrect strong {
-		color: var(--dx-a2);
+		color: var(--dx-wrong-ink);
 	}
 	/* the keys: one full-width row under the card, the same row before and after the answer */
 	.keys {

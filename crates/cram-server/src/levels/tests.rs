@@ -93,6 +93,7 @@ async fn take(app: &Arc<App>, course: &Course, unit: &Unit, answers: &[(Question
         status: QuizStatus::Grading,
         questions: answers.iter().map(|(q, ..)| q.clone()).collect(),
         plan: vec![],
+        flagged: Vec::new(),
         answers: answers
             .iter()
             .map(|(q, right, sure)| Answer {
@@ -323,6 +324,8 @@ async fn a_missed_review_after_days_away_drops_a_level_once_a_day() {
                 right: true,
                 sure: false,
                 base: None,
+                said: String::new(),
+                feedback: String::new(),
             };
             record(c, old, clk).map(|_| ())
         })
@@ -410,15 +413,18 @@ struct Script {
     wrote: usize,
     solved: usize,
     notes: Vec<String>,
+    /// What the writer was told, each time.
+    told: Vec<String>,
 }
 
 impl Hands for Script {
     async fn write(
         &mut self,
-        _message: &str,
+        message: &str,
         mut accept: impl FnMut(Value) -> Result<Question, String>,
     ) -> Result<Question, String> {
         self.wrote += 1;
+        self.told.push(message.to_owned());
         let mut last = String::from("no call");
         for _ in 0..2 {
             let Some(v) = self.writes.pop_front() else { break };
@@ -447,11 +453,13 @@ impl Hands for Script {
 
 fn brief_for(unit: &Unit, seen: Vec<String>) -> Brief {
     Brief {
-        base: mcq(&unit.id, "Find y′ for x² + y² = 25 at (3, 4)."),
+        base: Some(mcq(&unit.id, "Find y′ for x² + y² = 25 at (3, 4).")),
         level: 2,
         harder: false,
         unit: unit.clone(),
         builds_on: vec![],
+        partner: None,
+        exam: None,
         seen,
         kinds: vec![QuestionKind::Mcq],
     }
@@ -538,7 +546,9 @@ async fn the_maker_turns_away_a_repeat_of_a_seen_question() {
 async fn the_maker_asks_the_grader_when_answers_are_written_out() {
     let unit = unit_only().await;
     let mut b = brief_for(&unit, vec![]);
-    b.base.kind = QuestionKind::Problem;
+    if let Some(base) = b.base.as_mut() {
+        base.kind = QuestionKind::Problem;
+    }
     b.kinds = vec![QuestionKind::Problem];
     let problem = |p: &str| json!({ "unitId": unit.id, "kind": "problem", "prompt": p, "answer": "y′ = -x/y = -3/4", "explanation": "Because.", "objective": "Find y′ implicitly" });
     let mut s = Script::default();
@@ -546,4 +556,479 @@ async fn the_maker_asks_the_grader_when_answers_are_written_out() {
     s.solves.push_back("-3/4".into());
     s.agrees.push_back(true);
     assert!(maker::make(&mut s, &b).await.is_ok());
+}
+
+// ───────────────────────────── the bank: combos, exam style, spares, the tutor ─────────────────────────────
+
+/// A unit in `course` joined to `to` on the map (it builds on `to` when `builds_on`, else `to` builds on it).
+async fn linked(app: &Arc<App>, course: &Course, title: &str, to: &Unit, builds_on: bool) -> Unit {
+    let unit = app
+        .create_unit(
+            course.id.clone(),
+            UnitInput {
+                title: title.into(),
+                summary: format!("{title}, in short."),
+                objectives: vec![format!("Use {title}")],
+                est_minutes: 30,
+                weight: 2,
+                module: "Derivatives".into(),
+                source_refs: vec![],
+            },
+        )
+        .await
+        .expect("unit");
+    let (from, until) = if builds_on { (unit.id.clone(), to.id.clone()) } else { (to.id.clone(), unit.id.clone()) };
+    let cid = course.id.clone();
+    app.db.call(move |c| db::insert_prereq(c, &cid, &Prereq { from, to: until })).await.expect("prereq");
+    unit
+}
+
+async fn sql(app: &Arc<App>, statement: &'static str, unit_id: &str, at: Ms) {
+    let uid = unit_id.to_owned();
+    app.db.call(move |c| Ok(c.execute(statement, params![uid, at])?)).await.expect("sql");
+}
+
+/// Started `days` ago and touched (a right first try) now.
+async fn studying(app: &Arc<App>, course: &Course, unit: &Unit) {
+    sql(app, "UPDATE units SET started_at = ?2 WHERE id = ?1", &unit.id, now_ms() - 3 * DAY).await;
+    take(app, course, unit, &[(mcq(&unit.id, &format!("Warm-up on {}: x = {}", unit.title, new_id())), true, false)])
+        .await;
+}
+
+async fn next(app: &Arc<App>) -> Option<(Id, u8)> {
+    app.db.call(|c| bank::next_spare(c, now_ms())).await.expect("next spare").map(|(u, l, _)| (u, l))
+}
+
+/// Fills every pool as the background maker would (each spare a fresh question); answers how many were made.
+async fn fill(app: &Arc<App>) -> Vec<(Id, u8)> {
+    let mut made = Vec::new();
+    while let Some((unit_id, level)) = next(app).await {
+        let q = mcq(&unit_id, &format!("Spare {} at step {level}: find y′ when x = {}", made.len(), made.len() + 7));
+        let uid = unit_id.clone();
+        app.db.call(move |c| bank::store_spare(c, &uid, level, Ok(q))).await.expect("stored");
+        made.push((unit_id, level));
+        assert!(made.len() < 50, "the pools are capped");
+    }
+    made
+}
+
+#[tokio::test]
+async fn spares_fill_a_studied_unit_and_are_served_at_once_then_refilled() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    assert_eq!(next(&app).await, None, "not started: no spares");
+    sql(&app, "UPDATE units SET started_at = ?2 WHERE id = ?1", &unit.id, now_ms()).await;
+    assert_eq!(next(&app).await, None, "started but never touched");
+    let base = mcq(&unit.id, "Find y′ for x² + y² = 25 at (3, 4).");
+    let quiz = take(&app, &course, &unit, &[(base.clone(), true, false)]).await;
+
+    // level 0: two at step 1, one at step 2, then the pool is full
+    let made = fill(&app).await;
+    let steps: Vec<u8> = made.iter().map(|(_, l)| *l).collect();
+    assert_eq!(steps, vec![1, 1, 2]);
+    assert_eq!(next(&app).await, None);
+
+    // "New one like this" with no agent at all: a spare, at once, right after the question
+    let mut open = quiz.clone();
+    open.id = new_id();
+    open.status = QuizStatus::InProgress;
+    open.answers.clear();
+    open.questions = vec![Question { id: new_id(), ..base.clone() }];
+    let o = open.clone();
+    app.db.call(move |c| db::insert_quiz(c, &o)).await.expect("open quiz");
+    let like = |way| {
+        let body: LikeThis = serde_json::from_value(json!({ "way": way })).expect("LikeThis");
+        like_in_quiz(State(Arc::clone(&app)), Path((open.id.clone(), open.questions[0].id.clone())), Json(body))
+    };
+    let Json(same) = like("same").await.expect("served from the spares");
+    assert!(same.prompt.starts_with("Spare 0 at step 1"), "the oldest spare: {}", same.prompt);
+    let Json(harder) = like("harder").await.expect("the harder spare");
+    assert!(harder.prompt.contains("at step 2"), "{}", harder.prompt);
+    let quiz_now = app
+        .db
+        .call({
+            let id = open.id.clone();
+            move |c| db::quiz(c, &id)
+        })
+        .await
+        .expect("quiz");
+    let ids: Vec<&str> = quiz_now.questions.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(ids, vec![open.questions[0].id.as_str(), harder.id.as_str(), same.id.as_str()]);
+    let Json(made_in) = made_questions(State(Arc::clone(&app)), Path(open.id.clone())).await.expect("made");
+    let ways: Vec<(u8, LikeWay)> = made_in.iter().map(|m| (m.level, m.way)).collect();
+    assert_eq!(ways, vec![(2, LikeWay::Harder), (1, LikeWay::Same)]);
+    let seen = app
+        .db
+        .call({
+            let u = unit.id.clone();
+            move |c| seen(c, &u)
+        })
+        .await
+        .expect("seen");
+    assert!(cram_core::levels::repeats(&same.prompt, &seen), "a served spare goes on the seen list");
+
+    // the pool has room again: the next spare refills step 1, then step 2
+    assert_eq!(next(&app).await, Some((unit.id.clone(), 1)));
+    assert_eq!(fill(&app).await.iter().map(|(_, l)| *l).collect::<Vec<_>>(), vec![1, 2]);
+
+    // a combo is never a spare: with no agent it has nowhere to come from
+    assert!(like("combo").await.is_err(), "no unit joined to it");
+    linked(&app, &course, "The chain rule", &unit, false).await;
+    let e = like("combo").await.expect_err("made live, and there is no agent");
+    assert_eq!(e.status, axum::http::StatusCode::SERVICE_UNAVAILABLE, "{}", e.message);
+}
+
+#[tokio::test]
+async fn only_the_units_being_studied_keep_spares() {
+    let app = app();
+    let (course, first) = calculus(&app).await;
+    let mut units = vec![first];
+    for t in ["Related rates", "Linear approximation", "Logarithmic differentiation"] {
+        let u = linked(&app, &course, t, &units[0], false).await;
+        units.push(u);
+    }
+    for u in &units {
+        studying(&app, &course, u).await;
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+    }
+    // four studied units, but only the three touched most recently keep spares
+    let made = fill(&app).await;
+    let mut kept: Vec<&str> = made.iter().map(|(u, _)| u.as_str()).collect();
+    kept.dedup();
+    let latest: Vec<&str> = units.iter().rev().take(bank::SPARE_UNITS).map(|u| u.id.as_str()).collect();
+    assert_eq!(kept, latest, "most recently touched first, {} units at most", bank::SPARE_UNITS);
+    assert_eq!(made.len(), 3 * bank::SPARE_UNITS);
+
+    // using one on a unit left untouched for over two weeks is not refilled; mastered or tested out neither
+    let stale = &units[3];
+    sql(&app, "UPDATE level_tries SET at = ?2 WHERE unit_id = ?1", &stale.id, now_ms() - 15 * DAY).await;
+    sql(&app, "UPDATE units SET mastered_at = ?2 WHERE id = ?1", &units[2].id, now_ms()).await;
+    sql(&app, "UPDATE units SET tested_out = 1, started_at = ?2 WHERE id = ?1", &units[1].id, now_ms()).await;
+    for u in &units[1..] {
+        let uid = u.id.clone();
+        let took = app.db.call(move |c| bank::take_spare(c, &uid, 1, &[QuestionKind::Mcq])).await.expect("take");
+        assert!(took.is_some());
+    }
+    // the first unit, studied but crowded out before, now gets its pool
+    let refill = fill(&app).await;
+    assert!(refill.iter().all(|(u, _)| *u == units[0].id), "{refill:?}");
+    assert_eq!(refill.len(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_spare_waits_a_day_and_a_spare_seen_since_is_thrown_away() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    studying(&app, &course, &unit).await;
+    let uid = unit.id.clone();
+    app.db.call(move |c| bank::store_spare(c, &uid, 1, Err("the solver disagreed".into()))).await.expect("dropped");
+    assert_eq!(next(&app).await, Some((unit.id.clone(), 2)), "step 1 waits; step 2 is still filled");
+    let made = fill(&app).await;
+    assert_eq!(made, vec![(unit.id.clone(), 2)]);
+    sql(
+        &app,
+        "UPDATE level_spares SET created_at = ?2 WHERE unit_id = ?1 AND status = 'dropped'",
+        &unit.id,
+        now_ms() - DAY - 1,
+    )
+    .await;
+    assert_eq!(next(&app).await, Some((unit.id.clone(), 1)), "a day later it is tried again");
+
+    // a spare that a quiz has asked since (now on the seen list) is never served
+    let q = mcq(&unit.id, "Find y′ for x³ + y³ = 9 at (1, 2).");
+    let (uid, spare) = (unit.id.clone(), q.clone());
+    app.db.call(move |c| bank::store_spare(c, &uid, 1, Ok(spare))).await.expect("stored");
+    let (uid, prompt) = (unit.id.clone(), q.prompt.clone());
+    app.db.call(move |c| see(c, &uid, &prompt)).await.expect("seen");
+    let uid = unit.id.clone();
+    let took = app.db.call(move |c| bank::take_spare(c, &uid, 1, &[QuestionKind::Mcq])).await.expect("take");
+    assert_eq!(took, None);
+    // and a spare of another kind doesn't serve a typed question
+    let (uid, spare) = (unit.id.clone(), mcq(&unit.id, "Find y′ for xy = 6 at (2, 3)."));
+    app.db.call(move |c| bank::store_spare(c, &uid, 1, Ok(spare))).await.expect("stored");
+    let uid = unit.id.clone();
+    let typed = app.db.call(move |c| bank::take_spare(c, &uid, 1, &[QuestionKind::Short])).await.expect("take");
+    assert_eq!(typed, None);
+}
+
+#[tokio::test]
+async fn combos_and_exam_style_brief_the_writer_and_still_go_through_the_solver() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    let later = linked(&app, &course, "Related rates", &unit, false).await;
+    let chain = linked(&app, &course, "The chain rule", &unit, true).await;
+    let base = mcq(&unit.id, "Find y′ for x² + y² = 25 at (3, 4).");
+    let briefed = |way: LikeWay, level: u8| {
+        let (uid, base) = (unit.id.clone(), base.clone());
+        let app = Arc::clone(&app);
+        async move {
+            app.db.call(move |c| brief(c, &uid, Some(base), level, way, vec![QuestionKind::Mcq])).await.expect("brief")
+        }
+    };
+    // nothing started: it pairs with the unit it builds on; once Related rates is started, with that one
+    assert_eq!(briefed(LikeWay::Combo, 2).await.partner.map(|u| u.id), Some(chain.id.clone()));
+    sql(&app, "UPDATE units SET started_at = ?2 WHERE id = ?1", &later.id, now_ms()).await;
+    let combo = briefed(LikeWay::Combo, 2).await;
+    assert_eq!(combo.partner.as_ref().map(|u| u.id.as_str()), Some(later.id.as_str()));
+
+    // through the scripted writer and solver: told about the partner, thrown out on a disagreement, kept on agreement
+    let mut s = Script::default();
+    s.writes.push_back(written(&unit, "Find y′ for x² + y² = 100 at (6, 8).", "0"));
+    s.solves.push_back("2".into());
+    s.writes.push_back(written(&unit, "A ladder: x² + y² = 169, x = 5. Find y′.", "0"));
+    s.solves.push_back("0".into());
+    let q = maker::make(&mut s, &combo).await.expect("the second agreed");
+    assert!(q.prompt.contains("169"));
+    assert_eq!((s.wrote, s.solved), (2, 2));
+    assert!(s.told[0].contains("Related rates") && s.told[0].contains("Use Related rates"), "{}", s.told[0]);
+
+    // exam style: the past exam when there is one, else the section the unit cites
+    let exam = briefed(LikeWay::Exam, 4).await;
+    assert!(exam.exam.as_deref().is_some_and(|e| e.contains("typical final exam")), "no sources yet");
+    let add = |kind: SourceKind, name: &'static str| {
+        let cid = course.id.clone();
+        let app = Arc::clone(&app);
+        async move {
+            let s = Source {
+                id: new_id(),
+                course_id: cid,
+                name: name.into(),
+                kind,
+                path: format!("/data/{name}"),
+                bytes: 10,
+                added_at: now_ms(),
+                accepted: true,
+                priority: false,
+                note: String::new(),
+            };
+            let stored = s.clone();
+            app.db.call(move |c| db::insert_source(c, &stored)).await.expect("source");
+            s
+        }
+    };
+    let book = add(SourceKind::Other, "stewart.pdf").await;
+    let mut cited = unit.clone();
+    cited.source_refs = vec![SourceRef { source_id: book.id.clone(), locator: "§3.5".into() }];
+    let patched = cited.clone();
+    app.db.call(move |c| db::update_unit(c, &patched)).await.expect("cited");
+    let exam = briefed(LikeWay::Exam, 4).await;
+    assert!(exam.exam.as_deref().is_some_and(|e| e.contains("§3.5") && e.contains("stewart.pdf")), "{exam:?}");
+    add(SourceKind::PastExam, "kang final.pdf").await;
+    let exam = briefed(LikeWay::Exam, 4).await;
+    let lines = exam.exam.clone().unwrap_or_default();
+    assert!(lines.contains("kang final.pdf") && !lines.contains("§3.5"), "{lines}");
+    let mut s = Script::default();
+    s.writes.push_back(written(&unit, "Final, problem 4: x² + y² = 289 at (8, 15). Find y′.", "0"));
+    s.solves.push_back(String::new());
+    s.writes.push_back(written(&unit, "Final, problem 4: x² + y² = 625 at (7, 24). Find y′.", "0"));
+    s.solves.push_back(String::new());
+    assert!(maker::make(&mut s, &exam).await.is_err(), "unanswerable twice: dropped");
+    assert!(s.told[0].contains("kang final.pdf"));
+}
+
+// ───────────────────────────── with a stand-in omp ─────────────────────────────
+
+/// A stand-in omp for every agent at once. It learns its part from `set_host_tools`: the writer hands in the lines of
+/// `writer.jsonl`, the solver those of `solver.jsonl`, and a chat (the tutor) calls the tools in `chat.jsonl`, one per
+/// prompt or refused call. Each part logs what it was sent to `<part>.in`.
+const STUB: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+part=start
+call() {
+  n=$(cat "$dir/$part.n" 2>/dev/null || echo 0)
+  n=$((n+1))
+  echo "$n" > "$dir/$part.n"
+  line=$(sed -n "${n}p" "$dir/$part.jsonl")
+  [ -z "$line" ] && { echo '{"type":"prompt_result","id":"p1","status":"completed"}'; return; }
+  echo "{\"type\":\"host_tool_call\",\"id\":\"h$part$n\",\"toolCallId\":\"t$part$n\",$line}"
+}
+echo '{"type":"ready"}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"set_host_tools"'*)
+      case "$line" in
+        *'"submit_question"'*) part=writer ;;
+        *'"submit_solution"'*) part=solver ;;
+        *'"submit_grade"'*) part=judge ;;
+        *) part=chat ;;
+      esac ;;
+  esac
+  printf '%s\n' "$line" >> "$dir/$part.in"
+  case "$line" in
+    *'"type":"host_tool_result"'*)
+      case "$line" in
+        *'"isError":true'*) call ;;
+        *) echo '{"type":"prompt_result","id":"p1","status":"completed"}' ;;
+      esac ;;
+    *)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+      case "$line" in
+        *'"type":"get_available_models"'*) echo "{\"type\":\"response\",\"id\":\"$id\",\"success\":true,\"data\":{\"models\":[{\"provider\":\"stub\",\"id\":\"m\"}]}}" ;;
+        *) echo "{\"type\":\"response\",\"id\":\"$id\",\"success\":true}" ;;
+      esac
+      case "$line" in *'"type":"prompt"'*) call ;; esac ;;
+  esac
+done
+"#;
+
+/// An app whose omp is the stand-in, and the stand-in's directory.
+fn stubbed() -> (Arc<App>, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let data = std::env::temp_dir().join(format!("cram-bank-{}", new_id()));
+    let bin = data.join("bin");
+    std::fs::create_dir_all(data.join("courses")).expect("data dir");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let omp = bin.join("omp");
+    std::fs::write(&omp, STUB).expect("stub");
+    std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let (events, _) = broadcast::channel(256);
+    let app = Arc::new(App {
+        db: Db::open(&data.join("cram.db")).expect("db"),
+        events,
+        data,
+        agents: Agents::new(Some(omp)),
+        shutdown: CancellationToken::new(),
+        share: ShareClient::new("http://127.0.0.1:9"),
+        imports: Imports::default(),
+        fitting: Default::default(),
+        auth: Default::default(),
+        together: Default::default(),
+    });
+    (app, bin)
+}
+
+/// The stand-in's tool calls for one part, each `{"toolName": …, "arguments": …}` without its braces.
+fn script(bin: &std::path::Path, part: &str, calls: &[(&str, Value)]) {
+    let lines: Vec<String> =
+        calls.iter().map(|(tool, args)| format!("\"toolName\":\"{tool}\",\"arguments\":{args}")).collect();
+    std::fs::write(bin.join(format!("{part}.jsonl")), lines.join("\n") + "\n").expect("calls");
+}
+
+fn sent(bin: &std::path::Path, part: &str) -> String {
+    std::fs::read_to_string(bin.join(format!("{part}.in"))).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_combo_is_made_live_by_agents_and_checked_by_a_blind_solver() {
+    let (app, bin) = stubbed();
+    let (course, unit) = calculus(&app).await;
+    linked(&app, &course, "The chain rule", &unit, true).await;
+    let base = mcq(&unit.id, "Find y′ for x² + y² = 25 at (3, 4).");
+    let mut quiz = take(&app, &course, &unit, &[]).await;
+    quiz.id = new_id();
+    quiz.status = QuizStatus::InProgress;
+    quiz.questions = vec![base.clone()];
+    let q = quiz.clone();
+    app.db.call(move |c| db::insert_quiz(c, &q)).await.expect("quiz");
+    // the first draft is refused by the solver, the second agrees
+    let draft = |p: &str| written(&unit, p, "0");
+    script(
+        &bin,
+        "writer",
+        &[
+            ("submit_question", draft("y = (x² + 1)³ and x² + y² = 100 at (6, 8): find y′.")),
+            ("submit_question", draft("A circle x² + y² = 169 traced as x = 5cos t: find dy/dx at (5, 12).")),
+        ],
+    );
+    script(
+        &bin,
+        "solver",
+        &[("submit_solution", json!({ "answer": "3" })), ("submit_solution", json!({ "answer": "0" }))],
+    );
+    let body: LikeThis = serde_json::from_value(json!({ "way": "combo" })).expect("LikeThis");
+    let Json(made) = like_in_quiz(State(Arc::clone(&app)), Path((quiz.id.clone(), base.id.clone())), Json(body))
+        .await
+        .expect("made and checked");
+    assert!(made.prompt.contains("169"), "the agreed draft: {}", made.prompt);
+    let writer = sent(&bin, "writer");
+    assert!(writer.contains("The chain rule"), "the writer is told the partner unit");
+    let solver = sent(&bin, "solver");
+    assert!(solver.contains("x = 5cos t") && !solver.contains("Because."), "the solver sees no key or explanation");
+    let Json(made_in) = made_questions(State(Arc::clone(&app)), Path(quiz.id.clone())).await.expect("made");
+    assert_eq!(made_in.iter().map(|m| (m.level, m.way)).collect::<Vec<_>>(), vec![(2, LikeWay::Combo)]);
+}
+
+#[tokio::test]
+async fn the_tutor_asks_a_checked_question_and_hears_the_answer() {
+    let (app, bin) = stubbed();
+    let (course, unit) = calculus(&app).await;
+    // one spare ready at the unit's working step; the steps it would refill wait (as after a failure), so nothing
+    // more is made in the background
+    let spare = mcq(&unit.id, "Find y′ for x² + 4y² = 8 at (2, 1).");
+    let (uid, s) = (unit.id.clone(), spare.clone());
+    app.db
+        .call(move |c| {
+            bank::store_spare(c, &uid, 1, Ok(s))?;
+            bank::store_spare(c, &uid, 1, Err("waits".into()))?;
+            bank::store_spare(c, &uid, 2, Err("waits".into()))
+        })
+        .await
+        .expect("spares");
+    script(&bin, "chat", &[("new_question", json!({ "unitId": unit.title }))]);
+    let chat = crate::agent::chat::create(
+        &app,
+        NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Tutor,
+            unit_ids: vec![unit.id.clone()],
+            message: "Test me again on that.".into(),
+            effort: None,
+        },
+    )
+    .await
+    .expect("chat");
+    // the card shows; the tutor waits on it
+    let card = wait_for(|| {
+        let (app, id) = (Arc::clone(&app), chat.id.clone());
+        async move {
+            app.db.call(move |c| Ok(db::messages(c, &id)?.into_iter().find_map(|m| m.widget))).await.expect("messages")
+        }
+    })
+    .await;
+    assert_eq!(card.prompt, spare.prompt, "the spare, asked as a card");
+    assert_eq!(card.choices, spare.choices);
+    let reply = WidgetReply {
+        answer: spare.choices[1].clone(),
+        confidence: None,
+        sure: Some(8),
+        thinking: String::new(),
+        stuck: None,
+        correct: None,
+    };
+    crate::agent::chat::widget_reply(&app, card.id.clone(), reply).await.expect("answered");
+    let result = wait_for(|| {
+        let bin = bin.clone();
+        async move { sent(&bin, "chat").lines().find(|l| l.contains("host_tool_result")).map(str::to_owned) }
+    })
+    .await;
+    assert!(result.contains("hchat1") && result.contains(r#"\"correct\":true"#), "the tutor hears it: {result}");
+    // it counts on the unit, at the step it was made for
+    let l = level_of(&app, &unit).await;
+    assert_eq!(l.window, vec![true]);
+    let uid = unit.id.clone();
+    let demand: u8 = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row("SELECT demand FROM level_tries WHERE unit_id = ?1 AND source = 'chat'", [uid], |r| {
+                r.get(0)
+            })?)
+        })
+        .await
+        .expect("try");
+    assert_eq!(demand, 1);
+}
+
+/// Polls `probe` until it answers (5 s at most).
+async fn wait_for<T, F, Fut>(probe: F) -> T
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    for _ in 0..100 {
+        if let Some(v) = probe().await {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting");
 }

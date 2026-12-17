@@ -1,11 +1,13 @@
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
+	import X from '@lucide/svelte/icons/x';
 	import Markdown from '#lib/components/Markdown.svelte';
 
 	/**
 	 * The choices of a multiple choice question, in our look: square rows, a key badge, faint dither on hover and the
 	 * accent dither rising on the one picked. Before the reveal a click (or the parent's 1–9) picks, and can change.
-	 * Once `revealed`, they stop taking clicks: the right one is marked in the accent, a wrong pick is dashed and dimmed,
-	 * and each says "Right answer" / "Your pick".
+	 * Once `revealed`, they stop taking clicks: the right one is solid in the right colour (purple) with a check, a
+	 * wrong pick dashed in the wrong colour (orange) with a cross, and each says "Right answer" / "Your pick".
 	 */
 	let {
 		choices,
@@ -40,8 +42,8 @@
 				<kbd class="key">{i < 9 ? i + 1 : String.fromCharCode(65 + i)}</kbd>
 				<span class="text"><Markdown text={c} inline /></span>
 				<span class="tags">
-					{#if right === i}<span class="tag dx-label">Right answer</span>{/if}
-					{#if mine}<span class="tag dx-label">Your pick</span>{/if}
+					{#if right === i}<span class="tag dx-label good"><Check size={13} aria-hidden="true" />Right answer</span>{/if}
+					{#if mine}<span class="tag dx-label" class:bad={right !== null && right !== i}>{#if right !== null && right !== i}<X size={13} aria-hidden="true" />{/if}Your pick</span>{/if}
 				</span>
 			</li>
 		{/each}
@@ -130,11 +132,11 @@
 	}
 	li.row.right {
 		color: var(--dx-ink);
-		border-color: var(--dx-accent);
-		background: color-mix(in oklch, var(--dx-accent) 14%, var(--dx-sunk));
+		border-color: var(--dx-right);
+		background: color-mix(in oklab, var(--dx-right) 16%, var(--dx-sunk));
 	}
 	li.row.right .key {
-		border-color: var(--dx-accent);
+		border-color: var(--dx-right);
 		color: var(--dx-ink);
 	}
 	li.row.mine {
@@ -142,7 +144,12 @@
 	}
 	li.row.missed {
 		border-style: dashed;
-		border-color: var(--dx-ink-3);
+		border-color: var(--dx-wrong);
+		background: color-mix(in oklab, var(--dx-wrong) 10%, var(--dx-sunk));
+	}
+	li.row.missed .key {
+		border-style: dashed;
+		border-color: var(--dx-wrong);
 	}
 	.tags {
 		display: flex;
@@ -150,9 +157,15 @@
 		margin-inline-start: auto;
 	}
 	.tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
 		white-space: nowrap;
 	}
-	.right .tag:first-child {
-		color: var(--dx-accent-ink);
+	.tag.good {
+		color: var(--dx-right-ink);
+	}
+	.tag.bad {
+		color: var(--dx-wrong-ink);
 	}
 </style>

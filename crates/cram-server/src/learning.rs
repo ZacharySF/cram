@@ -53,7 +53,11 @@ fn signals(c: &Connection, clk: Clock) -> ApiResult<Signals> {
         }
         for q in db::quizzes(c, &course.id)?.into_iter().filter(|q| q.finished_at.is_some_and(|at| at > after)) {
             quizzes += 1;
-            for a in q.answers.iter().filter(|a| a.score.is_some_and(|x| x < 1.0)) {
+            for a in q
+                .answers
+                .iter()
+                .filter(|a| a.score.is_some_and(|x| x < 1.0) && cram_core::quiz::counts(&q, &a.question_id))
+            {
                 s.misses += 1;
                 s.sure_misses += u32::from(a.confidence == Some(Confidence::Sure));
             }

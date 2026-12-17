@@ -101,7 +101,8 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
         })
         .collect();
     for quiz in quizzes {
-        let questions: HashMap<&str, &Question> = quiz.questions.iter().map(|q| (q.id.as_str(), q)).collect();
+        let questions: HashMap<&str, &Question> =
+            quiz.questions.iter().filter(|q| crate::quiz::counts(quiz, &q.id)).map(|q| (q.id.as_str(), q)).collect();
         let at = quiz.finished_at.or(quiz.started_at).unwrap_or(quiz.created_at);
         for answer in &quiz.answers {
             let (Some(score), Some(q)) = (answer.score, questions.get(answer.question_id.as_str())) else {
@@ -132,7 +133,8 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
 fn weak_objectives(quizzes: &[&Quiz]) -> Vec<WeakObjective> {
     let mut sums: HashMap<(&str, &str), (f64, u32)> = HashMap::new();
     for quiz in quizzes {
-        let questions: HashMap<&str, &Question> = quiz.questions.iter().map(|q| (q.id.as_str(), q)).collect();
+        let questions: HashMap<&str, &Question> =
+            quiz.questions.iter().filter(|q| crate::quiz::counts(quiz, &q.id)).map(|q| (q.id.as_str(), q)).collect();
         for answer in &quiz.answers {
             let (Some(score), Some(q)) = (answer.score, questions.get(answer.question_id.as_str())) else {
                 continue;
@@ -267,6 +269,7 @@ mod tests {
             config: default_config(QuizKind::Checkpoint, vec!["a".into()], &course),
             status: QuizStatus::Done,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: vec![
                 question("q1", QuestionKind::Mcq, "chain rule"),
                 question("q2", QuestionKind::Short, "chain rule"),
@@ -291,6 +294,7 @@ mod tests {
         };
         quiz.questions[1].answer = "the chain rule".into();
         let other_course = Quiz { course_id: "other".into(), ..quiz.clone() };
+        let flagged_quiz = Quiz { flagged: vec!["q1".into(), "q2".into()], ..quiz.clone() };
         let ins = build(&view, &logs, &[quiz, other_course], clock());
 
         // Forecast: today … exam day, falling without study.
@@ -329,6 +333,11 @@ mod tests {
         assert_eq!(ins.activity[29].minutes, 1, "60 s");
         assert_eq!(ins.activity[19].reviews, 1);
         assert_eq!(ins.activity.iter().map(|a| a.reviews).sum::<u32>(), 4);
+
+        // A flagged question (wrong or unclear) is no mistake and no evidence for its objective.
+        let flagged = build(&view, &logs, &[flagged_quiz], clock());
+        assert!(!flagged.mistakes.iter().any(|m| m.question_id.as_deref() == Some("q1")));
+        assert!(!flagged.weak_objectives.iter().any(|w| w.objective == "chain rule"));
     }
 
     #[test]
@@ -352,6 +361,7 @@ mod tests {
             config: default_config(QuizKind::Practice, vec!["a".into()], &course),
             status: QuizStatus::Done,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: (0..n).map(|i| question(&format!("q{i}"), QuestionKind::Short, &format!("o{i:02}"))).collect(),
             answers: (0..n).map(|i| answer(&format!("q{i}"), "x", Some(i as f64 / n as f64), None)).collect(),
             score: None,

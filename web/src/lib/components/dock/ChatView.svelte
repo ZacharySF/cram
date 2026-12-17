@@ -22,16 +22,21 @@
 	import { ChatSession } from './chat-session.svelte.ts';
 	import StyleChip from './StyleChip.svelte';
 	import JustTellMe from './JustTellMe.svelte';
+	import RoleButton from './RoleButton.svelte';
+	import Attached from './Attached.svelte';
+	import { draftFor, rolePick, withRole } from './new-chat.ts';
 	import { lastQuestion } from './question.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat, ChatMessage } from '#lib/api/bindings.ts';
+	import type { Chat, ChatMessage, ChatPatch, ChatRole } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
 	import { ROLE_LABEL } from '#lib/model.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
+	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
@@ -39,8 +44,12 @@
 	 * steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. Selecting text in a
 	 * message offers "New chat from this" (a branch at that message holding the passage, opened in a new tab with the
 	 * cursor in its box; nothing runs until the learner asks), "Quote" (into this chat's input) and "Make a card".
+	 * The role chip on top is a button: before the first message it switches the role (and units attach and detach
+	 * beside it); after, it opens a new chat of another role on the same units.
 	 */
 	let { store, chat }: { store: CourseStore; chat: Chat } = $props();
+	/** each agent message's text, for Read it to me */
+	const bodies: Record<string, HTMLElement> = {};
 
 	const session = new ChatSession(
 		() => store,
@@ -138,6 +147,19 @@
 	}
 
 	const branchesAt = (m: ChatMessage) => branches.filter((b) => b.branchMessageId === m.id);
+
+	async function patch(body: ChatPatch) {
+		try {
+			store.upsertChat(await api.patchChat(chat.id, body));
+		} catch (err) {
+			ui.say(`Couldn’t change the chat: ${message(err)}`);
+		}
+	}
+	function pickRole(r: ChatRole) {
+		const how = rolePick(chat.role, r, session.empty);
+		if (how === 'switch') void patch({ role: r, unitIds: withRole(chat, r).unitIds });
+		else if (how === 'new') ui.dock.open({ courseId: store.id, draft: draftFor(chat.unitIds, r), focus: true });
+	}
 </script>
 
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
@@ -164,8 +186,12 @@
 	>
 		<header class="head">
 			<p class="meta">
-				<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
-				{#each units as u (u.id)}<a class="dx-label unit" href={unitHref(store.id, u.id)}>{u.title}</a>{/each}
+				<RoleButton role={chat.role} empty={session.empty} onpick={pickRole} />
+				{#if session.empty}
+					<Attached {store} role={chat.role} unitIds={chat.unitIds} onchange={(unitIds) => void patch({ unitIds })} />
+				{:else}
+					{#each units as u (u.id)}<a class="dx-label unit" href={unitHref(store.id, u.id)}>{u.title}</a>{/each}
+				{/if}
 				{#if tutor}<span class="mode"><StyleChip {chat} {store} /></span>{/if}
 			</p>
 			{#if chat.excerpt}
@@ -197,7 +223,8 @@
 					{#if m.images?.length}<MessagePictures chatId={chat.id} images={m.images} />{/if}
 					{#if m.text.trim()}<div class="you"><Markdown text={m.text} /></div>{/if}
 				{:else if m.text}
-					<div class="agent"><Markdown text={m.text} /></div>
+					<div class="agent" bind:this={bodies[m.id]}><Markdown text={m.text} /></div>
+					{#if comfort.readAloud}<ReadAloud id={m.id} target={() => bodies[m.id]} />{/if}
 				{/if}
 				{#if m.lesson}<LessonCard lesson={m.lesson} live={m.lesson.id === session.liveLesson} total={session.outline?.steps.length ?? 0} onwhy={() => session.whyBranch(m)} />{/if}
 				{#if m.widget}<WidgetCard widget={m.widget} rung={session.rungs.get(m.widget.id)} tellChat={m.widget.id === askWidget ? chat.id : undefined} />{/if}

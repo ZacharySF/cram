@@ -32,14 +32,6 @@ export type ChatId = 'match' | SwatchId | 'custom';
 
 const isSwatch = (v: unknown): v is SwatchId => SWATCHES.some((s) => s.id === v);
 
-/** Least distance between two hues, in degrees. */
-const apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
-
-/** Quiz feedback hues: right is purple and wrong orange, unless the accent is purple too; then right is green. */
-const RIGHT = 300;
-const RIGHT_NEAR_PURPLE = 150;
-const WRONG = 55;
-
 const KEY = 'cram.look';
 
 /**
@@ -145,9 +137,6 @@ class Theme {
 	chatStill = $derived(this.chat === 'match' ? this.p.accent : this.chatColour.fill);
 	/** the logo mark's colours (Logo.svelte and the favicon): the main colour dissolving into the chat colour */
 	mark = $derived(markColours(this.p, this.chatStill));
-
-	/** quiz feedback hues, kept apart from the accent */
-	feedback = $derived({ right: apart(this.hue, RIGHT) < 45 ? RIGHT_NEAR_PURPLE : RIGHT, wrong: WRONG });
 
 	/** Takes a hand-picked `#rrggbb` as the custom accent or chat colour; false for a grey, which has no hue. */
 	pick(which: 'accent' | 'chat', hex: string): boolean {
@@ -330,8 +319,6 @@ export function cssVars(): string {
 		...paletteVars(theme.p, ink.accent, ink.accentInk),
 		`--dx-chat: ${theme.chatColour.fill}`,
 		`--dx-chat-ink: ${theme.chatColour.ink}`,
-		`--dx-right-h: ${theme.feedback.right}`,
-		`--dx-wrong-h: ${theme.feedback.wrong}`,
 		...ditherVars(theme.p)
 	].join('; ');
 }

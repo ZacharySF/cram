@@ -19,8 +19,8 @@ use crate::share::Imports;
 use crate::share_client::ShareClient;
 
 /// An omp that answers every command, lists one model, and on each prompt (or each refused call) makes the next
-/// `submit_notes` call in `calls.jsonl`, counting on from the last process (`n`); with a `slow` file it waits a moment
-/// first. What it is sent goes to `in.jsonl`, its command lines to `args.txt`.
+/// `submit_notes` call (or the tool named in a `tool` file) in `calls.jsonl`, counting on from the last process (`n`);
+/// with a `slow` file it waits a moment first. What it is sent goes to `in.jsonl`, its command lines to `args.txt`.
 const STUB: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 call() {
@@ -29,7 +29,8 @@ call() {
   n=$((n+1))
   echo "$n" > "$dir/n"
   args=$(sed -n "${n}p" "$dir/calls.jsonl")
-  echo "{\"type\":\"host_tool_call\",\"id\":\"h$n\",\"toolCallId\":\"t$n\",\"toolName\":\"submit_notes\",\"arguments\":$args}"
+  tool=$(cat "$dir/tool" 2>/dev/null || echo submit_notes)
+  echo "{\"type\":\"host_tool_call\",\"id\":\"h$n\",\"toolCallId\":\"t$n\",\"toolName\":\"$tool\",\"arguments\":$args}"
 }
 echo "$@" >> "$dir/args.txt"
 echo '{"type":"ready"}'
@@ -77,7 +78,7 @@ fn app(omp: Option<PathBuf>, data: PathBuf) -> Arc<App> {
 }
 
 /// An app whose omp is the stub, and the stub's directory.
-fn stubbed(tag: &str) -> (Arc<App>, PathBuf) {
+pub(super) fn stubbed(tag: &str) -> (Arc<App>, PathBuf) {
     let data = std::env::temp_dir().join(format!("cram-notes-{tag}-{}", new_id()));
     let bin = data.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
@@ -87,7 +88,7 @@ fn stubbed(tag: &str) -> (Arc<App>, PathBuf) {
     (app(Some(omp), data), bin)
 }
 
-fn calls(bin: &Path, calls: &[Value]) {
+pub(super) fn calls(bin: &Path, calls: &[Value]) {
     let lines: Vec<String> = calls.iter().map(Value::to_string).collect();
     std::fs::write(bin.join("calls.jsonl"), lines.join("\n") + "\n").expect("calls");
 }
@@ -96,12 +97,12 @@ fn notes(body: &str) -> Value {
     json!({ "notes": body })
 }
 
-fn read(dir: &Path, file: &str) -> String {
+pub(super) fn read(dir: &Path, file: &str) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap_or_default()
 }
 
 /// A course with a mapped PDF book and a quiz key photo, and a unit with two goals citing both: (unit, book id).
-async fn fixture(app: &Arc<App>) -> (Unit, String) {
+pub(super) async fn fixture(app: &Arc<App>) -> (Unit, String) {
     let course = app
         .create_course(NewCourse {
             title: "MATH 151".into(),
@@ -234,6 +235,34 @@ async fn notes_are_written_from_the_pages_checked_fixed_once_and_shortened() {
 }
 
 #[tokio::test]
+async fn the_writer_follows_the_book_s_voice_card_while_its_notes_switch_is_on() {
+    let (app, bin) = stubbed("voice");
+    let (unit, book) = fixture(&app).await;
+    calls(&bin, &[notes(&good(&book)), notes(&summary(&book)), notes(&good(&book)), notes(&summary(&book))]);
+    let (cid, b) = (unit.course_id.clone(), book.clone());
+    app.db
+        .call(move |c| {
+            db::set_voice_writing(c, &cid, &b, now_ms())?;
+            db::set_voice_written(c, &cid, "Symbols:\n- y′ for dy/dx", "pp. 1–2", now_ms())
+        })
+        .await
+        .expect("voice");
+    write(&app, unit.id.clone()).await.expect("started");
+    assert_eq!(settled(&app, &unit.id).await.status, NotesStatus::Ready);
+    assert!(read(&bin, "in.jsonl").contains("y′ for dy/dx"), "the card goes to the writer");
+
+    std::fs::remove_file(bin.join("in.jsonl")).expect("reset");
+    let cid = unit.course_id.clone();
+    let off = VoicePatch { notes: Some(false), ..Default::default() };
+    app.db.call(move |c| db::set_voice_marks(c, &cid, &off)).await.expect("switch");
+    write(&app, unit.id.clone()).await.expect("rewrite");
+    assert_eq!(settled(&app, &unit.id).await.status, NotesStatus::Ready);
+    let sent = read(&bin, "in.jsonl");
+    assert!(sent.contains("solving for y prime") && !sent.contains("y′ for dy/dx"), "{sent}");
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
 async fn misses_left_after_the_fix_are_kept_and_said() {
     let (app, bin) = stubbed("honest");
     let (unit, book) = fixture(&app).await;
@@ -297,7 +326,7 @@ async fn one_writer_per_unit_and_none_without_omp() {
     std::fs::remove_dir_all(&off.data).ok();
 }
 
-fn app_without_omp() -> Arc<App> {
+pub(super) fn app_without_omp() -> Arc<App> {
     let data = std::env::temp_dir().join(format!("cram-notes-off-{}", new_id()));
     std::fs::create_dir_all(&data).expect("data");
     app(None, data)

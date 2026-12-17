@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use contract::*;
 use cram_core::fsrs;
+use cram_core::priming::BankQuestion;
 use cram_core::share::{self, Bundle, CourseContent, LocalCourse, MergePlan, Origins, SharedCard, SharedUnit, UnitRef};
 use rusqlite::Connection;
 
-use crate::app::{App, Snapshot, new_id, now_ms};
+use crate::app::{App, AppRef, Snapshot, new_id, now_ms};
 use crate::bundle::{self, PackFile, Unpacked};
 use crate::db::{self, ChatRow, Published, Shared};
 use crate::error::{ApiErr, ApiResult};
-use crate::links;
+use crate::{links, priming};
 
 /// How long an import preview can be confirmed.
 const PREVIEW_TTL: Duration = Duration::from_secs(60 * 60);
@@ -188,6 +189,7 @@ fn load_content(
         Vec::new()
     };
     let origins = db::origins(c, id)?;
+    let probes = if options.include_probes { priming::fresh_bank(c, &Snapshot::load(c, id)?)? } else { Vec::new() };
     let content = CourseContent {
         course,
         units: &units,
@@ -197,6 +199,7 @@ fn load_content(
         sources: &sources,
         chats: &chats,
         origins: &origins,
+        probes: &probes,
     };
     let mut bundle = share::export(&content, options, revision, now);
     let mut files = Vec::new();
@@ -406,6 +409,7 @@ impl App {
                 })
                 .collect(),
             links_left_out: unpacked.links_left_out,
+            probe_units: count(b.probes.iter().map(|p| p.unit_key.as_str()).collect::<HashSet<_>>().len()),
         };
         let pending = Pending {
             path: cram.keep(),
@@ -441,24 +445,38 @@ impl App {
     /// Imports a previewed course: a new course, or an update of the course already imported from that share. Its
     /// links are allowed for agents only when `choice.accept_links`. The preview is claimed for the duration, so a
     /// double submit can't import twice; it stays usable on failure.
-    pub async fn import(&self, token: String, choice: ImportChoice) -> ApiResult<Course> {
+    ///
+    /// A new course follows `choice.mode`. Taken as it is, no agent is involved: Find what you know waits on the map
+    /// when the share carries its questions, and is skipped when it doesn't. Tailored, it starts at once (from the
+    /// share's questions, or written by an agent, or sorted by hand without one). An update leaves priming alone.
+    pub async fn import(self: &Arc<Self>, token: String, choice: ImportChoice) -> ApiResult<Course> {
         self.imports.purge();
         let pending = self.imports.lock().remove(&token).ok_or_else(|| {
             ApiErr::new(StatusCode::NOT_FOUND, "This import has expired. Open the file or link again.")
         })?;
-        match self.import_pending(&pending, choice.accept_links).await {
-            Ok(course) => {
-                let _ = tokio::fs::remove_file(&pending.path).await;
-                Ok(course)
-            }
+        let mode = choice.mode;
+        let (course, fresh) = match self.import_pending(&pending, choice).await {
+            Ok(x) => x,
             Err(e) => {
                 self.imports.lock().insert(token, pending);
-                Err(e)
+                return Err(e);
             }
+        };
+        let _ = tokio::fs::remove_file(&pending.path).await;
+        if !(fresh && mode == ImportMode::Tailor) {
+            return Ok(course);
         }
+        // The course is in either way; if this fails, Find what you know on the map says why.
+        if let Err(e) = priming::start(self, course.id.clone(), StartPriming::default()).await {
+            tracing::warn!("starting Find what you know after an import: {e}");
+        }
+        let id = course.id;
+        self.db.call(move |c| course_out(c, db::course(c, &id)?)).await
     }
 
-    async fn import_pending(&self, pending: &Pending, accept_links: bool) -> ApiResult<Course> {
+    /// The course imported, and whether it is new (not an update of an earlier copy).
+    async fn import_pending(&self, pending: &Pending, choice: ImportChoice) -> ApiResult<(Course, bool)> {
+        let accept_links = choice.accept_links;
         let now = now_ms();
         let manifest = &pending.unpacked.bundle.manifest;
         let existing = if pending.share_id.is_empty() {
@@ -474,12 +492,15 @@ impl App {
             revision: manifest.revision,
             imported_at: existing.as_ref().and_then(|c| c.origin.as_ref()).map_or(now, |o| o.imported_at),
         };
+        let fresh = existing.is_none();
         let course = match existing {
             Some(course) => {
                 self.merge_into(&course.id, &pending.path, &pending.unpacked, origin, accept_links).await?.0
             }
             None => {
                 let shared = &pending.unpacked.bundle.course;
+                // As it is, without questions to place them by, nothing asks for an agent: every unit is taught.
+                let as_is_plain = choice.mode == ImportMode::AsIs && pending.unpacked.bundle.probes.is_empty();
                 let course = Course {
                     id: new_id(),
                     title: shared.title.trim().to_owned(),
@@ -494,7 +515,7 @@ impl App {
                     created_at: now,
                     origin: Some(origin.clone()),
                     share: None,
-                    priming: PrimingStatus::NotStarted,
+                    priming: if as_is_plain { PrimingStatus::Skipped } else { PrimingStatus::NotStarted },
                     visibility: Visibility::Private,
                     quick: false,
                 };
@@ -515,7 +536,7 @@ impl App {
             }
         };
         let id = course.id.clone();
-        self.db.call(move |c| course_out(c, db::course(c, &id)?)).await
+        Ok((self.db.call(move |c| course_out(c, db::course(c, &id)?)).await?, fresh))
     }
 
     // ───────────────────────────── updates ─────────────────────────────
@@ -651,7 +672,9 @@ impl App {
             .call(move |c| {
                 let (plan, report) = plan_in(c, &cid, &b)?;
                 let tx = c.transaction()?;
-                let quizzes = apply(&tx, &cid, &plan, &f, now_ms(), accept_links)?;
+                let now = now_ms();
+                let quizzes = apply(&tx, &cid, &plan, &f, now, accept_links)?;
+                add_probes(&tx, &cid, &b, now)?;
                 db::set_course_origin(&tx, &cid, &origin)?;
                 tx.commit()?;
                 let used: HashSet<String> = plan.sources_add.into_iter().map(|s| s.key).collect();
@@ -681,6 +704,79 @@ impl App {
         self.emit(Event::CourseChanged { course_id: course_id.to_owned() });
         Ok((course, report))
     }
+}
+
+/// The share's ready-made Find what you know questions (`probes.json`) for units here that have none of their own
+/// yet and are still what the sharer wrote them for, stamped with each unit as it is now (so an edit here later
+/// makes them stale like any question).
+fn add_probes(tx: &Connection, course_id: &str, incoming: &Bundle, now: Ms) -> ApiResult<()> {
+    if incoming.probes.is_empty() {
+        return Ok(());
+    }
+    let units = db::units(tx, course_id)?;
+    let origins = db::origins(tx, course_id)?;
+    let banked: HashSet<Id> = db::bank(tx, course_id)?.into_iter().map(|q| q.unit_id).collect();
+    for (unit_id, p) in share::probes_for(&units, &origins, incoming, &banked) {
+        let Some(unit) = units.iter().find(|u| u.id == unit_id) else { continue };
+        let q = BankQuestion {
+            id: new_id(),
+            unit_id,
+            tier: p.tier,
+            kind: p.kind,
+            prompt: p.prompt.clone(),
+            choices: p.choices.clone(),
+            answer: p.answer.trim().to_owned(),
+            tolerance: p.tolerance,
+            explanation: p.explanation.clone(),
+            objective: p.objective.clone(),
+        };
+        db::insert_bank_question(tx, course_id, &q, &priming::content_hash(unit), now)?;
+    }
+    Ok(())
+}
+
+// ───────────────────────────── ready-made questions ─────────────────────────────
+
+/// The course's Find what you know questions as "Works without AI" would bake them in.
+pub async fn probe_bank(app: &AppRef, course_id: String) -> ApiResult<ProbeBank> {
+    let id = course_id.clone();
+    let unit_ids = app.db.call(move |c| banked_units(c, &id)).await?;
+    Ok(ProbeBank { unit_ids, writing: priming::writing(&course_id) })
+}
+
+/// Units with a question that still fits them, in the order the bank was written.
+fn banked_units(c: &Connection, course_id: &str) -> ApiResult<Vec<Id>> {
+    let mut out: Vec<Id> = Vec::new();
+    for q in priming::fresh_bank(c, &Snapshot::load(c, course_id)?)? {
+        if !out.contains(&q.unit_id) {
+            out.push(q.unit_id);
+        }
+    }
+    Ok(out)
+}
+
+/// Has an agent write Find what you know questions for every unit without any, so the course can be shared for
+/// people without AI. Answers at once; `writing` stays on until they land.
+pub async fn make_probes(app: &AppRef, course_id: String) -> ApiResult<ProbeBank> {
+    let info = app.agents.info(app).await;
+    if !info.available {
+        return Err(ApiErr::unavailable(format!(
+            "The questions are written by an agent, and omp is unavailable: {}. Share it without them instead.",
+            info.error.trim_end_matches('.')
+        )));
+    }
+    let id = course_id.clone();
+    let missing = app
+        .db
+        .call(move |c| {
+            let have = banked_units(c, &id)?;
+            Ok(db::units(c, &id)?.into_iter().map(|u| u.id).filter(|u| !have.contains(u)).collect::<Vec<Id>>())
+        })
+        .await?;
+    if !missing.is_empty() {
+        priming::write_bank(app, &course_id, missing);
+    }
+    probe_bank(app, course_id).await
 }
 
 /// Applies a merge plan inside a transaction. `files`: extracted source files, key → (path, bytes). Answers the
@@ -876,6 +972,7 @@ fn apply(
             },
             status: QuizStatus::Ready,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: q
                 .questions
                 .iter()

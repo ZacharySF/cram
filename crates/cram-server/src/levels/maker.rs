@@ -1,12 +1,14 @@
-//! The question maker: one new question made from one the learner had (a twin of a miss, or "New one like this"),
-//! checked before anyone sees it. A writer drafts it at the step asked for; the unit's seen list turns away a repeat
-//! (the writer gets one chance to fix that in the same turn); a second agent solves it without the key, and when the
-//! answers disagree it is thrown out and written once more. Nothing that failed both times is kept.
+//! The question maker: one new question, checked before anyone sees it. It is made from one the learner had (a twin
+//! of a miss, or "New one like this": the same step, harder, combined with a linked unit, or exam style), or fresh on
+//! the unit (a spare, or the tutor's first). A writer drafts it at the step asked for; the unit's seen list turns away
+//! a repeat (the writer gets one chance to fix that in the same turn); a second agent solves it without the key, and
+//! when the answers disagree it is thrown out and written once more. Nothing that failed both times is kept.
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use contract::*;
+use cram_core::bank::ExamModel;
 use cram_core::levels::{self as rule, seen_key};
 use cram_core::quiz;
 use serde::Deserialize;
@@ -65,8 +67,8 @@ pub fn tool_spec(name: &str) -> Option<(&'static str, Value)> {
 /// What to make.
 #[derive(Debug, Clone)]
 pub struct Brief {
-    /// The question it is made from.
-    pub base: Question,
+    /// The question it is made from; `None` for a fresh one on the unit (a spare, or the tutor's first question).
+    pub base: Option<Question>,
     /// 1–5: the step the new question asks for.
     pub level: u8,
     /// One step above the base ("Harder").
@@ -74,6 +76,10 @@ pub struct Brief {
     pub unit: Unit,
     /// Titles of the units this one builds on, for a Combine it question.
     pub builds_on: Vec<String>,
+    /// A combo: the unit (joined to this one on the map) the question needs as well.
+    pub partner: Option<Unit>,
+    /// Exam style: what to model it on, as told to the writer ([`exam_lines`]).
+    pub exam: Option<String>,
     /// The unit's seen list (`rule::seen_key`s), newest last.
     pub seen: Vec<String>,
     /// The kinds it may be: the base's own, or what a chat card can show.
@@ -101,7 +107,9 @@ pub(crate) trait Hands {
 /// Makes one checked question for `brief`, or says why none could be made.
 pub(crate) async fn make(hands: &mut impl Hands, brief: &Brief) -> Result<Question, String> {
     let mut seen = brief.seen.clone();
-    seen.push(seen_key(&brief.base.prompt));
+    if let Some(b) = &brief.base {
+        seen.push(seen_key(&b.prompt));
+    }
     let mut why = String::from("nothing was written");
     for attempt in 0..ATTEMPTS {
         hands.note(if attempt == 0 { "Writing a new one" } else { "Writing another one" });
@@ -161,10 +169,43 @@ fn accept(v: Value, brief: &Brief, seen: &[String]) -> Result<Question, String> 
                     what they must work out: new numbers, a new function or a new setting."
             .to_owned());
     }
-    if q.objective.trim().is_empty() {
-        q.objective.clone_from(&brief.base.objective);
+    if q.objective.trim().is_empty()
+        && let Some(o) = brief.base.as_ref().map(|b| &b.objective).or(brief.unit.objectives.first())
+    {
+        q.objective.clone_from(o);
     }
     Ok(q)
+}
+
+/// What an exam-style question is modelled on, for the writer: the past exams to read, else the end-of-section
+/// exercises of the sections that teach the unit, else the step's own description.
+pub fn exam_lines(model: &ExamModel) -> String {
+    match model {
+        ExamModel::Past(exams) => {
+            let mut s = String::from(
+                "Write it in the style of the course's past exam: read it first and match how its questions are \
+                 asked (shape, number of steps, notation, wording, how answers are given), never copying or \
+                 rewording one of them:\n",
+            );
+            for e in exams {
+                s.push_str(&format!("- {} (source {}): {}\n", e.name, e.id, e.path));
+            }
+            s
+        }
+        ExamModel::Sections(sections) => {
+            let mut s = String::from(
+                "No past exam is uploaded. Write it in the style of the end-of-section exercises of the section that \
+                 teaches the unit: read those exercises first and match them, never copying one:\n",
+            );
+            for (src, locator) in sections {
+                s.push_str(&format!("- {locator} in {} (source {}): {}\n", src.name, src.id, src.path));
+            }
+            s
+        }
+        ExamModel::Plain => "No past exam or cited section to model it on: write it as a typical final exam would \
+                             ask it.\n"
+            .to_owned(),
+    }
 }
 
 fn write_message(brief: &Brief, seen: &[String]) -> String {
@@ -181,17 +222,36 @@ fn write_message(brief: &Brief, seen: &[String]) -> String {
     if brief.harder {
         s.push_str("This is the harder one: it asks one step more than the question below.\n");
     }
-    if step.n == 4 && !brief.builds_on.is_empty() {
+    if let Some(p) = &brief.partner {
+        s.push_str(&format!(
+            "\nCombine it with the unit “{}” (joined to this one on the map): one problem whose answer needs a skill \
+             from each unit, not two questions side by side.\n{}\nIts objectives:\n",
+            p.title, p.summary
+        ));
+        for o in &p.objectives {
+            s.push_str(&format!("- {o}\n"));
+        }
+    } else if step.n == 4 && !brief.builds_on.is_empty() {
         s.push_str(&format!("Units it builds on, to combine it with: {}.\n", brief.builds_on.join("; ")));
     }
-    let b = &brief.base;
-    s.push_str(&format!("\nThe question it is made from ({}):\n{}\n", enc(&b.kind), b.prompt));
-    for (i, c) in b.choices.iter().enumerate() {
-        s.push_str(&format!("{i}. {c}\n"));
+    if let Some(exam) = &brief.exam {
+        s.push_str(&format!("\n{exam}"));
     }
-    s.push_str(&format!("Its answer: {}\n", quiz::shown(b, &b.answer)));
-    if !b.explanation.is_empty() {
-        s.push_str(&format!("Why: {}\n", b.explanation));
+    match &brief.base {
+        Some(b) => {
+            s.push_str(&format!("\nThe question it is made from ({}):\n{}\n", enc(&b.kind), b.prompt));
+            for (i, c) in b.choices.iter().enumerate() {
+                s.push_str(&format!("{i}. {c}\n"));
+            }
+            s.push_str(&format!("Its answer: {}\n", quiz::shown(b, &b.answer)));
+            if !b.explanation.is_empty() {
+                s.push_str(&format!("Why: {}\n", b.explanation));
+            }
+        }
+        None => s.push_str(
+            "\nThere is no question to make it from: write a fresh one on one of the objectives above, the one the \
+             seen questions cover least.\n",
+        ),
     }
     let shown: Vec<&String> = seen.iter().rev().take(SHOWN_SEEN).collect();
     if !shown.is_empty() {
@@ -201,11 +261,14 @@ fn write_message(brief: &Brief, seen: &[String]) -> String {
         }
     }
     let kinds: Vec<String> = brief.kinds.iter().map(enc).collect();
+    let objective = match &brief.base {
+        Some(b) if !b.objective.is_empty() => format!("“{}”", b.objective),
+        _ => "the one it tests, as listed above".to_owned(),
+    };
     s.push_str(&format!(
-        "\nKind: {}. unitId: {}. objective: “{}”. Call `submit_question` once.",
+        "\nKind: {}. unitId: {}. objective: {objective}. Call `submit_question` once.",
         kinds.join(" or "),
-        u.id,
-        b.objective
+        u.id
     ));
     s
 }

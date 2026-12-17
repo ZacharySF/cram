@@ -160,7 +160,8 @@ export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
 	lastLook: 'Last look',
 	warmup: 'Warm-up',
 	miniMock: 'Mini mock',
-	break: 'Break'
+	break: 'Break',
+	shaky: 'Shaky parts'
 };
 
 /** How deep a unit gets covered, in plain words; `about` is what the tutor does at that depth. */

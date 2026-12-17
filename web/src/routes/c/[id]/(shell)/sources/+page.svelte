@@ -10,11 +10,13 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Flag from '@lucide/svelte/icons/flag';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import Feather from '@lucide/svelte/icons/feather';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Select from '#lib/dx/Select.svelte';
 	import Segmented from '#lib/dx/Segmented.svelte';
 	import DitherFill from '#lib/dx/DitherFill.svelte';
+	import Loader from '#lib/dx/Loader.svelte';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import { api, type Upload as UploadFile } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -24,6 +26,7 @@
 	import { ui } from '#lib/ui.svelte.ts';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { pastedName } from '#lib/components/newcourse/pasted.ts';
+	import { chipAction, offersVoice } from '#lib/components/voice/voice.ts';
 	import {
 		SORTS,
 		addedOn,
@@ -44,6 +47,9 @@
 	 * can be flagged as a priority (listed first, and the agents use it first) and carry a comment for the agents.
 	 * The list sorts and filters (by file type or label), remembered per course on this device; rows can be selected
 	 * (a click, shift-click for a run, all shown, or everything added on, before or after a day) and removed together.
+	 * A book (a PDF of 100+ pages, not a syllabus or past exam) can lend the course its voice (Voice: a short card the
+	 * tutor, notes and quizzes follow, edited in Settings › Voice); turning it on for another book replaces the card
+	 * after asking.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -92,7 +98,7 @@
 		confirmMany = false;
 	}
 	// a click on a row's empty space selects it too; its links, buttons and fields keep their own clicks
-	const OWN_CLICK = 'a, button, input, textarea, select, label, [role="combobox"], .comment';
+	const OWN_CLICK = 'a, button, input, textarea, select, label, [role="combobox"], .comment, .ask';
 	function rowClick(e: MouseEvent, s: Source) {
 		if ((e.target as Element).closest(OWN_CLICK) || window.getSelection()?.toString()) return;
 		pick(s, e.shiftKey);
@@ -104,6 +110,8 @@
 		selected = new Set();
 		g.sources = g.sources.filter((s) => !ids.has(s.id));
 		const out = await Promise.allSettled(gone.map((s) => api.deleteSource(s.id)));
+		// removing the voice's book turns Voice off
+		if (store.voice.value?.sourceId && ids.has(store.voice.value.sourceId)) void store.voice.load();
 		const failed = gone.filter((_, i) => out[i].status === 'rejected');
 		if (!failed.length) return;
 		g.sources.push(...failed);
@@ -166,6 +174,7 @@
 		confirm = null;
 		try {
 			await api.deleteSource(s.id);
+			if (store.voice.value?.sourceId === s.id) void store.voice.load();
 		} catch (e) {
 			g.sources.splice(i, 0, s);
 			ui.say(`Couldn’t remove it: ${message(e)}`);
@@ -220,6 +229,37 @@
 			put(before);
 			ui.say(`Couldn’t change its priority: ${message(err)}`);
 		}
+	}
+
+	// the textbook voice: one book per course; the chip asks before replacing another book's card or dropping this one
+	$effect(() => store.voice.ensure());
+	const voice = $derived(store.voice.value);
+	let voiceAsk = $state<string | null>(null);
+	let voicing = $state(false);
+	async function setVoice(f: () => ReturnType<typeof api.voiceOff>, failed: string) {
+		voicing = true;
+		voiceAsk = null;
+		try {
+			store.voice.value = await f();
+		} catch (err) {
+			ui.say(`${failed}: ${message(err)}`);
+		} finally {
+			voicing = false;
+		}
+	}
+	function voiceClick(s: Source) {
+		const act = chipAction(voice, s);
+		if (act === 'start') void setVoice(() => api.writeVoice(store.id, s.id), 'Couldn’t turn on its voice');
+		else if (act !== 'wait') voiceAsk = voiceAsk === s.id ? null : s.id;
+	}
+	function voiceTitle(s: Source): string {
+		const act = chipAction(voice, s);
+		if (act === 'start') return 'Use this book’s voice: CRAM writes a short card from 15–20 of its pages that the tutor, notes and quizzes follow';
+		if (act === 'replace') return `Use this book’s voice instead of ${voice?.sourceName}’s`;
+		if (act === 'wait') return 'Another book’s voice card is being written';
+		if (voice?.status === 'failed') return `The card wasn’t written: ${voice.error}`;
+		if (voice?.status === 'writing') return 'Writing the voice card from this book';
+		return 'The tutor, notes and quizzes follow this book’s voice. Click to turn it off.';
 	}
 
 	// the comment being written: one source at a time
@@ -366,6 +406,23 @@
 					title="A comment for the agents: what to use it for, which parts matter"
 					onclick={() => (commenting === s.id ? (commenting = null) : openComment(s))}><MessageSquare size={12} aria-hidden="true" /><span>{s.note ? 'Edit comment' : 'Comment'}</span></button
 				>
+				{#if offersVoice(voice, s)}
+					{@const act = chipAction(voice, s)}
+					{@const mine = act === 'off'}
+					<button
+						type="button"
+						class="dx-chip"
+						aria-pressed={mine}
+						aria-expanded={act === 'replace' || mine ? voiceAsk === s.id : undefined}
+						disabled={act === 'wait' || voicing || (agentOff && !mine)}
+						title={voiceTitle(s)}
+						onclick={() => voiceClick(s)}
+						>{#if mine && voice?.status === 'writing'}<Loader kind="scan" size={12} label="Writing the voice card" />{:else}<Feather size={12} aria-hidden="true" />{/if}<span
+							>{mine ? { writing: 'Writing voice', failed: 'Voice failed', ready: 'Voice on', off: 'Voice' }[voice?.status ?? 'off'] : 'Voice'}</span
+						></button
+					>
+					{#if mine}<a class="dx-link" href="/c/{store.id}/settings#voice" title="See and edit the voice card">Card</a>{/if}
+				{/if}
 				{#if s.accepted === false}
 					<span class="dx-hint closed" title="It came in an imported course. The agents don't open it until you allow it.">Agents don’t open it yet</span>
 					<Button variant="secondary" busy={allowing === s.id} disabled={allowing !== null} onclick={() => allow(s)}>Allow</Button>
@@ -377,6 +434,18 @@
 					<button type="button" class="dx-link" onclick={() => (confirm = null)}>Keep</button>
 				{:else}
 					<button type="button" class="dx-link" onclick={() => (confirm = s.id)}>Remove</button>
+				{/if}
+				{#if voiceAsk === s.id}
+					<div class="ask" role="group" aria-label="Voice">
+						{#if chipAction(voice, s) === 'replace'}
+							<span>Replace {voice?.sourceName}’s voice card with this book’s?</span>
+							<button type="button" class="dx-link warn" onclick={() => setVoice(() => api.writeVoice(store.id, s.id), 'Couldn’t turn on its voice')}>Replace</button>
+						{:else}
+							<span>Turn Voice off? Its card goes.</span>
+							<button type="button" class="dx-link warn" onclick={() => setVoice(() => api.voiceOff(store.id), 'Couldn’t turn Voice off')}>Turn off</button>
+						{/if}
+						<button type="button" class="dx-link" onclick={() => (voiceAsk = null)}>Keep</button>
+					</div>
 				{/if}
 				{#if commenting === s.id}
 					<div class="comment">
@@ -612,6 +681,16 @@
 		display: grid;
 		gap: 8px;
 		padding-inline-start: 28px;
+	}
+	.ask {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px;
+		padding-inline-start: 28px;
+		font-size: 13px;
+		color: var(--dx-ink-2);
 	}
 	.comment-actions {
 		display: flex;

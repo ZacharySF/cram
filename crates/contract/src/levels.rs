@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Id, Ms, Num};
+use crate::{Id, LikeWay, Ms, Num};
 
 /// `GET /api/units/{id}/level` (and one per unit in `GET /api/courses/{id}/levels`): a unit's level and the move-up
 /// rule's state. Level 0 is the floor (no step cleared yet); a unit at level `n` works on step `n + 1`.
@@ -59,8 +59,8 @@ pub struct LevelMove {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LikeThis {
-    /// The next level's demand instead of the same level.
-    pub harder: bool,
+    /// Which maker: the same step, the next step, a combo with a linked unit, or exam style.
+    pub way: LikeWay,
 }
 
 /// Where a quiz's question came from, for the questions CRAM made itself (`GET /api/quizzes/{id}/made`).
@@ -72,4 +72,6 @@ pub struct MadeQuestion {
     pub level: u8,
     /// A twin of a miss (else a "New one like this").
     pub twin: bool,
+    /// How a "New one like this" was made (`Same` for a twin).
+    pub way: LikeWay,
 }

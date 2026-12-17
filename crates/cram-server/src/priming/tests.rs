@@ -446,6 +446,7 @@ async fn prove_it_grades_each_unit_on_its_own() {
         config,
         status: QuizStatus::Grading,
         plan: Vec::new(),
+        flagged: Vec::new(),
         questions,
         answers,
         score: None,
@@ -592,6 +593,7 @@ fn prove_it_quiz(id: &str, status: QuizStatus, units: &[&str]) -> Quiz {
         ),
         status,
         plan: vec![],
+        flagged: Vec::new(),
         questions: vec![],
         answers: vec![],
         score: None,
@@ -1130,10 +1132,84 @@ async fn a_struggling_unit_comes_first_in_the_plan_when_its_prerequisites_allow(
 async fn the_writer_is_told_the_kinds_the_course_asks() {
     let app = app("kindswriter");
     let (_, units) = course(&app).await;
-    let mc = writer_message(&units[..1], &[], QuestionTypes::MultipleChoice);
+    let mc = writer_message(&units[..1], &[], &[], QuestionTypes::MultipleChoice);
     assert!(mc.contains("Allowed question kinds: mcq") && !mc.contains("numeric"), "{mc}");
-    let mixed = writer_message(&units[..1], &[], QuestionTypes::Mixed);
+    let mixed = writer_message(&units[..1], &[], &[], QuestionTypes::Mixed);
     assert!(mixed.contains("numeric"), "{mixed}");
+}
+
+#[tokio::test]
+async fn the_writer_is_shown_what_was_flagged_as_what_not_to_write() {
+    let app = app("flagwriter");
+    let (_, units) = course(&app).await;
+    let flagged =
+        BankQuestion { prompt: "What is lim 1/x\nat 0?".into(), ..fake_question(&units[0].id, PrimingTier::Core, "") };
+    let elsewhere =
+        BankQuestion { prompt: "Not this unit".into(), ..fake_question(&units[1].id, PrimingTier::Core, "") };
+    let message = writer_message(&units[..1], &[], &[flagged, elsewhere], QuestionTypes::MultipleChoice);
+    assert!(message.contains("What is lim 1/x at 0?") && !message.contains("Not this unit"), "{message}");
+    let plain = writer_message(&units[..1], &[], &[], QuestionTypes::MultipleChoice);
+    assert!(!plain.contains("flagged"), "{plain}");
+}
+
+async fn writers_done(course_id: &str) {
+    for _ in 0..200 {
+        if !writing(course_id) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the writers never finished");
+}
+
+#[tokio::test]
+async fn a_flagged_question_never_counts_is_never_asked_again_and_its_unit_is_rewritten() {
+    let (app, units, s) = limits_session("flag").await;
+    let course_id = units[0].course_id.clone();
+    let core = s.current.clone().expect("core");
+    // Answered, then flagged from its feedback: the answer is dropped and the question withdrawn.
+    let s = answer(&app, s.id.clone(), sure_reply(&core.id, "1", 9)).await.expect("answer");
+    assert!(s.feedback.is_some());
+    let s = flag_with(&app, s.id.clone(), core.id.clone(), true, Some(fake_writer)).await.expect("flag");
+    assert!(s.feedback.is_none());
+    assert_ne!(s.current.as_ref().map(|q| q.id.as_str()), Some(core.id.as_str()));
+    assert_eq!((s.answered, s.flagged.as_slice()), (0, [core.id.clone()].as_slice()));
+    assert!(answers_of(&app, &s.id).await.is_empty(), "a flagged question's answer never counts");
+    assert_eq!(s.status, PrimingSessionStatus::Preparing, "the unit's questions are being written again");
+
+    // The rewrite lands: three new questions, the flagged one kept (flagged), its unasked siblings gone.
+    writers_done(&course_id).await;
+    let rows = bank_rows_of(&app, &course_id).await;
+    let unit: Vec<&db::BankRow> = rows.iter().filter(|r| r.question.unit_id == units[0].id).collect();
+    assert!(unit.iter().any(|r| r.question.id == core.id && r.flagged), "kept, flagged");
+    assert_eq!(unit.len(), 4, "the flagged one and one rewrite: recall, core and stretch");
+    let s = get(&app, s.id).await.expect("get");
+    let asked = s.current.clone().expect("asking again");
+    assert!(unit.iter().any(|r| r.question.id == asked.id && !r.flagged));
+    // Never asked again, in this session or a later one.
+    let cid = course_id.clone();
+    let fresh = move |app: Arc<App>| {
+        let cid = cid.clone();
+        async move { app.db.call(move |c| fresh_bank(c, &Snapshot::load(c, &cid)?)).await.expect("bank") }
+    };
+    assert!(!fresh(Arc::clone(&app)).await.iter().any(|q| q.id == core.id));
+    // Only a question of this session can be flagged from it.
+    assert!(flag_with(&app, s.id.clone(), "nope".into(), true, None).await.is_err());
+
+    // Taken back while the session is open: it may be asked again.
+    let s = flag_with(&app, s.id.clone(), core.id.clone(), false, None).await.expect("unflag");
+    assert!(s.flagged.is_empty());
+    assert!(fresh(Arc::clone(&app)).await.iter().any(|q| q.id == core.id));
+
+    // Flagged while asked, with nobody to write: nothing is rewritten, the unit's other questions go on.
+    let asked = s.current.clone().expect("asking");
+    let s = flag_with(&app, s.id.clone(), asked.id.clone(), true, None).await.expect("flag");
+    assert_eq!(s.status, PrimingSessionStatus::Ready);
+    assert!(s.current.as_ref().is_some_and(|q| q.id != asked.id && q.unit_id == units[0].id));
+    // Once the session is over the flag stays.
+    let r = finish(&app, s.id.clone()).await.expect("finish");
+    assert_eq!(r.session.flagged, std::slice::from_ref(&asked.id));
+    assert!(flag_with(&app, s.id, asked.id, false, None).await.is_err(), "fixed once the session is over");
 }
 
 #[tokio::test]

@@ -51,7 +51,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn writing(course_id: &str) -> bool {
+pub(crate) fn writing(course_id: &str) -> bool {
     lock(&FLIGHTS).get(course_id).is_some_and(|f| !f.units.is_empty())
 }
 
@@ -188,6 +188,7 @@ fn session_out(c: &Connection, s: &Snapshot, row: &SessionRow, bank: &[BankQuest
         beliefs,
         current,
         feedback,
+        flagged: db::session_flagged(c, &row.id)?,
         answered: u32::try_from(row.asked.len()).unwrap_or(u32::MAX),
         error: row.error.clone(),
         created_at: row.created_at,
@@ -286,14 +287,14 @@ fn judged_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<(db::BankRow, bool
         .collect())
 }
 
-/// The questions that may be asked now: fresh ones of a kind the course's question types allow. A question of
-/// another kind (a number question while the course asks multiple choice) stays in the bank, unasked, and comes
+/// The questions that may be asked now: fresh, unflagged ones of a kind the course's question types allow. A question
+/// of another kind (a number question while the course asks multiple choice) stays in the bank, unasked, and comes
 /// back when the setting allows it.
-fn fresh_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<BankQuestion>> {
+pub(crate) fn fresh_bank(c: &Connection, s: &Snapshot) -> ApiResult<Vec<BankQuestion>> {
     let allowed = kinds(s.course.settings.question_types);
     Ok(judged_bank(c, s)?
         .into_iter()
-        .filter(|(r, stale)| !stale && allowed.contains(&r.question.kind))
+        .filter(|(r, stale)| !stale && !r.flagged && allowed.contains(&r.question.kind))
         .map(|(r, _)| r.question)
         .collect())
 }
@@ -358,15 +359,17 @@ pub async fn start(app: &AppRef, course_id: String, input: StartPriming) -> ApiR
             let have: HashSet<&str> = bank.iter().map(|q| q.unit_id.as_str()).collect();
             // Units being written right now (a prefetch after the Builder) count as covered: they will land.
             let in_flight: HashSet<Id> = lock(&FLIGHTS).get(&course_id).map(|f| f.units.clone()).unwrap_or_default();
-            let covered = beliefs
-                .iter()
-                .all(|b| b.settled || have.contains(b.unit_id.as_str()) || in_flight.contains(&b.unit_id));
-            let mode = input.mode.unwrap_or(if info.available || covered {
+            let has = |b: &UnitBelief| have.contains(b.unit_id.as_str()) || in_flight.contains(&b.unit_id);
+            let covered = beliefs.iter().all(|b| b.settled || has(b));
+            // Without agents the questions there are (a shared course's ready-made ones) are still asked; units
+            // with none are sorted by hand once nothing is left to ask.
+            let askable = beliefs.iter().any(|b| !b.settled && has(b));
+            let mode = input.mode.unwrap_or(if info.available || covered || askable {
                 PrimingMode::Questions
             } else {
                 PrimingMode::SelfSort
             });
-            if mode == PrimingMode::Questions && !info.available && !covered {
+            if mode == PrimingMode::Questions && !info.available && !covered && !askable {
                 return Err(ApiErr::unavailable(format!(
                     "The questions are written by an agent, and omp is unavailable: {}. Sort the units yourself instead.",
                     info.error.trim_end_matches('.')
@@ -595,6 +598,82 @@ pub async fn struggling(app: &AppRef, session_id: String, input: StrugglingWith)
         .await?;
     changed(app, &out.course_id, &out.id);
     app.graph_changed(&out.course_id);
+    Ok(out)
+}
+
+/// Flags the question on screen (being asked, or on its feedback) as wrong or unclear, or takes the flag off one
+/// flagged in this session, while the session is open. A flagged question is never asked again, in any session, and
+/// an answer to it still on its feedback is dropped: it never counts. While the session still needs its unit and
+/// someone can write, the unit's unasked questions are written again, the writer shown what was flagged
+/// (`writer_message`); the session asks other units meanwhile, or waits.
+pub async fn flag(app: &AppRef, session_id: String, question_id: String, flagged: bool) -> ApiResult<PrimingSession> {
+    let writer = app.agents.info(app).await.available.then_some(agent_writer as BatchWriter);
+    flag_with(app, session_id, question_id, flagged, writer).await
+}
+
+/// `flag` with the writer for the rewrite (`None`: nobody can write questions).
+async fn flag_with(
+    app: &AppRef,
+    session_id: String,
+    question_id: String,
+    flagged: bool,
+    writer: Option<BatchWriter>,
+) -> ApiResult<PrimingSession> {
+    let available = writer.is_some();
+    let (out, rewrite) = app
+        .db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            let mut row = db::session(&tx, &session_id)?;
+            if !open(row.status) || row.mode != PrimingMode::Questions {
+                return Err(ApiErr::conflict("This session is over; its flags stay as they are."));
+            }
+            let qid = question_id.as_str();
+            let rewrite = if flagged {
+                let waiting = waiting_answer(&tx, &row)?.is_some_and(|a| a.question_id == qid);
+                if row.current_id.as_deref() != Some(qid) && !waiting {
+                    return Err(ApiErr::bad("Only the question on screen can be flagged."));
+                }
+                let unit_id = db::bank_question(&tx, qid)?.unit_id;
+                db::flag_bank_question(&tx, qid, Some(&row.id), now_ms())?;
+                if waiting {
+                    db::delete_priming_answer(&tx, &row.id, qid)?;
+                }
+                if row.current_id.as_deref() == Some(qid) {
+                    row.current_id = None;
+                }
+                let needed = row.beliefs.iter().any(|b| b.unit_id == unit_id && !b.settled);
+                if available && needed {
+                    for r in db::bank_rows(&tx, &row.course_id)? {
+                        if r.question.unit_id == unit_id && !r.answered && !r.flagged {
+                            db::delete_bank_question(&tx, &r.question.id)?;
+                        }
+                    }
+                    Some(unit_id)
+                } else {
+                    None
+                }
+            } else {
+                if !db::session_flagged(&tx, &row.id)?.iter().any(|id| id == qid) {
+                    return Err(ApiErr::bad("That question wasn't flagged in this session."));
+                }
+                db::flag_bank_question(&tx, qid, None, 0)?;
+                None
+            };
+            let s = Snapshot::load(&tx, &row.course_id)?;
+            let bank = fresh_bank(&tx, &s)?;
+            let pending = writing(&row.course_id) || rewrite.is_some();
+            advance(&mut row, &s, &bank, pending);
+            db::update_session(&tx, &row)?;
+            let out = session_out(&tx, &s, &row, &bank)?;
+            tx.commit()?;
+            Ok((out, rewrite))
+        })
+        .await?;
+    if let (Some(writer), Some(unit_id)) = (writer, rewrite) {
+        write_bank_with(app, &out.course_id, vec![unit_id], writer);
+    }
+    changed(app, &out.course_id, &out.id);
     Ok(out)
 }
 
@@ -983,7 +1062,7 @@ pub fn grade_prove_it(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<bool> {
         let scored: Vec<(&Question, f64)> = q
             .questions
             .iter()
-            .filter(|x| &x.unit_id == unit_id)
+            .filter(|x| &x.unit_id == unit_id && cram_core::quiz::counts(q, &x.id))
             .map(|x| (x, q.answers.iter().find(|a| a.question_id == x.id).and_then(|a| a.score).unwrap_or(0.0)))
             .collect();
         if scored.is_empty() {
@@ -1085,7 +1164,7 @@ fn batches(units: &[Id]) -> Vec<Vec<Id>> {
 }
 
 /// Starts writers for `units` not already being written.
-fn write_bank(app: &AppRef, course_id: &str, units: Vec<Id>) {
+pub(crate) fn write_bank(app: &AppRef, course_id: &str, units: Vec<Id>) {
     write_bank_with(app, course_id, units, agent_writer);
 }
 
@@ -1291,14 +1370,18 @@ struct BankArgs {
 
 async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<Vec<BankQuestion>, String> {
     let id = course_id.to_owned();
-    let (snap, sources) =
-        app.db.call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?))).await.map_err(|e| e.message)?;
+    let (snap, sources, bank) = app
+        .db
+        .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::bank_rows(c, &id)?)))
+        .await
+        .map_err(|e| e.message)?;
     let units: Vec<Unit> = unit_ids.iter().filter_map(|u| snap.unit(u)).cloned().collect();
     if units.is_empty() {
         return Ok(Vec::new());
     }
     let types = snap.course.settings.question_types;
-    let message = writer_message(&units, &sources, types);
+    let flagged: Vec<BankQuestion> = bank.into_iter().filter(|r| r.flagged).map(|r| r.question).collect();
+    let message = writer_message(&units, &sources, &flagged, types);
     let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, &[TOOL], None).await?;
     let result =
         worker.run(&message, TOOL, Patience::Within(WRITE_TIMEOUT), 1, |v| validate_bank(v, &units, types)).await;
@@ -1307,8 +1390,8 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
 }
 
 /// What a bank writer is asked: each unit with its objectives and sources, in the kinds the course's question
-/// types allow.
-fn writer_message(units: &[Unit], sources: &[Source], types: QuestionTypes) -> String {
+/// types allow, and the questions of it the learner flagged as wrong or unclear, so the new ones don't repeat them.
+fn writer_message(units: &[Unit], sources: &[Source], flagged: &[BankQuestion], types: QuestionTypes) -> String {
     let kinds = match types {
         QuestionTypes::MultipleChoice => "mcq (trueFalse only where a statement is the natural check)",
         QuestionTypes::Mixed => "mcq, trueFalse or numeric (prefer mcq; numeric for a single computed result)",
@@ -1328,6 +1411,13 @@ fn writer_message(units: &[Unit], sources: &[Source], types: QuestionTypes) -> S
             if let Some(s) = sources.iter().find(|s| s.id == r.source_id) {
                 let path = if s.path.is_empty() { "(file not on this machine)" } else { s.path.as_str() };
                 message.push_str(&format!("Source: {} ({path}), {}\n", s.name, r.locator));
+            }
+        }
+        let bad: Vec<&BankQuestion> = flagged.iter().filter(|q| q.unit_id == u.id).collect();
+        if !bad.is_empty() {
+            message.push_str("The learner flagged these earlier questions as wrong or unclear; don't repeat them:\n");
+            for q in bad {
+                message.push_str(&format!("- {}\n", q.prompt.replace('\n', " ")));
             }
         }
     }

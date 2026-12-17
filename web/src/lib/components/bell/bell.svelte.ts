@@ -6,6 +6,7 @@
  * hours); the bell calls it when it appears, when the window comes back into focus and every five minutes, since the
  * share service has no push.
  */
+import { comfort } from '#lib/comfort/comfort.svelte.ts';
 import { api } from '#lib/api/client.ts';
 import { live } from '#lib/api/events.svelte.ts';
 import type { FriendRequest, InboxItem } from '#lib/api/bindings.ts';
@@ -46,7 +47,8 @@ class BellStore {
 			})),
 			shares: this.shares,
 			requests: this.requests,
-			now: this.now
+			now: this.now,
+			calm: comfort.calm
 		})
 	);
 	readonly unread = $derived(unreadCount(this.items, this.read));

@@ -20,6 +20,8 @@ test('a unit has a page of its own under its course', () => {
 test('a card says where it stands: paused, slipping, new, ready to review, or when it comes back', () => {
 	assert.equal(cardState(card({ suspended: true, leech: true }), NOW), 'paused');
 	assert.equal(cardState(card({ leech: true, due: NOW - DAY }), NOW), 'keeps slipping');
+	assert.doesNotMatch(cardState(card({ leech: true, due: NOW - DAY }), NOW, true), /slipping/, 'Calm mode: not a scolding');
+	assert.equal(cardState(card({ due: NOW + 2 * DAY }), NOW, true), 'back in 2 days', 'Calm mode changes only the scolding');
 	assert.equal(cardState(card({ phase: 'new', due: NOW - DAY }), NOW), 'new');
 	assert.equal(cardState(card({ due: NOW }), NOW), 'ready to review');
 	assert.equal(cardState(card({ due: NOW - 3 * DAY }), NOW), 'ready to review');

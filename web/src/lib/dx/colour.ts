@@ -51,3 +51,18 @@ export function oklchHex(l: number, c: number, h: number): string {
 		.map((v) => Math.round(toGamma(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0'))
 		.join('')}`;
 }
+
+/** An `oklch(l c h)` colour's relative luminance (WCAG), its chroma lowered into sRGB first as the browser does. */
+function luminance(oklch: string): number {
+	const m = /oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(oklch);
+	if (!m) throw new Error(`not an oklch colour: ${oklch}`);
+	const hex = oklchHex(+m[1], +m[2], +m[3]);
+	const [r, g, b] = [1, 3, 5].map((i) => toLinear(parseInt(hex.slice(i, i + 2), 16) / 255));
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The WCAG contrast ratio of two `oklch(…)` colours, 1 to 21. */
+export function contrast(a: string, b: string): number {
+	const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+	return (hi + 0.05) / (lo + 0.05);
+}

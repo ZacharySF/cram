@@ -9,6 +9,7 @@
 	import { live } from '#lib/api/events.svelte.ts';
 	import { isCrunch } from '#lib/model.ts';
 	import { examLine } from '#lib/plan.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * Exam prep: how ready the course is for its exam (the gauge, a tick per unit), the plan to it as a road, which
@@ -26,7 +27,7 @@
 <section class="page dx-pane">
 	<header class="head">
 		<h1 class="dx-title">Exam prep</h1>
-		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam')}</span>
+		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam', Date.now(), comfort.calm)}</span>
 	</header>
 
 	<section class="hero" aria-label="Readiness">

@@ -9,6 +9,7 @@ export const SECTIONS = [
 	{ id: 'general', name: 'General', save: true },
 	{ id: 'exam', name: 'Exam', save: true },
 	{ id: 'study', name: 'How you study', save: true },
+	{ id: 'voice', name: 'Voice', save: false },
 	{ id: 'sharing', name: 'Sharing', save: false },
 	{ id: 'look', name: 'Look', save: false },
 	{ id: 'sessions', name: 'Sessions', save: true, more: true },

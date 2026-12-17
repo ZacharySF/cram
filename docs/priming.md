@@ -27,8 +27,9 @@ Existing data must keep working and gain priming:
   agent spend).
 - Units with real progress are never downgraded by priming: a unit that is mastered or tested out keeps that; cards
   with `reps > 0` keep their memory. Priming only sets `prior` and seeds cards that were never reviewed.
-- Sharing: `prior` and priming sessions are progress, so they're never exported; bundles are unchanged. An imported
-  course arrives `NotStarted`, and the import result screen offers priming.
+- Sharing: `prior` and priming sessions are progress, so they're never exported. The question bank can be
+  ("Works without AI", `probes.json`, docs/sharing.md). An imported course arrives `NotStarted` (Skipped when taken
+  as it is without ready-made questions; started at once with Edit it for me).
 - Verified on a copy of the real library (`~/.local/share/cram/cram.db`, course MATH 151, 26 units, 148 cards): the
   migration applies, the course loads, its plan is unchanged before priming, and a full priming run works on it.
   Never run tests against the real data dir; copy it to a temp `--data`.
@@ -94,7 +95,8 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 Migration 003 as above; 007 adds `priming_answers.sure` (1–10, NULL when not given) and
 `priming_questions.flagged`; 010 adds `priming_answers.note` ('' when none); 015 renames `flagged` to `struggling`
 (the data is kept: a flag was the same learner signal); 017 adds `units.marked_struggling` for the mark made on the
-unit's page. Endpoints (`/api`):
+unit's page; 040 adds `priming_questions.flagged_in` and `flagged_at` for a question flagged as wrong or unclear.
+Endpoints (`/api`):
 
 | Method & path | Body → Response |
 |---|---|
@@ -104,6 +106,7 @@ unit's page. Endpoints (`/api`):
 | POST `/priming/:id/answer` | `PrimingAnswer` (the pick and `sure` 1–10, required unless `dontKnow` or `notSure`) → `PrimingSession` with `feedback` (right or wrong, the answer key, the explanation, the `sure` given); not counted yet, and a second answer to the same question returns the first |
 | POST `/priming/:id/next` | `PrimingNext` (`questionId` of the answer on screen, optional `note` up to 2000 characters, trimmed) → `PrimingSession` (the answer counts; next `current`); sent twice it counts once |
 | POST `/priming/:id/struggling` | `StrugglingWith` (`questionId`, `struggling`) → `PrimingSession` |
+| POST `/priming/:id/questions/:qid/flag` | `QuestionFlag` (`flagged`) → `PrimingSession` (flags the question on screen, or takes a flag of this session off while it is open; `flagged` lists the session's flags) |
 | POST `/priming/:id/rate` | `SelfRating` → `PrimingSession` (self-sort, or correcting a unit before finishing) |
 | POST `/priming/:id/finish` | → `PrimingResult` (applies priors, seeds Known cards, creates the Prove it quiz, sets course priming Done); an answer still on screen counts first |
 | POST `/priming/:id/abandon` | → 204 (course priming back to its previous state) |
@@ -135,7 +138,16 @@ unit's page. Endpoints (`/api`):
   its questions' marks too. `Unit.struggling` is true while the unit or any of its questions is marked: the plan
   moves the unit as early as its prerequisites allow, crunch takes it first, and `unit_detail` lists the marked
   questions under `struggling` so the tutor starts there. It is progress, so it is never shared.
-- **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
+- **Flag: wrong or unclear** (the ⋯ beside "I'm struggling with this"): the question is bad, unlike struggling. The
+  question on screen is flagged from this session (`flagged_in`): an answer to it still on its feedback is dropped, so
+  it never counts, and it is never asked again in any session (`fresh_bank` leaves it out; the tutor's priming answers
+  too). When the session still needs its unit and an agent can write, the unit's unasked questions are deleted and
+  written again, the writer shown the unit's flagged questions as what not to write; meanwhile the session asks other
+  units, or waits Preparing. With no agent the unit's other questions go on. `PrimingSession.flagged` lists the
+  session's flags in order; one comes off (Undo) while the session is open.
+- **Self-sort**: mode SelfSort (or no agents and no question for any unit in scope): no bank; the session lists
+  units; `rate` sets them (source SelfRated). Without agents, questions that exist (a shared course's ready-made ones)
+  are still asked; units without any are sorted by hand once nothing is left to ask.
 - **Finish**: write priors for units in scope (skipping mastered/tested-out ones; a unit this session never reached
   keeps the level an earlier session or the learner gave it, so stopping a second session early never wipes the
   first), seed Known units' never-reviewed cards, create a `Placement`-kind quiz titled "Prove it" over the Known
@@ -168,15 +180,17 @@ unit's page. Endpoints (`/api`):
   half, and full screen, which gives the focused one-column layout. There is no separate `/c/[id]/prime` page any
   more. Closing the dock keeps the session; Find what you know or Continue resumes it.
 - **Question slide** (`PrimingQuestion.svelte`): the unit's name and **I'm struggling with this** (a toggle, on for
-  every question of a marked unit, "Struggling with this unit"; pressed again it takes the unit's mark off), the
+  every question of a marked unit, "Struggling with this unit"; pressed again it takes the unit's mark off) with the
+  ⋯ beside it (**Flag: wrong or unclear**, on both slides; the dock's top line then reads "1 flagged · Undo"), the
   question large, then the choices as rows (`ChoiceList`: click or keys 1–9 pick, and the pick can change until the
   reveal; a number answer is one big field), then **How sure are you?** on the dithered 1–10 rail (`SureRail`: ← →
   or a click; 1–4 reads as a guess, 5–7 unsure, 8–10 sure), then **Check** (Enter). Side by side, the same size:
   **Not sure** (key N) and **I haven't learned this yet** (key 0), which answer at once with no how-sure.
 - **Feedback slide**: right or not quite (or Not sure / Not learned yet) with "you said 9 / 10", the choices again
-  with the right one in the accent and a wrong pick dashed, why, "You were sure about this one: the tutor starts
-  here" after a sure miss, and an optional note: "What did you know, and what didn't you?" (after "I haven't learned
-  this yet": "What have you seen of this?"; after Not sure: "What part were you unsure about?"), which the tutor reads
+  with the right one purple with a check and a wrong pick orange, dashed, with a cross, why, "You were sure about this
+  one: the tutor starts here" after a sure miss, and an optional note: "What did you know, and what didn't you?"
+  (after "I haven't learned this yet": "What have you seen of this?"; after Not sure: "What part were you unsure
+  about?"), which the tutor reads
   in `unit_detail`. While typing in it digits and Enter are text, Ctrl/Cmd Enter is Next, Esc leaves it. Then
   **Next** (Enter).
 - **Foot**: "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any

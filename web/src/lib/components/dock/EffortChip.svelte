@@ -1,34 +1,32 @@
 <script lang="ts">
 	import Gauge from '@lucide/svelte/icons/gauge';
 	import EffortSlider, { EFFORT_LABEL, canThink } from '#lib/components/EffortSlider.svelte';
-	import { api } from '#lib/api/client.ts';
-	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-	import type { Chat, Effort } from '#lib/api/bindings.ts';
-	import { rememberChatEffort } from '#lib/effort.svelte.ts';
+	import { live, message } from '#lib/api/events.svelte.ts';
+	import type { Effort } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import type { Compose } from './compose.svelte.ts';
 
 	/** The composer's effort control: opens the slider; the pick sticks to this chat (and the next new one). */
-	let { chat, store }: { chat: Chat; store: CourseStore } = $props();
+	let { session }: { session: Compose } = $props();
 
-	const model = $derived(store.graph.value?.course.settings.model ?? '');
+	const model = $derived(session.store.graph.value?.course.settings.model ?? '');
 	const able = $derived(canThink(live.agent.value, model));
 	let open = $state(false);
 	let value = $state<Effort>('normal');
 	$effect.pre(() => {
-		value = chat.effort;
+		value = session.effort;
 	});
 	// the slider's pick applies at once
 	$effect(() => {
-		if (value !== chat.effort) void pick(value);
+		if (value !== session.effort) void pick(value);
 	});
 
 	async function pick(e: Effort) {
-		if (e === chat.effort) return;
-		rememberChatEffort(store.id, e);
+		if (e === session.effort) return;
 		try {
-			store.upsertChat(await api.patchChat(chat.id, { effort: e }));
+			await session.setEffort(e);
 		} catch (err) {
-			value = chat.effort;
+			value = session.effort;
 			ui.say(`Couldn’t change the effort: ${message(err)}`);
 		}
 	}
@@ -40,11 +38,11 @@
 		class="chip"
 		aria-expanded={open}
 		aria-pressed={open}
-		aria-label={`Effort: ${able ? EFFORT_LABEL[chat.effort] : 'Normal'}. Change how much effort the agent puts in`}
+		aria-label={`Effort: ${able ? EFFORT_LABEL[session.effort] : 'Normal'}. Change how much effort the agent puts in`}
 		onclick={() => (open = !open)}
 	>
 		<Gauge size={12} aria-hidden="true" />
-		Effort: {able ? EFFORT_LABEL[chat.effort] : 'Normal'}
+		Effort: {able ? EFFORT_LABEL[session.effort] : 'Normal'}
 	</button>
 	{#if open}
 		<div class="pop dx-pane dx-raised" role="dialog" aria-label="Effort">

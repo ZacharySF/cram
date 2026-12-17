@@ -11,7 +11,7 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Plan, PlanDay, PlanItem, UnitCoverage } from '#lib/api/bindings.ts';
-	import { learnWithTutor, newQuiz, openNotes, practice, reviewUnits } from '#lib/actions.ts';
+	import { learnWithTutor, newQuiz, openNotes, openShaky, practice, reviewUnits } from '#lib/actions.ts';
 	import { hmWords, isOpenCram } from '#lib/crunch.ts';
 	import { dayStart, minutes, pct, shortDate, time, weekday } from '#lib/format.ts';
 	import { DEPTH_ABOUT, DEPTH_LABEL, MODE_LABEL } from '#lib/model.ts';
@@ -51,13 +51,14 @@
 		else if (it.kind === 'lastLook') void goto(`/c/${store.id}/sheet`);
 		else if (it.kind === 'miniMock') newQuiz(store, 'mock', covering.map((u) => u.unitId));
 		else if (it.kind === 'checkpoint' && it.unitId) newQuiz(store, 'checkpoint', [it.unitId]);
-		else if (it.kind === 'notes' && it.unitId) openNotes(store, it.unitId);
+		else if (it.kind === 'notes' && it.unitId) void openNotes(store, it.unitId);
+		else if (it.kind === 'shaky' && it.unitId) openShaky(store, it.unitId);
 		else if (it.kind === 'practice') practice(store, it.unitId, it.difficulty);
 		else if ((it.kind === 'review' || it.kind === 'recap' || it.kind === 'warmup') && i === 0) reviewUnits(store.id);
 	}
 	const actionable = (it: PlanItem, i: number) =>
 		!it.done &&
-		(((it.kind === 'learn' || it.kind === 'onceOver' || it.kind === 'checkpoint' || it.kind === 'notes') && !!it.unitId) ||
+		(((it.kind === 'learn' || it.kind === 'onceOver' || it.kind === 'checkpoint' || it.kind === 'notes' || it.kind === 'shaky') && !!it.unitId) ||
 			it.kind === 'practice' ||
 			it.kind === 'lastLook' ||
 			it.kind === 'miniMock' ||

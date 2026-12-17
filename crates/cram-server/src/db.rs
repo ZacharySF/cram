@@ -17,8 +17,10 @@ use crate::error::{ApiErr, ApiResult};
 
 mod notes;
 mod pins;
+mod voice;
 
 pub use notes::*;
+pub use voice::*;
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
@@ -49,6 +51,11 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/030_recipes.sql"),
     include_str!("../migrations/031_unit_notes.sql"),
     include_str!("../migrations/032_levels.sql"),
+    include_str!("../migrations/034_notes_marks.sql"),
+    include_str!("../migrations/035_voice.sql"),
+    include_str!("../migrations/036_bank.sql"),
+    include_str!("../migrations/037_habits.sql"),
+    include_str!("../migrations/040_question_flags.sql"),
 ];
 
 #[derive(Clone)]
@@ -257,6 +264,7 @@ fn quiz_row(r: &Row) -> rusqlite::Result<Quiz> {
         questions: from_json(r.get("questions")?)?,
         plan: from_json(r.get("plan")?)?,
         answers: from_json(r.get("answers")?)?,
+        flagged: from_json(r.get("flagged")?)?,
         score: r.get("score")?,
         passed: r.get("passed")?,
         created_at: r.get("created_at")?,
@@ -1042,7 +1050,7 @@ pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
 pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \
-         started_at, finished_at, error, plan) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+         started_at, finished_at, error, plan, flagged) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         params![
             q.id,
             q.course_id,
@@ -1057,7 +1065,8 @@ pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
             q.started_at,
             q.finished_at,
             q.error,
-            to_json(&q.plan)
+            to_json(&q.plan),
+            to_json(&q.flagged)
         ],
     )?;
     Ok(())
@@ -1066,7 +1075,7 @@ pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
 pub fn update_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "UPDATE quizzes SET title=?2, config=?3, status=?4, questions=?5, answers=?6, score=?7, passed=?8, \
-         started_at=?9, finished_at=?10, error=?11, plan=?12 WHERE id=?1",
+         started_at=?9, finished_at=?10, error=?11, plan=?12, flagged=?13 WHERE id=?1",
         params![
             q.id,
             q.title,
@@ -1079,7 +1088,8 @@ pub fn update_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
             q.started_at,
             q.finished_at,
             q.error,
-            to_json(&q.plan)
+            to_json(&q.plan),
+            to_json(&q.flagged)
         ],
     )?;
     Ok(())
@@ -1142,8 +1152,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, style=?8, strictness=?9 \
-         WHERE id=?1",
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, style=?8, strictness=?9, \
+         role=?10 WHERE id=?1",
         params![
             x.id,
             x.title,
@@ -1153,7 +1163,8 @@ pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
             x.updated_at,
             enc(&x.effort),
             x.style.as_ref().map(enc),
-            x.strictness
+            x.strictness,
+            enc(&x.role)
         ],
     )?;
     Ok(())
@@ -1329,7 +1340,9 @@ pub fn tutor_checks(c: &Connection, course_id: &str) -> ApiResult<Vec<cram_core:
     )?;
     let mut out = Vec::new();
     for (unit_ids, widget) in rows {
-        let Some(correct) = widget.and_then(|w| w.reply).and_then(|r| r.correct) else { continue };
+        let Some(correct) = widget.filter(|w| !w.flagged).and_then(|w| w.reply).and_then(|r| r.correct) else {
+            continue;
+        };
         let unit_ids: Vec<Id> = serde_json::from_str(&unit_ids).unwrap_or_default();
         out.extend(unit_ids.into_iter().map(|unit_id| cram_core::TutorCheck { unit_id, correct }));
     }
@@ -1454,6 +1467,8 @@ pub struct BankRow {
     pub answered: bool,
     /// The learner said they're struggling with it. The question is fine and can be asked again.
     pub struggling: bool,
+    /// Flagged as wrong or unclear: never asked again, and shown to its unit's next writer as what not to write.
+    pub flagged: bool,
 }
 
 fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
@@ -1463,6 +1478,7 @@ fn bank_full_row(r: &Row) -> rusqlite::Result<BankRow> {
         created_at: r.get("created_at")?,
         answered: r.get("answered")?,
         struggling: r.get("struggling")?,
+        flagged: r.get::<_, Option<String>>("flagged_in")?.is_some(),
     })
 }
 
@@ -1512,6 +1528,30 @@ pub fn delete_bank_question(c: &Connection, id: &str) -> ApiResult<()> {
 
 pub fn set_bank_hash(c: &Connection, id: &str, unit_hash: &str) -> ApiResult<()> {
     c.execute("UPDATE priming_questions SET unit_hash = ?2 WHERE id = ?1", params![id, unit_hash])?;
+    Ok(())
+}
+
+/// Flags a bank question as wrong or unclear from the session `flagged_in`, or (`None`) takes the flag off.
+pub fn flag_bank_question(c: &Connection, id: &str, flagged_in: Option<&str>, at: Ms) -> ApiResult<()> {
+    c.execute(
+        "UPDATE priming_questions SET flagged_in = ?2, flagged_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ?3 END \
+         WHERE id = ?1",
+        params![id, flagged_in, at],
+    )?;
+    Ok(())
+}
+
+/// The questions flagged from a session, in the order they were flagged.
+pub fn session_flagged(c: &Connection, session_id: &str) -> ApiResult<Vec<Id>> {
+    let mut stmt =
+        c.prepare_cached("SELECT id FROM priming_questions WHERE flagged_in = ?1 ORDER BY flagged_at, rowid")?;
+    let ids = stmt.query_map([session_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Drops a session's answer to a question (one still on its feedback, whose question was flagged).
+pub fn delete_priming_answer(c: &Connection, session_id: &str, question_id: &str) -> ApiResult<()> {
+    c.execute("DELETE FROM priming_answers WHERE session_id = ?1 AND question_id = ?2", [session_id, question_id])?;
     Ok(())
 }
 
@@ -1633,7 +1673,8 @@ pub fn unit_priming_answers(c: &Connection, unit_id: &str) -> ApiResult<Vec<Prim
     all(
         c,
         "SELECT a.* FROM priming_answers a JOIN priming_sessions s ON s.id = a.session_id \
-         WHERE a.unit_id = ?1 AND s.status = 'done' ORDER BY a.at",
+         WHERE a.unit_id = ?1 AND s.status = 'done' AND NOT EXISTS (SELECT 1 FROM priming_questions q \
+         WHERE q.id = a.question_id AND q.flagged_in IS NOT NULL) ORDER BY a.at",
         [unit_id],
         priming_answer_row,
     )

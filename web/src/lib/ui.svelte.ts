@@ -1,9 +1,10 @@
 /**
- * App-wide UI state that crosses screens: the command palette, sheets (new course, quick cram, new quiz, new chat,
- * share, import), the agent dock (`ui.dock`, see dock.svelte.ts), the map selection and the one transient notice.
+ * App-wide UI state that crosses screens: the command palette, sheets (new course, quick cram, new quiz, share,
+ * import), the agent dock (`ui.dock`, see dock.svelte.ts; a new chat opens there), the map selection and the one
+ * transient notice.
  * Screens open sheets by setting these; the shells render them.
  */
-import type { ChatRole, QuizConfig } from './api/bindings.ts';
+import type { QuizConfig } from './api/bindings.ts';
 import { Dock } from './dock.svelte.ts';
 
 export type Notice = { text: string; action?: { label: string; run: () => void }; key: number };
@@ -15,8 +16,6 @@ class Ui {
 	quickCram = $state(false);
 	/** The New quiz sheet, prefilled. */
 	quizSheet = $state<{ courseId: string; config: QuizConfig } | null>(null);
-	/** The New chat sheet, attached to these units. */
-	newChat = $state<{ courseId: string; unitIds: string[]; role: ChatRole } | null>(null);
 	/** Begin's "How long do you have right now?", for this course. */
 	howLong = $state<string | null>(null);
 	/** The What's next chooser, for this course. */

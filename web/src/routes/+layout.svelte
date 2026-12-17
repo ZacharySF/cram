@@ -28,9 +28,13 @@
 	import { studies } from '#lib/options.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
+	import { draftFor } from '#lib/components/dock/new-chat.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
 	import { learning } from '#lib/learning.svelte.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
+	import BurstBreak from '#lib/components/comfort/BurstBreak.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -74,14 +78,14 @@
 				...(studies(g.course).flashcards ? [{ id: 'cmd-review', kind: 'command' as const, label: 'Begin review', hint: 'everything ready', run: () => reviewUnits(s.id) }] : []),
 				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
-				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
+				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor, guide or builder', run: () => ui.dock.open({ courseId: s.id, draft: draftFor(ui.selected, 'guide'), focus: true }) },
 				{
 					id: 'cmd-teach',
 					kind: 'command',
 					label: 'Teach me something',
 					hint: 'the tutor, on any topic',
 					keywords: 'tutor learn topic explain any no unit lesson',
-					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
+					run: () => ui.dock.open({ courseId: s.id, draft: draftFor([], 'tutor'), focus: true })
 				},
 				{ id: 'cmd-plan', kind: 'command', label: 'Open exam prep', keywords: 'exam prep plan readiness chapters insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },
@@ -190,12 +194,18 @@
 	{#if ui.quickCram}<QuickCram />{/if}
 	{#if ui.importing}<ImportSheet />{/if}
 	{#if ui.share && live.course(ui.share).graph.value}<ShareSheet store={live.course(ui.share)} />{/if}
+	{#if comfort.shortBursts && bursts.breaking}<BurstBreak />{/if}
 </div>
 
 <style>
 	/* Bigger text (a comfort setting): everything a size up, layout included */
 	:global(:root[data-text='big']) {
 		zoom: 1.15;
+	}
+	/* Read it to me (a comfort setting): the word being read */
+	:global(::highlight(cram-reading)) {
+		background-color: color-mix(in oklch, var(--dx-accent) 38%, transparent);
+		color: var(--dx-ink);
 	}
 	.root {
 		position: relative;

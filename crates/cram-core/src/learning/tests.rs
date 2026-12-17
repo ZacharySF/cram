@@ -1,5 +1,6 @@
 use super::*;
 use crate::testutil::NOW;
+use contract::Habit;
 
 // ───────────────────────────── catalog and profile ─────────────────────────────
 
@@ -181,4 +182,67 @@ fn a_chat_says_its_style_and_strictness_over_the_profile_and_devils_advocate() {
 fn no_profile_teaches_the_default_recipe() {
     let b = learner_block(&Learner { profile: None, chat: Some(ChatTeaching::default()) });
     assert!(b.contains("Show me, then let me") && b.contains("Devil's advocate: now and then"));
+}
+
+// ───────────────────────────── tutor habits ─────────────────────────────
+
+#[test]
+fn habits_start_on_except_check_what_you_know_first() {
+    let p = fresh(RecipeId::Show, 0);
+    assert!(!p.habits.contains(&Habit::CheckFirst));
+    assert_eq!(p.habits.len(), crate::habits::HABITS.len() - 1);
+    assert_eq!(catalog().habits.iter().map(|h| h.id).collect::<Vec<_>>(), crate::habits::HABITS.to_vec());
+}
+
+#[test]
+fn a_profile_stored_before_habits_reads_them_as_the_defaults_and_keeps_its_switches() {
+    let p = read_profile(r#"{"recipe":"quiz","devilsAdvocate":false,"strictness":40,"updatedAt":9}"#).unwrap();
+    assert_eq!(p.habits, crate::habits::defaults());
+    assert!(!p.devils_advocate, "the existing switch is kept");
+    let none = read_profile(r#"{"recipe":"quiz","habits":[],"updatedAt":9}"#).unwrap();
+    assert!(none.habits.is_empty(), "all habits turned off stays off");
+}
+
+#[test]
+fn a_habits_patch_keeps_each_once_in_catalog_order() {
+    let mut p = fresh(RecipeId::Show, 0);
+    let mine = vec![Habit::NoFlattery, Habit::CheckFirst, Habit::NoFlattery];
+    apply(&mut p, LearningPatch { habits: Some(mine), ..Default::default() }, 1).unwrap();
+    assert_eq!(p.habits, [Habit::CheckFirst, Habit::NoFlattery]);
+}
+
+#[test]
+fn each_prompt_habit_puts_its_line_in_a_chat_only_while_on() {
+    let all = crate::habits::HABITS;
+    let mut p = on(RecipeId::Show);
+    p.habits = all.to_vec();
+    let chat = || Learner { profile: None, chat: Some(ChatTeaching::default()) };
+    for h in all {
+        let Some(line) = crate::habits::line(h) else { continue };
+        let with = learner_block(&Learner { profile: Some(&p), ..chat() });
+        assert!(with.contains(line), "{h:?} on: {with}");
+        let mut off = p.clone();
+        off.habits.retain(|x| *x != h);
+        let without = learner_block(&Learner { profile: Some(&off), ..chat() });
+        assert!(!without.contains(line), "{h:?} off");
+    }
+}
+
+#[test]
+fn writers_get_only_five_kinds_of_questions() {
+    let mut p = on(RecipeId::Show);
+    p.habits = crate::habits::HABITS.to_vec();
+    let writer = learner_block(&Learner { profile: Some(&p), chat: None });
+    for h in crate::habits::HABITS {
+        let Some(line) = crate::habits::line(h) else { continue };
+        let writer_line = crate::habits::writer_line(h);
+        match writer_line {
+            Some(w) => assert!(writer.contains(w), "{h:?} goes to the writers"),
+            None => assert!(!writer.contains(line), "{h:?} is for chats only"),
+        }
+    }
+    assert!(crate::habits::writer_line(Habit::FiveKinds).is_some());
+    p.habits.clear();
+    let bare = learner_block(&Learner { profile: Some(&p), chat: None });
+    assert!(!bare.contains(crate::habits::writer_line(Habit::FiveKinds).unwrap()));
 }

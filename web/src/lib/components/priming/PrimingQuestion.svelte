@@ -1,14 +1,20 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import Minus from '@lucide/svelte/icons/minus';
+	import X from '@lucide/svelte/icons/x';
 	import LifeBuoy from '@lucide/svelte/icons/life-buoy';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import SureRail, { nudge } from '#lib/components/study/SureRail.svelte';
 	import type { PrimingAnswer, PrimingFeedback, PrimingQuestion } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import TypedChoice from '#lib/components/comfort/TypedChoice.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { matchTyped } from '#lib/comfort/typed.ts';
+	import { verdictWord } from '#lib/comfort/calm.ts';
 
 	/**
 	 * One Find what you know question, on two slides. The question slide: click a choice or press 1–9 to pick it (it
@@ -17,7 +23,10 @@
 	 * not quite, the right choice next to the pick and why, and an optional note on what they knew and didn't (the tutor
 	 * reads it; Enter is a new line there, Ctrl Enter goes on), then Next (Enter). "I'm struggling with this" works on
 	 * both slides and can be taken back: the question is fine, its unit moves up the plan and the tutor starts there.
-	 * `compact` lays it out for a side dock. Keyed by question id, so every question starts fresh.
+	 * The ⋯ beside it flags a bad question ("Flag: wrong or unclear", `onflag`): it goes, never counts and is never
+	 * asked again. `compact` lays it out for a side dock. Keyed by question id, so every question starts fresh. With Typed answers
+	 * on, a choice question is typed and matched to its choices; with no agent mid-session, an answer that can't be
+	 * matched for sure asks which of the choices it fits was meant (all of them when it fits none).
 	 */
 	let {
 		question: q,
@@ -26,15 +35,17 @@
 		compact = false,
 		onanswer,
 		onnext,
-		onstruggling
+		onstruggling,
+		onflag
 	}: {
 		question: PrimingQuestion;
 		feedback: PrimingFeedback | null;
-		busy: 'answer' | 'next' | 'struggling' | null;
+		busy: 'answer' | 'next' | 'struggling' | 'flag' | null;
 		compact?: boolean;
 		onanswer: (a: PrimingAnswer) => void;
 		onnext: (note: string) => void;
 		onstruggling: (on: boolean) => void;
+		onflag: () => void;
 	} = $props();
 
 	let picked = $state<number | null>(null);
@@ -47,10 +58,16 @@
 	const shownAt = Date.now();
 
 	const choice = $derived(q.kind === 'mcq' || q.kind === 'trueFalse');
-	const answer = $derived(choice ? (picked === null ? '' : String(picked)) : response.trim());
+	const typing = $derived(choice && comfort.typedAnswers);
+	/** Typed answers: the choices a typed answer might mean, to pick from, after it couldn't be matched for sure */
+	let which = $state<number[] | null>(null);
+	let meant = $state<number | null>(null);
+	const answer = $derived(
+		typing ? (which ? (meant === null ? '' : String(which[meant])) : response.trim()) : choice ? (picked === null ? '' : String(picked)) : response.trim()
+	);
 	const ready = $derived(answer !== '' && sure !== null);
 	const hint = $derived(
-		answer === '' ? (choice ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : 'Type the number') : sure === null ? 'Now set how sure you are (← →)' : 'Enter checks'
+		answer === '' ? (typing ? (which ? 'Pick the one you meant' : 'Type the answer') : choice ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : 'Type the number') : sure === null ? 'Now set how sure you are (← →)' : 'Enter checks'
 	);
 	/** A response or key as the learner saw it: the choice for mcq/true-false, else the number. */
 	const shown = (raw: string) => (choice ? (q.choices[Number(raw)] ?? raw) : raw);
@@ -68,7 +85,17 @@
 
 	function check() {
 		if (!ready || busy || feedback) return;
-		onanswer({ questionId: q.id, response: answer, sure, dontKnow: false, notSure: false, elapsedMs: Date.now() - shownAt });
+		let given = answer;
+		if (typing && !which) {
+			const m = matchTyped(answer, q.choices);
+			if (m.kind === 'unsure') {
+				which = m.candidates.length ? m.candidates : q.choices.map((_, i) => i);
+				meant = null;
+				return;
+			}
+			given = String(m.index);
+		}
+		onanswer({ questionId: q.id, response: given, sure, dontKnow: false, notSure: false, elapsedMs: Date.now() - shownAt });
 	}
 	function pass(kind: 'notSure' | 'dontKnow') {
 		if (busy || feedback) return;
@@ -114,7 +141,7 @@
 		} else if (e.key === '0') {
 			e.preventDefault();
 			pass('dontKnow');
-		} else if (choice && /^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) {
+		} else if (choice && !typing && /^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) {
 			e.preventDefault();
 			picked = Number(e.key) - 1;
 		}
@@ -138,12 +165,19 @@
 			<LifeBuoy size={14} aria-hidden="true" />
 			<span>{q.struggling ? 'Struggling with this unit' : 'I’m struggling with this'}</span>
 		</button>
+		<LikeThisMenu {onflag} />
 	</header>
 
 	<div class="prompt" class:small={!!feedback}><Markdown text={q.prompt} /></div>
 
 	{#if !feedback}
-		{#if choice}
+		{#if typing && which}
+			<p class="dx-hint">{which.length < q.choices.length ? 'That fits more than one choice.' : 'That isn’t one of the choices as written.'} Which did you mean?</p>
+			<ChoiceList choices={which.map((i) => q.choices[i])} bind:picked={meant} disabled={!!busy} label="Which did you mean?" />
+			<button type="button" class="dx-link retype" onclick={() => (which = null)}>Type it again</button>
+		{:else if typing}
+			<TypedChoice choices={q.choices} bind:value={response} disabled={!!busy} autofocus={matchMedia('(pointer: fine)').matches} onenter={check} />
+		{:else if choice}
 			<ChoiceList choices={q.choices} bind:picked disabled={!!busy} label="Pick one" />
 		{:else}
 			<input bind:this={field} class="dx-input big num" bind:value={response} inputmode="decimal" placeholder="A number" aria-label="Your answer" autocomplete="off" disabled={!!busy} />
@@ -162,7 +196,7 @@
 		</div>
 	{:else}
 		<section class="after" in:dissolve={{ duration: 160 }}>
-			<p class="verdict" class:right={feedback.correct} role="status">
+			<p class="verdict" class:right={feedback.correct} class:wrong={!feedback.correct && !feedback.dontKnow && !feedback.notSure} role="status">
 				{#if feedback.dontKnow}
 					<Minus size={16} aria-hidden="true" /> Not learned yet
 				{:else if feedback.notSure}
@@ -170,7 +204,7 @@
 				{:else if feedback.correct}
 					<Check size={16} aria-hidden="true" /> Right
 				{:else}
-					<Minus size={16} aria-hidden="true" /> Not quite
+					<X size={16} aria-hidden="true" /> {verdictWord(false, comfort.calm)}
 				{/if}
 				{#if feedback.sure}<span class="said dx-label">· you said {feedback.sure} / 10</span>{/if}
 			</p>
@@ -207,8 +241,11 @@
 </article>
 
 <style>
+	/* one track that never grows past the dock: a wide formula scrolls in its own block, and the top-right controls stay
+	   in view */
 	.q {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 20px;
 		min-inline-size: 0;
 	}
@@ -252,6 +289,7 @@
 		color: var(--dx-ink);
 	}
 	.prompt {
+		overflow-x: auto;
 		font-size: 21px;
 		line-height: 1.4;
 		color: var(--dx-ink);
@@ -267,6 +305,10 @@
 	.big {
 		font-size: 22px;
 		min-block-size: 52px;
+	}
+	.retype {
+		justify-self: start;
+		font-size: 13px;
 	}
 	.row {
 		display: flex;
@@ -328,7 +370,10 @@
 		color: var(--dx-ink-2);
 	}
 	.verdict.right {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
+	}
+	.verdict.wrong {
+		color: var(--dx-wrong-ink);
 	}
 	.said {
 		text-transform: none;

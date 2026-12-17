@@ -2,7 +2,8 @@
 // course's own look), and the colours and variables a palette gives canvases and a scoped `.dx` element
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PALETTES, PALETTE_IDS, hueAccent, hueInk, lookOf, markColours, paletteVars, resolvePalette, tones } from './palettes.ts';
+import { PALETTES, PALETTE_IDS, SWATCHES, hueAccent, hueInk, lookOf, markColours, onAccent, paletteVars, resolvePalette, tones } from './palettes.ts';
+import { contrast } from './colour.ts';
 
 const OKLCH = /^oklch\(\s*[\d.]+\s+[\d.]+\s+[\d.]+\s*\)$/;
 
@@ -72,4 +73,21 @@ test('the logo mark is the main colour in use, dissolving into the chat colour, 
 	assert.deepEqual(markColours(PALETTES.dusk, PALETTES.dusk.accent), { stops: Array(3).fill(PALETTES.dusk.accent), dot: PALETTES.dusk.accent });
 	const teal = resolvePalette({ world: 'dusk', accentHue: 190, course: null });
 	assert.equal(markColours(teal, hueAccent(30)).stops[0], hueAccent(190));
+});
+
+test('words and icons on an accent fill (Send, a chosen chip) read on every accent and chat colour on offer', () => {
+	// every world's own accent, every swatch and every custom hue, under every world's ink
+	const fills = [...PALETTE_IDS.map((id) => PALETTES[id].accent), ...SWATCHES.map((s) => hueAccent(s.hue)), ...Array.from({ length: 72 }, (_, i) => hueAccent(i * 5))];
+	for (const id of PALETTE_IDS)
+		for (const fill of fills) {
+			const ratio = contrast(onAccent(PALETTES[id]), fill);
+			assert.ok(ratio >= 4.5, `${id} on ${fill}: ${ratio.toFixed(2)}`);
+		}
+	assert.ok(paletteVars(PALETTES.moss).includes(`--dx-on-accent: ${onAccent(PALETTES.moss)}`));
+});
+
+test('contrast: WCAG ratios, the same either way round', () => {
+	assert.equal(Math.round(contrast('oklch(1 0 0)', 'oklch(0 0 0)')), 21);
+	assert.equal(contrast('oklch(0.5 0 0)', 'oklch(0.5 0 0)'), 1);
+	assert.equal(contrast('oklch(0.2 0.03 30)', 'oklch(0.72 0.15 30)'), contrast('oklch(0.72 0.15 30)', 'oklch(0.2 0.03 30)'));
 });

@@ -1344,13 +1344,6 @@ export type NewQuickCram = {
 	links?: NewLink[],
 };
 
-export type NextDue = {
-	again: number,
-	hard: number,
-	good: number,
-	easy: number,
-};
-
 /**
  *  What the checker found in the notes as stored: goals covered, quotes found on their pages, and what it still
  *  found wrong after the writer's one fix.
@@ -1976,8 +1969,6 @@ export type ReviewItem = {
 	reason: ReviewReason,
 	/**  Predicted recall right now, 0–1 (1 for new cards: nothing to forget yet). */
 	recall: number,
-	/**  When the card would come back for each grade, for the grade buttons ("in 3 days"). */
-	next: NextDue,
 };
 
 export type ReviewLog = {

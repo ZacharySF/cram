@@ -96,7 +96,6 @@ pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clo
     ordered.extend(interleave(extra, last));
 
     let budget = u32::from(q.minutes.unwrap_or(settings.session_minutes)) * 60;
-    let exam = course.exam_at;
     let mut used = 0u32;
     let mut due_included = 0usize;
     let mut items = Vec::new();
@@ -114,7 +113,6 @@ pub fn queue(view: &CourseView, q: &ReviewQuery, new_seen_today: u32, clock: Clo
             unit_title: units[card.unit_id.as_str()].title.clone(),
             reason,
             recall,
-            next: fsrs::preview(&card.memory, now, &params, exam, fsrs::seed(&card.id)),
         });
     }
 
@@ -291,9 +289,6 @@ mod tests {
         assert!(q.items[5..].iter().all(|i| i.reason == ReviewReason::New && i.recall == 1.0));
         assert_eq!(q.more_due, 0);
         assert_eq!(q.minutes, 3, "5×15 s + 3×30 s = 165 s");
-        let first = &q.items[0];
-        assert!(first.next.again < first.next.hard && first.next.hard <= first.next.good);
-        assert!(first.next.good <= first.next.easy);
 
         // New-card cap exhausted.
         let q = queue(&view, &query(Some(60), false), 25, clock());

@@ -551,6 +551,7 @@
 		padding: 28px 32px 48px;
 		display: grid;
 		grid-template-columns: minmax(0, 1240px);
+		justify-content: center;
 		align-content: start;
 		gap: 22px;
 		font-size: 15px;

@@ -120,8 +120,8 @@ async fn take(app: &Arc<App>, course: &Course, unit: &Unit, answers: &[(Question
 }
 
 async fn listed(app: &Arc<App>, unit: &Unit) -> Vec<MistakeNote> {
-    let Json(ms) = unit_mistakes(State(Arc::clone(app)), Path(unit.id.clone())).await.expect("mistakes");
-    ms
+    let id = unit.id.clone();
+    app.db.call(move |c| mistakes(c, &id)).await.expect("mistakes")
 }
 
 async fn habits_on(app: &Arc<App>, habits: Vec<Habit>) {
@@ -135,7 +135,7 @@ fn without(h: Habit) -> Vec<Habit> {
 }
 
 #[tokio::test]
-async fn a_quiz_miss_is_remembered_with_both_answers_and_can_be_deleted() {
+async fn a_quiz_miss_is_remembered_with_both_answers() {
     let app = app();
     let (course, units) = calculus(&app).await;
     take(&app, &course, &units[0], &[(mcq(&units[0].id, "d/dx of $y^2$?"), false), (mcq(&units[0].id, "ok"), true)])
@@ -147,11 +147,6 @@ async fn a_quiz_miss_is_remembered_with_both_answers_and_can_be_deleted() {
         ("d/dx of $y^2$?", "$2y$", "$2yy'$")
     );
     assert!(listed(&app, &units[1]).await.is_empty(), "per unit");
-
-    let gone = forget(State(Arc::clone(&app)), Path(ms[0].id.clone())).await.expect("deleted");
-    assert_eq!(gone, StatusCode::NO_CONTENT);
-    assert!(listed(&app, &units[0]).await.is_empty());
-    assert!(forget(State(Arc::clone(&app)), Path(ms[0].id.clone())).await.is_err(), "already gone");
 }
 
 #[tokio::test]

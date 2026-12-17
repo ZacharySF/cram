@@ -14,11 +14,17 @@
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
-	 * A unit's cards, one row each with where it stands (ready to review, new, back in 2 days, keeps slipping). A row
-	 * opens to the whole front and its tools: edit, pause or resume, delete. Add a card opens the editor at the top;
-	 * `adding` lets the page's More menu open it too.
+	 * A unit's cards, folded under one line (Cards · N) until opened: `open` is the page's, so its Cards pill opens them
+	 * too. Open, one row each with where it stands (ready to review, new, back in 2 days, keeps slipping); a row opens
+	 * to the whole front and its tools: edit, pause or resume, delete. Add a card opens the editor at the top; `adding`
+	 * lets the page's More menu open it too.
 	 */
-	let { store, unit, adding = $bindable(false) }: { store: CourseStore; unit: Unit; adding?: boolean } = $props();
+	let {
+		store,
+		unit,
+		adding = $bindable(false),
+		open = $bindable(false)
+	}: { store: CourseStore; unit: Unit; adding?: boolean; open?: boolean } = $props();
 	const uid = $props.id();
 
 	const cards = $derived(store.cardsOf(unit.id));
@@ -69,16 +75,7 @@
 	const front = (c: Card) => (c.kind === 'cloze' ? clozeHide(c.front) : c.front);
 </script>
 
-<section class="block" aria-labelledby={`${uid}-h`}>
-	<div class="head">
-		<h2 id={`${uid}-h`} class="dx-label">Cards{cards.value ? ` · ${cards.value.length}` : ''}</h2>
-		{#if !adding}<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add a card</Button>{/if}
-	</div>
-	{#if adding}
-		<div class="editor dx-pane" bind:this={addBox}>
-			<CardEditor {store} unitId={unit.id} sourceLocator={unit.sourceRefs[0]?.locator ?? ''} onsaved={() => (adding = false)} oncancel={() => (adding = false)} />
-		</div>
-	{/if}
+{#snippet list()}
 	{#if cards.error && !cards.value}
 		<div class="dx-error" role="alert"><span>Couldn’t load the cards: {cards.error}</span><button type="button" class="dx-link" onclick={() => cards.load()}>Try again</button></div>
 	{:else if !cards.value}
@@ -86,7 +83,7 @@
 	{:else if !cards.value.length}
 		<p class="none dx-hint">No cards yet. The tutor writes them as you learn, or add your own.</p>
 	{:else}
-		<ul class="cards dx-pane">
+		<ul class="cards dx-pane" id={`${uid}-list`}>
 			{#each cards.value as c (c.id)}
 				{@const state = cardState(c, now, comfort.calm)}
 				<li class:off={c.suspended} class:open={opened === c.id}>
@@ -120,6 +117,23 @@
 			{/each}
 		</ul>
 	{/if}
+{/snippet}
+
+<section class="block" aria-labelledby={`${uid}-h`}>
+	<div class="head">
+		<h2 id={`${uid}-h`} class="dx-label">
+			<button type="button" class="fold" aria-expanded={open} aria-controls={`${uid}-list`} onclick={() => (open = !open)}
+				><ChevronRight class={open ? 'down' : ''} aria-hidden="true" />Cards{cards.value ? ` · ${cards.value.length}` : ''}</button
+			>
+		</h2>
+		{#if !adding}<Button variant="quiet" onclick={() => (adding = true)}>{#snippet icon()}<Plus />{/snippet}Add a card</Button>{/if}
+	</div>
+	{#if adding}
+		<div class="editor dx-pane" bind:this={addBox}>
+			<CardEditor {store} unitId={unit.id} sourceLocator={unit.sourceRefs[0]?.locator ?? ''} onsaved={() => (adding = false)} oncancel={() => (adding = false)} />
+		</div>
+	{/if}
+	{#if open}{@render list()}{/if}
 </section>
 
 <style>
@@ -135,6 +149,31 @@
 		gap: 12px;
 		min-block-size: var(--dx-tap);
 		margin-block: -6px -4px;
+	}
+	.head h2 {
+		margin: 0;
+	}
+	.fold {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.fold:hover {
+		color: var(--dx-ink);
+	}
+	.fold :global(svg) {
+		inline-size: 14px;
+		block-size: 14px;
+		transition: transform 0.15s;
+	}
+	.fold :global(svg.down) {
+		transform: rotate(90deg);
 	}
 	.editor {
 		padding: 14px;

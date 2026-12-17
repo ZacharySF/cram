@@ -7,8 +7,8 @@
 	const uid = $derived(page.params.uid ?? '');
 </script>
 
-<!-- the page lays itself out by the room it has here, beside the sidebar and the dock; keyed on the unit, so going
-     from one unit's page to another starts it fresh -->
+<!-- the page lays itself out by the room it has here, beside the sidebar and the dock (the list of parts on the left
+     fits its height); keyed on the unit, so going from one unit's page to another starts it fresh -->
 <div class="room">
 	{#key uid}<UnitPage {store} unitId={uid} />{/key}
 </div>
@@ -17,6 +17,6 @@
 	.room {
 		position: absolute;
 		inset: 0;
-		container-type: inline-size;
+		container-type: size;
 	}
 </style>

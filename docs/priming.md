@@ -203,9 +203,8 @@ Endpoints (`/api`):
   dates when there's an exam), "You were sure about these and they were off" with answer + explanation, **Change a
   unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is on your plan for today/tomorrow".
   The map keeps showing the priors (knew it / refresher).
-- **Unit page**: its head carries a "knew it" or "struggling" mark next to the status; What you knew before shows the
-  prior in words ("You knew most of this; the refresher covers: …") with a control to change it (or, never checked,
-  a Find what you know link); Edit has an **I'm struggling with this** switch for the whole unit; a unit you knew
+- **Unit page**: its head carries a "knew it" or "struggling" mark; Edit has an **I'm struggling with this** switch
+  for the whole unit; a unit you knew
   offers **Prove it** as its main step beside Learn; "Check what I still know" (Study) on the unit or its branch
   starts a scoped session beside the map. Quick cram units have no Prove it, Check what I still know or prior.
 - **Question types** (Settings › Questions, and the quiz sheet's type picker): Multiple choice (default) or Mixed.

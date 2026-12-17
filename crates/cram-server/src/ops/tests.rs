@@ -158,6 +158,7 @@ async fn a_shared_link_keeps_its_address_only_with_sources_and_waits_to_be_allow
             include_exam_date: false,
             author: String::new(),
             note: String::new(),
+            include_probes: false,
         };
         let (_, cram) = alice.export_file(c.id.clone(), options).await.expect("export");
         let version = crate::bundle::read(&cram.path).expect("read").bundle.manifest.version;

@@ -1,9 +1,10 @@
 use super::*;
 use crate::testutil::{NOW, course, edge, new_card, reviewed_card, unit};
+use crate::priming::BankQuestion;
 use crate::{DAY, fsrs};
 use contract::{
-    Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, Prior, PriorSource, Provenance, Question,
-    QuizConfig, SourceRef,
+    Answer, ChatStatus, Familiarity, GradedBy, Origin, PrimingStatus, PrimingTier, Prior, PriorSource, Provenance,
+    Question, QuizConfig, SourceRef,
 };
 
 /// An in-memory course that applies plans the way the server does.
@@ -19,6 +20,8 @@ struct Local {
     chat_list: Vec<Chat>,
     checkpoints: Vec<CheckpointResult>,
     origins: Origins,
+    /// The Find what you know question bank (fresh questions only).
+    bank: Vec<BankQuestion>,
     next: u32,
 }
 
@@ -35,6 +38,7 @@ impl Local {
             chat_list: vec![],
             checkpoints: vec![],
             origins: Origins::new(),
+            bank: vec![],
             next: 0,
         }
     }
@@ -70,6 +74,7 @@ impl Local {
             sources: &self.sources,
             chats: &self.chats,
             origins: &self.origins,
+            probes: &self.bank,
         }
     }
 
@@ -345,7 +350,31 @@ fn options() -> ShareOptions {
         include_exam_date: true,
         author: "Michael".into(),
         note: "Final review".into(),
+        include_probes: false,
     }
+}
+
+/// A Find what you know question on `unit_id`: multiple choice, the second choice right.
+fn probe(id: &str, unit_id: &str, tier: PrimingTier) -> BankQuestion {
+    BankQuestion {
+        id: id.into(),
+        unit_id: unit_id.into(),
+        tier,
+        kind: QuestionKind::Mcq,
+        prompt: format!("probe {id}"),
+        choices: vec!["no".into(), "yes".into(), "maybe".into()],
+        answer: "1".into(),
+        tolerance: 0.0,
+        explanation: format!("why {id}"),
+        objective: format!("objective of {unit_id}"),
+    }
+}
+
+/// The sharer with a bank for units b and c.
+fn sharer_with_bank() -> Local {
+    let mut l = sharer();
+    l.bank = vec![probe("p1", "b", PrimingTier::Core), probe("p2", "b", PrimingTier::Recall), probe("p3", "c", PrimingTier::Core)];
+    l
 }
 
 /// The sharer's course: a → b → c, one card each (b has two), a done quiz, a source, a chat; with progress.
@@ -915,6 +944,97 @@ fn validation_rejects_damaged_bundles() {
     let mut b = good;
     b.course.settings.target_retention = 5.0;
     assert!(validate(&b).unwrap_err().contains("out of range"));
+}
+
+#[test]
+fn baked_questions_go_in_with_their_answer_keys_only_when_asked() {
+    let l = sharer_with_bank();
+    let off = export(&l.content(), &options(), 1, NOW);
+    assert!(off.probes.is_empty() && !off.manifest.includes.probes);
+    let on = export(&l.content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    assert!(on.manifest.includes.probes);
+    assert_eq!(on.probes.len(), 3);
+    let p1 = on.probes.iter().find(|p| p.prompt == "probe p1").expect("p1");
+    assert_eq!((p1.unit_key.as_str(), p1.tier, p1.answer.as_str()), ("b", PrimingTier::Core, "1"));
+    assert_eq!(p1.choices, ["no", "yes", "maybe"]);
+    assert_eq!(p1.explanation, "why p1");
+    assert_eq!(validate(&on), Ok(()));
+    // a selection carries only its units' questions
+    let some = export(&l.content(), &ShareOptions { unit_ids: vec!["c".into()], include_probes: true, ..options() }, 1, NOW);
+    assert_eq!(some.probes.iter().map(|p| p.unit_key.as_str()).collect::<Vec<_>>(), ["c"]);
+    // asked for, but there is no bank: nothing claims to be in it
+    let none = export(&sharer().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    assert!(none.probes.is_empty() && !none.manifest.includes.probes);
+    // keys of an imported course are the sharer's keys
+    let mut imported = Local::imported(&on);
+    imported.bank = vec![probe("mine", &imported.unit_id("c"), PrimingTier::Stretch)];
+    let again = export(&imported.content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    assert_eq!(again.probes[0].unit_key, "c");
+}
+
+#[test]
+fn the_content_hash_follows_baked_questions_and_ignores_an_empty_bank() {
+    let l = sharer_with_bank();
+    let plain = content_hash(&export(&sharer().content(), &options(), 1, NOW));
+    let asked_none = content_hash(&export(&sharer().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW));
+    assert_eq!(plain, asked_none, "shares published before baked questions stay current");
+    let baked = export(&l.content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    assert_ne!(content_hash(&baked), plain);
+    let mut reordered = baked.clone();
+    reordered.probes.reverse();
+    assert_eq!(content_hash(&reordered), content_hash(&baked));
+    let mut changed = baked.clone();
+    changed.probes[0].answer = "2".into();
+    assert_ne!(content_hash(&changed), content_hash(&baked));
+}
+
+#[test]
+fn validation_rejects_baked_questions_that_cannot_be_checked() {
+    let good = export(&sharer_with_bank().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    let damaged = |f: &dyn Fn(&mut SharedProbe)| {
+        let mut b = good.clone();
+        f(&mut b.probes[0]);
+        validate(&b)
+    };
+    assert!(damaged(&|p| p.unit_key = "zzz".into()).unwrap_err().contains("damaged"));
+    assert!(damaged(&|p| p.answer = "3".into()).is_err(), "no fourth choice");
+    assert!(damaged(&|p| p.answer = "yes".into()).is_err(), "the key is a choice index");
+    assert!(damaged(&|p| p.prompt = " ".into()).is_err());
+    assert!(damaged(&|p| p.kind = QuestionKind::Short).is_err(), "only instantly graded kinds");
+    assert!(damaged(&|p| p.choices.truncate(1)).is_err());
+    let numeric = damaged(&|p| {
+        p.kind = QuestionKind::Numeric;
+        p.choices.clear();
+        p.answer = "2.5".into();
+    });
+    assert_eq!(numeric, Ok(()));
+    assert!(damaged(&|p| {
+        p.kind = QuestionKind::Numeric;
+        p.answer = "two".into();
+    })
+    .is_err());
+}
+
+#[test]
+fn baked_questions_land_on_units_as_shared_without_a_bank() {
+    let b = export(&sharer_with_bank().content(), &ShareOptions { include_probes: true, ..options() }, 1, NOW);
+    let mut l = Local::imported(&b);
+    let (ub, uc) = (l.unit_id("b"), l.unit_id("c"));
+    let got = |l: &Local, banked: &HashSet<Id>| -> Vec<(Id, String)> {
+        probes_for(l.units.as_slice(), &l.origins, &b, banked).into_iter().map(|(id, p)| (id, p.prompt.clone())).collect()
+    };
+    assert_eq!(
+        got(&l, &HashSet::new()),
+        [(ub.clone(), "probe p1".to_owned()), (ub.clone(), "probe p2".to_owned()), (uc.clone(), "probe p3".to_owned())]
+    );
+    // a unit that already has questions here keeps its own
+    assert_eq!(got(&l, &HashSet::from([ub.clone()])), [(uc.clone(), "probe p3".to_owned())]);
+    // a unit edited here no longer is what the questions were written for
+    l.units.iter_mut().find(|u| u.id == uc).expect("c").objectives.push("my own objective".into());
+    assert!(got(&l, &HashSet::from([ub])).is_empty());
+    // a course made here (no origins) takes none
+    let own = sharer();
+    assert!(probes_for(own.units.as_slice(), &own.origins, &b, &HashSet::new()).is_empty());
 }
 
 #[test]

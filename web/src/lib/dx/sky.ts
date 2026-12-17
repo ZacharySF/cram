@@ -77,7 +77,7 @@ export function stars(width: number, height: number, seed = SKY_SEED): Star[] {
 				const m = next();
 				const u = next();
 				const t = next();
-				const tint = t < 0.6 ? 0 : t < 0.88 ? 1 : 2;
+				const tint = t < 0.5 ? 0 : t < 0.8 ? 1 : 2;
 				// drawn from the stream whether or not the star is kept, so a cell's stars never depend on the window
 				if (x >= width || y >= height) continue;
 				if (m >= 1 - BRIGHT) out.push({ x, y, a: 0.75 + 0.25 * u, tint, halo: 4 + 4 * u });
@@ -326,8 +326,8 @@ export function twinkleSprites(period: number, extra: number, h: number, depth: 
 	return out;
 }
 
-/** How often a shooting star crosses: a wait drawn between these, in ms (one every twenty-five seconds or so). */
-export const SHOOTING = { minWait: 12_000, maxWait: 40_000 } as const;
+/** How often a shooting star crosses: a wait drawn between these, in ms (one every sixteen seconds or so). */
+export const SHOOTING = { minWait: 8_000, maxWait: 25_000 } as const;
 
 /**
  * Shooting star `n` of the sky seeded `seed`: it starts `wait` ms after the one before (or after the sky appears),
@@ -383,5 +383,97 @@ export function paintStreak(ux: number, uy: number, length: number, ink: Rgb): {
 	dot(hx, hy + 1, 0.6);
 	dot(hx, hy - 1, 0.6);
 	dot(hx, hy, 1);
+	return { w, h, d, head: [hx, hy] };
+}
+
+/** How often a comet comes: a wait drawn between these, in ms (one every minute and a half or so). */
+export const COMET = { minWait: 60_000, maxWait: 120_000 } as const;
+
+/**
+ * Comet `n` of the sky seeded `seed`: it comes `wait` ms after the one before (or after the sky appears), its head
+ * starting at (`x`, `y`) as shares of the window's width and height, and over `ms` travels (`dx`, `dy`) (shares of the
+ * width, mostly across, from either side) on a gentle arc that sags `bend` (a share of the width, either way) off the
+ * straight line at its middle (`cometAt`).
+ */
+export type Comet = { wait: number; x: number; y: number; dx: number; dy: number; bend: number; ms: number };
+
+export function comet(seed: number, n: number): Comet {
+	const next = rng(cellSeed(seed ^ 0x0c0e7a11, n, 0xc0e7));
+	const wait = COMET.minWait + next() * (COMET.maxWait - COMET.minWait);
+	const side = next() < 0.5 ? -1 : 1;
+	const travel = 0.22 + 0.16 * next();
+	const angle = ((-8 + 26 * next()) * Math.PI) / 180;
+	// the way it heads turns by `turn` from start to end: 2·atan(4·bend / travel)
+	const turn = ((8 + 20 * next()) * Math.PI) / 180;
+	const bend = (next() < 0.5 ? -1 : 1) * ((travel * Math.tan(turn / 2)) / 4);
+	const dx = side * Math.cos(angle) * travel;
+	const room = 0.9 - Math.abs(dx) - 0.06;
+	const x = side > 0 ? 0.05 + room * next() : 0.95 - room * next();
+	const y = 0.15 + 0.27 * next();
+	const ms = 7_000 + 4_000 * next();
+	return { wait, x, y, dx, dy: Math.sin(angle) * travel, bend, ms };
+}
+
+/** Where comet `c`'s head is `t` (0 to 1) of the way through its flight, from where it started, in shares of the width. */
+export function cometAt(c: Comet, t: number): [number, number] {
+	const span = Math.hypot(c.dx, c.dy);
+	const sag = 4 * c.bend * t * (1 - t);
+	return [c.dx * t - (c.dy / span) * sag, c.dy * t + (c.dx / span) * sag];
+}
+
+/**
+ * A comet flying along (`ux`, `uy`) (a unit vector), on a see-through sprite `w` × `h` dots: a white nucleus in a
+ * dithered glowing coma at `head`, and behind it two tails about `length` dots long, thinning and fading away from it:
+ * a narrow straight ion tail and a broader dust tail that curves off to one side, one in the theme's accent and the
+ * other in its chat colour, swapping by turns (`n`).
+ */
+export function paintComet(ux: number, uy: number, length: number, c: SkyColours, n: number): { w: number; h: number; d: Uint8ClampedArray<ArrayBuffer>; head: [number, number] } {
+	const ion = n % 2 === 0 ? c.chat : c.accent;
+	const dustInk = n % 2 === 0 ? c.accent : c.chat;
+	const coma = mix(c.ink, c.accent, 0.25);
+	// across the tails, the side the dust tail curves to
+	const [px, py] = [-uy, ux];
+	const curl = n % 4 < 2 ? 1 : -1;
+	const COMA = 8;
+	const spread = 0.34 * length;
+	// the sprite: round the head, and back along the tail as far as it reaches either side
+	const xs = [COMA, -COMA, -ux * length + px * spread, -ux * length - px * spread];
+	const ys = [COMA, -COMA, -uy * length + py * spread, -uy * length - py * spread];
+	const x0 = Math.floor(Math.min(...xs)) - 1;
+	const y0 = Math.floor(Math.min(...ys)) - 1;
+	const w = Math.ceil(Math.max(...xs)) - x0 + 2;
+	const h = Math.ceil(Math.max(...ys)) - y0 + 2;
+	const hx = -x0;
+	const hy = -y0;
+	const d = new Uint8ClampedArray(w * h * 4);
+	const seed = 0xc03e7 + n;
+	for (let y = 0; y < h; y++)
+		for (let x = 0; x < w; x++) {
+			const rx = x - hx;
+			const ry = y - hy;
+			const back = -(rx * ux + ry * uy);
+			const across = rx * px + ry * py;
+			const p = (y * w + x) * 4;
+			const f = back / length;
+			if (f > 0 && f < 1) {
+				// the dust tail: broad, curving away, fading slowly; the ion tail: narrow, straight, fading fast
+				const off = curl * 0.2 * length * f * f;
+				const dw = 1.5 + 0.14 * length * f;
+				const dd = 0.7 * Math.exp(-(((across - off) / dw) ** 2)) * (1 - f) ** 1.5 * smooth(0, 0.06, f);
+				if (dd > dust(x, y, seed)) lay(d, p, dustInk, 0.4 + 0.55 * (1 - f));
+				const iw = 0.7 + 0.035 * length * f;
+				const id = 0.95 * Math.exp(-((across / iw) ** 2)) * (1 - f) ** 1.2;
+				if (id > dust(x, y, seed + 1)) lay(d, p, ion, 0.45 + 0.55 * (1 - f));
+			}
+			const r = Math.hypot(rx, ry);
+			if (r <= COMA && 0.95 * Math.exp(-((r / 2.8) ** 2)) + 0.35 * Math.exp(-((r / 5.5) ** 2)) > dust(x, y, seed + 2)) lay(d, p, coma, 0.55 + 0.45 * (1 - r / COMA));
+		}
+	// the nucleus: a bright cross
+	const at = (x: number, y: number, a: number) => lay(d, ((hy + y) * w + hx + x) * 4, c.ink, a);
+	at(1, 0, 0.7);
+	at(-1, 0, 0.7);
+	at(0, 1, 0.7);
+	at(0, -1, 0.7);
+	d.set([c.ink[0], c.ink[1], c.ink[2], 255], (hy * w + hx) * 4);
 	return { w, h, d, head: [hx, hy] };
 }

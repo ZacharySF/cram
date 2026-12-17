@@ -1,18 +1,20 @@
 <script lang="ts">
-	import { SKY_SEED, dotGrid, driftLoop, paintBand, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
+	import { SKY_SEED, comet, cometAt, dotGrid, driftLoop, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
+	import { saturnPlace, type SaturnJob, type SaturnSheet } from './saturn.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
-	 * the app's dither (sky.ts paints it). It drifts: the band and the faint stars hold still while brighter, nearer
-	 * stars slide slowly left, the nearest fastest, a few of them slowly fade out and back in (twinkle), and a shooting
-	 * star crosses every 12-40 s. Each depth is painted once per window size and colours, one canvas pixel per dot,
-	 * every dot the same whole number of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into
-	 * stripes. The moving depths slide by transform one whole dot at a time and a twinkling star is its own tiny sprite,
-	 * a few to a beat that fades by opacity, so the browser's compositor does all of it and nothing is redrawn while the
-	 * sky moves; the drift pauses while the tab is hidden. With motion reduced (here or in the system) the sky holds
-	 * still.
+	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts). It drifts: the band and the
+	 * faint stars hold still while brighter, nearer stars slide slowly left, the nearest fastest, a few of them slowly
+	 * fade out and back in (twinkle), Saturn turns, a shooting star crosses every 8-25 s and a comet every minute or two.
+	 * Each depth is painted once per window size and colours, one canvas pixel per dot, every dot the same whole number
+	 * of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide
+	 * by transform one whole dot at a time, a twinkling star is its own tiny sprite, a few to a beat that fades by
+	 * opacity, and Saturn's turn is a sheet of frames (painted by a worker) stepped through by transform, so the
+	 * browser's compositor does all of it and nothing is redrawn while the sky moves; the drift and the turn pause while
+	 * the tab is hidden. With motion reduced (here or in the system) the sky holds still.
 	 */
 	let box = $state<HTMLDivElement>();
 	let far = $state<HTMLCanvasElement>();
@@ -22,6 +24,13 @@
 	let midStars = $state<HTMLCanvasElement>();
 	let nearStars = $state<HTMLCanvasElement>();
 	let streak = $state<HTMLCanvasElement>();
+	/** a comet: its sprite, in a box that carries it across and one that carries it up or down, a whole dot at a time */
+	let cometAcross = $state<HTMLDivElement>();
+	let cometDown = $state<HTMLDivElement>();
+	let cometSprite = $state<HTMLCanvasElement>();
+	/** Saturn: a window onto its sheet of frames */
+	let saturnBox = $state<HTMLDivElement>();
+	let saturnSheet = $state<HTMLCanvasElement>();
 	/** the window in device px and the screen scale, as the browser lays it out */
 	let size = $state({ W: 0, H: 0, ratio: 1 });
 	/** the system asks for reduced motion */
@@ -51,22 +60,76 @@
 	let once = false;
 	let painted = $state.raw<{ c: SkyColours; w: number; h: number; k: number; ratio: number; period: number; beats: [Beat[], Beat[]] } | null>(null);
 
+	/** Saturn's painter (saturn.worker.ts), and the sheet it last sent with where it goes */
+	let saturnWorker = $state<Worker | null>(null);
+	let saturn = $state.raw<{ sheet: SaturnSheet; place: SaturnJob['place'] } | null>(null);
+	$effect(() => {
+		const el = saturnSheet;
+		if (!el) return;
+		const out = el.getContext('bitmaprenderer')!;
+		const w = new Worker(new URL('./saturn.worker.ts', import.meta.url), { type: 'module' });
+		w.onmessage = (e: MessageEvent<{ job: SaturnJob; sheet: SaturnSheet; bitmap: ImageBitmap }>) => {
+			const { job, sheet, bitmap } = e.data;
+			el.width = sheet.w;
+			el.height = sheet.h;
+			out.transferFromImageBitmap(bitmap);
+			saturn = { sheet, place: job.place };
+		};
+		saturnWorker = w;
+		return () => {
+			w.terminate();
+			saturnWorker = null;
+		};
+	});
+
 	$effect(() => {
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
 		const css = { ground: ink.ground, ink: ink.ink, accent: theme.p.accent, chat: theme.chatStill };
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
-		if (!W || !H || canvases.some((c) => !c)) return;
+		const worker = saturnWorker;
+		if (!W || !H || !worker || canvases.some((c) => !c)) return;
 		// at once the first time, then once a resize settles (painting the band takes a few tens of ms)
 		const id = setTimeout(
 			() => {
 				painted = paint(canvases as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement], W, H, ratio, css, held);
+				const { k } = dotGrid(W, H, ratio);
+				const place = saturnPlace(W / ratio, H / ratio);
+				worker.postMessage({ R: (place.r * ratio) / k, c: painted.c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
 				once = true;
 			},
 			once ? 120 : 0
 		);
 		return () => clearTimeout(id);
+	});
+
+	// Saturn in its place, whole dots from the window's corner, and its turn: the sheet steps a frame at a time
+	$effect(() => {
+		const s = saturn;
+		const box = saturnBox;
+		const el = saturnSheet;
+		if (!s || !box || !el) return;
+		const { sheet, place } = s;
+		const dot = place.k / place.ratio;
+		box.style.left = `${Math.round(place.x / dot - sheet.cx) * dot}px`;
+		box.style.top = `${Math.round(place.y / dot - sheet.cy) * dot}px`;
+		box.style.inlineSize = `${sheet.fw * dot}px`;
+		box.style.blockSize = `${sheet.fh * dot}px`;
+		el.style.inlineSize = `${sheet.w * dot}px`;
+		el.style.blockSize = `${sheet.h * dot}px`;
+		if (sheet.frames < 2) return;
+		const at = (f: number) => `translate(${-(f % sheet.cols) * sheet.fw * dot}px, ${-Math.floor(f / sheet.cols) * sheet.fh * dot}px)`;
+		const keys: Keyframe[] = Array.from({ length: sheet.frames }, (_, f) => ({ transform: at(f), offset: f / sheet.frames, easing: 'steps(1, end)' }));
+		keys.push({ transform: at(0), offset: 1 });
+		const run = el.animate(keys, { duration: sheet.frames * sheet.ms, iterations: Infinity });
+		const hide = () => (document.hidden ? run.pause() : run.play());
+		hide();
+		document.addEventListener('visibilitychange', hide);
+		return () => {
+			document.removeEventListener('visibilitychange', hide);
+			run.cancel();
+		};
 	});
 
 	let probe: CanvasRenderingContext2D | null = null;
@@ -153,7 +216,7 @@
 		};
 	});
 
-	// a shooting star every 12-40 s, in the theme's accent and chat colour by turns; none while the tab is
+	// a shooting star every 8-25 s, in the theme's accent and chat colour by turns; none while the tab is
 	// hidden; a new sky each time the app opens
 	$effect(() => {
 		const p = painted;
@@ -195,6 +258,53 @@
 			flight?.cancel();
 		};
 	});
+
+	// a comet every minute or two, slowly across part of the sky on a gentle arc: carried across and down by two
+	// boxes that each step a whole dot at a time along the arc's points, so its dots stay crisp; none while the tab
+	// is hidden
+	$effect(() => {
+		const p = painted;
+		const across = cometAcross;
+		const down = cometDown;
+		const el = cometSprite;
+		if (!p || !across || !down || !el || still) return;
+		const seed = (Math.random() * 2 ** 32) >>> 0;
+		let n = 0;
+		let timer = 0;
+		let flight: Animation[] = [];
+		const next = () => (timer = window.setTimeout(fly, comet(seed, n).wait));
+		const fly = () => {
+			const i = n++;
+			const c = comet(seed, i);
+			if (!document.hidden) {
+				const span = Math.hypot(c.dx, c.dy);
+				const sprite = paintComet(c.dx / span, c.dy / span, Math.round(0.16 * p.w), p.c, i);
+				put(el, sprite.d, sprite.w, sprite.h, p.k, p.ratio);
+				const dot = p.k / p.ratio;
+				across.style.left = `${(Math.round(c.x * p.w) - sprite.head[0]) * dot}px`;
+				across.style.top = `${(Math.round(c.y * p.h) - sprite.head[1]) * dot}px`;
+				// the arc as whole dots from the start, a point every 1/24 of the flight
+				const points = Array.from({ length: 25 }, (_, s) => cometAt(c, s / 24).map((v) => Math.round(v * p.w)));
+				const keys = (axis: 0 | 1): Keyframe[] =>
+					points.map((pt, s) => ({
+						transform: `translate${axis ? 'Y' : 'X'}(${pt[axis] * dot}px)`,
+						offset: s / 24,
+						easing: `steps(${Math.max(1, Math.abs((points[s + 1] ?? pt)[axis] - pt[axis]))}, end)`
+					}));
+				flight = [
+					across.animate(keys(0), { duration: c.ms, id: 'comet' }),
+					down.animate(keys(1), { duration: c.ms }),
+					el.animate([{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: c.ms })
+				];
+			}
+			next();
+		};
+		next();
+		return () => {
+			clearTimeout(timer);
+			flight.forEach((a) => a.cancel());
+		};
+	});
 </script>
 
 <div class="sky" bind:this={box} aria-hidden="true">
@@ -206,6 +316,14 @@
 	<div class="moves" bind:this={near}>
 		<canvas bind:this={nearStars}></canvas>
 		{@render twinkles(1)}
+	</div>
+	<div class="comet" bind:this={cometAcross}>
+		<div bind:this={cometDown}>
+			<canvas bind:this={cometSprite}></canvas>
+		</div>
+	</div>
+	<div class="saturn" bind:this={saturnBox}>
+		<canvas bind:this={saturnSheet}></canvas>
 	</div>
 	<canvas class="streak" bind:this={streak}></canvas>
 </div>
@@ -243,8 +361,25 @@
 	.moves {
 		will-change: transform;
 	}
-	.streak {
+	.streak,
+	.comet canvas {
 		opacity: 0;
 		will-change: transform, opacity;
+	}
+	.saturn,
+	.comet,
+	.comet div {
+		position: absolute;
+		inset: 0 auto auto 0;
+	}
+	.saturn {
+		overflow: hidden;
+	}
+	.saturn canvas {
+		will-change: transform;
+	}
+	.comet,
+	.comet div {
+		will-change: transform;
 	}
 </style>

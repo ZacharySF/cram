@@ -815,6 +815,11 @@ pub struct AnswerInput {
     #[serde(default)]
     #[specta(optional)]
     pub pass: Option<AnswerPass>,
+    /// Typed answers (a comfort setting): `response` is what was typed for a choice question that the client could
+    /// not match to one choice, so the grader judges it instead of reading it as a pick.
+    #[serde(default)]
+    #[specta(optional)]
+    pub typed: bool,
 }
 
 /// What the learner adds on the feedback after an answer (`POST /quizzes/{id}/reflect`).

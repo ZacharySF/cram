@@ -143,6 +143,17 @@ test('a kind switch takes that kind’s defaults but keeps the scope, the note a
 	assert.equal(f.cfg.difficulty, 'easier');
 });
 
+test('No timers: a mock exam and a planned mini mock start with no time limit, and switching kinds adds none', () => {
+	const c = course('mixed');
+	const mock = quizForm(defaultQuizConfig('mock', [], c), false);
+	assert.equal(quizRequest(mock).timeLimitMin, null);
+	const mini: QuizConfig = { ...defaultQuizConfig('mock', [], c), unitIds: ['u1'], count: 12, autoCount: false, timeLimitMin: 25 };
+	assert.equal(quizRequest(quizForm(mini, false)).timeLimitMin, null);
+	const switched = withKind(quizForm(defaultQuizConfig('practice', [], c), false), 'mock', c, false);
+	assert.equal(quizRequest(switched).timeLimitMin, null);
+	assert.equal(quizRequest(withKind(quizForm(defaultQuizConfig('practice', [], c)), 'mock', c)).timeLimitMin, 50, 'with timers, as before');
+});
+
 test('question types toggle on and off, keeping the rest in order', () => {
 	const ks: QuestionKind[] = ['mcq', 'short'];
 	assert.deepEqual(toggleQuestionKind(ks, 'short'), ['mcq']);

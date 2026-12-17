@@ -1272,6 +1272,8 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
             // "Not sure" and "I don't know" are wrong answers with nothing picked.
             let (response, score) = match input.pass {
                 Some(_) => (String::new(), Some(0.0)),
+                // A typed answer to a choice question the client couldn't match goes to the grader.
+                None if input.typed => (input.response, None),
                 None => {
                     let score = quiz::auto_grade(question, &input.response);
                     (input.response, score)
@@ -1417,7 +1419,9 @@ async fn grade_pending(app: &AppRef, quiz_id: &str) -> Vec<String> {
         }
         message.push_str(&format!(
             "\nExpected answer:\n{}\n\nWhy:\n{}\n\nLearner's response:\n{}\n",
-            question.answer, question.explanation, answer.response
+            quiz::shown(&question, &question.answer),
+            question.explanation,
+            answer.response
         ));
         match w.run(&message, "submit_grade", Patience::Within(GRADE_TIMEOUT), 1, parse_grade).await {
             Ok(grade) => {
@@ -1936,7 +1940,7 @@ mod tests {
         let picked = answer(
             &app,
             q.id.clone(),
-            AnswerInput { question_id: "n".into(), response: "0".into(), elapsed_ms: 1, sure: Some(6), pass: None },
+            AnswerInput { question_id: "n".into(), response: "0".into(), elapsed_ms: 1, sure: Some(6), pass: None, typed: false },
         )
         .await
         .expect("answer the rewritten one");
@@ -1963,6 +1967,7 @@ mod tests {
             elapsed_ms: 5,
             sure,
             pass: None,
+            typed: false,
         };
         let e = answer(&app, q.id.clone(), input("2", None)).await.unwrap_err();
         assert!(e.message.contains("how sure"), "the checkpoint asks how sure: {}", e.message);
@@ -1970,6 +1975,29 @@ mod tests {
         assert_eq!((first.sure, first.confidence, first.score), (Some(9), Some(Confidence::Sure), Some(0.0)));
         let again = answer(&app, q.id.clone(), input("2", Some(3))).await.expect("sent twice");
         assert_eq!((again.response.as_str(), again.sure), ("1", Some(9)), "revealed: the first answer stands");
+    }
+
+    #[tokio::test]
+    async fn a_typed_answer_to_a_choice_question_waits_for_the_grader() {
+        let app = app();
+        let mcq = |id: &str| question(id, "", QuestionKind::Mcq, &["a", "b", "c", "d"], "2");
+        let q = legacy(&app, vec![mcq("a"), mcq("b")], &[], true).await;
+        let input = |id: &str, typed| AnswerInput {
+            question_id: id.into(),
+            response: "2".into(),
+            elapsed_ms: 5,
+            sure: Some(7),
+            pass: None,
+            typed,
+        };
+        let typed = answer(&app, q.id.clone(), input("a", true)).await.expect("typed");
+        assert_eq!(
+            (typed.response.as_str(), typed.score, typed.graded_by),
+            ("2", None, GradedBy::Pending),
+            "typed “2” is what was typed, not choice 2"
+        );
+        let picked = answer(&app, q.id.clone(), input("b", false)).await.expect("picked");
+        assert_eq!((picked.score, picked.graded_by), (Some(1.0), GradedBy::Auto), "a pick is graded as before");
     }
 
     #[tokio::test]
@@ -1983,6 +2011,7 @@ mod tests {
             elapsed_ms: 5,
             sure: Some(7),
             pass,
+            typed: false,
         };
         let not_sure = answer(&app, q.id.clone(), pass("a", Some(AnswerPass::NotSure))).await.expect("not sure");
         let dont_know = answer(&app, q.id.clone(), pass("b", Some(AnswerPass::DontKnow))).await.expect("don't know");

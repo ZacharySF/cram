@@ -267,3 +267,20 @@ function sameValue(a: Value | null, b: Value | null): boolean {
 	}
 	return checked >= 2;
 }
+
+/**
+ * A typed answer to a pick-every-one question: the parts (split at `;` or new lines, else at commas and "and") each
+ * matched to a different choice, as sorted indices; null when any part can't be matched for sure.
+ */
+export function matchTypedAll(typed: string, choices: readonly string[]): number[] | null {
+	let parts = typed.split(/\s*[;\n]\s*/).filter((p) => p.trim());
+	if (parts.length < 2) parts = typed.split(/\s*,\s*|\s+and\s+/).filter((p) => p.trim());
+	if (!parts.length) return null;
+	const picks = new Set<number>();
+	for (const p of parts) {
+		const m = matchTyped(p, choices);
+		if (m.kind !== 'pick' || picks.has(m.index)) return null;
+		picks.add(m.index);
+	}
+	return [...picks].sort((a, b) => a - b);
+}

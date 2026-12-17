@@ -10,6 +10,8 @@
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
 	import type { LessonChoice, LessonStep } from '#lib/api/bindings.ts';
+	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
 	 * A lesson step the tutor taught (`teach_step`): the explanation, a picture, and a worked example revealed one step
@@ -32,6 +34,7 @@
 	];
 	const LABEL: Record<LessonChoice, string> = Object.fromEntries(CHOICES.map((c) => [c.choice, c.label])) as Record<LessonChoice, string>;
 
+	let card = $state<HTMLElement>();
 	let busy = $state<LessonChoice | 'why' | null>(null);
 	let error = $state<string | null>(null);
 	let sent = $state<LessonStep['response']>(null);
@@ -85,12 +88,13 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<section class="lesson dx-pane" aria-label={`Lesson step: ${lesson.title}`} tabindex="0" onkeydown={key}>
+<section class="lesson dx-pane" aria-label={`Lesson step: ${lesson.title}`} tabindex="0" onkeydown={key} bind:this={card}>
 	<header>
 		<span class="kind dx-pixel">Lesson</span>
 		{#if lesson.outlineStep !== null}
 			<span class="dx-label num">Step {lesson.outlineStep + 1}{total ? ` of ${total}` : ''}</span>
 		{/if}
+		{#if comfort.readAloud}<span class="read"><ReadAloud id={lesson.id} target={() => card} /></span>{/if}
 	</header>
 	<h4>{lesson.title}</h4>
 	<div class="body"><Markdown text={lesson.explanation} /></div>
@@ -170,6 +174,9 @@
 		gap: 10px;
 		padding-block-end: 8px;
 		border-block-end: 1px solid var(--dx-line);
+	}
+	header .read {
+		margin-inline-start: auto;
 	}
 	.kind {
 		font-size: 13px;

@@ -1,8 +1,7 @@
-// node --test: which word on screen a voice is at (words.ts), from the character a browser voice reports or from how
-// far through a clip or the silent clock it is
+// node --test: which word on screen a voice is at (words.ts), from the character it reports
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layout, wordAt, wordAtShare } from './words.ts';
+import { layout, wordAt } from './words.ts';
 
 test('the words are spoken as one text, each starting where the voice will report it', () => {
 	const l = layout([{ spoken: 'Take' }, { spoken: 'the' }, { spoken: 'slope.' }]);
@@ -37,12 +36,4 @@ test('words that say nothing (a picture, a code block) are skipped by the voice 
 	const l = layout([{ spoken: 'see' }, { spoken: '' }, { spoken: 'here' }]);
 	assert.equal(l.text, 'see here');
 	assert.equal(wordAt(l.starts, l.text.indexOf('here')), 2);
-});
-
-test('how far through the text picks the word there', () => {
-	const l = layout([{ spoken: 'aaaa' }, { spoken: 'bbbb' }, { spoken: 'cccc' }]);
-	assert.equal(wordAtShare(l, 0), 0);
-	assert.equal(wordAtShare(l, 0.5), 1);
-	assert.equal(wordAtShare(l, 1), 2);
-	assert.equal(wordAtShare(l, 2), 2, 'never past the last word');
 });

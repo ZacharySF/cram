@@ -1,7 +1,7 @@
 /**
  * Which word on screen a voice is at. The words on screen are laid out as one text to speak (`layout`), each word's
  * spoken form (maths as several words, a picture as none) starting at a known character; a browser voice reports the
- * character it reached (`wordAt`), Piper's clip and the silent clock how far through they are (`wordAtShare`).
+ * character it reached (`wordAt`; Piper's from how far through its clip it is).
  */
 
 /** One word on screen: what the voice says for it, and whether a block (a paragraph, a list item) ends with it. */
@@ -36,10 +36,4 @@ export function wordAt(starts: readonly number[], at: number): number {
 		} else hi = mid - 1;
 	}
 	return found;
-}
-
-/** The word `share` (0–1) of the way through the text. */
-export function wordAtShare(l: Layout, share: number): number {
-	const at = Math.floor(Math.min(1, Math.max(0, share)) * Math.max(0, l.text.length - 1));
-	return wordAt(l.starts, at);
 }

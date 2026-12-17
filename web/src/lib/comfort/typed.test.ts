@@ -2,7 +2,7 @@
 // to the grader when it cannot be decided
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchTyped } from './typed.ts';
+import { matchTyped, matchTypedAll } from './typed.ts';
 
 const pick = (typed: string, choices: string[]) => {
 	const m = matchTyped(typed, choices);
@@ -68,4 +68,13 @@ test('words are never read as a product of letters', () => {
 
 test('two choices that are the same value are ambiguous, not the first one', () => {
 	assert.deepEqual(matchTyped('0.5', ['1/2', '0.50', '2', '3']), { kind: 'unsure', candidates: [0, 1] });
+});
+
+test('pick-every-one: each typed part is a different choice, or the grader decides', () => {
+	const choices = ['$x^2$', '$2x$', '$x + 2$', '$\\sqrt{x}$'];
+	assert.deepEqual(matchTypedAll('x + 2; x^2', choices), [0, 2]);
+	assert.deepEqual(matchTypedAll('2x and sqrt(x)', choices), [1, 3]);
+	assert.deepEqual(matchTypedAll('2x, 2x', choices), null, 'the same choice twice');
+	assert.deepEqual(matchTypedAll('2x, the other one', choices), null);
+	assert.deepEqual(matchTypedAll('', choices), null);
 });

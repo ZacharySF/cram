@@ -31,6 +31,9 @@
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
 	import { learning } from '#lib/learning.svelte.ts';
+	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { bursts } from '#lib/comfort/bursts.svelte.ts';
+	import BurstBreak from '#lib/components/comfort/BurstBreak.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -190,12 +193,18 @@
 	{#if ui.quickCram}<QuickCram />{/if}
 	{#if ui.importing}<ImportSheet />{/if}
 	{#if ui.share && live.course(ui.share).graph.value}<ShareSheet store={live.course(ui.share)} />{/if}
+	{#if comfort.shortBursts && bursts.breaking}<BurstBreak />{/if}
 </div>
 
 <style>
 	/* Bigger text (a comfort setting): everything a size up, layout included */
 	:global(:root[data-text='big']) {
 		zoom: 1.15;
+	}
+	/* Read it to me (a comfort setting): the word being read */
+	:global(::highlight(cram-reading)) {
+		background-color: color-mix(in oklch, var(--dx-accent) 38%, transparent);
+		color: var(--dx-ink);
 	}
 	.root {
 		position: relative;

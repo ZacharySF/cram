@@ -4374,15 +4374,6 @@ export function createFixture(): Api {
 			await tick();
 			throw new Error('Nothing to fix right now: no twin is ready.');
 		},
-		// the demo records no first tries, so mistake memory stays empty
-		async mistakes() {
-			await tick();
-			return [];
-		},
-		async forgetMistake() {
-			await tick();
-			throw new Error('That mistake is already gone.');
-		},
 		async quizAtLevel(uid) {
 			const u = db.units.find((x) => x.id === uid);
 			if (!u) throw new Error('That unit no longer exists.');

@@ -261,7 +261,7 @@ for, so it adapts by itself.
 | DELETE `/units/:id` | → 204 (its cards, prereqs and chat attachments go too) |
 | POST `/units/:id/start` | → `Unit` (sets `started_at` if unset) |
 | GET `/units/:id/notes` | → `UnitNotes`: status (missing / writing / ready / failed with `error`), the Detailed and Summary notes, the checker's report, the writer's progress lines. See [notes.md](notes.md) |
-| POST `/units/:id/notes` | Write notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
+| POST `/units/:id/notes` | Generate notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
 | POST `/units/:id/notes/explain` | `ExplainInput` (an explain-it-back block's prompt and key points, the answer) → `ExplainResult` (each key point covered or not, one line of feedback), from a grader at low effort. 400 for an empty answer, 503 without omp |
 | GET `/sources/:id/pages/:n` | → `SourcePage`: PDF page `n`'s text from the page map's cache, its printed label and the book's page count (page peek). 400 for a source that isn't a PDF, 404 past the last page |
 | GET `/units/:id/notes/study` | → `NotesStudy`: the Got it / Shaky marks on parts the Detailed notes have now, and the highlights (see [notes.md](notes.md) § "Studying the notes") |
@@ -331,8 +331,6 @@ for, so it adapts by itself.
 | GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the ten tutor habits, the rules limits; the one copy, in `cram_core::learning` and `cram_core::habits`) |
 | GET `/learning` | → `LearningProfile \| null` (how the learner learns, `account.learning_json`; local only, never shared; null until a recipe is picked) |
 | PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, habits?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; `habits` is the whole list that is on; the first patch makes the profile; `LearningChanged`) |
-| GET `/units/:id/mistakes` | → `MistakeNote[]` (the unit's mistake memory, newest first; see "Tutor habits") |
-| DELETE `/mistakes/:id` | → 204 (forgets one; 404 when it is gone) |
 | GET `/learning/suggestion` | → `RecipeSuggestion \| null` (the one recipe switch CRAM suggests now with its reason; see "How you learn") |
 | POST `/learning/suggestion` | `SuggestionAnswer` `{kind, switch}` → `LearningProfile` (Switch: the suggested recipe with its tweaks; Keep: that suggestion is silent for two weeks; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
@@ -481,12 +479,10 @@ encrypts it, which is why its address comes first.
   (`goals.ts` `nextStep`: fix misses, cards ready, Prove it, Learn, then a quiz for the next level) and **More**
   (Review / Learn, then every way to study it: check what I still know, Prove it, checkpoint, practice, pretest, review
   all; then Edit: details, needs and unlocks, a new card, the struggling switch, delete). Then the summary (two lines,
-  More), the goals folded, the bar of the notes' parts (see [notes.md](notes.md)), the notes and the **Cards** (each
-  with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); at the end **Your
-  recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the level control),
-  the pages the notes were written from,
-  **Sources** with locators and **On the map** (needs / unlocks, linked). Wide, or a centred readable column on this
-  device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
+  More), the goals folded, the bar of the notes' parts (see [notes.md](notes.md)), the notes and the **Cards**, folded
+  under one line unless this device kept them open (`cram.unit.cards`; the Cards pill opens them; each with its state;
+  a row opens to edit, pause or delete it, and Add a card uses the card editor). Wide, or a centred readable column on
+  this device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
   material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
   type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on
@@ -753,8 +749,7 @@ proof twice" is the levels rule (docs/levels.md).
     the older unit instead of the chat's (`surprise_reviews`), so a miss drops it a level.
 - **Mistake memory** (`mistake_notes`): every first-try miss that is not a twin's or a card review's is kept while the
   habit is on: the question, what they answered, the right answer and the grader's feedback or the explanation, the
-  newest 5 per unit. A twin of it answered right removes it. The unit page lists them ("Mistakes to watch") with × to
-  delete.
+  newest 5 per unit. A twin of it answered right removes it. Only the tutor reads them; nothing lists them on screen.
 - **Final mixed test**: a checkpoint is written from CRAM's own plan (`habits::checkpoint_plan`): per unit one question
   per objective, then one problem joining them (difficulty 3; a problem, else explain, else the allowed kind) when there
   are two or more, over the set count; more than a checkpoint may hold is written as before. The results list the

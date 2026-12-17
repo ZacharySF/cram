@@ -34,7 +34,7 @@ numbers gets no map summary; its notes are written without page checks, and the 
 
 ## Writing
 
-"Write notes" (and "Rewrite", which keeps the old notes until the new ones land) starts one writer per unit:
+"Generate notes" (and "Rewrite", which keeps the old notes until the new ones land) starts one writer per unit:
 
 1. The unit's locators become PDF pages through the map (printed pages and ranges, else the sections named, start to
    next section), at most 30. Those pages' text goes into the writer's message, each headed "PDF page 241 = printed
@@ -146,8 +146,8 @@ prep road; a goal the notes have a part for goes to it; open or folded is kept o
 a bar that stays on top: each part as a numbered pill (just Notes without notes), then Cards · N. A pill goes to its
 place and flashes it; the pill of the place in view is marked; on a narrow screen the pills scroll sideways. Then the
 notes (`#notes`, with the form switch, "Covers 3/3 goals · 5/5 quotes on their pages", Print, Rewrite, and what the
-checker still flags) and the cards (`#cards`). At the end: recall, mistakes, what you knew before, before the exam, the
-pages the notes were written from, sources and the map. The switch at the bar's end (and Settings › This device →
+checker still flags) and the cards (`#cards`), folded under Cards · N until opened (its pill opens them; open or folded
+is kept on this device, `cram.unit.cards`). The switch at the bar's end (and Settings › This device →
 Narrow unit pages) puts the page in a centred column of readable line length, per device. More → "Notes → Quiz → Fix
 → Level" opens the four-step path.
 

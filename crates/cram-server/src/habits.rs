@@ -1,23 +1,19 @@
-//! Tutor habits on the server (docs/architecture.md § "Tutor habits"): mistake memory kept from first-try misses
-//! (`/api/units/:id/mistakes`, `/api/mistakes/:id`), the one surprise question a tutor chat may ask from an older
-//! unit, and what a tutor chat starts from ([`session`]). The switches and the logic are `cram_core::habits`; the
+//! Tutor habits on the server (docs/architecture.md § "Tutor habits"): mistake memory kept from first-try misses, the
+//! one surprise question a tutor chat may ask from an older unit, and what a tutor chat starts from ([`session`]).
+//! The switches and the logic are `cram_core::habits`; the
 //! switches said in the prompt are part of `{{learner}}` (`cram_core::learning::learner_block`).
 
 #[cfg(test)]
 mod tests;
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::routing::{delete, get};
-use axum::{Json, Router};
 use contract::*;
 use cram_core::habits::{self as core, Session, Studied};
 use cram_core::levels::TOP;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::app::{AppRef, clock, new_id, now_ms};
+use crate::app::{clock, new_id, now_ms};
 use crate::db::{self, ChatRow};
-use crate::error::{ApiErr, ApiResult};
+use crate::error::ApiResult;
 
 // ───────────────────────────── mistake memory ─────────────────────────────
 
@@ -155,30 +151,4 @@ pub fn session(
         explain_back: course.settings.question_types == QuestionTypes::Mixed,
     };
     Ok(Start { block: core::session_block(&s), surprise: surprise.map(|s| s.unit.id.to_owned()) })
-}
-
-// ───────────────────────────── the API ─────────────────────────────
-
-pub fn routes() -> Router<AppRef> {
-    Router::new().route("/units/{id}/mistakes", get(unit_mistakes)).route("/mistakes/{id}", delete(forget))
-}
-
-async fn unit_mistakes(State(app): State<AppRef>, Path(id): Path<String>) -> ApiResult<Json<Vec<MistakeNote>>> {
-    Ok(Json(
-        app.db
-            .call(move |c| {
-                db::unit(c, &id)?;
-                mistakes(c, &id)
-            })
-            .await?,
-    ))
-}
-
-/// Deletes a remembered mistake (a wrong note shouldn't stick).
-async fn forget(State(app): State<AppRef>, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    let gone = app.db.call(move |c| Ok(c.execute("DELETE FROM mistake_notes WHERE id = ?1", [&id])?)).await?;
-    if gone == 0 {
-        return Err(ApiErr::not_found("Mistake"));
-    }
-    Ok(StatusCode::NO_CONTENT)
 }

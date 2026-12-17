@@ -359,6 +359,15 @@
 							theme.save();
 						}}
 					/>
+					<Toggle
+						checked={theme.parts === 'left'}
+						label="Parts on the left"
+						hint="A unit’s parts listed down the empty margin beside its notes, not in a bar over them. Where there’s no room for the list, they stay on top."
+						onchange={(v) => {
+							theme.parts = v ? 'left' : 'top';
+							theme.save();
+						}}
+					/>
 				</fieldset>
 
 				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}
@@ -408,6 +417,9 @@
 		/* no bottom padding: the sticky Save would leave a gap under it; the panel carries the end space */
 		padding: 28px 32px 0;
 		display: grid;
+		/* one column in the middle of the page, capped only where the form would stretch too far to read */
+		grid-template-columns: minmax(0, 1280px);
+		justify-content: center;
 		align-content: start;
 		gap: 24px;
 		font-size: 15px;
@@ -418,13 +430,11 @@
 			--dx-tap: 44px;
 		}
 	}
-	/* the form takes the page's width, capped only where it would stretch too far to read */
 	.split {
 		display: grid;
 		grid-template-columns: clamp(170px, 18%, 220px) minmax(0, 1fr);
 		gap: clamp(24px, 3%, 40px);
 		align-items: start;
-		max-inline-size: 1280px;
 	}
 	/* the index: one row per section, the one showing marked like the sidebar's place */
 	.index {

@@ -1,73 +1,86 @@
-// node --test: the learning type's arithmetic (learning.ts): the mix of the nearest two (the server's rule), the
-// catalog's groups, and what You lists of the moves learned from tutor sessions
+// node --test: how you learn, the pure parts (learning.ts): the rules list and its limit, the strictness steps, the
+// style a chat teaches in, the deck's index and the folded summary
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { DialDef, DialId, DialMove, Dials, LearningCatalog, LearningProfile, LearningTypeDef } from './api/bindings.ts';
-import { groupsOf, learned, mixOf, nearest, neutral, pole } from './learning.ts';
+import type { LearningCatalog, LearningProfile } from './api/bindings.ts';
+import { addRule, chatStyle, deckMove, editRule, removeRule, strictLevel, STRICT, summary, toggle } from './learning.ts';
 
-const IDS: DialId[] = ['start', 'see', 'hook', 'pace', 'place', 'prove', 'defend', 'review', 'push', 'stuck', 'tone', 'map'];
-const dialsOf = (v: number[]): Dials => Object.fromEntries(IDS.map((id, i) => [id, v[i]])) as Dials;
-const t = (id: string, v: number[]): LearningTypeDef => ({ id, name: id, motto: '', dials: dialsOf(v), promises: [], lineage: '' });
-const TYPES = [
-	t('sparring', [90, 35, 30, 35, 85, 85, 90, 70, 90, 90, 85, 80]),
-	t('apprentice', [10, 45, 40, 20, 40, 30, 25, 40, 35, 20, 30, 50]),
-	t('cartographer', [40, 90, 75, 75, 70, 60, 45, 55, 50, 50, 45, 90]),
-	t('tinkerer', [95, 60, 20, 30, 20, 40, 65, 60, 70, 70, 70, 40])
-];
-const dial = (id: DialId): DialDef => ({ id, name: id, low: { label: `${id} low`, does: 'low' }, high: { label: `${id} high`, does: 'high' }, evidence: '' });
-const CATALOG: LearningCatalog = {
-	dials: IDS.map(dial),
-	groups: [
-		{ name: 'How it teaches', dials: IDS.slice(0, 4) },
-		{ name: 'How it checks', dials: IDS.slice(4, 8) },
-		{ name: 'How it talks', dials: IDS.slice(8) }
+const LIMITS = { max: 8, chars: 120 };
+
+test('a rule is added trimmed, a blank one is not, and never past the limit', () => {
+	const r = addRule([], '  Use C++17  ', LIMITS);
+	assert.deepEqual(r, { ok: true, rules: ['Use C++17'] });
+	assert.equal(addRule(['a'], '   ', LIMITS).ok, false);
+	const eight = Array.from({ length: 8 }, (_, i) => `rule ${i}`);
+	const ninth = addRule(eight, 'one more', LIMITS);
+	assert.equal(ninth.ok, false);
+	assert.equal(addRule([], 'x'.repeat(121), LIMITS).ok, false);
+	assert.equal(addRule([], 'x'.repeat(120), LIMITS).ok, true);
+});
+
+test('editing a rule keeps its place; editing it blank removes it', () => {
+	const rules = ['a', 'b', 'c'];
+	assert.deepEqual(editRule(rules, 1, ' B ', LIMITS), { ok: true, rules: ['a', 'B', 'c'] });
+	assert.deepEqual(editRule(rules, 1, '  ', LIMITS), { ok: true, rules: ['a', 'c'] });
+	assert.equal(editRule(rules, 1, 'x'.repeat(121), LIMITS).ok, false);
+	assert.deepEqual(removeRule(rules, 0), ['b', 'c']);
+	assert.deepEqual(rules, ['a', 'b', 'c'], 'never in place');
+});
+
+test('toggle adds what is missing and takes away what is there', () => {
+	assert.deepEqual(toggle(['calm'], 'focus'), ['calm', 'focus']);
+	assert.deepEqual(toggle(['calm', 'focus'], 'calm'), ['focus']);
+});
+
+test('strictLevel buckets 0–100 into Gentle, Firm or Strict, and each step maps back to itself', () => {
+	assert.equal(strictLevel(39).label, 'Gentle');
+	assert.equal(strictLevel(40).label, 'Firm');
+	assert.equal(strictLevel(69).label, 'Firm');
+	assert.equal(strictLevel(70).label, 'Strict');
+	for (const s of STRICT) assert.equal(strictLevel(s.value).label, s.label);
+});
+
+const CATALOG = {
+	recipes: [
+		{ id: 'deep', name: 'Deep notes', tag: '', steps: [], note: '', tweaks: { notes: true, cards: false, chat: true }, style: 'teach' },
+		{ id: 'socratic', name: 'Socratic sparring', tag: '', steps: [], note: '', tweaks: { notes: false, cards: true, chat: true }, style: 'socratic' }
 	],
-	types: TYPES
-};
+	styles: [],
+	comfort: [
+		{ id: 'biggerText', name: 'Bigger text', does: '' },
+		{ id: 'calm', name: 'Calm mode', does: '' }
+	],
+	maxRules: 8,
+	maxRuleChars: 120
+} as unknown as LearningCatalog;
 
-test('the mix is the nearest two, shared by how near each is (the server’s rule)', () => {
-	const near = dialsOf([85, 40, 30, 35, 80, 80, 85, 70, 85, 85, 80, 75]);
-	assert.equal(nearest(near, TYPES)[0].id, 'sparring');
-	const m = mixOf(near, TYPES);
-	assert.equal(m[0].typeId, 'sparring');
-	assert.equal(m[0].share + m[1].share, 100);
-	assert.ok(m[0].share >= 50);
-	// sitting exactly on a type: all of it
-	assert.deepEqual(mixOf(TYPES[1].dials, TYPES)[0], { typeId: 'apprentice', share: 100 });
+const profile = (p: Partial<LearningProfile>): LearningProfile => ({
+	recipe: 'socratic',
+	tweaks: { notes: false, cards: true, chat: true },
+	rules: [],
+	comfort: [],
+	devilsAdvocate: true,
+	strictness: 55,
+	kept: [],
+	updatedAt: 0,
+	...p
 });
 
-test('no profile starts every dial of the catalog in the middle', () => {
-	const n = neutral(CATALOG);
-	assert.deepEqual(Object.keys(n), IDS);
-	assert.ok(Object.values(n).every((v) => v === 50));
+test('a chat teaches in its own style, else its recipe’s', () => {
+	assert.equal(chatStyle(null, profile({}), CATALOG), 'socratic');
+	assert.equal(chatStyle('drill', profile({}), CATALOG), 'drill');
+	assert.equal(chatStyle(null, null, CATALOG), 'teach', 'no recipe yet: teach');
 });
 
-test('the groups carry their dials’ definitions in order', () => {
-	const g = groupsOf(CATALOG);
-	assert.deepEqual(
-		g.map((x) => [x.name, x.dials.length]),
-		[
-			['How it teaches', 4],
-			['How it checks', 4],
-			['How it talks', 4]
-		]
-	);
-	assert.deepEqual(g.flatMap((x) => x.dials.map((d) => d.id)), IDS);
-	assert.equal(pole(g[0].dials[0], 50).label, 'start high');
-	assert.equal(pole(g[0].dials[0], 49).label, 'start low');
+test('the folded summary names the recipe, counts the rules and lists comfort', () => {
+	assert.equal(summary(profile({ recipe: 'deep', rules: ['a', 'b'], comfort: ['biggerText', 'calm'] }), CATALOG), 'Deep notes · 2 rules · Bigger text, Calm mode');
+	assert.equal(summary(profile({ rules: ['a'] }), CATALOG), 'Socratic sparring · 1 rule');
+	assert.equal(summary(null, CATALOG), 'No recipe yet');
 });
 
-test('learned lists only what sessions moved, newest first', () => {
-	const move = (id: string, source: DialMove['source']): DialMove => ({ id, dial: 'see', from: 50, to: 55, at: 1, why: id, source, chatId: null, undone: false });
-	const p = {
-		moves: [move('a', 'session'), move('b', 'hand'), move('c', 'session'), move('d', 'preset'), move('e', 'session')]
-	} as LearningProfile;
-	assert.deepEqual(
-		learned(p).map((m) => m.id),
-		['e', 'c', 'a']
-	);
-	assert.deepEqual(
-		learned(p, 2).map((m) => m.id),
-		['e', 'c']
-	);
+test('the deck moves one card at a time and stops at both ends', () => {
+	assert.equal(deckMove(0, -1, 8), 0);
+	assert.equal(deckMove(0, 1, 8), 1);
+	assert.equal(deckMove(7, 1, 8), 7);
+	assert.equal(deckMove(3, 3, 8), 6);
 });

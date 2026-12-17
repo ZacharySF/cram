@@ -881,7 +881,7 @@ async fn questions_from_before_hashes_heal_on_load() {
                     excerpt: String::new(),
                     branch_message_id: None,
                     effort: contract::Effort::Normal,
-                    mode: None,
+                    style: None,
                     strictness: None,
                     status: ChatStatus::Idle,
                     error: String::new(),

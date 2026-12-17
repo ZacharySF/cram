@@ -141,8 +141,13 @@ export const DIFFICULTIES: readonly { value: Difficulty; label: string }[] = [
 	{ value: 'adaptive', label: 'My weak spots' }
 ];
 
+/** A plan step that studies its unit before the checkpoint: a tutor lesson, a once-over, the notes or a practice quiz. */
+export const studiesUnit = (k: PlanItemKind) => k === 'learn' || k === 'onceOver' || k === 'notes' || k === 'practice';
+
 export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
 	learn: 'Learn',
+	notes: 'Notes',
+	practice: 'Practice quiz',
 	review: 'Review',
 	checkpoint: 'Checkpoint',
 	mock: 'Mock exam',

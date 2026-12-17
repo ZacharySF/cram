@@ -868,7 +868,8 @@ async fn learner_profile(ctx: &Ctx) -> Result<Outcome, String> {
     let clk = clock();
     let view = s.view();
     let ins = insights::build(&view, &logs, &s.quizzes, clk);
-    let p = plan::build(&view, &logs, clk);
+    let id = ctx.course_id.clone();
+    let p = ctx.app.db.call(move |c| crate::ops::plan_in(c, &id)).await.map_err(api)?;
     let titles: HashMap<&str, &str> = s.units.iter().map(|u| (u.id.as_str(), u.title.as_str())).collect();
     let states = graph::unit_states(&view, clk);
     let due: Vec<Value> = states

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use contract::*;
-use cram_core::learning::{self, JUST_TELL_ME, Learner};
+use cram_core::learning::{ChatTeaching, JUST_TELL_ME, Learner};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -243,7 +243,7 @@ fn sees_images(state: &Value) -> bool {
 }
 
 /// A chat's system prompt: its role's, and for the teaching roles (Tutor, Guide) how this learner learns, the chat's
-/// own mode and strictness over the learner's profile.
+/// own style and strictness over the learner's profile.
 pub(crate) fn system_prompt(
     row: &ChatRow,
     course: &Course,
@@ -252,7 +252,8 @@ pub(crate) fn system_prompt(
     profile: Option<&LearningProfile>,
 ) -> String {
     let chat_units: Vec<&Unit> = row.chat.unit_ids.iter().filter_map(|u| units.iter().find(|x| &x.id == u)).collect();
-    let learner = Learner { profile, mode: row.chat.mode.as_deref(), strictness: row.chat.strictness };
+    let chat = ChatTeaching { style: row.chat.style, strictness: row.chat.strictness };
+    let learner = Learner { profile, chat: Some(chat) };
     let teaches = matches!(row.chat.role, ChatRole::Tutor | ChatRole::Guide);
     prompts::render(Prompt::Chat(row.chat.role), course, &chat_units, sources, teaches.then_some(&learner), clock())
 }
@@ -829,7 +830,7 @@ pub(crate) fn new_row(course_id: &str, title: String, role: ChatRole, unit_ids: 
             excerpt: String::new(),
             branch_message_id: None,
             effort,
-            mode: None,
+            style: None,
             strictness: None,
             status: ChatStatus::Idle,
             error: String::new(),
@@ -1146,11 +1147,6 @@ pub async fn stop(app: &AppRef, chat_id: &str) -> ApiResult<()> {
 }
 
 pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Chat> {
-    if let Some(mode) = &p.mode
-        && learning::type_def_of(mode).is_none()
-    {
-        return Err(ApiErr::bad(format!("There is no learning type “{mode}”.")));
-    }
     if p.strictness.is_some_and(|s| s > 100) {
         return Err(ApiErr::bad("Strictness goes from 0 to 100."));
     }
@@ -1171,21 +1167,21 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 }
                 row.chat.unit_ids = ids;
             }
-            let before = (row.chat.effort, row.chat.mode.clone(), row.chat.strictness);
+            let before = (row.chat.effort, row.chat.style, row.chat.strictness);
             if let Some(e) = p.effort {
                 row.chat.effort = e;
             }
             if p.clear_teaching == Some(true) {
-                row.chat.mode = None;
+                row.chat.style = None;
                 row.chat.strictness = None;
             }
-            if let Some(m) = p.mode {
-                row.chat.mode = Some(m);
+            if let Some(s) = p.style {
+                row.chat.style = Some(s);
             }
             if let Some(s) = p.strictness {
                 row.chat.strictness = Some(s);
             }
-            let restart = before != (row.chat.effort, row.chat.mode.clone(), row.chat.strictness);
+            let restart = before != (row.chat.effort, row.chat.style, row.chat.strictness);
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
             Ok((row.chat, restart))

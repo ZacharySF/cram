@@ -150,29 +150,24 @@ pub mod readiness {
 }
 
 pub mod learning {
-    /// The twelve dials, their three groups and the six named types.
+    /// The eight study recipes, the four chat styles and the eight comfort settings.
     pub fn catalog() -> LearningCatalog;
-    /// The nearest two named types, shares summing to 100.
-    pub fn mix(dials: &Dials) -> Vec<TypeShare>;
-    /// One short general line for each of the (up to three) dials leaning furthest, topped up with the nearest type's.
-    pub fn promises(dials: &Dials) -> Vec<Promise>;
-    pub fn neutral(at: Ms) -> LearningProfile;
-    /// A stored profile of any version: new dials at 50, ids on old moves, mix and promises again from the dials.
+    pub fn fresh(recipe: RecipeId, at: Ms) -> LearningProfile;
+    /// A stored profile: parts it doesn't have read as a fresh profile's (tweaks as its recipe's).
     pub fn read_profile(json: &str) -> serde_json::Result<LearningProfile>;
-    pub fn turn(p: &mut LearningProfile, to: Dials, by: By, at: Ms) -> Vec<DialMove>;
-    pub fn preset(p: &mut LearningProfile, type_id: &str, at: Ms) -> Result<Vec<DialMove>, &'static str>;
-    pub fn undo(p: &mut LearningProfile, move_id: &str, at: Ms) -> Result<Option<DialMove>, &'static str>;
-    /// The `{{learner}}` prompt section: profile, or the chat's mode and strictness over it.
+    /// A patch, all or nothing: a new recipe brings its tweaks; at most 8 rules of at most 120 characters.
+    pub fn apply(p: &mut LearningProfile, patch: LearningPatch, at: Ms) -> Result<(), String>;
+    /// The one recipe switch to suggest from what CRAM saw, never one kept in the last two weeks.
+    pub fn suggest(p: &LearningProfile, s: &Signals, now: Ms) -> Option<RecipeSuggestion>;
+    /// Switch to the suggestion's recipe, or Keep (silent for two weeks).
+    pub fn answer(p: &mut LearningProfile, kind: SuggestionKind, switch: bool, now: Ms);
+    /// The `{{learner}}` prompt section: recipe, tweaks, rules, Simpler English; for a chat its style and strictness.
     pub fn learner_block(l: &Learner) -> String;
-    pub fn tune_question(chat_id: &str, messages: &[ChatMessage]) -> Option<TuneQuestion>;
-    pub fn apply_tune(p: &mut LearningProfile, q: &TuneQuestion, choice: usize, chat: (&str, &str), at: Ms)
-        -> Result<Option<DialMove>, &'static str>;
-    pub mod sessions {
-        /// What one finished tutor chat says per dial (target 0–100 and why); thin evidence says nothing.
-        pub fn signals(s: &Session) -> Vec<Signal>;
-        /// RATE of the way toward each target, at most CAP, nothing under MIN_STEP or on a dial the learner holds.
-        pub fn learn(p: &mut LearningProfile, s: &Session, at: Ms) -> Vec<DialMove>;
-    }
+}
+
+pub mod plan {
+    /// The plan as the recipe has it: each unit's steps, review always kept (see "How you learn").
+    pub fn follow_recipe(p: &mut Plan, view: &CourseView, recipe: RecipeId, tweaks: Tweaks, quizzes: &[QuizDone], clock: Clock);
 }
 ```
 
@@ -291,7 +286,7 @@ for, so it adapts by itself.
 | GET `/courses/:id/chats` | → `Chat[]` |
 | GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
-| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, mode?, strictness?, clearTeaching?}` → `Chat` (`mode`: a learning type id this chat teaches like; `strictness` 0–100 over the profile's push dial; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
+| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, style?, strictness?, clearTeaching?}` → `Chat` (`style`: `teach` / `socratic` / `drill` / `answer` for this chat; `strictness` 0–100 over the profile's; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
 | POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
@@ -313,11 +308,11 @@ for, so it adapts by itself.
 | POST `/together/duel` | `StartDuel { courseId, quizId }` → `TogetherState` (the host only: five of the quiz's multiple-choice questions, or with no quiz five of their cards as four-choice questions; 400 when there aren't five) |
 | POST `/together/duel/rematch` | → `TogetherState` (the host only: five new questions from the same source) |
 | POST `/together/duel/answer` | `DuelAnswer { round, index, choice }` → 204 (final once given) |
-| GET `/learning/catalog` | → `LearningCatalog` (the twelve dials, their three groups and the six named learning types; the one copy, in `cram_core::learning`) |
-| GET `/learning` | → `LearningProfile \| null` (the learner's own learning type, `account.learning_json`; local only, never shared. First the dials learn from tutor sessions finished since the last look, see "Learning type"; `LearningChanged` when one moved) |
-| PATCH `/learning` | `LearningPatch` → `LearningProfile` (`preset`: a type's dials, `Preset` moves; `dials`: one `Hand` move per dial turned, with `why`; `undo`: a move's dial back by what it moved, marked undone; the first change makes the profile; promises written again from the dials; `LearningChanged`) |
-| GET `/learning/tune?chat=` | → `TuneQuestion \| null` (the one question after a Tutor chat, chosen from what happened in it and stored; null once answered or when there is nothing to ask. Asked when the lesson finishes on screen, so the dials learn from that session first) |
-| POST `/learning/tune` | `TuneAnswer` → `TuneResult` (turns the question's dial by the choice's delta, a `Tune` move with why; the question is done; `LearningChanged`) |
+| GET `/learning/catalog` | → `LearningCatalog` (the eight recipes with their steps and tweaks, the four chat styles, the eight comfort settings, the rules limits; the one copy, in `cram_core::learning`) |
+| GET `/learning` | → `LearningProfile \| null` (how the learner learns, `account.learning_json`; local only, never shared; null until a recipe is picked) |
+| PATCH `/learning` | `LearningPatch` `{recipe?, tweaks?, rules?, comfort?, devilsAdvocate?, strictness?}` → `LearningProfile` (all or nothing; a new recipe brings its own tweaks unless `tweaks` comes with it; at most 8 rules; the first patch makes the profile; `LearningChanged`) |
+| GET `/learning/suggestion` | → `RecipeSuggestion \| null` (the one recipe switch CRAM suggests now with its reason; see "How you learn") |
+| POST `/learning/suggestion` | `SuggestionAnswer` `{kind, switch}` → `LearningProfile` (Switch: the suggested recipe with its tweaks; Keep: that suggestion is silent for two weeks; `LearningChanged`) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
 | GET `/version` | → `BuildInfo` (`build`: a hash over every file of the embedded web build; `Cache-Control: no-store`). A tab remembers the build it booted with and asks again on focus, every minute while the event stream is up and when the stream reconnects; another build shows "CRAM was updated · Reload" at the top (`build.svelte.ts`). Never in the dev server or the demo |
 
@@ -460,14 +455,16 @@ encrypts it, which is why its address comes first.
   cards. With the pretest off the plan ignores priors (every unit learned in full) and offers no Find what you know or
   Prove it, agents can't make pretest or placement quizzes, and nothing in the app offers them. Nothing is deleted:
   turning an option back on restores everything.
-- **How you learn** (`components/learning/live/HowYouLearn.svelte` on You, `#learn`; arithmetic in `lib/learning.ts`):
-  the one place to see and set the learning type. The type card (nearest type with its share, a streak of the second,
-  "Your tutor will" as the server wrote it from the current dials, the lineage) beside the twelve dials in the
-  catalog's three groups (`LearningDials.svelte`: drag or arrow one, from → to while it moves, "Why <dial>" for the one
-  last touched). "Start from a type" loads a type's dials (`PATCH { preset }`); "Learned from your sessions" lists the
-  last five `Session` moves with their why and Undo (`PATCH { undo }`). With no profile the card invites and the dials
-  sit at 50; the first nudge or type makes the profile. A course's Settings links here; the tune card's Undo is a
-  `PATCH { undo }` too.
+- **How you learn** (`components/learning/HowYouLearn.svelte` on You, `#learn`; pure parts in `lib/learning.ts`, the
+  shared store in `lib/learning.svelte.ts`): with no recipe yet, the recipe deck (`RecipeDeck.svelte`: the eight as a
+  carousel, flick, wheel or arrow keys, the middle card flips to its tweaks; then the comfort tiles; then the recipe
+  revealed with its steps lighting up; Save). After that, three panes: the recipe with its steps, tweak chips and
+  Change recipe (the deck in a sheet), the rules (add, edit in place, remove; at most 8), the comfort tiles with the
+  devil's advocate switch and how strict. CRAM's one suggestion sits above them with Switch and Keep. The fold control
+  folds the whole block to one line (recipe · rules · comfort), remembered on this computer. Bigger text sets
+  `data-text="big"` on the root (one zoom step app-wide, `routes/+layout.svelte`); the other comfort settings are kept
+  and shown only. A tutor chat's header has the two-half chip (`dock/StyleChip.svelte`): the style (Teach · Socratic ·
+  Drill · Just answer) and the strictness, each its own menu, for that chat only, with "Use my recipe here".
 - **Look** (`dx/palettes.ts` the palettes as data, `dx/theme.svelte.ts` the choice): Profile → Look picks the app's
   palette from live previews (`LookPicker.svelte`), its accent and the chat colour, saved on this computer.
   `CourseSettings.look` gives a course a palette of its own: `routes/c/[id]/+layout.svelte` sets `theme.course` while
@@ -576,50 +573,49 @@ Prompts live in `crates/cram-server/prompts/*.md` (`common`, `builder`, `tutor`,
 `hearer`, which stands alone with today's date)
 and are rendered with the course title, exam date and days left, and the chat's units. A Tutor chat without a unit
 also gets `tutor_open.md`: ask what to learn (or take the first message as the topic), find its unit and `attach_unit`.
-Teaching roles (Tutor, Guide, and so quick crams) get `{{learner}}` in `common.md`, see "Learning type" below; the
-builder and the workers don't.
+Teaching roles (Tutor, Guide, and so quick crams) and the quiz and card writers get `{{learner}}` in `common.md`, see
+"How you learn" below; the builder and the other workers don't.
 
-### Learning type (`cram_core::learning`, `learning.rs`)
+### How you learn (`cram_core::learning`, `cram_core::plan::recipe`, `learning.rs`)
 
-Twelve dials, each a choice between two evidence-backed methods (not "visual / auditory" matching), in three groups.
-**How it teaches**: how a new idea starts (worked example ↔ question first), what leads (words ↔ picture), why or how
-first, chunk size. **How it checks**: before teaching (jump right in ↔ find my level first), how you prove it (drill
-↔ explain back), when you're right (move on ↔ defend it), review (stay on this topic ↔ surprise me with earlier
-ones). **How it talks**: how hard it pushes, when you're stuck (explain after one try ↔ narrower questions, explain
-after three), feedback (encouraging ↔ blunt, no flattery), show progress (out of the way ↔ a 0–5 skill map after each
-level change). The socratic ones follow Jane Street's socratic-tutor skill. Six named types sit on all twelve. The
-"type" is only the nearest two with shares (each share the other type's distance over the two distances; the nearest
-keeps at least half). The learner sets the dials on You by hand or loads a type to nudge from (`Preset`); with no
-profile they sit at 50 and the tutor gets a neutral line. The promises are written from the current dials on every
-change: one short, general line for each of the (up to three) dials leaning furthest, topped up with the nearest
-type's, never a course's or unit's name. Every turn is a `DialMove` (id, source `Hand` / `Preset` / `Tune` /
-`Session`, why, the chat, undone); the profile keeps the last 100. `prompts::render` turns the profile into the
-`{{learner}}` section: one line per dial (the pole it leans to and its `does`, strongly from 25 off the middle, no
-lean within 10), "How to do those" for the socratic dials leaning high (the diagnostic before teaching, narrower
-questions and explaining only after 2–3 tries, devil's advocate, unannounced review, levels on 2+ independent checks,
-no flattery, the 0–5 skill map with its legend), the promises, the mix, and "Just tell me" / "harder" / "easier". A
-chat's `mode` replaces the dials and promises with that type's, its `strictness` the push dial. The section is
-written into the system prompt at every spawn, so a change closes idle teaching chats and their next turn resumes
-with it.
+The learner picks one of eight **study recipes**, the steps a unit is studied in: Deep notes (in-depth notes, quiz,
+fix mistakes, level up; no flashcards), Quiz first, Show me then let me (the default), Socratic sparring, Flashcard
+heavy, Last-minute cram, Solo no chat, Problem ladder. Each starts with its own **tweaks** (`notes`: each unit starts
+with its notes; `cards`: flashcards; `chat`: tutor lessons) and its chats' style; the learner can flip them. The
+profile also keeps up to 8 **rules** in their own words (at most 120 characters each), the eight **comfort**
+settings, **devil's advocate** (on by default) and a strictness for tutor chats.
 
-**Learning from sessions** (`learning::sessions`, run by `learning.rs`): for a learner with a profile, every tutor
-chat touched since the profile was made (`since`) counts once finished: its lesson plan done, or quiet for 20
-minutes; `GET /learning` runs a pass, and `GET /learning/tune` (the lesson finishing on screen) runs one for that
-chat at once. Only its messages after the last pass that had something to say are read (`learning_sessions`,
-migration 023). From them: checks answered right after a step with a picture vs after a text-only step (3+ each) →
-what leads, target 50 + 50 × the gap in the two rates; Let me try one vs Show me another example + Just tell me (3+)
-→ how a new idea starts; Got it vs Explain it differently (3+) → chunk size; "Why does that work?" side threads per
-lesson step (4+ steps) → why first; right among all checks and stuck presses (6+) → how hard it pushes; the average
-length of explain-back answers (2+; 300 characters reads as 100) → how you prove it; wrong answers fixed on the next
-check vs asking for the next step or the solution (3+) → when you're stuck; right answers held when the tutor's next
-question pushed back ("are you sure", "what about"…; 2+) → when you're right. Each dial with a target moves 25% of
-the way toward it (rounded), at most 8 a session, not at all under 2, only toward the side the evidence points to (a
-dial already past the target on that side stays), and never when the learner turned it by hand, by undoing, or with
-the tuning question in the last 14 days. Each move's why names the session and the numbers
-("From Processes, system calls & context switches: you answered 4 of 5 right after pictures vs 2 of 5 after text").
-Storage: migration 022 (`account.learning_json`, `chats.mode`, `chats.strictness`, `learning_tunes` for the one
-tuning question per chat); 023 (`learning_sessions`, and a profile that had only skipped the old lab is cleared).
-Profiles stored before are upgraded as they are read (`learning::read_profile`).
+**The plan follows the recipe** (`plan::follow_recipe`, applied by `ops::plan_in` after `plan::build`). Each unit's
+Learn and Checkpoint become the recipe's steps: Deep notes and Solo a `Notes` step (the unit page at `#notes`; done
+once the unit is started), Quiz first a practice quiz then "Learn the misses", Show me and Socratic the tutor lesson as
+before, Flashcard heavy a short lesson, Last-minute cram a once-over, Problem ladder three practice quizzes rising
+(easier, mixed, harder); the checkpoint ends every unit. `chat` off turns every lesson into Notes, so Solo plans no
+tutor step (and Continue never resumes a tutor chat); `notes` on puts a Notes step in front. **Review is always
+kept**: with flashcards (the recipe's tweak and the course's Flashcards switch, which wins) card reviews stay as
+planned; without them, no card review of any kind and a review quiz weighted toward misses (`adaptive`) every other
+day once something is learned, and a sure miss makes no card. Flashcard heavy adds a weekly quiz; Last-minute cram
+puts "Sure-but-wrong first" on every day with material and a mock exam when the course has none. Today's practice
+steps are done by a practice quiz of their difficulty finished today; a later step of a unit done marks the earlier
+ones done. Show me with its own tweaks is exactly the plan `plan::build` makes. In the time-aware plans only the
+`chat` and `cards` tweaks apply.
+
+**Suggestions** (`learning::suggest`, facts from `learning::signals` over the last two weeks): the first that holds of
+an exam within 3 days → Last-minute cram; 3+ quiz misses the learner was sure of, at least half of all misses → Quiz
+first; "Just tell me" pressed 3+ times → Show me, then let me; 5+ times studied (quizzes finished plus days with
+reviews) without one message to the tutor, chat on → Solo. Never the recipe in use, one at a time, with its reason.
+Switch takes the recipe with its tweaks; Keep silences that suggestion for 14 days (`LearningProfile.kept`).
+
+**The prompt.** `learner_block` renders the `{{learner}}` section: the recipe with its steps and how it orders the
+teaching, the tweaks that differ from the recipe's own, Simpler English when it is on, and the rules word for word;
+a teaching chat adds its style (its own, else the recipe's), its strictness (gentle / firm / strict) and devil's
+advocate on or off. The section is written into the system prompt at every spawn, so a change closes idle teaching
+chats and their next turn resumes with it.
+
+Storage: `account.learning_json` (022) and `chats.strictness`; migration 030 maps each old learning-type profile to
+the recipe of its nearest type (Sparring → Socratic, Apprentice → Show me, Cartographer and Storyteller → Deep notes,
+Tinkerer → Quiz first, Sprinter → Flashcard heavy, else Show me) keeping its push dial as the strictness, turns
+`chats.mode` into `chats.style`, and drops the dials, the tuning questions (`learning_tunes`) and the session passes
+(`learning_sessions`).
 
 ### Teach first (`agent/lesson.rs`)
 

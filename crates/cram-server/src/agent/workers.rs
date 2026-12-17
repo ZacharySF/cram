@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use contract::*;
+use cram_core::learning::Learner;
 use cram_core::{fsrs, insights, quiz};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -85,12 +86,15 @@ impl Worker {
         effort: Option<Effort>,
     ) -> Result<Worker, String> {
         let id = course_id.to_owned();
-        let (snap, sources) = app
+        let (snap, sources, profile) = app
             .db
-            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?)))
+            .call(move |c| Ok((Snapshot::load(c, &id)?, db::agent_sources(c, &id)?, db::learning(c)?)))
             .await
             .map_err(|e| e.message)?;
-        let system = prompts::render(prompt, &snap.course, &[], &sources, None, clock());
+        // The quiz and card writers follow how the learner learns (their recipe, rules, Simpler English).
+        let learner = Learner { profile: profile.as_ref(), chat: None };
+        let writes_for_them = matches!(prompt, Prompt::QuizWriter | Prompt::CardWriter);
+        let system = prompts::render(prompt, &snap.course, &[], &sources, writes_for_them.then_some(&learner), clock());
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;

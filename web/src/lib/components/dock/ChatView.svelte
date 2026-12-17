@@ -20,10 +20,9 @@
 	import Composer from './Composer.svelte';
 	import MessagePictures from './MessagePictures.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
-	import ModeChip from '#lib/components/learning/live/ModeChip.svelte';
-	import JustTellMe from '#lib/components/learning/live/JustTellMe.svelte';
-	import TuneCard from '#lib/components/learning/live/TuneCard.svelte';
-	import { lastQuestion } from '#lib/components/learning/live/mode.ts';
+	import StyleChip from './StyleChip.svelte';
+	import JustTellMe from './JustTellMe.svelte';
+	import { lastQuestion } from './question.ts';
 	import Button from '#lib/dx/Button.svelte';
 	import { chooseNext, nextStep } from '#lib/actions.ts';
 	import { api } from '#lib/api/client.ts';
@@ -167,7 +166,7 @@
 			<p class="meta">
 				<span class="dx-chip">{ROLE_LABEL[chat.role]}</span>
 				{#each units as u (u.id)}<a class="dx-label unit" href={unitHref(store.id, u.id)}>{u.title}</a>{/each}
-				{#if tutor}<span class="mode"><ModeChip {chat} {store} /></span>{/if}
+				{#if tutor}<span class="mode"><StyleChip {chat} {store} /></span>{/if}
 			</p>
 			{#if chat.excerpt}
 				<blockquote>
@@ -229,7 +228,6 @@
 					<button type="button" class="dx-link" onclick={() => void chooseNext(store.id)}>{next && !next.chooser ? 'Something else' : 'Choose what’s next'}</button>
 				</div>
 			</section>
-			<TuneCard chatId={chat.id} />
 		{/if}
 	</div>
 

@@ -13,7 +13,7 @@
 	import ProfileCourseTile from '#lib/components/account/ProfileCourseTile.svelte';
 	import CourseDelete from '#lib/components/CourseDelete.svelte';
 	import LookSettings from '#lib/components/settings/LookSettings.svelte';
-	import HowYouLearn from '#lib/components/learning/live/HowYouLearn.svelte';
+	import HowYouLearn from '#lib/components/learning/HowYouLearn.svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -21,7 +21,7 @@
 
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
-	 * no profile, a line and "Make a profile"), then How you learn (the learning type and its twelve dials, the one place
+	 * no profile, a line and "Make a profile"), then How you learn (the study recipe, rules and comfort, the one place
 	 * to see and set them), then every course here with who can see it (changeable) and a ⋯ to delete it, beside
 	 * Settings › Account (sign in, or Go offline) in a pane exactly as tall as the list, then the Look. Signed in, "On
 	 * your profile" shows what others see, each with "Remove from profile", a line says when profile changes are still

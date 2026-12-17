@@ -34,14 +34,9 @@ import type {
 	CramSession,
 	CramSheet,
 	Depth,
-	DialId,
-	DialMove,
-	Dials,
 	LearningCatalog,
 	LearningProfile,
-	Promise as Vow,
-	TuneQuestion,
-	TypeShare,
+	RecipeId,
 	FriendRequest,
 	Friends,
 	AuthStart,
@@ -116,67 +111,37 @@ const wait = (ms: number) => {
 	return promise;
 };
 
-/** The learning-type catalog as the server serves it (`GET /api/learning/catalog`; crates/cram-core/src/learning.rs). */
-const DIAL_IDS: DialId[] = ['start', 'see', 'hook', 'pace', 'place', 'prove', 'defend', 'review', 'push', 'stuck', 'tone', 'map'];
-/** Dials from values in `DIAL_IDS` order. */
-const dialsOf = (v: number[]) => Object.fromEntries(DIAL_IDS.map((k, i) => [k, v[i]])) as Dials;
+/** How you learn as the server serves it (`GET /api/learning/catalog`; crates/cram-core/src/learning.rs). */
 const LEARNING_CATALOG: LearningCatalog = {
-	dials: [
-		{ id: 'start', name: 'How a new idea starts', low: { label: 'Show me one solved', does: 'a worked example first, then steps fade as you take over' }, high: { label: 'Let me try first', does: 'a question first; you reason it out before anything is explained' }, evidence: 'Worked examples help most when an idea is new; questions first help once you have a foothold.' },
-		{ id: 'see', name: 'What leads', low: { label: 'Words and symbols', does: 'the formula and a precise sentence lead, the picture backs them up' }, high: { label: 'The picture', does: 'a diagram leads every idea, the formula is read off it' }, evidence: 'Everyone gets both (dual coding); this picks which one comes first.' },
-		{ id: 'hook', name: 'Why or how first', low: { label: 'Straight to how', does: 'the mechanics right away, the meaning once it works' }, high: { label: 'Why it matters', does: 'a story or analogy first, so the mechanics have somewhere to land' }, evidence: 'Concrete examples and analogies help ideas stick when they connect to something you know.' },
-		{ id: 'pace', name: 'Chunk size', low: { label: 'Bite-sized', does: 'one small step per message, a check after each' }, high: { label: 'Deep dive', does: 'the whole idea in one go, then a harder check at the end' }, evidence: 'Small steps keep working memory free; longer runs suit ideas you already half know.' },
-		{ id: 'place', name: 'Before teaching', low: { label: 'Jump right in', does: 'teaching starts right away, from the start of the topic' }, high: { label: 'Find my level first', does: 'three to five probing questions, easy to hard, place you before anything is taught' }, evidence: 'A short diagnostic skips what you already know and finds the real gaps first.' },
-		{ id: 'prove', name: 'How you prove it', low: { label: 'Drill it', does: 'quick recall sprints and spaced cards' }, high: { label: 'Explain it back', does: 'you teach it back in your own words; the tutor finds the gaps' }, evidence: 'Retrieval practice and self-explanation both beat rereading; people lean to one.' },
-		{ id: 'defend', name: 'When you’re right', low: { label: 'Move on', does: 'a right answer moves you straight to the next idea' }, high: { label: 'Defend it', does: 'a right answer sometimes gets pushed back on (“are you sure? what about…?”) so you defend it' }, evidence: 'Defending a right answer under pressure separates understanding from a lucky guess.' },
-		{ id: 'review', name: 'Review', low: { label: 'Stay on this topic', does: 'the session stays on the topic at hand; review is left to your cards' }, high: { label: 'Surprise me', does: 'earlier topics come back as surprise questions, without warning' }, evidence: 'Mixing in earlier topics (interleaved, spaced retrieval) keeps them better than blocked practice.' },
-		{ id: 'push', name: 'How hard it pushes', low: { label: 'Build momentum', does: 'warm, quick wins first, hints offered early' }, high: { label: 'Earn every level', does: 'strict: a level goes up only on two independent checks, one from memory' }, evidence: 'Effortful retrieval sticks better, but only while it stays possible; this sets where the line is.' },
-		{ id: 'stuck', name: 'When you’re stuck', low: { label: 'Explain after one try', does: 'a wrong answer gets the explanation right away, then a fresh check' }, high: { label: 'Narrower questions', does: 'a wrong answer gets a narrower question that exposes the slip; the explanation only after three tries' }, evidence: 'A near miss you work through yourself sticks, but past a few tries frustration wins; this sets how many.' },
-		{ id: 'tone', name: 'Feedback', low: { label: 'Encouraging', does: 'warm feedback that names what went right before what to fix' }, high: { label: 'Blunt, no flattery', does: 'plain feedback, no praise: “Not quite: why would X happen if Y were true?”' }, evidence: 'Specific feedback on the work helps; praise of the person doesn’t. This sets how much warmth wraps it.' },
-		{ id: 'map', name: 'Show progress', low: { label: 'Out of the way', does: 'progress stays out of the chat unless you ask for it' }, high: { label: 'Skill map', does: 'a 0–5 skill map of the topic’s parts after every level change' }, evidence: 'Seeing where you stand helps plan the next step; for some it is only a distraction.' }
+	recipes: [
+		{ id: 'deep', name: 'Deep notes', tag: 'read deep, prove it', steps: ['In-depth notes', 'Quiz', 'Fix mistakes', 'Level up'], note: 'No flashcards: misses come back as quiz questions.', tweaks: { notes: true, cards: false, chat: true }, style: 'teach' },
+		{ id: 'quiz', name: 'Quiz first', tag: 'test, then teach', steps: ['Quiz', 'Learn the misses', 'Re-quiz'], note: 'Only teaches what you got wrong.', tweaks: { notes: false, cards: true, chat: true }, style: 'drill' },
+		{ id: 'show', name: 'Show me, then let me', tag: 'watch, then do', steps: ['Solved example', 'Half-solved', 'Your turn', 'Checkpoint'], note: 'The default.', tweaks: { notes: false, cards: true, chat: true }, style: 'teach' },
+		{ id: 'socratic', name: 'Socratic sparring', tag: 'questions only', steps: ['Check-in', 'One question at a time', 'Surprise review', 'Mixed test'], note: 'Never told, always asked.', tweaks: { notes: false, cards: true, chat: true }, style: 'socratic' },
+		{ id: 'cards', name: 'Flashcard heavy', tag: 'little and often', steps: ['Short lesson', 'Cards', 'Daily review', 'Weekly quiz'], note: 'Cards from everything.', tweaks: { notes: false, cards: true, chat: true }, style: 'drill' },
+		{ id: 'cram', name: 'Last-minute cram', tag: 'exam is close', steps: ['High-yield once-over', 'Mock exam', 'Sure-but-wrong first'], note: 'For the last few days.', tweaks: { notes: false, cards: true, chat: true }, style: 'drill' },
+		{ id: 'solo', name: 'Solo, no chat', tag: 'just the material', steps: ['Notes', 'Quiz', 'Review'], note: 'The tutor only when you ask.', tweaks: { notes: true, cards: true, chat: false }, style: 'answer' },
+		{ id: 'ladder', name: 'Problem ladder', tag: 'step by step up', steps: ['Easy problem', 'Harder', 'Harder', 'Exam-level'], note: 'Hints on tap.', tweaks: { notes: false, cards: true, chat: true }, style: 'teach' }
 	],
-	groups: [
-		{ name: 'How it teaches', dials: DIAL_IDS.slice(0, 4) },
-		{ name: 'How it checks', dials: DIAL_IDS.slice(4, 8) },
-		{ name: 'How it talks', dials: DIAL_IDS.slice(8) }
+	styles: [
+		{ id: 'teach', name: 'Teach', does: 'explains, then checks' },
+		{ id: 'socratic', name: 'Socratic', does: 'only questions' },
+		{ id: 'drill', name: 'Drill', does: 'quick fire' },
+		{ id: 'answer', name: 'Just answer', does: 'no lesson' }
 	],
-	types: [
-		{ id: 'sparring', name: 'The Sparring Partner', motto: 'Ask me. Don’t tell me.', dials: dialsOf([90, 35, 30, 35, 85, 85, 90, 70, 90, 90, 85, 80]), promises: ['One question at a time, and I wait for your answer.', 'Wrong? I ask a narrower question instead of giving it away.', 'A level goes up only after you show it twice.'], lineage: 'Socratic questioning, after Jane Street’s socratic-tutor' },
-		{ id: 'apprentice', name: 'The Apprentice', motto: 'Show me one, then let me do one.', dials: dialsOf([10, 45, 40, 20, 40, 30, 25, 40, 35, 20, 30, 50]), promises: ['Every new idea starts with one fully worked example.', 'Each next example leaves one more step for you.', 'Short checks after every step, so nothing slips.'], lineage: 'Worked examples with fading' },
-		{ id: 'cartographer', name: 'The Cartographer', motto: 'Show me the whole map first.', dials: dialsOf([40, 90, 75, 75, 70, 60, 45, 55, 50, 50, 45, 90]), promises: ['Every idea comes with a picture you can point at.', 'We start from where it sits in the big picture.', 'Formulas get read off the diagram, not memorised.'], lineage: 'Dual coding and concept maps' },
-		{ id: 'storyteller', name: 'The Storyteller', motto: 'Tell me why it matters.', dials: dialsOf([45, 40, 95, 60, 35, 80, 50, 45, 40, 55, 25, 30]), promises: ['A real situation or analogy before any symbols.', 'I connect each idea to one you already know.', 'You retell it in your own words to lock it in.'], lineage: 'Concrete examples and elaboration' },
-		{ id: 'tinkerer', name: 'The Tinkerer', motto: 'Let me break it first.', dials: dialsOf([95, 60, 20, 30, 20, 40, 65, 60, 70, 70, 70, 40]), promises: ['You get a problem before the lesson; the near-miss teaches.', 'Small, hands-on steps you can test right away.', 'Then the clean explanation, tied to what you tried.'], lineage: 'Productive failure' },
-		{ id: 'sprinter', name: 'The Sprinter', motto: 'Just the moves. Then drill me.', dials: dialsOf([30, 20, 10, 15, 30, 10, 30, 90, 75, 25, 75, 65]), promises: ['Straight to the method, no detours.', 'Fast recall rounds until it is automatic.', 'Spaced cards bring it back right before you forget.'], lineage: 'Retrieval practice and spacing' }
-	]
+	comfort: [
+		{ id: 'readAloud', name: 'Read it to me', does: 'lessons read aloud' },
+		{ id: 'biggerText', name: 'Bigger text', does: 'everything a size up' },
+		{ id: 'shortBursts', name: 'Short bursts', does: '10-minute pieces' },
+		{ id: 'calm', name: 'Calm mode', does: 'no streaks or clocks' },
+		{ id: 'simplerEnglish', name: 'Simpler English', does: 'short sentences' },
+		{ id: 'typedAnswers', name: 'Typed answers', does: 'type, don’t pick' },
+		{ id: 'noTimers', name: 'No timers', does: 'no countdowns' },
+		{ id: 'focus', name: 'Focus mode', does: 'one thing at a time' }
+	],
+	maxRules: 8,
+	maxRuleChars: 120
 };
-const clampDial = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
-
-/** The nearest two types with shares (cram-core learning::mix): each share the other's distance over both distances. */
-function mixOf(d: Dials): TypeShare[] {
-	const dist = (t: Dials) => Math.sqrt(DIAL_IDS.reduce((s, k) => s + (t[k] - d[k]) ** 2, 0));
-	const [a, b] = [...LEARNING_CATALOG.types].sort((x, y) => dist(x.dials) - dist(y.dials));
-	const [da, db] = [dist(a.dials), dist(b.dials)];
-	const share = da + db > 0 ? Math.round((db / (da + db)) * 100) : 100;
-	return [
-		{ typeId: a.id, share },
-		{ typeId: b.id, share: 100 - share }
-	];
-}
-
-/** A demo cut of cram-core learning::promises: the (up to three) dials leaning furthest in their pole's words, then the nearest type's. */
-function promisesOf(d: Dials): Vow[] {
-	const strong = DIAL_IDS.filter((k) => Math.abs(d[k] - 50) >= 10)
-		.sort((x, y) => Math.abs(d[y] - 50) - Math.abs(d[x] - 50))
-		.slice(0, 3);
-	const out: Vow[] = strong.map((k) => {
-		const dial = LEARNING_CATALOG.dials.find((x) => x.id === k)!;
-		const does = (d[k] > 50 ? dial.high : dial.low).does;
-		return { id: `you-${k}`, text: `${does[0].toUpperCase()}${does.slice(1)}.`, dial: k, origin: 'you' };
-	});
-	const nearest = LEARNING_CATALOG.types.find((t) => t.id === mixOf(d)[0].typeId)!;
-	nearest.promises.slice(0, 3 - out.length).forEach((text, i) => out.push({ id: `${nearest.id}-${i + 1}`, text, dial: null, origin: nearest.id }));
-	return out;
-}
 
 /** The first sentence of `s` (or all of it). */
 const firstSentence = (s: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(s.trim())?.[0] ?? s.trim();
@@ -1348,7 +1313,7 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
-		mode: null,
+		style: null,
 		strictness: null,
 		status: 'idle',
 		error: '',
@@ -1365,7 +1330,7 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
-		mode: null,
+		style: null,
 		strictness: null,
 		status: 'asking',
 		error: '',
@@ -1382,7 +1347,7 @@ function seed(): Db {
 		excerpt: 'hold $y$ fixed and differentiate in $x$ alone',
 		branchMessageId: 'm_t2',
 		effort: 'extraHigh',
-		mode: null,
+		style: null,
 		strictness: null,
 		status: 'idle',
 		error: '',
@@ -1399,7 +1364,7 @@ function seed(): Db {
 		excerpt: '',
 		branchMessageId: null,
 		effort: 'normal',
-		mode: null,
+		style: null,
 		strictness: null,
 		status: 'asking',
 		error: '',
@@ -3712,40 +3677,18 @@ export function createFixture(): Api {
 	};
 	const tick = async () => wait(120);
 
-	// the learning type (crates/cram-server/src/learning.rs): kept here only, like the server keeps it on this computer
+	// how you learn (crates/cram-server/src/learning.rs): kept here only, like the server keeps it on this computer
 	let learning: LearningProfile | null = null;
-	const tunes = new Map<string, { q: TuneQuestion; answered: boolean }>();
 	const learningChanged = (p: LearningProfile) => {
 		p.updatedAt = now();
 		learning = p;
 		emit({ type: 'learningChanged' });
 		return clone(p);
 	};
-	const MID_DIALS = dialsOf(DIAL_IDS.map(() => 50));
-	const newProfile = (): LearningProfile => ({ dials: { ...MID_DIALS }, mix: mixOf(MID_DIALS), promises: promisesOf(MID_DIALS), moves: [], since: now(), updatedAt: now() });
-	/** Turns `p` to `to` (cram-core learning::turn): one move per changed dial, then the mix and promises again. */
-	const turnTo = (p: LearningProfile, to: Dials, why: string, source: DialMove['source'], chatId: string | null = null): DialMove[] => {
-		const at = now();
-		const moved: DialMove[] = [];
-		for (const k of DIAL_IDS) {
-			const v = clampDial(to[k]);
-			if (v === p.dials[k]) continue;
-			moved.push({ id: `${at}-${k}-${p.moves.length + moved.length}`, dial: k, from: p.dials[k], to: v, at, why, source, chatId, undone: false });
-			p.dials[k] = v;
-		}
-		p.moves.push(...moved);
-		p.mix = mixOf(p.dials);
-		p.promises = promisesOf(p.dials);
-		return moved;
-	};
-	// `?learning=tuned`: started from the Cartographer, then a tutor session moved the picture dial
-	if (new URLSearchParams(location.search).get('learning') === 'tuned') {
-		const p = newProfile();
-		turnTo(p, LEARNING_CATALOG.types[2].dials, 'Started from The Cartographer', 'preset');
-		const tutor = db.chats.find((c) => c.role === 'tutor');
-		turnTo(p, { ...p.dials, see: p.dials.see + 6 }, `From ${tutor?.title ?? 'a tutor session'}: you answered 4 of 5 right after pictures vs 2 of 5 after text`, 'session', tutor?.id ?? null);
-		learning = p;
-	}
+	const tweaksOf = (r: RecipeId) => ({ ...LEARNING_CATALOG.recipes.find((x) => x.id === r)!.tweaks });
+	const newProfile = (recipe: RecipeId): LearningProfile => ({ recipe, tweaks: tweaksOf(recipe), rules: [], comfort: [], devilsAdvocate: true, strictness: 55, kept: [], updatedAt: now() });
+	// `?learning=deep`: Deep notes with a rule, as after the deck
+	if (new URLSearchParams(location.search).get('learning') === 'deep') learning = { ...newProfile('deep'), rules: ['Always show a picture first'] };
 
 	// sharing (docs/sharing.md): the demo share service, imports and updates
 	/** Imported items the learner edited since; an update keeps their version. Starts with one KCL card. */
@@ -4221,7 +4164,7 @@ export function createFixture(): Api {
 				excerpt: '',
 				branchMessageId: null,
 				effort: choices?.effort ?? course(cid).settings.effort ?? 'normal',
-				mode: null,
+				style: null,
 				strictness: null,
 				status: 'working',
 				error: '',
@@ -4589,7 +4532,7 @@ export function createFixture(): Api {
 				excerpt: '',
 				branchMessageId: null,
 				effort: b.effort ?? db.courses.find((x) => x.id === b.courseId)?.settings.effort ?? 'normal',
-				mode: null,
+				style: null,
 				strictness: null,
 				status: 'ready',
 				error: '',
@@ -4614,13 +4557,10 @@ export function createFixture(): Api {
 			if (b.unitIds != null) c.unitIds = b.unitIds;
 			if (b.effort != null) c.effort = b.effort;
 			if (b.clearTeaching) {
-				c.mode = null;
+				c.style = null;
 				c.strictness = null;
 			}
-			if (b.mode != null) {
-				if (!LEARNING_CATALOG.types.some((t) => t.id === b.mode)) throw new Error('There is no such learning type.');
-				c.mode = b.mode;
-			}
+			if (b.style != null) c.style = b.style;
 			if (b.strictness != null) c.strictness = Math.max(0, Math.min(100, Math.round(b.strictness)));
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
@@ -4697,7 +4637,7 @@ export function createFixture(): Api {
 				excerpt: b.excerpt,
 				branchMessageId: b.messageId,
 				effort: parent.effort,
-				mode: parent.mode,
+				style: parent.style,
 				strictness: parent.strictness,
 				status: b.message.trim() ? 'ready' : 'idle',
 				error: '',
@@ -5202,53 +5142,34 @@ export function createFixture(): Api {
 		},
 		async patchLearning(b) {
 			await tick();
-			const p = learning ? clone(learning) : newProfile();
-			if (b.preset) {
-				const t = LEARNING_CATALOG.types.find((x) => x.id === b.preset);
-				if (!t) throw new Error('There is no such learning type.');
-				turnTo(p, t.dials, `Started from ${t.name}`, 'preset');
-			}
-			if (b.dials) turnTo(p, b.dials, b.why || 'Turned by hand', 'hand');
-			if (b.undo) {
-				const m = p.moves.find((x) => x.id === b.undo);
-				if (!m) throw new Error('That change isn’t in your history any more.');
-				if (m.undone) throw new Error('That change was already undone.');
-				m.undone = true;
-				turnTo(p, { ...p.dials, [m.dial]: p.dials[m.dial] - (m.to - m.from) }, `Undid “${m.why}”`, 'hand');
-			}
+			if (b.strictness != null && (b.strictness < 0 || b.strictness > 100)) throw new Error('Strictness goes from 0 to 100.');
+			const rules = b.rules?.map((r) => r.trim()).filter(Boolean);
+			if (rules && rules.length > LEARNING_CATALOG.maxRules) throw new Error(`Keep it to ${LEARNING_CATALOG.maxRules} rules.`);
+			if (rules?.some((r) => [...r].length > LEARNING_CATALOG.maxRuleChars)) throw new Error(`A rule is at most ${LEARNING_CATALOG.maxRuleChars} characters.`);
+			const p = learning ? clone(learning) : newProfile(b.recipe ?? 'show');
+			if (b.recipe) Object.assign(p, { recipe: b.recipe, tweaks: tweaksOf(b.recipe) });
+			if (b.tweaks) p.tweaks = { ...b.tweaks };
+			if (rules) p.rules = rules;
+			if (b.comfort) p.comfort = [...new Set(b.comfort)];
+			if (b.devilsAdvocate != null) p.devilsAdvocate = b.devilsAdvocate;
+			if (b.strictness != null) p.strictness = b.strictness;
 			return learningChanged(p);
 		},
-		async tuneQuestion(cid) {
+		// the demo records nothing to see a pattern in, so it never suggests a switch
+		async learningSuggestion() {
 			await tick();
-			const c = chat(cid);
-			const known = tunes.get(cid);
-			if (known) return known.answered ? null : clone(known.q);
-			if (c.role !== 'tutor' || !db.messages.some((m) => m.chatId === cid && m.author === 'learner')) return null;
-			const q: TuneQuestion = {
-				id: `${cid}:pace`,
-				dial: 'pace',
-				question: 'Were the steps the right size?',
-				choices: [
-					{ label: 'Too big: smaller steps', delta: -14 },
-					{ label: 'About right', delta: 0 },
-					{ label: 'Too small: go deeper', delta: 12 }
-				]
-			};
-			tunes.set(cid, { q, answered: false });
-			return clone(q);
+			return null;
 		},
-		async answerTune(b) {
+		async answerSuggestion(b) {
 			await tick();
-			const t = tunes.get(b.chatId);
-			if (!t || t.q.id !== b.id) throw new Error('That question is no longer open.');
-			if (t.answered) throw new Error('That question was already answered.');
-			const choice = t.q.choices[b.choice];
-			if (!choice) throw new Error('There is no such answer.');
-			t.answered = true;
-			const p = learning ? clone(learning) : newProfile();
-			const to = { ...p.dials, [t.q.dial]: p.dials[t.q.dial] + choice.delta };
-			const [moved = null] = turnTo(p, to, `After “${chat(b.chatId).title}”: ${choice.label}`, 'tune', b.chatId);
-			return { profile: learningChanged(p), moved };
+			if (!learning) throw new Error('Pick a recipe first.');
+			const p = clone(learning);
+			p.kept = p.kept.filter((k) => k.kind !== b.kind && k.until > now());
+			if (b.switch) {
+				const to: RecipeId = { examClose: 'cram', sureButWrong: 'quiz', justTellMe: 'show', noTutor: 'solo' }[b.kind] as RecipeId;
+				Object.assign(p, { recipe: to, tweaks: tweaksOf(to) });
+			} else p.kept.push({ kind: b.kind, until: now() + 14 * DAY });
+			return learningChanged(p);
 		},
 		// the demo keeps the photo as an object URL for this page's life, checked like the server does
 		async putLocalPhoto(photo, onProgress) {

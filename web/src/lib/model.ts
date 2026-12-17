@@ -69,6 +69,8 @@ export const CARD_KINDS: readonly { value: CardKind; label: string; about: strin
 ];
 
 export const ROLE_LABEL: Record<ChatRole, string> = { builder: 'Builder', tutor: 'Tutor', guide: 'Guide' };
+/** each role's own hue: the chat box's edge and caret, the rule beside a reply */
+export const ROLE_HUE: Record<ChatRole, number> = { guide: 190, tutor: 310, builder: 58 };
 export const ROLE_ABOUT: Record<ChatRole, string> = {
 	builder: 'Reads your sources and edits the map and cards.',
 	tutor: 'Teaches a unit, or whatever you ask it: explains, checks, writes cards.',

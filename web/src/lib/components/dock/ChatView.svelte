@@ -32,7 +32,8 @@
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, ChatPatch, ChatRole } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
-	import { ROLE_LABEL } from '#lib/model.ts';
+	import { ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
+	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
@@ -167,6 +168,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
 	class="chat"
+	style:--role={hueAccent(ROLE_HUE[chat.role])}
 	aria-label={`${ROLE_LABEL[chat.role]} chat: ${chat.title}`}
 	ondragover={(e) => session.dragOver(e)}
 	ondragleave={(e) => session.dragLeave(e)}
@@ -404,6 +406,11 @@
 	}
 	.agent {
 		color: var(--dx-ink);
+	}
+	/* a thin rule down the left of each reply, in the role's colour */
+	.msg > .agent {
+		padding-inline-start: 14px;
+		border-inline-start: 2px solid var(--role);
 	}
 	.tool {
 		display: flex;

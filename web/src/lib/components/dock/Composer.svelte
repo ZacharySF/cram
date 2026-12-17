@@ -10,6 +10,7 @@
 	import Loader from '#lib/dx/Loader.svelte';
 	import { hueAccent, hueInk } from '#lib/dx/palettes.ts';
 	import type { ChatRole as Role } from '#lib/api/bindings.ts';
+	import { ROLE_HUE } from '#lib/model.ts';
 	import EffortChip from './EffortChip.svelte';
 	import ListenView from './ListenView.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
@@ -31,8 +32,7 @@
 	 */
 	let { session, el = $bindable(), onsent }: { session: Compose; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
-	/** each role's own hue on the box's edge and caret; the Cat tutor's box (no role) keeps the chat colour */
-	const ROLE_HUE: Record<Role, number> = { guide: 190, tutor: 310, builder: 58 };
+	// each role's own hue on the box's edge and caret; the Cat tutor's box (no role) keeps the chat colour
 	const hue = $derived('role' in session ? ROLE_HUE[(session as { role: Role }).role] : null);
 	const full = $derived(session.pictures.length + session.preparing >= MAX_PICTURES);
 	let picker = $state<HTMLInputElement>();

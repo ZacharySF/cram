@@ -301,7 +301,7 @@ for, so it adapts by itself.
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
-| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's Edit menu; see [priming.md](priming.md) "Struggling") |
+| PUT `/units/:id/struggling` | `UnitStruggling` → `Unit` ("I'm struggling with this" in the unit page's More menu; see [priming.md](priming.md) "Struggling") |
 | `/courses/:id/priming`, `/priming/:id/…`, PATCH `/units/:id/prior` | Find what you know: see [priming.md](priming.md) |
 | `/courses/:id/cram`, `/cram/:id/…`, `/courses/:id/sheet` | Crunch mode and the cram sheet: see [crunch.md](crunch.md) |
 | GET `/courses/:id/chats` | → `Chat[]` |
@@ -477,14 +477,17 @@ encrypts it, which is why its address comes first.
   in the dock. New session per topic, a filter and Continue last session on top; on phones the topics and one topic's
   sessions take turns (`?topic=`).
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
-  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A head with status, marks
-  (knew it, struggling), module · time · weight, **Review · N due** and **Learn**; then **What it covers** and the
-  **Cards** (each with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); beside
-  them **Your recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the
-  level control), **Before the exam** (the plan's depth, Must cover / Not on my exam), **Sources** with locators and
-  **On the map** (needs / unlocks, linked). **Study** holds every other way (check what I still know, Prove it,
-  checkpoint, practice, pretest, review all); **Edit** holds details, needs and unlocks (add and remove), a new card,
-  the struggling switch and delete. Its Map link returns with `?from=` so the map starts at that unit and marks it.
+  still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A short head: the level
+  chip (opens the staircase), marks (knew it, struggling), the title, chapter · time · weight, the one next step
+  (`goals.ts` `nextStep`: fix misses, cards ready, Prove it, Learn, then a quiz for the next level) and **More**
+  (Review / Learn, then every way to study it: check what I still know, Prove it, checkpoint, practice, pretest, review
+  all; then Edit: details, needs and unlocks, a new card, the struggling switch, delete). Then the summary (two lines,
+  More), the goals folded, the bar of the notes' parts (see [notes.md](notes.md)), the notes and the **Cards** (each
+  with its state; a row opens to edit, pause or delete it, and Add a card uses the card editor); at the end **Your
+  recall** (figure, meter against the target, exam day and mastery), **What you knew before** (with the level control),
+  **Before the exam** (the plan's depth, Must cover / Not on my exam), the pages the notes were written from,
+  **Sources** with locators and **On the map** (needs / unlocks, linked). Wide, or a centred readable column on this
+  device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
 - **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
   material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
   type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on

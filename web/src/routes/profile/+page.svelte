@@ -4,7 +4,7 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
 	import AccountPage from '#lib/components/account/AccountPage.svelte';
-	import AccountSettings from '#lib/components/account/AccountSettings.svelte';
+	import HeaderAccount from '#lib/components/account/HeaderAccount.svelte';
 	import PrivacyChoice from '#lib/components/account/PrivacyChoice.svelte';
 	import PhotoSlot from '#lib/components/account/PhotoSlot.svelte';
 	import ProfileHeader from '#lib/components/account/ProfileHeader.svelte';
@@ -21,11 +21,11 @@
 
 	/**
 	 * You: works for everyone, account or not. The header (your face, name, school and major, edited in place; or, with
-	 * no profile, a line and "Make a profile"), then How you learn (the study recipe, rules and comfort, the one place
-	 * to see and set them), then every course here with who can see it (changeable) and a ⋯ to delete it, beside
-	 * Settings › Account (sign in, or Go offline) in a pane exactly as tall as the list, then the Look. Signed in, "On
-	 * your profile" shows what others see, each with "Remove from profile", a line says when profile changes are still
-	 * waiting to go out, and Delete my online account sits under the account pane.
+	 * no profile, a line and "Make a profile"), with signing in beside Edit profile (Google's button, or Go offline),
+	 * then How you learn (the study recipe, rules and comfort, the one place to see and set them), then every course
+	 * here with who can see it (changeable) and a ⋯ to delete it, then the Look. Signed in, "On your profile" shows what
+	 * others see, each with "Remove from profile", a line says when profile changes are still waiting to go out, and
+	 * Delete my online account sits beside it.
 	 */
 	const me = $derived(account.current?.signedIn ? (account.me ?? null) : null);
 	const meId = $derived(me?.id);
@@ -159,11 +159,12 @@
 		<header class="none">
 			<h1 class="dx-title">You</h1>
 			<p class="dx-soft">No profile, and that’s fine: CRAM works the same without one. Make one to put your name and photo here.</p>
-			<div>
+			<div class="none-acts">
 				<Button onclick={() => (making = true)}>
 					{#snippet icon()}<UserRoundPlus aria-hidden="true" />{/snippet}
 					Make a profile
 				</Button>
+				<HeaderAccount />
 			</div>
 		</header>
 	{:else if editing}
@@ -199,6 +200,7 @@
 					{#snippet icon()}<Pencil aria-hidden="true" />{/snippet}
 					Edit profile
 				</Button>
+				<HeaderAccount />
 			{/snippet}
 		</ProfileHeader>
 		{#if saveError}<p class="dx-error" role="alert">{saveError}</p>{/if}
@@ -208,8 +210,7 @@
 
 	<HowYouLearn />
 
-	<!-- one grid: the courses' heading over the list, the account pane beside the list on the same row (so both share
-	     its top and bottom edges), then On your profile beside Delete online account -->
+	<!-- one grid: the courses' heading over the list, then On your profile beside Delete online account -->
 	<div class="split">
 		<section class="courses" aria-labelledby="courses-title">
 			<div class="bar head">
@@ -249,8 +250,6 @@
 				{/if}
 			</div>
 		</section>
-
-		<div class="dx-pane pane account"><AccountSettings /></div>
 
 		{#if me}
 			<section class="block rest" aria-labelledby="listed-title">
@@ -319,6 +318,12 @@
 	.none p {
 		margin: 0;
 	}
+	.none-acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: start;
+		gap: 10px 14px;
+	}
 	.none h1 {
 		font-size: 34px;
 	}
@@ -350,14 +355,13 @@
 	.dx-error {
 		margin: 0;
 	}
-	/* the courses' heading, then the list and the account pane on one row (stretched to the taller of the two, so
-	 * their edges line up), then On your profile beside Delete online account */
+	/* the courses' heading, then the list, then On your profile beside Delete online account */
 	.split {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
 		grid-template-areas:
-			'head .'
-			'list account'
+			'head head'
+			'list list'
 			'rest side';
 		column-gap: 28px;
 	}
@@ -372,9 +376,6 @@
 		grid-area: list;
 		display: grid;
 		min-inline-size: 0;
-	}
-	.account {
-		grid-area: account;
 	}
 	.rest {
 		grid-area: rest;
@@ -479,7 +480,7 @@
 	@media (max-width: 900px) {
 		.split {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-areas: 'account' 'side' 'head' 'list' 'rest';
+			grid-template-areas: 'head' 'list' 'rest' 'side';
 		}
 		.head {
 			margin-block-start: 36px;

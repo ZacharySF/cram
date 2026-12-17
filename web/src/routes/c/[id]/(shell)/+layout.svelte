@@ -816,6 +816,10 @@
 	.shell[data-dock='full'] .main {
 		display: none;
 	}
+	/* full screen: nothing is behind the chat but the sky, so the dock lets it show */
+	.shell[data-dock='full'] :global(.dock) {
+		background: none;
+	}
 	/* full screen: the dock covers the sidebar too (the phone layout has its own) */
 	@media (min-width: 761px) {
 		.shell[data-dock='full'] {

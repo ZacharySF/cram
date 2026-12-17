@@ -1,25 +1,32 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import Loader from '#lib/dx/Loader.svelte';
 	import CrunchPlan from '#lib/components/crunch/CrunchPlan.svelte';
 	import Gauge from '#lib/components/exam/Gauge.svelte';
-	import Road from '#lib/components/exam/Road.svelte';
-	import Chapters from '#lib/components/exam/Chapters.svelte';
+	import TopicRoad from '#lib/components/exam/TopicRoad.svelte';
 	import InsightsContent from '#lib/components/insights/InsightsContent.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { isCrunch } from '#lib/model.ts';
-	import { examLine } from '#lib/plan.ts';
+	import { examLine, status } from '#lib/plan.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
+	import { pct } from '#lib/format.ts';
 
 	/**
-	 * Exam prep: how ready the course is for its exam (the gauge, a tick per unit), the plan to it as a road, which
-	 * follows what is done by itself, the chapters opening down to units and objectives, and how memory is holding
-	 * (InsightsContent).
+	 * Exam prep: the exam as a road of topics (TopicRoad), the plan's status above it, a compact readiness gauge beside
+	 * it, and how memory is holding (InsightsContent), folded shut under a one-line summary. Crunch mode shows its own
+	 * plan in place of the road.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
 	const plan = $derived(store.plan);
 	const examPassed = $derived(g.course.examAt !== null && g.course.examAt < Date.now());
+	const line = $derived(plan.value && !isCrunch(plan.value.mode) ? status(plan.value, examPassed, comfort.calm) : null);
+	/** the folded memory section's one line: recall now and the week's reviews, once insights are in */
+	const memoryLine = $derived.by(() => {
+		const v = store.insights.value;
+		if (!v) return 'Memory';
+		const now = v.forecast[0]?.recall;
+		return ['Memory', now === undefined ? null : `recall ${pct(now)}`, `${v.dueWeek} ${v.dueWeek === 1 ? 'review' : 'reviews'} this week`].filter(Boolean).join(' · ');
+	});
 </script>
 
 <svelte:head><title>Exam prep · {g.course.title}</title></svelte:head>
@@ -30,29 +37,27 @@
 		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam', Date.now(), comfort.calm)}</span>
 	</header>
 
-	<section class="hero" aria-label="Readiness">
-		<Gauge readiness={g.readiness} units={g.units} />
-	</section>
+	<div class="main">
+		<section class="block" aria-label="Plan">
+			{#if line}<p class="status {line.tone}" data-testid="plan-status">{line.text}</p>{/if}
+			{#if plan.error && !plan.value}
+				<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
+			{/if}
+			{#if plan.value && isCrunch(plan.value.mode)}
+				<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
+			{:else}
+				<TopicRoad {store} plan={plan.value ?? null} />
+			{/if}
+		</section>
+		<aside class="meter" aria-label="Readiness">
+			<Gauge readiness={g.readiness} units={g.units} />
+		</aside>
+	</div>
 
-	<section class="block" aria-label="Plan">
-		<h2 class="dx-label">Plan</h2>
-		{#if plan.error && !plan.value}
-			<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
-		{:else if !plan.value}
-			<Loader kind="breathe" size={18} label="Planning" />
-		{:else if isCrunch(plan.value.mode)}
-			<div class="crunch"><CrunchPlan {store} plan={plan.value} /></div>
-		{:else}
-			<Road {store} plan={plan.value} {examPassed} />
-		{/if}
-	</section>
-
-	<section class="block" aria-label="Chapters">
-		<h2 class="dx-label">Chapters</h2>
-		<Chapters {store} />
-	</section>
-
-	<div class="progress"><InsightsContent {store} /></div>
+	<details class="progress">
+		<summary class="dx-label">{memoryLine}</summary>
+		<InsightsContent {store} />
+	</details>
 </section>
 
 <style>
@@ -73,10 +78,31 @@
 		flex-wrap: wrap;
 		gap: 6px 18px;
 	}
-	.hero {
-		padding: 22px 28px 18px;
+	.main {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 264px;
+		align-items: start;
+		gap: 24px;
+	}
+	.meter {
+		padding: 14px 16px;
 		border: 1px solid var(--dx-line-2);
 		background: var(--dx-pane-solid);
+	}
+	.status {
+		margin: 0;
+		font-size: 15px;
+		color: var(--dx-ink);
+	}
+	.status.ok,
+	.status.done {
+		color: var(--dx-accent-ink);
+	}
+	.status.ahead {
+		color: var(--dx-a3);
+	}
+	.status.behind {
+		color: var(--dx-a2);
 	}
 	.block {
 		display: grid;
@@ -90,12 +116,24 @@
 		padding-block-start: 14px;
 		border-block-start: 1px solid var(--dx-line);
 	}
+	.progress summary {
+		cursor: pointer;
+		color: var(--dx-ink-3);
+	}
+	.progress[open] summary {
+		margin-block-end: 14px;
+	}
 	@media (max-width: 760px) {
 		.page {
 			padding-inline: 12px;
 		}
-		.hero {
-			padding: 16px;
+		.main {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.meter {
+			order: -1;
+			justify-self: center;
+			inline-size: min(100%, 280px);
 		}
 	}
 </style>

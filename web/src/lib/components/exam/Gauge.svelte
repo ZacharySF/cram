@@ -6,13 +6,13 @@
 
 	/**
 	 * Readiness as a half dial: one tick per unit on the exam, dense dither for strong, sparse for shaky, an outline for
-	 * not started, filling from the left; the readiness figure in the middle and the three counts beside it.
+	 * not started, filling from the left; the readiness figure in the middle and the three counts under it, compact beside the road.
 	 */
 	let { readiness, units }: { readiness: Readiness; units: Unit[] } = $props();
 	const title = $derived(new Map(units.map((u) => [u.id, u.title])));
 	const t = $derived(ticks(readiness));
 	const n = $derived(bandCounts(readiness.units));
-	let width = $state(440);
+	let width = $state(200);
 	/** each tick about half its share of the arc, kept between a hairline and a bar */
 	const tickW = $derived(Math.max(3, Math.min(11, (0.55 * Math.PI * (width / 2)) / Math.max(1, t.length))));
 	const BANDS: ReadinessBand[] = ['strong', 'shaky', 'notStarted'];
@@ -52,10 +52,9 @@
 <style>
 	.gauge {
 		display: grid;
-		grid-template-columns: minmax(0, 400px) auto;
-		align-items: end;
-		justify-content: start;
-		gap: 24px 56px;
+		grid-template-columns: minmax(0, 1fr);
+		justify-items: center;
+		gap: 14px;
 	}
 	.dial {
 		position: relative;
@@ -94,16 +93,16 @@
 		line-height: 1;
 	}
 	.mid .figure {
-		font-size: 72px;
+		font-size: 44px;
 	}
 	.mid small {
-		font-size: 30px;
+		font-size: 20px;
 	}
 	.counts {
 		display: flex;
-		gap: 36px;
+		gap: 14px;
 		margin: 0;
-		padding: 0 0 8px;
+		padding: 0;
 		list-style: none;
 	}
 	.counts li {
@@ -111,10 +110,11 @@
 		gap: 6px;
 	}
 	.counts .figure {
-		font-size: 40px;
+		font-size: 24px;
 	}
 	.counts .dx-label {
 		display: inline-flex;
+		white-space: nowrap;
 		align-items: center;
 		gap: 6px;
 	}

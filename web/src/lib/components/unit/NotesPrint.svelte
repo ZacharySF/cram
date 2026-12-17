@@ -24,7 +24,7 @@
 
 {#snippet line(n: number)}<span class="blank"><span class="n">{n}</span></span>{/snippet}
 
-<div class="notes-print" use:toBody>
+<div class="notes-print dx" use:toBody>
 	<header>
 		<h1>{title}</h1>
 		<p>Notes with blanks{sheet.answers.length ? ` · ${sheet.answers.length} answers on the last page` : ''}</p>
@@ -88,12 +88,16 @@
 		display: none;
 	}
 	@media print {
+		@page {
+			margin: 16mm;
+		}
 		/* only the sheet: the app (sky, sidebar, dock) stays off the paper */
 		:global(body > *:not(.notes-print)) {
 			display: none !important;
 		}
 		:global(html),
 		:global(body) {
+			color-scheme: light;
 			background: #fff !important;
 			color: #000 !important;
 		}
@@ -101,7 +105,8 @@
 			display: grid;
 			gap: 10pt;
 			color: #000;
-			font: 10.5pt/1.45 var(--dx-sans);
+			font-size: 10.5pt;
+			line-height: 1.45;
 			--dx-ink: #000;
 			--dx-ink-2: #222;
 			--dx-ink-3: #555;

@@ -163,7 +163,14 @@ async fn highlights_are_kept_listed_and_removed() {
 }
 
 /// A quiz on `unit` created at `at`, of `kind`, with these questions.
-async fn quiz(app: &Arc<App>, course: &Course, unit_ids: Vec<Id>, kind: QuizKind, questions: Vec<Question>, at: Ms) -> Quiz {
+async fn quiz(
+    app: &Arc<App>,
+    course: &Course,
+    unit_ids: Vec<Id>,
+    kind: QuizKind,
+    questions: Vec<Question>,
+    at: Ms,
+) -> Quiz {
     let q = Quiz {
         id: new_id(),
         course_id: course.id.clone(),

@@ -72,7 +72,9 @@
 		return v && FORMS.includes(v) ? (v as Form) : 'detailed';
 	})());
 	$effect(() => localStorage.setItem(FORM_KEY, form));
-	const notes = $derived(store.notesOf(unitId).value);
+	// the resource in a derived of its own: one made inside a derived isn't tracked by it
+	const notesRes = $derived(store.notesOf(unitId));
+	const notes = $derived(notesRes.value);
 	const text = $derived(notes ? (form === 'summary' ? notes.summary : notes.detailed) : '');
 	const parsed = $derived(text ? parseNotes(text) : null);
 
@@ -136,7 +138,9 @@
 					</div>
 				{:else if quiz && quiz.status !== 'failed'}
 					<p class="dx-soft">{quiz.title} · {QUIZ_STATE[quiz.status] ?? quiz.status}</p>
-					<div class="row"><Button variant="primary" onclick={() => openQuiz(quiz)}>{quiz.status === 'writing' ? 'Open it' : 'Continue the quiz'}</Button></div>
+					<div class="row">
+						<Button variant="primary" onclick={() => openQuiz(quiz)}>{quiz.status === 'ready' ? 'Start the quiz' : quiz.status === 'inProgress' ? 'Continue the quiz' : 'Open it'}</Button>
+					</div>
 				{:else}
 					{#if quiz?.status === 'failed'}<p class="dx-soft">The last quiz wasn’t written. {quiz.error}</p>{/if}
 					<div class="row">

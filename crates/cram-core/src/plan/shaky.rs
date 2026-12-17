@@ -36,7 +36,8 @@ pub fn bring_back(p: &mut Plan, view: &CourseView, shaky: &[ShakyUnit], clock: C
         }
         let parts = u16::try_from(s.parts.len()).unwrap_or(u16::MAX);
         let minutes = PART_MINUTES.saturating_mul(parts).clamp(PART_MINUTES, MAX_MINUTES);
-        let mut step = item(PlanItemKind::Shaky, Some(unit.id.clone()), format!("Shaky parts: {}", unit.title), minutes);
+        let mut step =
+            item(PlanItemKind::Shaky, Some(unit.id.clone()), format!("Shaky parts: {}", unit.title), minutes);
         if s.parts.is_empty() {
             step.done = true;
             p.days[0].items.insert(0, step);

@@ -18,7 +18,8 @@
 	/**
 	 * A unit's notes (`#notes`): written on demand from every page the unit cites and checked against them; read as
 	 * Detailed, Summary or Interactive. While they are written the writer's latest line shows; a failure says why and
-	 * keeps the notes written before.
+	 * keeps the notes written before. Got it / Shaky and highlights come with the notes (`StudyNotes`); Print puts the
+	 * Detailed notes on paper with blanks (`NotesPrint`).
 	 */
 	let {
 		store,
@@ -182,6 +183,9 @@
 		font: 12px var(--dx-mono);
 	}
 	.end {
+		display: flex;
+		align-items: center;
+		gap: 4px;
 		margin-inline-start: auto;
 	}
 	.state {

@@ -2,11 +2,15 @@
 	import { tick } from 'svelte';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Square from '@lucide/svelte/icons/square';
+	import Plus from '@lucide/svelte/icons/plus';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
 	import Mic from '@lucide/svelte/icons/mic';
 	import MicOff from '@lucide/svelte/icons/mic-off';
 	import X from '@lucide/svelte/icons/x';
 	import Loader from '#lib/dx/Loader.svelte';
+	import { hueAccent, hueInk } from '#lib/dx/palettes.ts';
+	import type { ChatRole as Role } from '#lib/api/bindings.ts';
+	import { ROLE_HUE } from '#lib/model.ts';
 	import EffortChip from './EffortChip.svelte';
 	import ListenView from './ListenView.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
@@ -28,8 +32,12 @@
 	 */
 	let { session, el = $bindable(), onsent }: { session: Compose; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
+	// each role's own hue on the box's edge and caret; the Cat tutor's box (no role) keeps the chat colour
+	const hue = $derived('role' in session ? ROLE_HUE[(session as { role: Role }).role] : null);
 	const full = $derived(session.pictures.length + session.preparing >= MAX_PICTURES);
 	let picker = $state<HTMLInputElement>();
+	/** the + menu: picture, dictation and effort, out of sight until wanted */
+	let more = $state(false);
 
 	// ── dictation, full screen: the sentences heard since the mic opened go into the box on Done
 	let phase = $state<ListenPhase>('idle');
@@ -116,7 +124,7 @@
 	{#each text.split('`') as part, i (i)}{#if i % 2}<code>{part}</code>{:else}{part}{/if}{/each}
 {/snippet}
 
-<form class="compose" onsubmit={send}>
+<form class="compose" class:tinted={hue !== null} style={hue === null ? undefined : `--dx-chat: ${hueAccent(hue)}; --dx-chat-ink: ${hueInk(hue)}`} onsubmit={send}>
 	{#if session.sendError}<div class="dx-error" role="alert"><span>Didn’t send: {session.sendError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	{#if session.pictureError}<div class="dx-error" role="alert"><span>{session.pictureError}</span><button type="button" class="dx-link" onclick={() => (session.pictureError = null)}>OK</button></div>{/if}
 	{#if noticed && phase === 'idle' && speech.error}<div class="note" role="note"><span>{@render words(speech.error)}</span><button type="button" class="dx-link" onclick={() => (noticed = false)}>OK</button></div>{/if}
@@ -134,17 +142,33 @@
 		</ul>
 	{/if}
 	<div class="field" class:over={session.dragging}>
-		{#if session.takesPictures}
-			<button
-				type="button"
-				class="dx-icon attach"
-				aria-label="Add a picture"
-				title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'}
-				disabled={session.locked || full}
-				onclick={() => picker?.click()}><ImagePlus /></button
-			>
-			<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />
+		<div class="plus" onfocusout={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) more = false; }}>
+			<button type="button" class="dx-icon attach" aria-label="More: picture, dictation, effort" aria-expanded={more} title="Picture, dictation, effort" onclick={() => (more = !more)}><Plus /></button>
+			{#if more}
+				<div class="menu dx-pane dx-raised" role="menu" aria-label="Picture, dictation, effort">
+					{#if session.takesPictures}
+						<button type="button" role="menuitem" class="item" title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'} disabled={session.locked || full} onclick={() => { more = false; picker?.click(); }}><ImagePlus size={14} /> Add a picture</button>
+					{/if}
+					{#if speech.supported}
+						<button
+							type="button"
+							role="menuitem"
+							class="item"
+							class:off={speech.unavailable}
+							title={speech.unavailable ? (speech.error ?? 'Dictation isn’t set up') : 'Dictate: talk, then Done puts the words in the box'}
+							disabled={session.locked}
+							onclick={() => { more = false; mic(); }}>{#if speech.unavailable}<MicOff size={14} /> Dictation isn’t set up{:else}<Mic size={14} /> Dictate{/if}</button
+						>
+					{/if}
+					{#if !session.agentOff}<EffortChip {session} />{/if}
+				</div>
+			{/if}
+		</div>
+		{#if session.takesPictures}<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />{/if}
+		{#if phase !== 'idle'}
+			<span class="wave" aria-label="Listening" style:--lv={level}>{#each { length: 24 } as _, i (i)}<i style:--i={i}></i>{/each}</span>
 		{/if}
+		<span class="prompt" aria-hidden="true">›</span>
 		<textarea
 			bind:this={el}
 			bind:value={session.text}
@@ -163,29 +187,11 @@
 		{#if session instanceof ChatSession && session.working}
 			<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={() => session.stop()}><Square /></button>
 		{/if}
-		<div class="keys">
-			<button type="submit" class="key send" aria-label="Send" title="Send (Enter)" disabled={!session.ready || session.sending || session.locked}><ArrowUp /></button>
-		</div>
-	</div>
-	<div class="under">
-		{#if !session.agentOff}<EffortChip {session} />{/if}
-		<span class="end">
-			{#if speech.supported}
-				<button
-					type="button"
-					class="key mic"
-					class:live={phase !== 'idle'}
-					class:off={speech.unavailable}
-					style:--lv={level}
-					aria-label={speech.unavailable ? 'Dictation isn’t set up on this computer' : 'Dictate'}
-					title={speech.unavailable ? (speech.error ?? 'Dictation isn’t set up') : 'Dictate: talk, then Done puts the words in the box'}
-					disabled={session.locked}
-					onclick={mic}
-				>
-					{#if speech.unavailable}<MicOff />{:else}<Mic />{/if}
-				</button>
-			{/if}
-		</span>
+		{#if session.text.trim() || session.pictures.length}
+			<div class="keys">
+				<button type="submit" class="key send" aria-label="Send" title="Send (Enter)" disabled={!session.ready || session.sending || session.locked}><ArrowUp /></button>
+			</div>
+		{/if}
 	</div>
 </form>
 
@@ -209,8 +215,24 @@
 		border: 1px solid var(--dx-line-2);
 		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
+		/* the terminal line, lifted a little off the dock as a slight floating card */
+		box-shadow: 0 2px 10px -4px color-mix(in oklch, black 45%, transparent);
 	}
-	.field:focus-within,
+	.prompt {
+		align-self: flex-end;
+		padding: 0 2px 11px 6px;
+		font: 600 17px/1 var(--dx-mono);
+		color: var(--dx-chat);
+		user-select: none;
+	}
+	/* typing changes only the caret: a block in the chat colour */
+	.field textarea {
+		caret-color: var(--dx-chat);
+		caret-shape: block;
+	}
+	.tinted .field {
+		border-color: color-mix(in oklch, var(--dx-chat) 45%, transparent);
+	}
 	.field.over {
 		border-color: var(--dx-chat);
 	}
@@ -220,6 +242,61 @@
 	.field:has(textarea:disabled) {
 		opacity: 0.45;
 		border-style: dashed;
+	}
+	.plus {
+		position: relative;
+		align-self: flex-end;
+	}
+	.menu {
+		position: absolute;
+		inset: auto auto calc(100% + 8px) 0;
+		z-index: 5;
+		display: grid;
+		gap: 2px;
+		inline-size: 260px;
+		container-type: inline-size;
+		padding: 4px;
+	}
+	.item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 10px;
+		border: 0;
+		border-radius: var(--dx-r-sm);
+		background: none;
+		font: inherit;
+		font-size: 13px;
+		color: var(--dx-ink);
+		text-align: start;
+		cursor: pointer;
+	}
+	.item:hover:not(:disabled) {
+		background: var(--dx-line);
+	}
+	.item:disabled {
+		color: var(--dx-ink-3);
+		cursor: default;
+	}
+	.item.off {
+		opacity: 0.6;
+	}
+	/* the mic live: a wave of the voice across the box (the full-screen view shows the words) */
+	.wave {
+		flex: 1;
+		align-self: center;
+		display: flex;
+		align-items: center;
+		gap: 3px;
+		block-size: 28px;
+	}
+	.wave i {
+		flex: 1;
+		block-size: calc(4px + var(--lv, 0) * 22px * (0.4 + 0.6 * sin(var(--i) * 0.9)));
+		min-block-size: 3px;
+		background: var(--dx-chat);
+		border-radius: 1px;
+		transition: block-size 0.1s linear;
 	}
 	.attach {
 		align-self: flex-end;
@@ -239,8 +316,7 @@
 		background: none;
 		border: 0;
 		outline: none;
-		font: inherit;
-		font-size: 15px;
+		font: 14px/1.45 var(--dx-mono);
 		color: var(--dx-ink);
 	}
 	.field textarea::placeholder {
@@ -348,35 +424,6 @@
 	.send:not(:disabled):hover {
 		background: color-mix(in oklch, var(--dx-chat) 85%, var(--dx-ink));
 	}
-	/* the mic, on the effort row, under Send: same width, lined up with Send's right edge */
-	.mic {
-		--inset: 3px;
-		inline-size: 34px;
-		block-size: 28px;
-		margin-inline-end: 4px;
-		color: var(--dx-ink-3);
-	}
-	.end {
-		display: inline-flex;
-		align-items: center;
-		gap: 10px;
-		margin-inline-start: auto;
-	}
-	.mic :global(svg) {
-		inline-size: 14px;
-		block-size: 14px;
-	}
-	/* listening: the accent, its ring swelling with the voice (`--lv`, 0 to 1) */
-	.mic.live,
-	.mic.live:hover {
-		background: color-mix(in oklch, var(--dx-chat) 22%, transparent);
-		color: var(--dx-chat);
-		box-shadow: inset 0 0 0 calc(1px + var(--lv, 0) * 2px) var(--dx-chat);
-		transition: box-shadow 0.1s linear;
-	}
-	.mic.off {
-		opacity: 0.6;
-	}
 	/* the mic's word: an error, or what to install */
 	.note {
 		display: flex;
@@ -399,14 +446,6 @@
 		font-size: 11.5px;
 		color: var(--dx-ink);
 		overflow-wrap: anywhere;
-	}
-	/* a size container, so the effort chip's popover can be no wider than the composer */
-	.under {
-		container-type: inline-size;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px 12px;
 	}
 	@media (pointer: coarse) {
 		/* a 44px target for the × on a touch screen, the visible box staying small */

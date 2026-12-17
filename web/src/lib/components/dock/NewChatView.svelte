@@ -7,6 +7,7 @@
 	import RoleButton from './RoleButton.svelte';
 	import { NewChatSession } from './new-chat-session.svelte.ts';
 	import { withRole, type NewChatDraft } from './new-chat.ts';
+	import { ROLE_LABEL } from '#lib/model.ts';
 	import { NEW_TAB } from '#lib/dock.svelte.ts';
 
 	/**
@@ -37,13 +38,14 @@
 			<RoleButton role={draft.role} empty onpick={(r: ChatRole) => set(withRole(draft, r))} />
 			<Attached {store} role={draft.role} unitIds={draft.unitIds} onchange={(unitIds) => set({ ...draft, unitIds })} />
 		</p>
+		<p class="sky" aria-hidden="true">{ROLE_LABEL[draft.role]}</p>
 	</div>
 	<Composer {session} bind:el={composer} />
 </section>
 
 <style>
 	.chat {
-		--col: 760px;
+		--col: 1180px;
 		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
 		grid-template-rows: minmax(0, 1fr) auto;
@@ -51,7 +53,10 @@
 		min-block-size: 0;
 		block-size: 100%;
 	}
+	/* an empty chat is just the sky: the role's name, faint, in the middle */
 	.log {
+		display: grid;
+		grid-template-rows: auto 1fr;
 		overflow: auto;
 		padding: 28px var(--side) 12px;
 	}
@@ -61,5 +66,15 @@
 		align-items: center;
 		gap: 6px 12px;
 		margin: 0;
+	}
+	.sky {
+		align-self: center;
+		justify-self: center;
+		margin: 0;
+		font: 600 28px var(--dx-mono);
+		letter-spacing: 0.08em;
+		color: var(--dx-ink-3);
+		opacity: 0.35;
+		user-select: none;
 	}
 </style>

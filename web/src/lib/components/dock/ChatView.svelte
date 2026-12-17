@@ -32,7 +32,10 @@
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatMessage, ChatPatch, ChatRole } from '#lib/api/bindings.ts';
 	import { time } from '#lib/format.ts';
-	import { ROLE_LABEL } from '#lib/model.ts';
+	import { ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import { activityRuns, quizLink } from './activity.ts';
+	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
 	import ReadAloud from '#lib/components/comfort/ReadAloud.svelte';
@@ -57,6 +60,18 @@
 	);
 	const parent = $derived(chat.parentId ? store.chats.find((c) => c.id === chat.parentId) : undefined);
 	const branches = $derived(store.chats.filter((c) => c.parentId === chat.id));
+	/** activity lines in a row fold into one line; `opened` holds the runs opened by a click (by their first line) */
+	const runs = $derived(activityRuns(session.log));
+	let opened = $state(new Set<string>());
+	/** while it works, what it is doing: the latest activity line since your last message */
+	const step = $derived.by(() => {
+		for (let i = session.log.length - 1; i >= 0; i--) {
+			const m = session.log[i];
+			if (m.author === 'learner') return null;
+			if (m.author === 'system' && m.tool) return m.tool.summary;
+		}
+		return null;
+	});
 	let excerptOpen = $state(false);
 	let excerptEl = $state<HTMLElement>();
 	let excerptClipped = $state(false);
@@ -167,6 +182,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
 	class="chat"
+	style:--role={hueAccent(ROLE_HUE[chat.role])}
 	aria-label={`${ROLE_LABEL[chat.role]} chat: ${chat.title}`}
 	ondragover={(e) => session.dragOver(e)}
 	ondragleave={(e) => session.dragLeave(e)}
@@ -212,8 +228,23 @@
 			<div class="wait"><Loader kind="breathe" size={16} label="Loading the chat" /></div>
 		{/if}
 		{#each session.log as m (m.id)}
-			<article class="msg {m.author}" data-mid={m.id} in:dissolve={{ duration: 200 }}>
-				{#if m.author === 'system'}
+			<article class="msg {m.author}" class:folded={runs.get(m.id) && runs.get(m.id)?.head !== m.id && !opened.has(runs.get(m.id)?.head ?? '')} data-mid={m.id} in:dissolve={{ duration: 200 }}>
+				{#if m.author === 'system' && runs.get(m.id)?.head === m.id}
+					<button type="button" class="tool fold" aria-expanded={opened.has(m.id)} onclick={() => (opened = opened.has(m.id) ? new Set([...opened].filter((h) => h !== m.id)) : new Set([...opened, m.id]))}>
+						<ChevronRight size={12} aria-hidden="true" class="caret" />
+						<span>{runs.get(m.id)?.size} steps</span>
+					</button>
+				{/if}
+				{#if m.author === 'system' && runs.has(m.id) && !opened.has(runs.get(m.id)?.head ?? '')}
+					<!-- folded into its run's line -->
+				{:else if m.author === 'system' && quizLink(m.text)}
+					{@const q = quizLink(m.text)!}
+					<a class="quiz-tile" href={q.href}>
+						<span class="tt">{q.title}</span>
+						<span class="ts">A quiz the chat made</span>
+						<span class="tg">Start ›</span>
+					</a>
+				{:else if m.author === 'system'}
 					<p class="tool" class:bad={m.tool ? !m.tool.ok : false}>
 						{#if !m.tool || m.tool.ok}<Wrench size={12} aria-hidden="true" />{:else}<CircleAlert size={12} aria-hidden="true" />{/if}
 						<span>{#if m.tool}{m.tool.summary}{/if}{#if m.text}{m.tool ? ' · ' : ''}<Markdown text={m.text} inline />{/if}</span>
@@ -240,7 +271,7 @@
 			</article>
 		{/each}
 		{#if session.working}
-			<p class="working"><Orbit size={18} label="The agent is thinking" /> <span class="dx-label">Thinking</span></p>
+			<p class="working"><Orbit size={18} label="The agent is working" /> <span class="dx-label">{step ?? 'Thinking'}</span></p>
 		{:else if chat.status === 'asking'}
 			<p class="working dx-label">{session.lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}
@@ -287,9 +318,9 @@
 
 <style>
 	.chat {
-		--col: 760px;
+		--col: 1180px;
 		--top: 28px;
-		/* the reading column, centred: side padding grows with the pane */
+		/* a wide column: text and tables use most of a full-screen dock; side padding grows past it */
 		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
 		grid-template-rows: minmax(0, 1fr) auto;
@@ -385,16 +416,22 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 	}
-	/* your side of the chat: a bubble in the chat colour (Profile → Look; the accent unless chosen), its corner by you
-	   squared; mixed in oklab so the panes' own hue never bends it */
+	/* your side of the chat: a prompt line, a › in the chat colour (Profile → Look) before your words, no bubble */
 	.you {
-		justify-self: end;
-		max-inline-size: 78%;
-		padding: 9px 14px;
-		border-radius: 12px 12px 3px 12px;
-		background: color-mix(in oklab, var(--dx-chat) 18%, var(--dx-pane-2));
-		border: 1px solid color-mix(in oklab, var(--dx-chat) 45%, transparent);
+		position: relative;
+		padding-inline-start: 20px;
+		font-family: var(--dx-mono);
+		font-size: 14px;
 		color: var(--dx-ink);
+	}
+	.you::before {
+		content: '›';
+		position: absolute;
+		inset-inline-start: 2px;
+		font-weight: 600;
+		font-size: 17px;
+		line-height: 1.3;
+		color: var(--dx-chat);
 	}
 	.you :global(p:first-child) {
 		margin-block-start: 0;
@@ -404,6 +441,119 @@
 	}
 	.agent {
 		color: var(--dx-ink);
+	}
+	/* a table in a reply: a card per row, its first cell the card's title; the header row stays as a faint key */
+	.agent :global(table),
+	.agent :global(tbody) {
+		display: grid;
+		gap: 6px;
+	}
+	.agent :global(thead tr) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 12px;
+		font: 11px/1.4 var(--dx-mono);
+		color: var(--dx-ink-3);
+	}
+	.agent :global(thead th) {
+		border: 0;
+		padding: 0;
+	}
+	.agent :global(tbody tr) {
+		display: grid;
+		gap: 2px;
+		padding: 8px 12px;
+		border: 1px solid var(--dx-line-2);
+		background: var(--dx-sunk);
+	}
+	.agent :global(tbody td) {
+		border: 0;
+		padding: 0;
+	}
+	.agent :global(tbody td:first-child) {
+		font-weight: 650;
+	}
+	/* display maths numbered down each reply, the number at the right as in a book */
+	.agent {
+		counter-reset: eq;
+	}
+	.agent :global(.katex-display) {
+		position: relative;
+		counter-increment: eq;
+		padding-inline-end: 3em;
+	}
+	.agent :global(.katex-display)::after {
+		content: '(' counter(eq) ')';
+		position: absolute;
+		inset: 50% 0 auto auto;
+		translate: 0 -50%;
+		font: 12px var(--dx-mono);
+		color: var(--dx-ink-3);
+	}
+	/* a thin rule down the left of each reply, in the role's colour */
+	.msg > .agent {
+		padding-inline-start: 14px;
+		border-inline-start: 2px solid var(--role);
+	}
+	/* a quiz the chat made: a big tile with Start, a dithered band of the accents along its foot */
+	.quiz-tile {
+		position: relative;
+		isolation: isolate;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 2px 12px;
+		padding: 14px 14px 18px;
+		background: var(--dx-pane-2);
+		border: 1px solid var(--dx-line-2);
+		color: var(--dx-ink);
+		text-decoration: none;
+	}
+	.quiz-tile::after {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 62% 0 0;
+		background-image: var(--dx-dot-hover);
+		background-size: var(--dx-dot-hover-size);
+		image-rendering: pixelated;
+		opacity: 0.7;
+	}
+	.quiz-tile:hover {
+		border-color: var(--dx-chat);
+	}
+	.quiz-tile .tt {
+		font: 18px/1.2 var(--dx-pixel);
+	}
+	.quiz-tile .ts {
+		grid-row: 2;
+		font: 11.5px/1.4 var(--dx-mono);
+		color: var(--dx-ink-2);
+	}
+	.quiz-tile .tg {
+		grid-row: 1 / 3;
+		grid-column: 2;
+		align-self: center;
+		font: 600 13px var(--dx-mono);
+		color: var(--dx-chat);
+	}
+	.msg.folded {
+		display: none;
+	}
+	.fold {
+		border: 0;
+		padding: 0;
+		background: none;
+		font: inherit;
+		cursor: pointer;
+	}
+	.fold:hover {
+		color: var(--dx-ink);
+	}
+	.fold :global(.caret) {
+		transition: rotate 0.15s var(--dx-ease);
+	}
+	.fold[aria-expanded='true'] :global(.caret) {
+		rotate: 90deg;
 	}
 	.tool {
 		display: flex;
@@ -500,9 +650,6 @@
 		.log {
 			--top: 16px;
 			font-size: 15.5px;
-		}
-		.you {
-			max-inline-size: 88%;
 		}
 	}
 </style>

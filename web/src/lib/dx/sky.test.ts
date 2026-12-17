@@ -1,7 +1,7 @@
 // node --test: the night sky behind every page (sky.ts): where its stars fall, the Milky Way, the drift and the shooting stars
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BEATS, DRIFT, SHOOTING, SKY_CELL, TWINKLE, depthOf, dotGrid, driftLoop, dust, paintBand, paintStars, shootingInk, shootingStar, stars, twinkleOf, twinkleSprites, type SkyColours } from './sky.ts';
+import { BEATS, COMET, DRIFT, SHOOTING, SKY_CELL, TWINKLE, comet, cometAt, depthOf, dotGrid, driftLoop, dust, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, stars, twinkleOf, twinkleSprites, type SkyColours } from './sky.ts';
 
 const key = (s: { x: number; y: number }) => `${s.x.toFixed(3)},${s.y.toFixed(3)}`;
 
@@ -71,11 +71,11 @@ test('most stars are plain ink; some take the main colour and fewer the chat col
 	assert.ok(n[0] > n[1] && n[1] > n[2] && n[2] > 0, n.join(' / '));
 });
 
-test('the theme’s colours tint a good share of the stars, but most stay plain', () => {
-	// about one star in three or four tinted was too little of the theme; half would drown the white
+test('the theme’s colours tint about half the stars, plain ink still the biggest share', () => {
+	// two in five tinted still read as mostly white; much past half would drown the white
 	const all = [1, 2, 3, 4, 5].flatMap((seed) => stars(2560, 1440, seed));
 	const tinted = all.filter((s) => s.tint !== 0).length / all.length;
-	assert.ok(tinted >= 0.36 && tinted <= 0.48, `${(tinted * 100).toFixed(1)}% tinted`);
+	assert.ok(tinted >= 0.46 && tinted <= 0.56, `${(tinted * 100).toFixed(1)}% tinted`);
 });
 
 test('the dust threshold is even and never repeats like a tile', () => {
@@ -355,7 +355,7 @@ test('shooting stars: the same seed gives the same ones, seconds apart, high in 
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	for (const s of list) {
 		assert.ok(s.wait >= SHOOTING.minWait && s.wait <= SHOOTING.maxWait, `${s.wait} ms`);
-		assert.ok(SHOOTING.minWait >= 10_000 && SHOOTING.maxWait <= 45_000, 'never two at once, never long without one');
+		assert.ok(SHOOTING.minWait >= 6_000 && SHOOTING.maxWait <= 26_000, 'never two at once, never long without one');
 		assert.ok(s.x >= 0.1 && s.x <= 0.9 && s.y >= 0.04 && s.y <= 0.45, `starts at ${s.x}, ${s.y}`);
 		assert.ok(s.dy > 0, 'it falls');
 		assert.ok(Math.abs(s.dy) < Math.abs(s.dx), 'more across than down');
@@ -367,10 +367,86 @@ test('shooting stars: the same seed gives the same ones, seconds apart, high in 
 	assert.notDeepEqual(list, other);
 });
 
-test('shooting stars come about every twenty-five seconds, in the theme’s two colours by turns', () => {
-	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
+test('shooting stars come about every sixteen seconds, eight to twenty-five apart, in the theme’s two colours by turns', () => {
+	const list = Array.from({ length: 400 }, (_, n) => shootingStar(7, n));
 	const mean = list.reduce((t, s) => t + s.wait, 0) / list.length;
-	assert.ok(mean >= 20_000 && mean <= 30_000, `one every ${Math.round(mean / 1000)} s on average`);
+	assert.ok(mean >= 14_000 && mean <= 19_000, `one every ${Math.round(mean / 1000)} s on average`);
+	const waits = list.map((s) => s.wait);
+	assert.ok(Math.min(...waits) < 9_000 && Math.max(...waits) > 24_000, 'the whole spread is used');
+	assert.ok(Math.min(...waits) >= 8_000 && Math.max(...waits) <= 25_000);
 	const c: SkyColours = { ground: [0, 0, 0], ink: [255, 255, 255], accent: [255, 120, 80], chat: [60, 200, 190] };
 	assert.deepEqual([0, 1, 2, 3].map((n) => shootingInk(n, c)), [c.accent, c.chat, c.accent, c.chat]);
+});
+
+test('comets: rarer than shooting stars, one every minute or two, the same seed the same comets', () => {
+	assert.deepEqual(comet(42, 3), comet(42, 3));
+	assert.notDeepEqual(comet(42, 3), comet(43, 3));
+	const list = Array.from({ length: 400 }, (_, n) => comet(9, n));
+	for (const c of list) assert.ok(c.wait >= COMET.minWait && c.wait <= COMET.maxWait, `${c.wait} ms`);
+	assert.ok(COMET.minWait >= 55_000 && COMET.maxWait <= 125_000);
+	assert.ok(COMET.minWait > SHOOTING.maxWait, 'always rarer than a shooting star');
+	const mean = list.reduce((t, c) => t + c.wait, 0) / list.length;
+	assert.ok(mean >= 75_000 && mean <= 105_000, `one every ${Math.round(mean / 1000)} s on average`);
+	assert.ok(new Set(list.map((c) => c.wait)).size > 300, 'never a fixed beat');
+});
+
+test('a comet crosses part of the sky slowly, over several seconds, on a gentle curve, staying in view', () => {
+	const list = Array.from({ length: 300 }, (_, n) => comet(5, n));
+	const heading = (c: (typeof list)[number], t: number) => {
+		const [x0, y0] = cometAt(c, t - 0.001);
+		const [x1, y1] = cometAt(c, t + 0.001);
+		return Math.atan2(y1 - y0, x1 - x0);
+	};
+	for (const c of list) {
+		assert.ok(c.ms >= 5_000 && c.ms <= 12_000, `${c.ms} ms`);
+		assert.ok(cometAt(c, 0).every((v) => v === 0), 'it starts where it starts');
+		const [ex, ey] = cometAt(c, 1);
+		const travel = Math.hypot(ex, ey);
+		assert.ok(travel >= 0.18 && travel <= 0.45, `travels ${travel.toFixed(2)} of the width`);
+		// far slower than a shooting star, which crosses a fifth of the sky in under a second
+		assert.ok(travel / (c.ms / 1000) < 0.08, 'slow');
+		assert.ok(Math.abs(ey) < Math.abs(ex), 'more across than up or down');
+		let turn = heading(c, 0.999) - heading(c, 0.001);
+		turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) * (180 / Math.PI);
+		assert.ok(turn >= 6 && turn <= 32, `turns ${turn.toFixed(1)}°`);
+		for (let t = 0; t <= 1; t += 0.05) {
+			const [x, y] = cometAt(c, t);
+			// x and the drop are shares of the width; the start's y a share of the height (a 16:10 window here)
+			assert.ok(c.x + x >= 0.02 && c.x + x <= 0.98, `x ${(c.x + x).toFixed(2)}`);
+			assert.ok(c.y + y * 1.6 >= 0.02 && c.y + y * 1.6 <= 0.8, `y ${(c.y + y * 1.6).toFixed(2)}`);
+		}
+	}
+	assert.ok(list.some((c) => c.dx > 0) && list.some((c) => c.dx < 0), 'from either side');
+	assert.ok(list.some((c) => c.bend > 0) && list.some((c) => c.bend < 0), 'curving either way');
+});
+
+test('a comet is a bright head and a long glowing tail behind it, fading out, in the theme’s two colours', () => {
+	const c: SkyColours = { ground: [0, 0, 0], ink: [255, 255, 255], accent: [255, 120, 80], chat: [60, 200, 190] };
+	const length = 120;
+	const [ux, uy] = [Math.cos(0.3), Math.sin(0.3)];
+	const s = paintComet(ux, uy, length, c, 0);
+	const streak = paintStreak(ux, uy, 60, c.accent);
+	assert.ok(s.w * s.h > 2 * streak.w * streak.h, 'a longer, wider tail than a shooting star’s');
+	const lit: { along: number; across: number; a: number; rgb: number[] }[] = [];
+	for (let y = 0; y < s.h; y++)
+		for (let x = 0; x < s.w; x++) {
+			const p = (y * s.w + x) * 4;
+			if (!s.d[p + 3]) continue;
+			const dx = x - s.head[0];
+			const dy = y - s.head[1];
+			lit.push({ along: -(dx * ux + dy * uy), across: -dx * uy + dy * ux, a: s.d[p + 3], rgb: [s.d[p], s.d[p + 1], s.d[p + 2]] });
+		}
+	assert.ok(lit.length < s.w * s.h * 0.35, 'see-through between its dots');
+	// the tail trails behind the head, never ahead of it
+	for (const p of lit) assert.ok(p.along >= -8, `a dot ${p.along.toFixed(1)} ahead of the head`);
+	assert.ok(Math.max(...lit.map((p) => p.along)) >= 0.75 * length, 'the tail runs most of its length');
+	const near = lit.filter((p) => p.along >= 0 && p.along < length / 3).length;
+	const far = lit.filter((p) => p.along >= (2 * length) / 3).length;
+	assert.ok(near > 2 * far && far > 0, `${near} dots near the head, ${far} far down the tail`);
+	// the head is the brightest part
+	const glow = (p: (typeof lit)[number]) => p.a * (p.rgb[0] + p.rgb[1] + p.rgb[2]);
+	const head = Math.max(...lit.filter((p) => Math.hypot(p.along, p.across) < 3).map(glow));
+	assert.ok(lit.every((p) => Math.hypot(p.along, p.across) < 3 || glow(p) <= head));
+	const leans = (col: readonly number[]) => lit.filter((p) => p.along > 10 && p.rgb.every((v, i) => Math.abs(v - col[i]) < 40)).length;
+	assert.ok(leans(c.accent) > 10 && leans(c.chat) > 10, `${leans(c.accent)} main, ${leans(c.chat)} chat dots in the tail`);
 });

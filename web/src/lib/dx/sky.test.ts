@@ -243,12 +243,12 @@ test('the drift: the far sky holds, nearer stars slide faster, one whole dot at 
 	}
 });
 
-test('shooting stars: the same seed gives the same ones, a minute or more apart, high in the sky and falling', () => {
+test('shooting stars: the same seed gives the same ones, seconds apart, high in the sky and falling', () => {
 	assert.deepEqual(shootingStar(42, 3), shootingStar(42, 3));
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	for (const s of list) {
 		assert.ok(s.wait >= SHOOTING.minWait && s.wait <= SHOOTING.maxWait, `${s.wait} ms`);
-		assert.ok(SHOOTING.minWait >= 60_000 && SHOOTING.maxWait <= 6 * 60_000, 'every few minutes');
+		assert.ok(SHOOTING.minWait >= 15_000 && SHOOTING.maxWait <= 90_000, 'never two at once, never long without one');
 		assert.ok(s.x >= 0.1 && s.x <= 0.9 && s.y >= 0.04 && s.y <= 0.45, `starts at ${s.x}, ${s.y}`);
 		assert.ok(s.dy > 0, 'it falls');
 		assert.ok(Math.abs(s.dy) < Math.abs(s.dx), 'more across than down');
@@ -260,10 +260,10 @@ test('shooting stars: the same seed gives the same ones, a minute or more apart,
 	assert.notDeepEqual(list, other);
 });
 
-test('shooting stars come about every two minutes, in the theme’s two colours by turns', () => {
+test('shooting stars come about every forty seconds, in the theme’s two colours by turns', () => {
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	const mean = list.reduce((t, s) => t + s.wait, 0) / list.length;
-	assert.ok(mean <= 130_000, `one every ${Math.round(mean / 1000)} s on average`);
+	assert.ok(mean >= 30_000 && mean <= 50_000, `one every ${Math.round(mean / 1000)} s on average`);
 	const c: SkyColours = { ground: [0, 0, 0], ink: [255, 255, 255], accent: [255, 120, 80], chat: [60, 200, 190] };
 	assert.deepEqual([0, 1, 2, 3].map((n) => shootingInk(n, c)), [c.accent, c.chat, c.accent, c.chat]);
 });

@@ -27,10 +27,10 @@ mod testutil;
 
 pub use contract::{
     ActivityPoint, Answer, CalibrationBin, Card, CardKind, Confidence, Course, CourseSettings, Day, Difficulty,
-    FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory, Mistake, Ms,
-    NextDue, Phase, Plan, PlanDay, PlanItem, PlanItemKind, PlanPace, Prereq, Question, QuestionKind, Quiz, QuizConfig,
-    QuizKind, QuizStatus, Rating, Readiness, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit,
-    UnitState, UnitStatus, WeakObjective,
+    FeedbackTiming, ForecastPoint, Gating, GradeInput, GradeResult, GradedBy, Id, Insights, Memory, Mistake, Ms, Phase,
+    Plan, PlanDay, PlanItem, PlanItemKind, PlanPace, Prereq, Question, QuestionKind, Quiz, QuizConfig, QuizKind,
+    QuizStatus, Rating, Readiness, ReviewItem, ReviewLog, ReviewQuery, ReviewQueue, ReviewReason, Unit, UnitState,
+    UnitStatus, WeakObjective,
 };
 
 /// Milliseconds per minute.

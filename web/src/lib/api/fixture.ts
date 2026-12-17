@@ -51,7 +51,6 @@ import type {
 	Memory,
 	Me,
 	MergeReport,
-	NextDue,
 	Plan,
 	PlanDay,
 	PlanItem,
@@ -2439,9 +2438,10 @@ export function createFixture(): Api {
 		});
 	}
 
-	function nextDue(c: Card, t: number): NextDue {
+	/** When a card comes back after a grade: ten minutes after Again, else its stability stretched by the grade. */
+	function dueAfter(c: Card, t: number, rating: Rating): number {
 		const s = Math.max(1, c.memory.stability || 1);
-		return { again: t + 10 * MIN, hard: t + Math.round(s * 1.2) * DAY, good: t + Math.round(s * 2.5) * DAY, easy: t + Math.round(s * 4) * DAY };
+		return rating === 'again' ? t + 10 * MIN : t + Math.round(s * (rating === 'hard' ? 1.2 : rating === 'good' ? 2.5 : 4)) * DAY;
 	}
 
 	/**
@@ -4164,8 +4164,7 @@ export function createFixture(): Api {
 				card: clone(c),
 				unitTitle: db.units.find((u) => u.id === c.unitId)?.title ?? '',
 				reason,
-				recall: recall(c.memory, t),
-				next: nextDue(c, t)
+				recall: recall(c.memory, t)
 			}));
 			const minutes = Math.max(1, Math.round(items.reduce((s, i) => s + (i.card.kind === 'explain' || i.card.kind === 'problem' ? 60 : i.reason === 'new' ? 30 : 15), 0) / 60));
 			return { items, minutes, moreDue: Math.max(0, due.length - items.length) };
@@ -4175,13 +4174,12 @@ export function createFixture(): Api {
 			const c = db.cards.find((x) => x.id === g.cardId);
 			if (!c) throw new Error('That card no longer exists.');
 			const t = now();
-			const nd = nextDue(c, t);
 			const rating: Rating = g.rating;
 			c.memory = {
 				phase: rating === 'again' ? 'relearning' : 'review',
 				stability: rating === 'again' ? Math.max(0.5, c.memory.stability * 0.4) : Math.max(1, (c.memory.stability || 1) * (rating === 'hard' ? 1.2 : rating === 'good' ? 2.5 : 4)),
 				difficulty: Math.min(10, Math.max(1, (c.memory.difficulty || 5) + (rating === 'again' ? 1 : rating === 'easy' ? -0.5 : 0))),
-				due: nd[rating],
+				due: dueAfter(c, t, rating),
 				lastReview: t,
 				reps: c.memory.reps + 1,
 				lapses: c.memory.lapses + (rating === 'again' ? 1 : 0)

@@ -16,7 +16,6 @@
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CheckResult, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
 	import { RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
-	import { until } from '#lib/format.ts';
 	import { chooseNext, learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -404,7 +403,6 @@
 								<button type="button" class="key dx-dith" class:minor={k.minor} class:on={check?.suggested === k.rating} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
 									<span class="name">{RATING_LABEL[k.rating]}</span>
 									<kbd>{k.key}</kbd>
-									<span class="when dx-label">{k.rating === 'again' ? 'again soon' : `back ${until(item.next[k.rating])}`}</span>
 								</button>
 							{/each}
 						</div>
@@ -413,11 +411,10 @@
 								<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
 									<span class="name">{checking ? 'Checking…' : 'Check'}</span>
 									<kbd>enter</kbd>
-									<span class="when dx-label">{needSure ? 'first, how sure? 1 to 0' : 'compare with the answer'}</span>
+									{#if needSure}<span class="when dx-label">first, how sure? 1 to 0</span>{/if}
 								</button>
 								<button type="button" class="key minor dx-dith" disabled={needSure} onclick={reveal}>
 									<span class="name">Just show me</span>
-									<span class="when dx-label">and grade it yourself</span>
 								</button>
 							</div>
 						{:else}
@@ -425,7 +422,7 @@
 								<button type="button" class="key dx-dith" disabled={needSure} onclick={reveal}>
 									<span class="name">Show the answer</span>
 									<kbd>space</kbd>
-									<span class="when dx-label">{needSure ? 'first, how sure? press 1 to 0' : 'then say how well you knew it'}</span>
+									{#if needSure}<span class="when dx-label">first, how sure? press 1 to 0</span>{/if}
 								</button>
 							</div>
 						{/if}

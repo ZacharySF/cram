@@ -28,7 +28,7 @@
 //! Learning steps are 1 min and 10 min, relearning is 10 min. The current step is derived from the scheduled gap
 //! (`due − last_review`): `Memory` stores no step index and the two learning steps have distinct gaps.
 
-use crate::{CourseView, DAY, HOUR, MINUTE, Memory, Ms, NextDue, Phase, Rating};
+use crate::{CourseView, DAY, HOUR, MINUTE, Memory, Ms, Phase, Rating};
 
 /// FSRS-7 weights.
 pub type Weights = [f64; 34];
@@ -403,12 +403,6 @@ fn splitmix(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// When the card would come back for each grade.
-pub fn preview(mem: &Memory, now: Ms, p: &Params, exam: Option<Ms>, fuzz_seed: u64) -> NextDue {
-    let due = |rating| review(mem, rating, now, p, exam, fuzz_seed).due;
-    NextDue { again: due(Rating::Again), hard: due(Rating::Hard), good: due(Rating::Good), easy: due(Rating::Easy) }
-}
-
 /// Stable 64-bit FNV-1a hash of an id, for fuzz.
 pub fn seed(id: &str) -> u64 {
     id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
@@ -622,8 +616,8 @@ mod tests {
         assert_eq!(fuzz(30.0, 36_500.0, 77), fuzz(30.0, 36_500.0, 77));
         let m = graduated(T0);
         let m = review(&m, Rating::Good, m.due, &p(), None, 1);
-        let a = preview(&m, m.due, &p(), None, seed("card-a"));
-        assert_eq!(a, preview(&m, m.due, &p(), None, seed("card-a")));
+        let a = review(&m, Rating::Good, m.due, &p(), None, seed("card-a")).due;
+        assert_eq!(a, review(&m, Rating::Good, m.due, &p(), None, seed("card-a")).due);
     }
 
     #[test]

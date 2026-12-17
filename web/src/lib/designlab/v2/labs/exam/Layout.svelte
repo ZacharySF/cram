@@ -122,8 +122,11 @@
 		<div class="stack">
 			<Head />
 			<div class="vertGrid">
-				<div class="vroad"><Road per={1} stopSize={44} labelSize={18} bind:picked /></div>
-				<aside class="stick"><Meter v="gauge" scale={1.1} /></aside>
+				<div class="vroad"><Road per={1} stopSize={44} labelSize={18} detail={false} bind:picked /></div>
+				<aside class="stick side">
+					<Meter v="gauge" scale={1.1} />
+					{#if picked >= 0}<Detail i={picked} docked />{/if}
+				</aside>
 			</div>
 		</div>
 	{:else if v === 'sideways'}
@@ -330,6 +333,10 @@
 	}
 	.climbGrid .stick {
 		block-size: 640px;
+	}
+	.side {
+		display: grid;
+		gap: 16px;
 	}
 	.scroller {
 		overflow-x: auto;

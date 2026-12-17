@@ -314,6 +314,9 @@
 		gap: 14px;
 		text-align: start;
 	}
+	.line .chapter {
+		inset-inline-start: calc(var(--stop) + 16px);
+	}
 	.line .name {
 		-webkit-line-clamp: 1;
 		line-clamp: 1;

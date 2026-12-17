@@ -21,6 +21,7 @@
 	import Button from '#lib/dx/Button.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import { theme } from '#lib/dx/theme.svelte.ts';
+	import { NARROW_COLUMN, SIDE_LIST, sideFits } from '#lib/dx/width.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
@@ -46,12 +47,18 @@
 	/**
 	 * A unit's own page. A short head: its level as a chip (which opens the staircase under the head), its title, one
 	 * line about it, the one step to take now and More (the other steps, every other way to study it, and changing the
-	 * unit itself). Then its summary cut to two lines, its goals folded under one line, a bar of the notes' parts that
-	 * stays on top, the notes (`#notes`) and its cards (`#cards`). Wide, or a centred readable column (`theme.width`).
-	 * The route keys it on the unit, so another unit starts fresh.
+	 * unit itself). Then its summary cut to two lines, its goals folded under one line, the notes' parts (a bar that
+	 * stays on top, or a list down the margin on their left where there's room: `theme.parts`), the notes (`#notes`)
+	 * and its cards (`#cards`). Wide, or a centred readable column (`theme.width`). The route keys it on the unit, so
+	 * another unit starts fresh.
 	 */
 	let { store, unitId }: { store: CourseStore; unitId: string } = $props();
 	const hid = $props.id();
+
+	// the room the page has, for the parts on the left
+	let room = $state(0);
+	const fits = $derived(sideFits(room, theme.width));
+	const aside = $derived(theme.parts === 'left' && fits);
 
 	const g = $derived(store.graph.value!);
 	const unit = $derived(g.units.find((u) => u.id === unitId));
@@ -281,7 +288,15 @@
 	{#each ids as id, i (id)}{i > 0 ? (i === ids.length - 1 ? ' and ' : ', ') : ''}<a href={unitHref(store.id, id)}>{title(id)}</a>{/each}
 {/snippet}
 
-<section class="screen dx-pane" class:narrow={theme.width === 'narrow'} aria-label={unit ? `Unit: ${unit.title}` : 'Unit'}>
+<section
+	class="screen dx-pane"
+	class:narrow={theme.width === 'narrow'}
+	class:aside
+	style:--narrow="{NARROW_COLUMN}px"
+	style:--list-room="{SIDE_LIST.edge + SIDE_LIST.width + SIDE_LIST.gap}px"
+	bind:clientWidth={room}
+	aria-label={unit ? `Unit: ${unit.title}` : 'Unit'}
+>
 	<div class="top">
 		<a class="back dx-soft" href={mapHref}><ArrowLeft aria-hidden="true" />Map</a>
 	</div>
@@ -346,7 +361,7 @@
 		{/if}
 
 		{#if goals.length}<UnitGoals rows={goals} />{/if}
-		<UnitParts {parts} cards={cardCount} oncards={() => (cardsOpen = true)} />
+		<UnitParts {parts} cards={cardCount} {fits} oncards={() => (cardsOpen = true)} />
 
 		<UnitNotes {store} {unitId} {notes} {parsed} bind:form {agentOff} />
 
@@ -395,11 +410,18 @@
 	}
 	/* Narrow: a centred column of readable line length, the maths and figures included */
 	.screen.narrow {
-		grid-template-columns: minmax(0, 740px);
+		grid-template-columns: minmax(0, var(--narrow));
 	}
-	/* a place the page goes to lands under the bar of parts, not behind it */
+	/* Wide with the parts on the left: the page gives their list a slim column of its own (Narrow, the margin holds it) */
+	.screen.aside:not(.narrow) {
+		padding-inline-start: var(--list-room);
+	}
+	/* a place the page goes to lands under the bar of parts, not behind it; with the parts on the left, near the top */
 	.screen :global(:is(#notes, [data-part], #cards)) {
 		scroll-margin-block-start: 64px;
+	}
+	.screen.aside :global(:is(#notes, [data-part], #cards)) {
+		scroll-margin-block-start: 26px;
 	}
 	.top {
 		display: flex;

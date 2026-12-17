@@ -35,7 +35,8 @@
 			live = false;
 		};
 	});
-	const cut = $derived(got ? peekPieces(got.text.trim(), quote) : null);
+	// the text layer's runs of blank lines take room and say nothing
+	const cut = $derived(got ? peekPieces(got.text.replace(/\n\s*\n\s*\n/g, '\n\n').trim(), quote) : null);
 	const label = $derived(got?.label ? `p. ${got.label}` : `PDF page ${page}`);
 
 	let pop = $state<HTMLElement>();
@@ -46,8 +47,11 @@
 		const el = pop;
 		if (!el) return;
 		const r = anchor.getBoundingClientRect();
-		const width = Math.min(440, innerWidth - 2 * M);
-		const left = Math.max(M, Math.min(r.left, innerWidth - M - width));
+		// inside the page's pane, clear of the chat dock beside it
+		const pane = anchor.closest('main')?.getBoundingClientRect();
+		const [left0, right0] = [Math.max(M, (pane?.left ?? 0) + M), Math.min(innerWidth, pane?.right ?? innerWidth) - M];
+		const width = Math.min(440, right0 - left0);
+		const left = Math.max(left0, Math.min(r.left, right0 - width));
 		const h = el.offsetHeight;
 		const up = innerHeight - r.bottom < h + M && r.top > innerHeight - r.bottom;
 		place = { left, width, top: up ? Math.max(M, r.top - 6 - h) : r.bottom + 6, up };

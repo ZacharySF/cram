@@ -6,7 +6,8 @@
 
 	/**
 	 * Steps in order: a method's steps. In Interactive notes they come shuffled (the same way on every visit) and he taps
-	 * them in order; a wrong tap is marked and places nothing; Show order puts them all in place.
+	 * them in order: each right one moves up into the numbered list, a wrong tap is marked and places nothing; Show order
+	 * puts them all in place.
 	 */
 	let { title, steps, form, courseId }: { title: string; steps: string[]; form: Form; courseId: string } = $props();
 
@@ -40,26 +41,19 @@
 			{#each steps as t, k (k)}<li><Markdown text={md(t)} inline /></li>{/each}
 		</ol>
 	{:else}
-		{#if !done}
-			<div class="pool" role="group" aria-label="Steps to put in order">
-				{#each shown as i (i)}
-					{@const placed = s.placed.includes(i)}
-					<button
-						type="button"
-						class="step"
-						class:placed
-						class:wrong={s.wrong === i}
-						disabled={placed}
-						aria-pressed={placed}
-						onclick={() => pick(i)}><Markdown text={md(steps[i])} inline /></button
-					>
-				{/each}
-			</div>
-		{/if}
 		{#if s.placed.length}
 			<ol>
 				{#each s.placed as i (i)}<li><Markdown text={md(steps[i])} inline /></li>{/each}
 			</ol>
+		{/if}
+		{#if !done}
+			<div class="pool" role="group" aria-label="Steps to put in order">
+				{#each shown.filter((i) => !s.placed.includes(i)) as i (i)}
+					<button type="button" class="step" class:wrong={s.wrong === i} onclick={() => pick(i)}
+						><Markdown text={md(steps[i])} inline /></button
+					>
+				{/each}
+			</div>
 		{/if}
 		<div class="row">
 			{#if done}
@@ -67,7 +61,7 @@
 				<Button variant="quiet" onclick={again}>Start over</Button>
 			{:else}
 				<span class="count dx-faint" role="status">
-					{#if s.wrong !== null}<span class="no">Not that one yet</span> · {/if}{s.placed.length} of {steps.length}
+					{#if s.wrong !== null}<span class="no">Not that one yet</span>{' · '}{/if}{s.placed.length} of {steps.length}
 				</span>
 				<Button variant="quiet" onclick={show}>Show order</Button>
 			{/if}
@@ -105,16 +99,12 @@
 		cursor: pointer;
 		transition: border-color 140ms var(--dx-ease);
 	}
-	.step:hover:not(:disabled) {
+	.step:hover {
 		border-color: var(--dx-line-3);
-	}
-	.step.placed {
-		border-color: var(--dx-accent);
-		color: var(--dx-ink-3);
-		cursor: default;
 	}
 	.step.wrong {
 		border-color: oklch(0.72 0.16 var(--dx-wrong-h));
+		background: color-mix(in oklch, oklch(0.6 0.18 var(--dx-wrong-h)) 18%, var(--dx-sunk));
 	}
 	.row {
 		display: flex;

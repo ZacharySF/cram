@@ -25,10 +25,12 @@
 	 * come in by pasting, by dropping them on the chat (the view hands drops to the session) or with the picture button
 	 * (the camera on a phone); they wait as thumbnails over the box, each with its ×. `el` is the textarea, for focus.
 	 *
-	 * Send fills the box's right edge; the mic sits under it on the effort row. The mic opens the full-screen listening
-	 * view (ListenView) on the one speech engine (`Speech`, as New course hears): Done puts what it heard after what
-	 * was already typed, the cursor at the end, ready to edit or send; Cancel discards it. Where this computer can't
-	 * hear (whisper.cpp or ffmpeg missing), the mic says what to install.
+	 * The box is a terminal line: a › prompt and, while the cursor sits at the end of what is typed, a blinking block
+	 * cursor drawn after the text (browsers' own carets can't be blocks everywhere); elsewhere the usual caret. Send
+	 * appears once there is something to send; the + menu holds a picture, dictation and effort. Dictation opens the
+	 * full-screen listening view (ListenView) on the one speech engine (`Speech`, as New course hears): Done puts what
+	 * it heard after what was already typed, the cursor at the end, ready to edit or send; Cancel discards it. Where
+	 * this computer can't hear (whisper.cpp or ffmpeg missing), it says what to install.
 	 */
 	let { session, el = $bindable(), onsent }: { session: Compose; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
@@ -38,6 +40,15 @@
 	let picker = $state<HTMLInputElement>();
 	/** the + menu: picture, dictation and effort, out of sight until wanted */
 	let more = $state(false);
+
+	// ── the block cursor: drawn after the text while the caret is at its end and the box has focus
+	let focused = $state(false);
+	let atEnd = $state(true);
+	let scrolled = $state(0);
+	const block = $derived(focused && atEnd && !session.locked);
+	function where() {
+		if (el) atEnd = el.selectionStart === el.selectionEnd && el.selectionEnd === el.value.length;
+	}
 
 	// ── dictation, full screen: the sentences heard since the mic opened go into the box on Done
 	let phase = $state<ListenPhase>('idle');
@@ -169,21 +180,32 @@
 			<span class="wave" aria-label="Listening" style:--lv={level}>{#each { length: 24 } as _, i (i)}<i style:--i={i}></i>{/each}</span>
 		{/if}
 		<span class="prompt" aria-hidden="true">›</span>
-		<textarea
-			bind:this={el}
-			bind:value={session.text}
-			rows="1"
-			placeholder={session.agentOff ? 'The agents are off' : session.locked ? 'Answer the question above first' : session.hint}
-			aria-label="Message"
-			disabled={session.locked}
-			onpaste={paste}
-			onkeydown={(e) => {
-				if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-					e.preventDefault();
-					void send();
-				}
-			}}
-		></textarea>
+		<span class="type">
+			<textarea
+				bind:this={el}
+				bind:value={session.text}
+				class:blocked={block}
+				rows="1"
+				placeholder={session.agentOff ? 'The agents are off' : session.locked ? 'Answer the question above first' : session.hint}
+				aria-label="Message"
+				disabled={session.locked}
+				onpaste={paste}
+				onfocus={() => ((focused = true), where())}
+				onblur={() => (focused = false)}
+				oninput={where}
+				onkeyup={where}
+				onclick={where}
+				onselect={where}
+				onscroll={(e) => (scrolled = e.currentTarget.scrollTop)}
+				onkeydown={(e) => {
+					if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+						e.preventDefault();
+						void send();
+					}
+				}}
+			></textarea>
+			{#if block}<span class="mirror" aria-hidden="true"><span style:translate={`0 ${-scrolled}px`}>{session.text}<i class="cursor"></i></span></span>{/if}
+		</span>
 		{#if session instanceof ChatSession && session.working}
 			<button type="button" class="dx-icon" aria-label="Stop the agent" title="Stop" onclick={() => session.stop()}><Square /></button>
 		{/if}
@@ -225,10 +247,55 @@
 		color: var(--dx-chat);
 		user-select: none;
 	}
-	/* typing changes only the caret: a block in the chat colour */
+	/* typing changes only the caret: a block in the chat colour, drawn after the text (`.cursor`) where the caret is at
+	   the end, and the browser's own caret elsewhere */
 	.field textarea {
 		caret-color: var(--dx-chat);
 		caret-shape: block;
+	}
+	.field textarea.blocked {
+		caret-color: transparent;
+	}
+	.type {
+		position: relative;
+		flex: 1;
+		align-self: stretch;
+		display: flex;
+		min-inline-size: 0;
+	}
+	/* the text again, invisible and laid out exactly like the box's, so the cursor lands right after its last letter */
+	.mirror {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		padding: 9px 0 9px 2px;
+		font: 14px/1.45 var(--dx-mono);
+		white-space: pre-wrap;
+		overflow-wrap: break-word;
+		color: transparent;
+		pointer-events: none;
+	}
+	.mirror > span {
+		display: block;
+	}
+	.cursor {
+		display: inline-block;
+		inline-size: 0.6em;
+		block-size: 1.25em;
+		margin-inline-start: 1px;
+		vertical-align: text-bottom;
+		background: var(--dx-chat);
+		animation: blink 1.05s steps(1, end) infinite;
+	}
+	@keyframes blink {
+		50% {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.cursor {
+			animation: none;
+		}
 	}
 	.tinted .field {
 		border-color: color-mix(in oklch, var(--dx-chat) 45%, transparent);

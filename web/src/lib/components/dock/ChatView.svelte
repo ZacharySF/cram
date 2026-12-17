@@ -63,6 +63,15 @@
 	/** activity lines in a row fold into one line; `opened` holds the runs opened by a click (by their first line) */
 	const runs = $derived(activityRuns(session.log));
 	let opened = $state(new Set<string>());
+	/** while it works, what it is doing: the latest activity line since your last message */
+	const step = $derived.by(() => {
+		for (let i = session.log.length - 1; i >= 0; i--) {
+			const m = session.log[i];
+			if (m.author === 'learner') return null;
+			if (m.author === 'system' && m.tool) return m.tool.summary;
+		}
+		return null;
+	});
 	let excerptOpen = $state(false);
 	let excerptEl = $state<HTMLElement>();
 	let excerptClipped = $state(false);
@@ -255,7 +264,7 @@
 			</article>
 		{/each}
 		{#if session.working}
-			<p class="working"><Orbit size={18} label="The agent is thinking" /> <span class="dx-label">Thinking</span></p>
+			<p class="working"><Orbit size={18} label="The agent is working" /> <span class="dx-label">{step ?? 'Thinking'}</span></p>
 		{:else if chat.status === 'asking'}
 			<p class="working dx-label">{session.lessonWaits ? 'Waiting for you above: pick how to go on, or write to the tutor' : 'Waiting for your answer above'}</p>
 		{:else if chat.status === 'error'}

@@ -11,12 +11,14 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import ChatList from './ChatList.svelte';
 	import ChatView from './ChatView.svelte';
+	import NewChatView from './NewChatView.svelte';
 	import { DOCK_VIEWS, type DockViewDef } from './views.ts';
+	import { draftFor, type NewChatDraft } from './new-chat.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatRole } from '#lib/api/bindings.ts';
-	import { DOCK_MIN, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
+	import { DOCK_MIN, NEW_TAB, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
 	import { ROLE_ABOUT, ROLE_LABEL } from '#lib/model.ts';
-	import { deleteChat, startChat } from '#lib/actions.ts';
+	import { deleteChats, startChat } from '#lib/actions.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 
 	/**
@@ -24,7 +26,8 @@
 	 * on the right of every course screen at one of four sizes, remembered per course: closed, a side column (drag its
 	 * edge to any width), half and half with the screen, or the whole screen. Dragging snaps to half near the middle,
 	 * to full near the left and closes near the right edge; the buttons in its bar pick a size directly. Every chat of
-	 * the course is one click away in All chats. On phones it is a full-screen layer. `focus` (Focus mode, a tutor
+	 * the course is one click away in All chats, where many can be ticked and deleted at once. + opens a new chat at
+	 * once (a draft until its first message, NewChatView). On phones it is a full-screen layer. `focus` (Focus mode, a tutor
 	 * lesson filling the screen): the bar holds only the lesson's name and Show everything, which calls it.
 	 */
 	let { store, area, focus }: { store: CourseStore; area?: HTMLElement; focus?: () => void } = $props();
@@ -34,15 +37,16 @@
 	const byId = $derived(new Map(chats.map((c) => [c.id, c])));
 	const views = DOCK_VIEWS as Record<string, DockViewDef | undefined>;
 
-	type Tab = { id: string; chat?: Chat; view?: DockViewDef };
+	type Tab = { id: string; chat?: Chat; view?: DockViewDef; draft?: NewChatDraft };
 	// tabs of chats that are gone (deleted, or not loaded yet) stay stored but don't show
 	const tabs = $derived(
 		d.tabs
 			.map((id): Tab => {
+				if (id === NEW_TAB) return { id, draft: d.draft ?? undefined };
 				const v = tabView(id);
 				return v ? { id, view: views[v] } : { id, chat: byId.get(id) };
 			})
-			.filter((t) => t.chat || t.view)
+			.filter((t) => t.chat || t.view || t.draft)
 	);
 	// nothing chosen yet: the chat that needs you (working or asking), else the newest
 	const fallback = $derived(
@@ -69,8 +73,8 @@
 		return () => removeEventListener('pointerdown', away);
 	});
 
-	function newChat(role: ChatRole = ui.selected.length === 1 ? 'tutor' : 'guide') {
-		ui.newChat = { courseId: store.id, unitIds: [...ui.selected], role };
+	function newChat(role?: ChatRole) {
+		ui.dock.open({ courseId: store.id, draft: draftFor(ui.selected, role), focus: true });
 	}
 	/** The empty dock's Tutor: a tutor on no unit at once, which asks what you want to learn. */
 	let teaching = $state(false);
@@ -198,7 +202,7 @@
 			<div class="tabs" role="tablist" aria-label="Open chats">
 				{#each tabs as t (t.id)}
 					{@const on = t.id === shown?.id}
-					{@const title = t.chat ? t.chat.title : (t.view?.label ?? '')}
+					{@const title = t.chat ? t.chat.title : t.draft ? 'New chat' : (t.view?.label ?? '')}
 					<div class="tab dx-dith" class:on {@attach (el) => void (on && el.scrollIntoView({ block: 'nearest', inline: 'nearest' }))}>
 						<button type="button" role="tab" aria-selected={on} title={t.chat ? `${ROLE_LABEL[t.chat.role]}: ${title}` : title} onclick={() => ui.dock.pick(store.id, t.id)}>
 							{#if t.chat?.parentId}<GitBranch size={12} aria-hidden="true" />{/if}
@@ -249,12 +253,14 @@
 						ui.dock.pick(store.id, id);
 						listOpen = false;
 					}}
-					ondelete={(id) => deleteChat(store, id)}
+					ondelete={(ids) => deleteChats(store, ids)}
 				/>
 			</div>
 		{/if}
 		{#if shown?.chat}
 			{#key shown.chat.id}<ChatView {store} chat={shown.chat} />{/key}
+		{:else if shown?.draft}
+			<NewChatView {store} draft={shown.draft} />
 		{:else if shown?.view}
 			{@const View = shown.view.component}
 			<View {store} size={d.size} />

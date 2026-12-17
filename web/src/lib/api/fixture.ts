@@ -4643,6 +4643,11 @@ export function createFixture(): Api {
 			}
 			if (b.style != null) c.style = b.style;
 			if (b.strictness != null) c.strictness = Math.max(0, Math.min(100, Math.round(b.strictness)));
+			// like the server: only before the first message
+			if (b.role != null && b.role !== c.role) {
+				if (db.messages.some((m) => m.chatId === cid)) throw new Error('This chat has started; open a new chat for another role.');
+				c.role = b.role;
+			}
 			emit({ type: 'graphChanged', courseId: c.courseId });
 			return clone(c);
 		},

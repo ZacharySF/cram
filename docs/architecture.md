@@ -306,7 +306,7 @@ for, so it adapts by itself.
 | GET `/courses/:id/chats` | → `Chat[]` |
 | GET `/courses/:id/lessons` | → `LessonProgress[]` (each chat's latest lesson plan: its step and length; chats with no plan are left out) |
 | POST `/chats` | `NewChat` → `Chat` (a Tutor with no `unitIds` teaches any topic: titled "Learning <first message>", or "Tutor" until it attaches a unit) |
-| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, style?, strictness?, clearTeaching?}` → `Chat` (`style`: `teach` / `socratic` / `drill` / `answer` for this chat; `strictness` 0–100 over the profile's; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it) |
+| PATCH `/chats/:id` | `ChatPatch` `{title?, unitIds?, effort?, style?, strictness?, clearTeaching?, role?}` → `Chat` (`style`: `teach` / `socratic` / `drill` / `answer` for this chat; `strictness` 0–100 over the profile's; `clearTeaching` follows the profile again; an effort or teaching change closes an idle process so the next turn resumes with it; `role` only while the chat has no messages and no agent at it, else 409; a chat still named for its role and units is renamed for the new ones) |
 | DELETE `/chats/:id` | → 204 (every branch under it goes too: agents stopped, session files and their messages' pictures removed; open cram blocks forget it) |
 | GET `/chats/:id/messages` | → `ChatMessage[]` (a learner message lists its `images`) |
 | POST `/chats/:id/messages` | multipart: `message` (`SendMessage` JSON) + up to six `image` files → 202 (stream follows as events; while Working it is queued as a follow-up). Pictures are known by their bytes (PNG, JPEG, WebP, GIF; 10 MB each, 24 MB together), kept without metadata in `courses/<id>/chat-images/<message id>-<n>.<ext>` and sent to omp as the prompt's `images` (`ImageContent`: base64 `data` + `mimeType`); a model whose `input` lacks `image` gets a quiet line saying so. Text may be empty when there is a picture. The browser scales pictures to 2000 px and re-encodes them first (`web/src/lib/pictures.ts`) |
@@ -430,9 +430,16 @@ encrypts it, which is why its address comes first.
   Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
   keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, where a faint accent
   strip always shows it is there; from about 240 px away it brightens and swells smoothly with a handle level with the
-  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, dictates
-  into the box (`lib/speech/`, shared with New course). Screens open things there with `ui.dock.open(…)`; on phones
-  every open size is a full-screen layer. Quick cram lands in it.
+  pointer (`components/dock/edge.ts`). `/` opens it with the cursor in its box. The composer's mic, under Send, opens a
+  full-screen listening view (`ListenView.svelte`, phases in `listen.ts`; speech from `lib/speech/`, shared with New
+  course): the dithered wave moves with the voice, the words arrive live, Done puts them in the box and Cancel or Esc
+  drops them. Screens open things there with `ui.dock.open(…)`; on phones every open size is a full-screen layer.
+  Quick cram lands in it. A new chat (+, All chats, the palette, Chat about these on the map) opens at once as a draft
+  tab (`ui.dock.open({ draft })`, `new-chat.ts`): nothing exists on the server until its first message creates it, so
+  no agent runs and All chats never fills with empty chats. The role chip on top of a chat is a button (Tutor, Guide,
+  Builder): before the first message it switches the role (and units attach beside it); after, it opens a new chat
+  of that role on the same units. All chats ticks many chats to delete at once (`chat-select.ts`): shift-click for a
+  range, tick all, one confirmation; a branch under a ticked chat goes with it.
 - **Map** (`components/map/`): the units top to bottom by prerequisites, modules as glows. A unit's chats hang from
   its card as one tab (titles on hover, a click opens the newest); chats about no unit sit in the **Course chats**
   tray in the corner (`chats.ts`). One accent path runs from **You are here** (the lesson last open, else the unit

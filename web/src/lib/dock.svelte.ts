@@ -3,14 +3,16 @@
  * how big it is. Sizes: `closed`; `side`, a column of `width` px beside the screen; `half`, the screen and the dock
  * side by side; `full`, the dock over the whole screen. Everything is remembered per course on this computer.
  *
- * Every screen opens things here with `ui.dock.open({ chatId })` or `ui.dock.open({ view: 'priming', size: 'full' })`;
- * the course shell renders it (Dock.svelte). On phones any open size is a full-screen layer. While the Cat tutor easter
- * egg is on, a tutor chat the learner opens shows on the cat's stage over the course (`stage`, CatStage.svelte);
- * closing the stage leaves it in the dock.
+ * Every screen opens things here with `ui.dock.open({ chatId })` or `ui.dock.open({ view: 'priming', size: 'full' })`,
+ * and a new chat with `ui.dock.open({ draft })`: a draft in its own tab (`NEW_TAB`, one per course) until its first
+ * message creates it (`started`). The course shell renders it (Dock.svelte). On phones any open size is a full-screen
+ * layer. While the Cat tutor easter egg is on, a tutor chat the learner opens shows on the cat's stage over the course
+ * (`stage`, CatStage.svelte); closing the stage leaves it in the dock.
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import type { DockViewId } from './components/dock/views.ts';
+import { ROLES, type NewChatDraft } from './components/dock/new-chat.ts';
 import { theme } from './dx/theme.svelte.ts';
 
 /** The course screens that carry the dock (the course shell); from anywhere else, opening it goes to the map. */
@@ -18,9 +20,9 @@ const SHELL = /^\/c\/[^/]+(\/(progress|tutor|cram|quizzes|settings|sources))?\/?
 
 export type DockSize = 'closed' | 'side' | 'half' | 'full';
 export type OpenSize = Exclude<DockSize, 'closed'>;
-/** A tab: a chat id, or `view:<id>` for a registered view. */
+/** A tab: a chat id, `view:<id>` for a registered view, or `NEW_TAB` for the new chat not created yet. */
 export type DockTab = string;
-export type CourseDock = { tabs: DockTab[]; active: DockTab | null; size: DockSize; width: number; last: OpenSize };
+export type CourseDock = { tabs: DockTab[]; active: DockTab | null; size: DockSize; width: number; last: OpenSize; draft: NewChatDraft | null };
 
 export const DOCK_MIN = 320;
 export const DOCK_DEFAULT = 440;
@@ -30,6 +32,15 @@ const SIZES: readonly DockSize[] = ['closed', 'side', 'half', 'full'];
 export const viewTab = (v: DockViewId): DockTab => `view:${v}`;
 /** The view a tab shows, or null for a chat. */
 export const tabView = (t: DockTab): DockViewId | null => (t.startsWith('view:') ? (t.slice(5) as DockViewId) : null);
+/** The new chat's tab, until its first message. */
+export const NEW_TAB: DockTab = 'new';
+
+function savedDraft(v: unknown): NewChatDraft | null {
+	if (!v || typeof v !== 'object') return null;
+	const d = v as Partial<NewChatDraft>;
+	if (!ROLES.includes(d.role!) || !Array.isArray(d.unitIds)) return null;
+	return { role: d.role!, unitIds: d.unitIds.filter((u): u is string => typeof u === 'string') };
+}
 
 function saved(): Record<string, CourseDock> {
 	try {
@@ -38,7 +49,8 @@ function saved(): Record<string, CourseDock> {
 		const out: Record<string, CourseDock> = {};
 		for (const [course, d] of Object.entries(v as Record<string, Partial<CourseDock>>)) {
 			if (!d || !Array.isArray(d.tabs)) continue;
-			const tabs = d.tabs.filter((t): t is string => typeof t === 'string');
+			const draft = savedDraft(d.draft);
+			const tabs = d.tabs.filter((t): t is string => typeof t === 'string' && (t !== NEW_TAB || draft !== null));
 			const size = SIZES.includes(d.size as DockSize) ? (d.size as DockSize) : 'side';
 			const last = d.last && d.last !== ('closed' as DockSize) && SIZES.includes(d.last) ? d.last : 'side';
 			out[course] = {
@@ -46,7 +58,8 @@ function saved(): Record<string, CourseDock> {
 				active: typeof d.active === 'string' && tabs.includes(d.active) ? d.active : (tabs.at(-1) ?? null),
 				size,
 				width: typeof d.width === 'number' && Number.isFinite(d.width) ? Math.max(DOCK_MIN, d.width) : DOCK_DEFAULT,
-				last
+				last,
+				draft
 			};
 		}
 		return out;
@@ -74,7 +87,7 @@ export class Dock {
 
 	/** The course's dock as it is, for reading (a course seen for the first time: at the side, no tabs yet). */
 	at(courseId: string): CourseDock {
-		return this.courses[courseId] ?? { tabs: [], active: null, size: 'side', width: DOCK_DEFAULT, last: 'side' };
+		return this.courses[courseId] ?? { tabs: [], active: null, size: 'side', width: DOCK_DEFAULT, last: 'side', draft: null };
 	}
 
 	/** The course's dock, for changing: created on first use. */
@@ -85,7 +98,7 @@ export class Dock {
 	/** The chat showing in the course's dock, if a chat is showing. */
 	activeChat(courseId: string): string | null {
 		const a = this.courses[courseId]?.active ?? null;
-		return a && !tabView(a) ? a : null;
+		return a && a !== NEW_TAB && !tabView(a) ? a : null;
 	}
 
 	isOpen(courseId: string): boolean {
@@ -93,15 +106,17 @@ export class Dock {
 	}
 
 	/**
-	 * Opens the dock (at `size`, else the size it last had) on a chat or a view, adding its tab when it is new. With
-	 * neither it just opens. `focus` puts the cursor in the chat's message box. The course is the one on screen
-	 * unless given; from a screen without the dock (a quiz, a review, Home) it goes to the course's map first.
+	 * Opens the dock (at `size`, else the size it last had) on a chat, a view or a new chat (`draft`, which takes the
+	 * course's new-chat tab, replacing a draft already there), adding its tab when it is new. With none it just opens.
+	 * `focus` puts the cursor in the chat's message box. The course is the one on screen unless given; from a screen
+	 * without the dock (a quiz, a review, Home) it goes to the course's map first.
 	 */
-	open(o: { courseId?: string; chatId?: string; view?: DockViewId; size?: OpenSize; focus?: boolean } = {}) {
+	open(o: { courseId?: string; chatId?: string; view?: DockViewId; draft?: NewChatDraft; size?: OpenSize; focus?: boolean } = {}) {
 		const courseId = o.courseId ?? page.params.id;
 		if (!courseId) return;
 		const d = this.of(courseId);
-		const tab = o.chatId ?? (o.view ? viewTab(o.view) : null);
+		if (o.draft) d.draft = o.draft;
+		const tab = o.chatId ?? (o.view ? viewTab(o.view) : o.draft ? NEW_TAB : null);
 		if (tab) {
 			if (!d.tabs.includes(tab)) d.tabs.push(tab);
 			d.active = tab;
@@ -115,6 +130,25 @@ export class Dock {
 		if (!here.startsWith(`/c/${courseId}`) || !SHELL.test(here)) void goto(`/c/${courseId}`);
 	}
 
+	/** The new chat's role or units changed. */
+	setDraft(courseId: string, draft: NewChatDraft) {
+		this.of(courseId).draft = draft;
+		this.save();
+	}
+
+	/** The new chat's first message created it: the chat takes the draft's tab, the cursor in its box. */
+	started(courseId: string, chatId: string) {
+		const d = this.of(courseId);
+		const i = d.tabs.indexOf(NEW_TAB);
+		if (i < 0) d.tabs.push(chatId);
+		else d.tabs[i] = chatId;
+		d.draft = null;
+		d.active = chatId;
+		this.focusTab = chatId;
+		this.#onStage(courseId, chatId);
+		this.save();
+	}
+
 	/** Shows a tab that is already open. */
 	show(courseId: string, tab: DockTab) {
 		const d = this.of(courseId);
@@ -126,7 +160,7 @@ export class Dock {
 	/** The learner picked a tab (or a chat in All chats): shows it, and a tutor chat on the cat's stage while that is on. */
 	pick(courseId: string, tab: DockTab) {
 		this.show(courseId, tab);
-		if (!tabView(tab)) this.#onStage(courseId, tab);
+		if (tab !== NEW_TAB && !tabView(tab)) this.#onStage(courseId, tab);
 	}
 
 	#onStage(courseId: string, chatId: string) {
@@ -140,6 +174,7 @@ export class Dock {
 		if (i < 0) return;
 		d.tabs.splice(i, 1);
 		if (d.active === tab) d.active = d.tabs[Math.min(i, d.tabs.length - 1)] ?? null;
+		if (tab === NEW_TAB) d.draft = null;
 		this.save();
 	}
 

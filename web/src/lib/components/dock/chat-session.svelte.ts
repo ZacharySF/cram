@@ -1,23 +1,23 @@
 /**
  * One chat as both of its faces read it: the dock's ChatView and the Cat tutor's stage. Its messages and the ones
- * still streaming, whether the agent works or waits, which lesson step listens, the stuck ladder, and the learner's
- * draft (words and pictures) with Send and Stop.
+ * still streaming, whether the agent works or waits, which lesson step listens, the stuck ladder, and (from
+ * `Compose`) the learner's draft with Send; Stop.
  */
 import { api } from '#lib/api/client.ts';
-import { live, message, type CourseStore } from '#lib/api/events.svelte.ts';
-import type { Chat, ChatMessage, StuckRung } from '#lib/api/bindings.ts';
+import { message, type CourseStore } from '#lib/api/events.svelte.ts';
+import type { Chat, ChatMessage, Effort, StuckRung } from '#lib/api/bindings.ts';
 import { lessonDone } from '#lib/actions.ts';
+import { rememberChatEffort } from '#lib/effort.svelte.ts';
+import { ROLE_LABEL } from '#lib/model.ts';
 import { ui } from '#lib/ui.svelte.ts';
-import { MAX_PICTURES, picturesIn, prepare, room } from '#lib/pictures.ts';
+import { Compose } from './compose.svelte.ts';
 
-/** A picture waiting in the draft: scaled and re-encoded, with a URL for its thumbnail. */
-export type DraftPicture = { id: number; blob: Blob; url: string };
-
-export class ChatSession {
+export class ChatSession extends Compose {
 	#store: () => CourseStore;
 	#chat: () => Chat;
 
 	constructor(store: () => CourseStore, chat: () => Chat) {
+		super();
 		this.#store = store;
 		this.#chat = chat;
 	}
@@ -28,6 +28,13 @@ export class ChatSession {
 	get chat(): Chat {
 		return this.#chat();
 	}
+	get role() {
+		return this.chat.role;
+	}
+	get effort() {
+		return this.chat.effort;
+	}
+	readonly takesPictures = true;
 
 	res = $derived(this.store.messagesOf(this.chat.id));
 	messages = $derived(this.res.value ?? []);
@@ -37,7 +44,8 @@ export class ChatSession {
 			.map(([id, s]) => ({ id, text: s.text }))
 	);
 	working = $derived(this.chat.status === 'working');
-	agentOff = $derived(live.agent.value?.available === false);
+	/** Loaded, with no message yet and no agent at it: the role and units can still change in place. */
+	empty = $derived(this.res.value !== undefined && this.messages.length === 0 && this.chat.status !== 'working' && this.chat.status !== 'asking');
 	/** the lesson plan is pinned over the log, not shown in it */
 	log = $derived(this.messages.filter((m) => !m.outline));
 	outline = $derived(this.messages.findLast((m) => m.outline)?.outline ?? null);
@@ -45,6 +53,15 @@ export class ChatSession {
 	/** a waiting lesson step still takes words: only an open question holds the composer */
 	locked = $derived(this.agentOff || (this.chat.status === 'asking' && this.openWidget));
 	lessonWaits = $derived(this.chat.status === 'asking' && !this.openWidget);
+	hint = $derived(
+		this.lessonWaits
+			? 'Or tell the tutor what’s unclear'
+			: this.working
+				? 'Add a follow-up (sent when it’s done)'
+				: this.chat.excerpt && !this.messages.length
+					? 'What do you want to know about this passage?'
+					: `Ask the ${ROLE_LABEL[this.chat.role].toLowerCase()}…`
+	);
 	/** the step the tutor listens to: the newest, unanswered, with no question open after it */
 	liveLesson = $derived.by(() => {
 		if (this.working || this.openWidget) return null;
@@ -65,96 +82,14 @@ export class ChatSession {
 		return out;
 	});
 
-	text = $state('');
-	sending = $state(false);
-	sendError = $state<string | null>(null);
-	pictures = $state<DraftPicture[]>([]);
-	/** pictures still being scaled down */
-	preparing = $state(0);
-	pictureError = $state<string | null>(null);
-	#nextPicture = 0;
-
-	/** Adds pasted, dropped or picked pictures to the draft, up to `MAX_PICTURES`. */
-	async addPictures(files: File[]) {
-		const { take, dropped } = room(this.pictures.length + this.preparing, files.length);
-		this.pictureError = dropped ? `Up to ${MAX_PICTURES} pictures in one message.` : null;
-		const list = files.slice(0, take);
-		this.preparing += list.length;
-		await Promise.all(
-			list.map(async (f) => {
-				try {
-					const blob = await prepare(f);
-					this.pictures.push({ id: this.#nextPicture++, blob, url: URL.createObjectURL(blob) });
-				} catch (err) {
-					this.pictureError = message(err);
-				} finally {
-					this.preparing--;
-				}
-			})
-		);
+	protected async deliver(text: string, pictures: Blob[]) {
+		await api.send(this.chat.id, { text }, pictures);
 	}
 
-	removePicture(id: number) {
-		const p = this.pictures.find((x) => x.id === id);
-		if (p) URL.revokeObjectURL(p.url);
-		this.pictures = this.pictures.filter((x) => x.id !== id);
-		this.pictureError = null;
-	}
-
-	/** files are being dragged over the chat */
-	dragging = $state(false);
-
-	/** Files dragged over the chat may drop there (while a question holds the composer, they may not). */
-	dragOver(e: DragEvent) {
-		if (!e.dataTransfer?.types.includes('Files')) return;
-		e.preventDefault();
-		e.dataTransfer.dropEffect = this.locked ? 'none' : 'copy';
-		this.dragging = !this.locked;
-	}
-
-	dragLeave(e: DragEvent) {
-		if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) this.dragging = false;
-	}
-
-	/** Dropped files: the pictures among them join the draft. A dropped file never replaces CRAM in the tab. */
-	drop(e: DragEvent) {
-		this.dragging = false;
-		if (!e.dataTransfer?.types.includes('Files')) return;
-		e.preventDefault();
-		if (this.locked) return;
-		const files = picturesIn(e.dataTransfer.files);
-		if (files.length) void this.addPictures(files);
-		else this.pictureError = 'Only pictures can go in a message.';
-	}
-
-	/** Something to send: words or a picture, with no picture still being prepared. */
-	get ready(): boolean {
-		return (this.text.trim() !== '' || this.pictures.length > 0) && this.preparing === 0;
-	}
-
-	/** Sends the draft; true once it is sent. */
-	async send(): Promise<boolean> {
-		if (!this.ready || this.sending) return false;
-		const pictures = this.pictures;
-		this.sending = true;
-		this.sendError = null;
-		try {
-			await api.send(
-				this.chat.id,
-				{ text: this.text.trim() },
-				pictures.map((p) => p.blob)
-			);
-			this.text = '';
-			for (const p of pictures) URL.revokeObjectURL(p.url);
-			this.pictures = [];
-			this.pictureError = null;
-			return true;
-		} catch (err) {
-			this.sendError = message(err);
-			return false;
-		} finally {
-			this.sending = false;
-		}
+	/** The pick sticks to this chat, and the next new one starts with it. */
+	async setEffort(e: Effort) {
+		rememberChatEffort(this.store.id, e);
+		this.store.upsertChat(await api.patchChat(this.chat.id, { effort: e }));
 	}
 
 	async stop() {

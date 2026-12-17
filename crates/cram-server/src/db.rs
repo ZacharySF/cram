@@ -1148,8 +1148,8 @@ pub fn insert_chat(c: &Connection, row: &ChatRow) -> ApiResult<()> {
 
 pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
     c.execute(
-        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, style=?8, strictness=?9 \
-         WHERE id=?1",
+        "UPDATE chats SET title=?2, unit_ids=?3, status=?4, error=?5, updated_at=?6, effort=?7, style=?8, strictness=?9, \
+         role=?10 WHERE id=?1",
         params![
             x.id,
             x.title,
@@ -1159,7 +1159,8 @@ pub fn update_chat(c: &Connection, x: &Chat) -> ApiResult<()> {
             x.updated_at,
             enc(&x.effort),
             x.style.as_ref().map(enc),
-            x.strictness
+            x.strictness,
+            enc(&x.role)
         ],
     )?;
     Ok(())

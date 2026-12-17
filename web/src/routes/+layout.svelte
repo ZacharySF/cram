@@ -28,6 +28,7 @@
 	import { studies } from '#lib/options.ts';
 	import { STATUS_WORD } from '#lib/model.ts';
 	import { unitHref } from '#lib/components/unit/unit.ts';
+	import { draftFor } from '#lib/components/dock/new-chat.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { account } from '#lib/account.svelte.ts';
 	import { learning } from '#lib/learning.svelte.ts';
@@ -77,14 +78,14 @@
 				...(studies(g.course).flashcards ? [{ id: 'cmd-review', kind: 'command' as const, label: 'Begin review', hint: 'everything ready', run: () => reviewUnits(s.id) }] : []),
 				{ id: 'cmd-next', kind: 'command', label: 'What’s next', hint: 'Begin’s chooser: pick what to learn', keywords: 'roadmap next unit choose learn begin', run: () => void chooseNext(s.id) },
 				{ id: 'cmd-quiz', kind: 'command', label: 'New quiz', hint: 'any kind, any scope', run: () => newQuiz(s, 'practice', [...ui.selected]) },
-				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor or guide', run: () => (ui.newChat = { courseId: s.id, unitIds: [...ui.selected], role: 'guide' }) },
+				{ id: 'cmd-chat', kind: 'command', label: 'New chat', hint: 'tutor, guide or builder', run: () => ui.dock.open({ courseId: s.id, draft: draftFor(ui.selected, 'guide'), focus: true }) },
 				{
 					id: 'cmd-teach',
 					kind: 'command',
 					label: 'Teach me something',
 					hint: 'the tutor, on any topic',
 					keywords: 'tutor learn topic explain any no unit lesson',
-					run: () => (ui.newChat = { courseId: s.id, unitIds: [], role: 'tutor' })
+					run: () => ui.dock.open({ courseId: s.id, draft: draftFor([], 'tutor'), focus: true })
 				},
 				{ id: 'cmd-plan', kind: 'command', label: 'Open exam prep', keywords: 'exam prep plan readiness chapters insights progress', run: () => void goto(`/c/${s.id}/progress`) },
 				{ id: 'cmd-sheet', kind: 'command', label: 'Open the cram sheet', hint: 'formulas, methods, your misses', keywords: 'cheat sheet summary print', run: () => void goto(`/c/${s.id}/sheet`) },

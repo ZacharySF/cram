@@ -1873,6 +1873,10 @@ pub struct ChatPatch {
     /// Drop this chat's `style` and `strictness`: follow the learner's profile again. Applied before them.
     #[specta(optional)]
     pub clear_teaching: Option<bool>,
+    /// Another role, only while the chat has no messages (409 after): an agent can't change role mid-conversation.
+    /// A chat still named for its old role is renamed for the new one.
+    #[specta(optional)]
+    pub role: Option<ChatRole>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]

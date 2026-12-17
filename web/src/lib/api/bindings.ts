@@ -305,6 +305,11 @@ export type ChatPatch = {
 	strictness?: number | null,
 	/**  Drop this chat's `style` and `strictness`: follow the learner's profile again. Applied before them. */
 	clearTeaching?: boolean | null,
+	/**
+	 *  Another role, only while the chat has no messages (409 after): an agent can't change role mid-conversation.
+	 *  A chat still named for its old role is renamed for the new one.
+	 */
+	role?: ChatRole | null,
 };
 
 export type ChatRole = 

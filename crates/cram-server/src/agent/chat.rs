@@ -889,6 +889,10 @@ pub async fn create(app: &AppRef, input: NewChat) -> ApiResult<Chat> {
             return Err(ApiErr::not_found("Unit"));
         }
     }
+    // a first message the agent can't take leaves no empty chat behind (the dock keeps it in the new chat's box)
+    if !input.message.trim().is_empty() {
+        require_agent(app).await?;
+    }
     let title = chat_title(input.role, &unit_titles(&units, &input.unit_ids), &input.message);
     let effort = input.effort.unwrap_or(course.settings.effort);
     let chat = insert_chat(app, new_row(&input.course_id, title, input.role, input.unit_ids.clone(), effort)).await?;
@@ -1187,6 +1191,10 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
         .db
         .call(move |c| {
             let mut row = db::chat(c, &chat_id)?;
+            let units = db::units(c, &row.chat.course_id)?;
+            // still named for its role and units (not by the learner, an agent or its first message)
+            let named = row.chat.title == chat_title(row.chat.role, &unit_titles(&units, &row.chat.unit_ids), "");
+            let renamed = p.title.is_some();
             if let Some(t) = p.title {
                 if t.trim().is_empty() {
                     return Err(ApiErr::bad("A chat needs a title."));
@@ -1194,11 +1202,24 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
                 row.chat.title = t.trim().to_owned();
             }
             if let Some(ids) = p.unit_ids {
-                let units = db::units(c, &row.chat.course_id)?;
                 if ids.iter().any(|u| !units.iter().any(|x| &x.id == u)) {
                     return Err(ApiErr::not_found("Unit"));
                 }
                 row.chat.unit_ids = ids;
+            }
+            let mut tutoring = Vec::new();
+            if let Some(role) = p.role.filter(|r| *r != row.chat.role) {
+                let busy = matches!(row.chat.status, ChatStatus::Working | ChatStatus::Asking);
+                if busy || !db::messages(c, &row.chat.id)?.is_empty() {
+                    return Err(ApiErr::conflict("This chat has started; open a new chat for another role."));
+                }
+                row.chat.role = role;
+                if role == ChatRole::Tutor {
+                    tutoring = row.chat.unit_ids.clone();
+                }
+            }
+            if named && !renamed {
+                row.chat.title = chat_title(row.chat.role, &unit_titles(&units, &row.chat.unit_ids), "");
             }
             let before = (row.chat.effort, row.chat.style, row.chat.strictness);
             if let Some(e) = p.effort {
@@ -1217,10 +1238,14 @@ pub async fn patch(app: &AppRef, chat_id: String, p: ChatPatch) -> ApiResult<Cha
             let restart = before != (row.chat.effort, row.chat.style, row.chat.strictness);
             row.chat.updated_at = now_ms();
             db::update_chat(c, &row.chat)?;
-            Ok((row.chat, restart))
+            Ok((row.chat, restart, tutoring))
         })
         .await?;
-    let (chat, restart) = chat;
+    let (chat, restart, tutoring) = chat;
+    // a chat that becomes a Tutor marks its unit started, as a new Tutor chat does
+    for u in tutoring {
+        app.start_unit(u).await?;
+    }
     // omp takes its effort level and system prompt at start: an idle live process is closed so the next turn resumes
     // with the new ones.
     if restart {

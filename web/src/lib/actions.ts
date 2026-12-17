@@ -93,20 +93,24 @@ export function chatTree(chats: Chat[], chatId: string): string[] {
 }
 
 /**
- * Deletes a chat with every branch under it (the server stops their agents). Their tabs close, so the dock shows the
- * next chat, and Continue forgets them. Answers whether it was deleted.
+ * Deletes chats, each with every branch under it (the server stops their agents), one after another; pass the chats
+ * picked, not their branches. Their tabs close, so the dock shows the next chat, and Continue forgets them. A failure
+ * stops there and says so, offering to retry the rest. Answers whether all of them were deleted.
  */
-export async function deleteChat(store: CourseStore, chatId: string): Promise<boolean> {
-	const gone = chatTree(store.chats, chatId);
-	try {
-		await api.deleteChat(chatId);
-	} catch (e) {
-		ui.say(`Couldn’t delete the chat: ${message(e)}`, { label: 'Retry', run: () => void deleteChat(store, chatId) });
-		return false;
+export async function deleteChats(store: CourseStore, chatIds: string[]): Promise<boolean> {
+	for (const [i, chatId] of chatIds.entries()) {
+		const gone = chatTree(store.chats, chatId);
+		try {
+			await api.deleteChat(chatId);
+		} catch (e) {
+			const rest = chatIds.slice(i);
+			ui.say(`Couldn’t delete ${rest.length === 1 ? 'the chat' : `${rest.length} of the chats`}: ${message(e)}`, { label: 'Retry', run: () => void deleteChats(store, rest) });
+			return false;
+		}
+		lastSeen.forgetChats(store.id, gone);
+		for (const id of gone) ui.dock.closeTab(store.id, id);
+		store.removeChats(gone);
 	}
-	lastSeen.forgetChats(store.id, gone);
-	for (const id of gone) ui.dock.closeTab(store.id, id);
-	store.removeChats(gone);
 	return true;
 }
 

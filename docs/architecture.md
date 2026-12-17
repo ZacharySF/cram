@@ -230,7 +230,7 @@ for, so it adapts by itself.
    time-aware modes of [crunch.md](crunch.md).
 6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
    Checkpoint done when passed today (or the unit mastered today).
-7. `notes`: plain sentences about the important decisions (for agents; the plan page shows only the pace line).
+7. `notes`: plain sentences about the important decisions (for agents; the Exam prep page shows only the pace line).
 
 ## HTTP API (`/api`, JSON; errors are `ApiError` with 4xx/5xx)
 
@@ -242,7 +242,7 @@ for, so it adapts by itself.
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
 | DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
 | POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
-| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`, the Home pane's Ready meter) |
+| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`: the Home pane's Ready meter and Exam prep's gauge, a band per unit) |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |

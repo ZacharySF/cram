@@ -12,7 +12,6 @@ use crate::{
 const FORECAST_DAYS_WITHOUT_EXAM: i64 = 30;
 const ACTIVITY_DAYS: i64 = 30;
 const MAX_MISTAKES: usize = 50;
-const MAX_WEAK_OBJECTIVES: usize = 10;
 /// Quiz answers scoring below this are mistakes.
 const MISTAKE_SCORE: f64 = 0.5;
 
@@ -129,7 +128,7 @@ fn mistakes(cards: &[Card], logs: &[&ReviewLog], quizzes: &[&Quiz]) -> Vec<Mista
     all
 }
 
-/// Mean score per (unit, objective) over graded quiz answers; the lowest 10.
+/// Mean score per (unit, objective) over graded quiz answers, the lowest first.
 fn weak_objectives(quizzes: &[&Quiz]) -> Vec<WeakObjective> {
     let mut sums: HashMap<(&str, &str), (f64, u32)> = HashMap::new();
     for quiz in quizzes {
@@ -161,7 +160,6 @@ fn weak_objectives(quizzes: &[&Quiz]) -> Vec<WeakObjective> {
             .then(b.attempts.cmp(&a.attempts))
             .then_with(|| (&a.unit_id, &a.objective).cmp(&(&b.unit_id, &b.objective)))
     });
-    weak.truncate(MAX_WEAK_OBJECTIVES);
     weak
 }
 
@@ -331,6 +329,42 @@ mod tests {
         assert_eq!(ins.activity[29].minutes, 1, "60 s");
         assert_eq!(ins.activity[19].reviews, 1);
         assert_eq!(ins.activity.iter().map(|a| a.reviews).sum::<u32>(), 4);
+    }
+
+    #[test]
+    fn every_scored_objective_is_listed_weakest_first() {
+        // The Exam prep page shows each objective's evidence, so none is cut off at the weakest few.
+        let course = course(Some(NOW + 5 * DAY));
+        let units = vec![unit("a", "M", 2, NOW)];
+        let view = CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &[],
+            cards: &[],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        };
+        let n = 14;
+        let quiz = Quiz {
+            id: "z".into(),
+            course_id: "c".into(),
+            title: "Practice".into(),
+            config: default_config(QuizKind::Practice, vec!["a".into()], &course),
+            status: QuizStatus::Done,
+            plan: Vec::new(),
+            questions: (0..n).map(|i| question(&format!("q{i}"), QuestionKind::Short, &format!("o{i:02}"))).collect(),
+            answers: (0..n).map(|i| answer(&format!("q{i}"), "x", Some(i as f64 / n as f64), None)).collect(),
+            score: None,
+            passed: None,
+            created_at: NOW - DAY,
+            started_at: Some(NOW - DAY),
+            finished_at: Some(NOW - DAY + HOUR),
+            error: String::new(),
+        };
+        let ins = build(&view, &[], &[quiz], clock());
+        let got: Vec<&str> = ins.weak_objectives.iter().map(|w| w.objective.as_str()).collect();
+        let want: Vec<String> = (0..n).map(|i| format!("o{i:02}")).collect();
+        assert_eq!(got, want);
     }
 
     #[test]

@@ -7,6 +7,8 @@
 	import MicOff from '@lucide/svelte/icons/mic-off';
 	import X from '@lucide/svelte/icons/x';
 	import Loader from '#lib/dx/Loader.svelte';
+	import { hueAccent, hueInk } from '#lib/dx/palettes.ts';
+	import type { ChatRole as Role } from '#lib/api/bindings.ts';
 	import EffortChip from './EffortChip.svelte';
 	import ListenView from './ListenView.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
@@ -28,6 +30,9 @@
 	 */
 	let { session, el = $bindable(), onsent }: { session: Compose; el?: HTMLTextAreaElement; onsent?: () => void } = $props();
 
+	/** each role's own hue on the box's edge and caret; the Cat tutor's box (no role) keeps the chat colour */
+	const ROLE_HUE: Record<Role, number> = { guide: 190, tutor: 310, builder: 58 };
+	const hue = $derived('role' in session ? ROLE_HUE[(session as { role: Role }).role] : null);
 	const full = $derived(session.pictures.length + session.preparing >= MAX_PICTURES);
 	let picker = $state<HTMLInputElement>();
 
@@ -116,7 +121,7 @@
 	{#each text.split('`') as part, i (i)}{#if i % 2}<code>{part}</code>{:else}{part}{/if}{/each}
 {/snippet}
 
-<form class="compose" onsubmit={send}>
+<form class="compose" class:tinted={hue !== null} style={hue === null ? undefined : `--dx-chat: ${hueAccent(hue)}; --dx-chat-ink: ${hueInk(hue)}`} onsubmit={send}>
 	{#if session.sendError}<div class="dx-error" role="alert"><span>Didn’t send: {session.sendError}</span><button type="submit" class="dx-link">Try again</button></div>{/if}
 	{#if session.pictureError}<div class="dx-error" role="alert"><span>{session.pictureError}</span><button type="button" class="dx-link" onclick={() => (session.pictureError = null)}>OK</button></div>{/if}
 	{#if noticed && phase === 'idle' && speech.error}<div class="note" role="note"><span>{@render words(speech.error)}</span><button type="button" class="dx-link" onclick={() => (noticed = false)}>OK</button></div>{/if}
@@ -212,7 +217,14 @@
 		border-radius: var(--dx-r);
 		background: var(--dx-sunk);
 	}
-	.field:focus-within,
+	/* typing changes only the caret: a block in the chat colour */
+	.field textarea {
+		caret-color: var(--dx-chat);
+		caret-shape: block;
+	}
+	.tinted .field {
+		border-color: color-mix(in oklch, var(--dx-chat) 45%, transparent);
+	}
 	.field.over {
 		border-color: var(--dx-chat);
 	}

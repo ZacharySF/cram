@@ -27,8 +27,9 @@ Existing data must keep working and gain priming:
   agent spend).
 - Units with real progress are never downgraded by priming: a unit that is mastered or tested out keeps that; cards
   with `reps > 0` keep their memory. Priming only sets `prior` and seeds cards that were never reviewed.
-- Sharing: `prior` and priming sessions are progress, so they're never exported; bundles are unchanged. An imported
-  course arrives `NotStarted`, and the import result screen offers priming.
+- Sharing: `prior` and priming sessions are progress, so they're never exported. The question bank can be
+  ("Works without AI", `probes.json`, docs/sharing.md). An imported course arrives `NotStarted` (Skipped when taken
+  as it is without ready-made questions; started at once with Edit it for me).
 - Verified on a copy of the real library (`~/.local/share/cram/cram.db`, course MATH 151, 26 units, 148 cards): the
   migration applies, the course loads, its plan is unchanged before priming, and a full priming run works on it.
   Never run tests against the real data dir; copy it to a temp `--data`.
@@ -135,7 +136,9 @@ unit's page. Endpoints (`/api`):
   its questions' marks too. `Unit.struggling` is true while the unit or any of its questions is marked: the plan
   moves the unit as early as its prerequisites allow, crunch takes it first, and `unit_detail` lists the marked
   questions under `struggling` so the tutor starts there. It is progress, so it is never shared.
-- **Self-sort**: mode SelfSort (or no agents): no bank; the session lists units; `rate` sets them (source SelfRated).
+- **Self-sort**: mode SelfSort (or no agents and no question for any unit in scope): no bank; the session lists
+  units; `rate` sets them (source SelfRated). Without agents, questions that exist (a shared course's ready-made ones)
+  are still asked; units without any are sorted by hand once nothing is left to ask.
 - **Finish**: write priors for units in scope (skipping mastered/tested-out ones; a unit this session never reached
   keeps the level an earlier session or the learner gave it, so stopping a second session early never wipes the
   first), seed Known units' never-reviewed cards, create a `Placement`-kind quiz titled "Prove it" over the Known

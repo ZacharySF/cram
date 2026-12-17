@@ -937,12 +937,27 @@ export type HostRoom = {
 export type ImportChoice = {
 	/**  Let agents open the course's web links. */
 	acceptLinks?: boolean,
+	/**  Take it as it is, or have it tailored. Only a new course reads it; an update never touches priming. */
+	mode?: ImportMode,
 };
 
 export type ImportFromUrl = {
 	/**  A share page URL, a bare share id, or a direct `.cram` URL. */
 	url?: string,
 };
+
+/**  How a new course from a share is added (`ImportChoice.mode`). */
+export type ImportMode = 
+/**
+ *  "Take it as it is": the sharer's map, cards, quizzes and settings, and no agent. Find what you know is offered
+ *  only when the share carries its questions (checked here); otherwise it is skipped.
+ */
+"asIs" | 
+/**
+ *  "Edit it for me": Find what you know starts right away and the plan follows it (from the share's questions
+ *  when it has them, else an agent writes them).
+ */
+"tailor";
 
 /**  What a `.cram` file or share link contains, shown before importing. */
 export type ImportPreview = {
@@ -973,6 +988,8 @@ export type ImportPreview = {
 	links?: PreviewLink[],
 	/**  Links left out because they aren't public web addresses (a file path, this computer, a private network). */
 	linksLeftOut?: number,
+	/**  Units with ready-made Find what you know questions inside (checked here, no agent needed); 0 for none. */
+	probeUnits?: number,
 };
 
 /**  A course a friend sent you (`GET /api/inbox`). */
@@ -1760,6 +1777,14 @@ export type PriorSource =
 /**  Never reached before the learner stopped the session. */
 "unreached";
 
+/**  A course's Find what you know questions as a share would carry them (`GET /courses/:id/probes`). */
+export type ProbeBank = {
+	/**  Units with at least one question that still fits the unit. */
+	unitIds: string[],
+	/**  An agent is writing questions for this course right now. */
+	writing: boolean,
+};
+
 /**  `GET /api/users/:id`: courses already filtered to what the viewer may see, similar ones first. */
 export type Profile = {
 	id: string,
@@ -2239,6 +2264,11 @@ export type ShareOptions = {
 	author: string,
 	/**  Optional note shown on the share page and import preview. */
 	note: string,
+	/**
+	 *  "Works without AI": the course's Find what you know questions go in with their answer keys (`probes.json`),
+	 *  so whoever adds it is placed without an agent. Off in options saved before it existed.
+	 */
+	includeProbes?: boolean,
 };
 
 export type SheetSection = {

@@ -2,6 +2,8 @@
 // Dusk palette and lab tokens from web/src/lib/dx; the only gradient is an ordered Bayer dither drawn on canvas.
 
 import type { LiveMeta } from './store';
+// the app's own encoder, so the page and the app's share sheet draw the same code
+import { encode, qrPath } from '../../web/src/lib/qr';
 
 const GITHUB = 'https://github.com/nunera/cram';
 /** The desktop app's `cram://` handler, and the server a `cram` started from a terminal runs. */
@@ -144,6 +146,9 @@ canvas.field { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh
 .modules .none { color: var(--ink-3); font-size: 14.5px; }
 
 .side { display: grid; gap: 18px; }
+.qr { padding: 18px; display: flex; align-items: center; gap: 18px; }
+.qr svg { inline-size: 132px; block-size: 132px; flex: none; }
+.qr p { color: var(--ink-2); font-size: 15px; }
 .get { padding: clamp(20px, 3vw, 28px); display: grid; gap: 10px; }
 .get p { color: var(--ink-2); font-size: 15px; }
 
@@ -370,6 +375,10 @@ export function sharePage(origin: string, id: string, meta: LiveMeta): Response 
 	const sourcesNote =
 		c.sources > 0 && !m.includes.sources ? `<p class="hint">Source files aren't included, only page references to them.</p>` : '';
 	const who = author ? esc(author) : 'the sharer';
+	// dark on light with the four-module quiet zone, whatever the palette: phones read it
+	const qr = encode(pageUrl);
+	const box = qr.size + 8;
+	const qrCode = `<svg viewBox="-4 -4 ${box} ${box}" role="img" aria-label="QR code for ${esc(pageUrl)}" shape-rendering="crispEdges"><rect x="-4" y="-4" width="${box}" height="${box}" fill="#f8f8f8"/><path d="${qrPath(qr)}" fill="#151515"/></svg>`;
 
 	const body = `${TOP}
 <main class="wrap">
@@ -393,6 +402,7 @@ export function sharePage(origin: string, id: string, meta: LiveMeta): Response 
 			${sourcesNote}
 		</section>
 		<div class="side">
+			<section class="pane qr" aria-label="On your phone">${qrCode}<p>Scan to open this page on your phone.</p></section>
 			<section class="pane modules"><h2>Modules</h2>${moduleList}</section>
 			<section class="pane get">
 				<h2>Don't have CRAM yet?</h2>

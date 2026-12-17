@@ -122,6 +122,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/export", post(export))
         .route("/courses/{id}/publish", post(publish).delete(unpublish))
         .route("/courses/{id}/update", get(check_update).post(apply_update))
+        .route("/courses/{id}/probes", get(probe_bank).post(make_probes))
         .route(
             "/import/preview",
             post(import_preview).layer(DefaultBodyLimit::max(MAX_BUNDLE_BYTES as usize + 1024 * 1024)),
@@ -964,6 +965,14 @@ async fn unpublish(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCod
 struct UpdateQuery {
     #[serde(default)]
     force: bool,
+}
+
+async fn probe_bank(State(app): S, Path(id): Path<String>) -> J<ProbeBank> {
+    Ok(Json(share::probe_bank(&app, id).await?))
+}
+
+async fn make_probes(State(app): S, Path(id): Path<String>) -> J<ProbeBank> {
+    Ok(Json(share::make_probes(&app, id).await?))
 }
 
 async fn check_update(State(app): S, Path(id): Path<String>, Query(q): Query<UpdateQuery>) -> J<UpdateCheck> {

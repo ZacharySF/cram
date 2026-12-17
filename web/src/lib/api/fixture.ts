@@ -3727,6 +3727,8 @@ export function createFixture(): Api {
 	const localEdits = new Set(['c_ecen214_kcl_1']);
 	/** Previews handed out, by token. */
 	const previews = new Map<string, { kind: ShareKind; preview: ImportPreview; url: string }>();
+	/** Courses whose Find what you know questions were made in the share sheet. */
+	const probesMade = new Set<string>();
 	const SHARE_COURSES = { [ECEN_SHARE]: 'ecen', [CHEM_SHARE]: 'chem', [MATH_SHARE]: 'math', [MARCUS_CALC]: 'calc', [MARCUS_MARB]: 'marb', [MARCUS_OCNG]: 'ocng' } as const;
 
 	// accounts (the local server's /api/account, /api/friends, /api/inbox): the demo learner and the people around him
@@ -4877,6 +4879,16 @@ export function createFixture(): Api {
 			if (!c.share) throw new Error('This course isn’t shared.');
 			c.share = null;
 			emit({ type: 'courseChanged', courseId: cid });
+		},
+		// the fixture has no question bank: none yet, and "making" them gives every unit one at once
+		async probeBank(cid) {
+			await wait(150);
+			return { unitIds: probesMade.has(cid) ? unitsOf(cid).map((u) => u.id) : [], writing: false };
+		},
+		async makeProbes(cid) {
+			await wait(600);
+			probesMade.add(cid);
+			return { unitIds: unitsOf(cid).map((u) => u.id), writing: false };
 		},
 		async checkUpdate(cid) {
 			await wait(300);

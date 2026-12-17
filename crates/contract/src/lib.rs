@@ -26,6 +26,8 @@ mod notes_study;
 pub use notes_study::*;
 mod recipes;
 pub use recipes::*;
+mod share_extras;
+pub use share_extras::*;
 mod voice;
 pub use voice::*;
 
@@ -2169,6 +2171,10 @@ pub struct ShareOptions {
     pub author: String,
     /// Optional note shown on the share page and import preview.
     pub note: String,
+    /// "Works without AI": the course's Find what you know questions go in with their answer keys (`probes.json`),
+    /// so whoever adds it is placed without an agent. Off in options saved before it existed.
+    #[serde(default)]
+    pub include_probes: bool,
 }
 
 /// This course was imported from a share; updates come from there.
@@ -2234,6 +2240,9 @@ pub struct ImportPreview {
     /// Links left out because they aren't public web addresses (a file path, this computer, a private network).
     #[serde(default)]
     pub links_left_out: u32,
+    /// Units with ready-made Find what you know questions inside (checked here, no agent needed); 0 for none.
+    #[serde(default)]
+    pub probe_units: u32,
 }
 
 /// A web link in a course being imported.
@@ -2252,6 +2261,8 @@ pub struct PreviewLink {
 pub struct ImportChoice {
     /// Let agents open the course's web links.
     pub accept_links: bool,
+    /// Take it as it is, or have it tailored. Only a new course reads it; an update never touches priming.
+    pub mode: ImportMode,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
@@ -3073,6 +3084,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         SentCourse,
         PreviewLink,
         ImportChoice,
+        ImportMode,
+        ProbeBank,
         TogetherState,
         RoomRole,
         RoomView,

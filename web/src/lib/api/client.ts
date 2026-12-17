@@ -41,6 +41,7 @@ import type {
 	ImportPreview,
 	InboxItem,
 	ImportChoice,
+	ProbeBank,
 	Invite,
 	Insights,
 	LevelMove,
@@ -242,6 +243,10 @@ export interface Api {
 	/** Creates the share link the first time, else publishes a new revision. */
 	publish(courseId: string, body: ShareOptions): Promise<PublishResult>;
 	unpublish(courseId: string): Promise<void>;
+	/** The course's Find what you know questions as "Works without AI" would bake them into a share. */
+	probeBank(courseId: string): Promise<ProbeBank>;
+	/** Has an agent write Find what you know questions for the units without any (`writing` until they land). */
+	makeProbes(courseId: string): Promise<ProbeBank>;
 	/** Whether the origin share has a newer revision; a check from the last few hours answers unless `force`. */
 	checkUpdate(courseId: string, force?: boolean): Promise<UpdateCheck>;
 	applyUpdate(courseId: string): Promise<MergeReport>;
@@ -608,6 +613,8 @@ export const http: Api = {
 	exportCourse: (courseId, b) => download('POST', `/courses/${enc(courseId)}/export`, b, 'course.cram'),
 	publish: (courseId, b) => call('POST', `/courses/${enc(courseId)}/publish`, b),
 	unpublish: (courseId) => call('DELETE', `/courses/${enc(courseId)}/publish`),
+	probeBank: (courseId) => call('GET', `/courses/${enc(courseId)}/probes`),
+	makeProbes: (courseId) => call('POST', `/courses/${enc(courseId)}/probes`),
 	checkUpdate: (courseId, force) => call('GET', `/courses/${enc(courseId)}/update${force ? '?force=true' : ''}`),
 	applyUpdate: (courseId) => call('POST', `/courses/${enc(courseId)}/update`),
 	importPreview(from) {

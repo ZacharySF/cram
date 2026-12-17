@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use contract::SourceKind;
 use cram_core::share::{
     self, Bundle, MAX_BUNDLE_BYTES, MAX_UNPACKED_BYTES, Manifest, SharedCard, SharedChat, SharedCourse, SharedPrereq,
-    SharedQuiz, SharedSource, SharedUnit, size_words,
+    SharedProbe, SharedQuiz, SharedSource, SharedUnit, size_words,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -95,6 +95,10 @@ fn pack(b: &Bundle, files: &[PackFile], dest: &Path) -> ApiResult<u64> {
     if b.manifest.includes.quizzes {
         put_json(&mut zip, "quizzes.json", &b.quizzes)?;
     }
+    // Ready-made Find what you know questions with their keys; the share service notes a non-empty list (`probes`).
+    if !b.probes.is_empty() {
+        put_json(&mut zip, "probes.json", &b.probes)?;
+    }
     // Web links go in their own entry (format 2): CRAM from before links ignores it, so instead of failing on a
     // source kind it doesn't know, it reads the manifest's version and says the course is from a newer CRAM.
     let (links, files_only): (Vec<&SharedSource>, Vec<&SharedSource>) =
@@ -166,7 +170,7 @@ enum Entry {
 }
 
 fn classify(name: &str) -> Entry {
-    const JSON: [&str; 8] = [
+    const JSON: [&str; 9] = [
         "manifest.json",
         "course.json",
         "units.json",
@@ -175,6 +179,7 @@ fn classify(name: &str) -> Entry {
         "quizzes.json",
         "sources.json",
         "links.json",
+        "probes.json",
     ];
     if let Some(known) = JSON.iter().find(|j| **j == name) {
         return Entry::Json(known);
@@ -308,6 +313,10 @@ fn read_limited<R: Read + Seek>(reader: R, len: u64, unpacked_limit: u64) -> Api
         Some(b) => parse("quizzes.json", b)?,
         None => Vec::new(),
     };
+    let probes: Vec<SharedProbe> = match json.get("probes.json") {
+        Some(b) => parse("probes.json", b)?,
+        None => Vec::new(),
+    };
     let mut parsed_chats: Vec<SharedChat> = Vec::with_capacity(chats.len());
     for (key, buf) in chats {
         let chat: SharedChat = parse(&format!("chats/{key}.json"), &buf)?;
@@ -322,7 +331,7 @@ fn read_limited<R: Read + Seek>(reader: R, len: u64, unpacked_limit: u64) -> Api
         s.included = s.included && files.contains_key(&s.key);
     }
     files.retain(|key, _| sources.iter().any(|s| &s.key == key && s.included));
-    let bundle = Bundle { manifest, course, units, prereqs, cards, quizzes, sources, chats: parsed_chats };
+    let bundle = Bundle { manifest, course, units, prereqs, cards, quizzes, sources, chats: parsed_chats, probes };
     share::validate(&bundle).map_err(ApiErr::bad)?;
     Ok(Unpacked { bundle, files, links_left_out })
 }
@@ -439,6 +448,22 @@ mod tests {
                 url: String::new(),
             }],
             chats: vec![],
+            probes: vec![],
+        }
+    }
+
+    /// A ready-made question on unit u1, the first choice right.
+    fn probe(prompt: &str) -> SharedProbe {
+        SharedProbe {
+            unit_key: "u1".into(),
+            tier: contract::PrimingTier::Core,
+            kind: contract::QuestionKind::Mcq,
+            prompt: prompt.into(),
+            choices: vec!["0".into(), "1".into()],
+            answer: "0".into(),
+            tolerance: 0.0,
+            explanation: "lim x→0 x = 0".into(),
+            objective: String::new(),
         }
     }
 
@@ -538,6 +563,35 @@ mod tests {
         let (path, n) = &got["s1"];
         assert_eq!(*n, MAX_PART_BYTES + 3 * MB + 17);
         assert!(same_file(&src, Path::new(path)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn baked_questions_travel_in_probes_json_with_their_keys() {
+        let dir = temp_dir("probes");
+        let mut b = bundle();
+        b.manifest.includes.probes = true;
+        b.probes = vec![probe("What is lim x→0 x?"), probe("And lim x→0 2x?")];
+        let cram = dir.join("x.cram");
+        write(&b, &[], &cram).expect("packed");
+        let names: Vec<String> =
+            open(std::fs::File::open(&cram).expect("cram")).expect("zip").file_names().map(str::to_owned).collect();
+        assert!(names.iter().any(|n| n == "probes.json"), "{names:?}");
+        let mut expected = b.clone();
+        expected.sources[0].included = false;
+        assert_eq!(read(&cram).expect("read back").bundle, expected);
+        // the share service checks the entry is a non-empty array (share/src/bundle.ts), keys included
+        let mut zip = open(std::fs::File::open(&cram).expect("cram")).expect("zip");
+        let raw: serde_json::Value = serde_json::from_reader(zip.by_name("probes.json").expect("entry")).expect("json");
+        assert_eq!(raw[0]["answer"], "0");
+        assert_eq!(raw[1]["unitKey"], "u1");
+
+        // no questions: no entry, and a bundle without one reads as having none
+        write(&bundle(), &[], &cram).expect("packed");
+        let mut zip = open(std::fs::File::open(&cram).expect("cram")).expect("zip");
+        assert!(zip.by_name("probes.json").is_err());
+        let un = read(&cram).expect("read");
+        assert!(un.bundle.probes.is_empty() && !un.bundle.manifest.includes.probes);
         std::fs::remove_dir_all(dir).ok();
     }
 

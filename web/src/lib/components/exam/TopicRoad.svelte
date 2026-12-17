@@ -17,7 +17,7 @@
 	 * The exam as a road of topics: every unit in course order, a checkpoint closing each chapter, each stop in its
 	 * readiness band (solid strong, dotted shaky, outline not started), the road solid out of every started stop, you on the unit the plan is on now. Every stop is
 	 * a button; picking one opens its actions below the road. Arrow keys walk the road, Esc closes the panel.
-	 * The rest of the props draw it at another size or in another shape; left out, it is the Exam prep page's road.
+	 * The rest of the props set its size and shape; left out, it is at its smallest, as many stops to a row as fit.
 	 */
 	let {
 		store,
@@ -57,7 +57,7 @@
 
 	/** one stop on a line: the road straight down, each name beside its stop */
 	const line = $derived(perRow === 1);
-	/** a stop's slot across, the room its name wraps in (112 at the page's size) */
+	/** a stop's slot across, the room its name wraps in (112 at the smallest size) */
 	const slotW = $derived(line ? 640 : Math.max(112, Math.round(labelSize * 9.3), stopSize + 48));
 	const PAD = $derived(line ? stopSize / 2 + 4 : slotW / 2);
 	const ROW = $derived(line ? stopSize + 50 : 112 + (stopSize - 28) + (labelSize - 12) * 2.5 + (districts ? 28 : 0));

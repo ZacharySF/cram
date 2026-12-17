@@ -634,6 +634,22 @@ export type Event =
 /**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
 { type: "learningChanged" };
 
+/**  `POST /api/units/{id}/notes/explain`: an explain-it-back block and the learner's answer to it. */
+export type ExplainInput = {
+	prompt: string,
+	/**  The key points a good answer has, as the block lists them. */
+	points: string[],
+	answer: string,
+};
+
+/**  Which key points the answer covered. */
+export type ExplainResult = {
+	/**  One per key point, in the block's order: the answer says it. */
+	covered: boolean[],
+	/**  One sentence for the learner: the most important thing missing or wrong (empty when nothing is). */
+	feedback: string,
+};
+
 /**  How much of a unit the learner already knows. */
 export type Familiarity = 
 /**  Full lesson, full plan time. */
@@ -2123,6 +2139,20 @@ export type Source = {
 export type SourceKind = "syllabus" | "textbook" | "slides" | "notes" | "pastExam" | "other" | 
 /**  A web page or video: `path` holds its `http(s)` address and `bytes` is 0. Agents read it with `read`. */
 "link";
+
+/**  `GET /api/sources/{id}/pages/{n}`: one PDF page's text, as CRAM extracted it for the book's page map. */
+export type SourcePage = {
+	sourceId: string,
+	/**  The book's name. */
+	name: string,
+	/**  The 1-based PDF page. */
+	page: number,
+	/**  The book's PDF pages. */
+	pages: number,
+	/**  The page as the book prints it ("209", "xii"), when it shows one. */
+	label: string | null,
+	text: string,
+};
 
 /**
  *  The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left

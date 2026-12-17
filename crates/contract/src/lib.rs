@@ -16,6 +16,8 @@ mod levels;
 pub use levels::*;
 mod notes;
 pub use notes::*;
+mod notes_blocks;
+pub use notes_blocks::*;
 mod recipes;
 pub use recipes::*;
 
@@ -2936,6 +2938,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         UnitNotes,
         NotesStatus,
         NotesCheck,
+        SourcePage,
+        ExplainInput,
+        ExplainResult,
         NewCourse,
         NewQuickCram,
         QuickCram,

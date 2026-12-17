@@ -408,5 +408,7 @@ async fn run(app: &AppRef, unit: &Unit) -> Result<Written, String> {
     })
 }
 
+pub mod blocks;
+
 #[cfg(test)]
 mod tests;

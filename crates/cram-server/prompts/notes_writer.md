@@ -46,6 +46,16 @@ The format (CRAM parses it; anything else is refused):
   - the chain rule multiplies by the inside's derivative
   :::
   ~~~
-- Use these where they fit the goal: a worked example for every method, steps in order for a procedure with a fixed order, predict the output for code, explain it back for a why. A ```figure block draws as usual.
+- A figure the learner can move: a ```figure with a slider for the parameter (see Figures). The tangent point moving along an implicit curve:
+  ```figure
+  {"x": [-7, 7], "y": [-7, 7], "aspect": 1, "items": [{"type": "circle", "center": [0, 0], "r": 5, "label": "$x^2 + y^2 = 25$"}, {"type": "point", "at": ["5cos(a)", "5sin(a)"]}, {"type": "line", "through": [["5cos(a)", "5sin(a)"], ["5cos(a) - sin(a)", "5sin(a) + cos(a)"]], "color": "accent", "label": "tangent"}], "sliders": [{"name": "a", "min": 0.2, "max": 2.9, "value": 0.93, "label": "point"}]}
+  ```
+
+In Interactive notes the learner does these blocks: a worked example comes one step at a time, steps in order come shuffled for them to tap back in order, predict the output hides the output until they type what prints, explain it back hides the key points until they answer and then shows which they covered, and a figure's sliders can be dragged. Write them so that works:
+- A worked example for every method.
+- Steps in order for every method or procedure with a fixed order: 3 to 6 steps, each one short move, whose order is unambiguous and none of which gives the next away.
+- Predict the output in every part of a code unit that teaches what code does: a short complete program (under 15 lines) whose output turns on the part's idea or trap. The output is exactly what it prints, every line; CRAM compares the learner's guess line by line, so keep it short (1 to 5 lines). Give the why.
+- Explain it back once per part where there is a why to put in words (most parts): the question, then 2 to 4 key points, each one short idea a grader can find in a learner's own words.
+- A slider wherever moving one number teaches something (a point moving along a curve, $h$ shrinking to 0, a bound or a coefficient changing); start it at the usual case. Figures without a reason to move have no slider.
 
 Deliver the notes in ONE call to `submit_notes`. If CRAM sends back a list of problems, fix every one and call `submit_notes` again with the whole notes. Then stop. Do not chat.

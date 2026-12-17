@@ -63,6 +63,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/units/{id}", patch(patch_unit).delete(delete_unit))
         .route("/units/{id}/start", post(start_unit))
         .route("/units/{id}/notes", get(unit_notes).post(write_notes))
+        .route("/units/{id}/notes/explain", post(explain_back))
+        .route("/sources/{id}/pages/{n}", get(source_page))
         .route("/prereqs", post(link).delete(unlink))
         .route("/courses/{id}/cards", get(cards))
         .route("/cards", post(create_card))
@@ -729,6 +731,14 @@ async fn unit_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
 
 async fn write_notes(State(app): S, Path(id): Path<String>) -> J<UnitNotes> {
     Ok(Json(notes::write(&app, id).await?))
+}
+
+async fn explain_back(State(app): S, Path(id): Path<String>, Json(b): Json<ExplainInput>) -> J<ExplainResult> {
+    Ok(Json(notes::blocks::explain(&app, id, b).await?))
+}
+
+async fn source_page(State(app): S, Path((id, n)): Path<(String, u32)>) -> J<SourcePage> {
+    Ok(Json(notes::blocks::source_page(&app, id, n).await?))
 }
 
 async fn cram_sheet(State(app): S, Path(id): Path<String>) -> J<CramSheet> {

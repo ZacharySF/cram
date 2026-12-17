@@ -1,7 +1,7 @@
 // node --test: the night sky behind every page (sky.ts): where its stars fall, the Milky Way, the drift and the shooting stars
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRIFT, SHOOTING, SKY_CELL, depthOf, dotGrid, driftLoop, dust, paintBand, paintStars, shootingInk, shootingStar, stars, type SkyColours } from './sky.ts';
+import { BEATS, DRIFT, SHOOTING, SKY_CELL, TWINKLE, depthOf, dotGrid, driftLoop, dust, paintBand, paintStars, shootingInk, shootingStar, stars, twinkleOf, twinkleSprites, type SkyColours } from './sky.ts';
 
 const key = (s: { x: number; y: number }) => `${s.x.toFixed(3)},${s.y.toFixed(3)}`;
 
@@ -69,6 +69,13 @@ test('most stars are plain ink; some take the main colour and fewer the chat col
 	const all = stars(2560, 1440, 4);
 	const n = [0, 1, 2].map((t) => all.filter((s) => s.tint === t).length);
 	assert.ok(n[0] > n[1] && n[1] > n[2] && n[2] > 0, n.join(' / '));
+});
+
+test('the theme’s colours tint a good share of the stars, but most stay plain', () => {
+	// about one star in three or four tinted was too little of the theme; half would drown the white
+	const all = [1, 2, 3, 4, 5].flatMap((seed) => stars(2560, 1440, seed));
+	const tinted = all.filter((s) => s.tint !== 0).length / all.length;
+	assert.ok(tinted >= 0.36 && tinted <= 0.48, `${(tinted * 100).toFixed(1)}% tinted`);
 });
 
 test('the dust threshold is even and never repeats like a tile', () => {
@@ -182,6 +189,30 @@ test('no seam down the middle of the band: both tints show on both sides of it',
 	assert.deepEqual([...seen.below].sort(), ['accent', 'chat']);
 });
 
+test('the band’s dust leans clearly toward the theme’s colours, still paler than them', () => {
+	const [w, h] = [800, 500];
+	const d = paintBand(w, h, C, 2);
+	// a dust dot is its colour laid at one fixed strength over the ground: undo that and see how far it sits from
+	// plain ink toward the chat or main colour (0 ink, 1 the colour itself)
+	const lean = { chat: [] as number[], accent: [] as number[] };
+	for (let p = 0; p < d.length; p += 4) {
+		const px = [d[p], d[p + 1], d[p + 2]];
+		if (px.every((v, i) => v === C.ground[i])) continue;
+		const col = px.map((v, i) => (v - 0.76 * C.ground[i]) / 0.24);
+		for (const k of ['chat', 'accent'] as const) {
+			const to = C[k].map((v, i) => v - C.ink[i]);
+			const off = col.map((v, i) => v - C.ink[i]);
+			const t = off.reduce((s, v, i) => s + v * to[i], 0) / to.reduce((s, v) => s + v * v, 0);
+			const miss = Math.hypot(...off.map((v, i) => v - t * to[i]));
+			if (t > 0.05 && t <= 1 && miss < 5) lean[k].push(t);
+		}
+	}
+	const mean = (l: number[]) => l.reduce((s, v) => s + v, 0) / l.length;
+	assert.ok(lean.chat.length > 100 && lean.accent.length > 100);
+	assert.ok(mean(lean.chat) > 0.55 && mean(lean.chat) < 0.8, `chat dust ${mean(lean.chat).toFixed(2)} of the way`);
+	assert.ok(mean(lean.accent) > 0.45 && mean(lean.accent) < 0.7, `main dust ${mean(lean.accent).toFixed(2)} of the way`);
+});
+
 test('a drifting star layer repeats exactly every period, so the loop never jumps', () => {
 	const period = 4 * SKY_CELL;
 	const extra = 250;
@@ -218,6 +249,82 @@ test('a star layer is see-through between its stars and holds only its own depth
 	}
 });
 
+test('a few dozen stars twinkle on a screen, mostly bright ones, never all; none with motion reduced', () => {
+	for (const seed of [1, 2, 3, 4]) {
+		const all = stars(1400, 900, seed);
+		const on = all.filter((s) => twinkleOf(s, false, seed));
+		assert.ok(on.length >= 15 && on.length <= 60, `${on.length} of ${all.length} twinkle`);
+		assert.ok(on.length < all.length * 0.3, 'a small share');
+		assert.ok(on.filter((s) => depthOf(s) === 2).length > on.length / 2, 'mostly the bright ones');
+		assert.ok(on.every((s) => depthOf(s) > 0), 'the faintest are too faint to see fade');
+		assert.equal(all.filter((s) => twinkleOf(s, true, seed)).length, 0, 'none when motion is reduced');
+		// the same stars every time, and another sky picks others
+		assert.deepEqual(all.map((s) => twinkleOf(s, false, seed)), all.map((s) => twinkleOf(s, false, seed)));
+	}
+	const pick = (seed: number) => new Set(stars(1400, 900, 1).filter((s) => twinkleOf(s, false, seed)).map(key));
+	const a = pick(1);
+	const b = [...pick(2)];
+	assert.ok(b.filter((k) => a.has(k)).length < b.length / 2);
+});
+
+test('each twinkle is slow and on its own beat: seconds long, out of step with the others, dimming but not vanishing', () => {
+	assert.ok(TWINKLE.minPeriod >= 4000 && TWINKLE.maxPeriod <= 14_000 && TWINKLE.minPeriod < TWINKLE.maxPeriod);
+	const on = [1, 2, 3].flatMap((seed) => stars(2560, 1440, seed).flatMap((s) => twinkleOf(s, false, seed) ?? []));
+	for (const t of on) {
+		assert.ok(t.period >= TWINKLE.minPeriod && t.period <= TWINKLE.maxPeriod, `${t.period} ms`);
+		assert.ok(t.delay <= 0 && t.delay > -t.period, 'starts somewhere inside its own cycle');
+		assert.ok(t.low > 0 && t.low <= 0.4, `dims to ${t.low}`);
+	}
+	assert.ok(new Set(on.map((t) => Math.round(t.period / 100))).size > 20, 'periods differ');
+	assert.ok(new Set(on.map((t) => Math.round((t.delay / t.period) * 20))).size >= 15, 'phases differ');
+});
+
+test('twinkles share a handful of beats per depth, a few stars to each, so the sky runs few animations', () => {
+	for (const seed of [1, 2, 3])
+		for (const depth of [1, 2] as const) {
+			const on = stars(1400, 900, seed).filter((s) => depthOf(s) === depth && twinkleOf(s, false, seed));
+			const beats = new Map<number, number>();
+			for (const s of on) {
+				const t = twinkleOf(s, false, seed)!;
+				beats.set(t.beat, (beats.get(t.beat) ?? 0) + 1);
+				// one beat, one period and phase
+				const same = on.map((o) => twinkleOf(o, false, seed)!).find((o) => o.beat === t.beat)!;
+				assert.deepEqual([t.period, t.delay, t.low], [same.period, same.delay, same.low]);
+			}
+			assert.ok(beats.size <= BEATS && BEATS <= 10);
+			assert.ok(beats.size >= Math.min(on.length, BEATS) / 2, `${on.length} stars on ${beats.size} beats`);
+			assert.ok(Math.max(...beats.values()) <= Math.max(3, on.length / 3), 'no beat takes most of the stars');
+		}
+});
+
+test('a twinkling star leaves its drifting layer for its own sprite, which repeats with the layer', () => {
+	const period = 6 * SKY_CELL;
+	const extra = 300;
+	const h = 400;
+	const w = period + extra;
+	for (const depth of [1, 2] as const) {
+		const layer = paintStars(period, extra, h, depth, C, 3, false);
+		const sprites = twinkleSprites(period, extra, h, depth, C, false, 3);
+		const own = stars(period, h, 3).filter((s) => depthOf(s) === depth && twinkleOf(s, false, 3));
+		assert.ok(own.length > 0);
+		for (const s of own) {
+			const x = Math.floor(s.x);
+			const y = Math.floor(s.y);
+			assert.equal(at(layer, w, x, y)[3], 0, 'not painted in the layer');
+			// its sprite sits on the dot grid with the star lit, here and again a period on when the strip shows it there
+			for (const ox of [0, period].filter((o) => x + o < w)) {
+				const sp = sprites.find((p) => x + ox >= p.x && x + ox < p.x + p.w && y >= p.y && y < p.y + p.h && p.twinkle.period === twinkleOf(s, false, 3)?.period);
+				assert.ok(sp, `a sprite for the star at ${x + ox}, ${y}`);
+				assert.ok(Number.isInteger(sp.x) && Number.isInteger(sp.y));
+				assert.ok(at(sp.d, sp.w, x + ox - sp.x, y - sp.y)[3] > 0, 'the star is in its sprite');
+			}
+		}
+		// held still, nothing leaves the layer
+		assert.equal(twinkleSprites(period, extra, h, depth, C, true, 3).length, 0);
+		assert.deepEqual(paintStars(period, extra, h, depth, C, 3, true), paintStars(period, extra, h, depth, C, 3));
+	}
+});
+
 test('the drift: the far sky holds, nearer stars slide faster, one whole dot at a time', () => {
 	assert.equal(DRIFT[0], 0);
 	assert.ok(DRIFT[2] > DRIFT[1] && DRIFT[1] > 0);
@@ -248,7 +355,7 @@ test('shooting stars: the same seed gives the same ones, seconds apart, high in 
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	for (const s of list) {
 		assert.ok(s.wait >= SHOOTING.minWait && s.wait <= SHOOTING.maxWait, `${s.wait} ms`);
-		assert.ok(SHOOTING.minWait >= 15_000 && SHOOTING.maxWait <= 90_000, 'never two at once, never long without one');
+		assert.ok(SHOOTING.minWait >= 10_000 && SHOOTING.maxWait <= 45_000, 'never two at once, never long without one');
 		assert.ok(s.x >= 0.1 && s.x <= 0.9 && s.y >= 0.04 && s.y <= 0.45, `starts at ${s.x}, ${s.y}`);
 		assert.ok(s.dy > 0, 'it falls');
 		assert.ok(Math.abs(s.dy) < Math.abs(s.dx), 'more across than down');
@@ -260,10 +367,10 @@ test('shooting stars: the same seed gives the same ones, seconds apart, high in 
 	assert.notDeepEqual(list, other);
 });
 
-test('shooting stars come about every forty seconds, in the theme’s two colours by turns', () => {
+test('shooting stars come about every twenty-five seconds, in the theme’s two colours by turns', () => {
 	const list = Array.from({ length: 200 }, (_, n) => shootingStar(7, n));
 	const mean = list.reduce((t, s) => t + s.wait, 0) / list.length;
-	assert.ok(mean >= 30_000 && mean <= 50_000, `one every ${Math.round(mean / 1000)} s on average`);
+	assert.ok(mean >= 20_000 && mean <= 30_000, `one every ${Math.round(mean / 1000)} s on average`);
 	const c: SkyColours = { ground: [0, 0, 0], ink: [255, 255, 255], accent: [255, 120, 80], chat: [60, 200, 190] };
 	assert.deepEqual([0, 1, 2, 3].map((n) => shootingInk(n, c)), [c.accent, c.chat, c.accent, c.chat]);
 });

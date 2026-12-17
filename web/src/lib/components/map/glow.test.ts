@@ -1,0 +1,196 @@
+// node --test: the map's module glows (glow.ts): the dot grid they are baked on and the dust they are dithered into
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { glowCovers, glowGrid, paintGlow, type GlowGrid } from './glow.ts';
+import type { Band, Box } from './layout.ts';
+import type { Rgb } from '../../dx/sky.ts';
+
+const band = (module: string, units: [number, number][]): Band => ({
+	module,
+	box: { x: 0, y: 0, w: 0, h: 0 },
+	units: units.map(([x, y], i) => ({ id: `${module}${i}`, x, y })),
+	label: { x: 0, y: 0 }
+});
+const PINK: Rgb = [240, 170, 200];
+const TEAL: Rgb = [140, 220, 210];
+/** a module of three cards in a row, 230 apart, centred on (0, 0) */
+const ROW = band('A', [
+	[-230, 0],
+	[0, 0],
+	[230, 0]
+]);
+const bounds = (bs: Band[]): Box => {
+	const xs = bs.flatMap((b) => b.units.map((u) => u.x));
+	const ys = bs.flatMap((b) => b.units.map((u) => u.y));
+	return { x: Math.min(...xs) - 100, y: Math.min(...ys) - 52, w: Math.max(...xs) - Math.min(...xs) + 200, h: Math.max(...ys) - Math.min(...ys) + 104 };
+};
+/** the dot at world (x, y) in a painted grid, or null off it */
+const dotAt = (d: Uint8ClampedArray, g: GlowGrid, x: number, y: number) => {
+	const i = Math.floor((x - g.x) / g.dot);
+	const j = Math.floor((y - g.y) / g.dot);
+	if (i < 0 || j < 0 || i >= g.w || j >= g.h) return null;
+	const p = (j * g.w + i) * 4;
+	return [d[p], d[p + 1], d[p + 2], d[p + 3]];
+};
+/** the share of lit dots in a world rectangle */
+const litShare = (d: Uint8ClampedArray, g: GlowGrid, r: Box) => {
+	let n = 0;
+	let on = 0;
+	for (let y = r.y; y < r.y + r.h; y += g.dot)
+		for (let x = r.x; x < r.x + r.w; x += g.dot) {
+			const v = dotAt(d, g, x, y);
+			if (!v) continue;
+			n++;
+			if (v[3] > 0) on++;
+		}
+	return on / n;
+};
+
+test('every glow dot is the same whole number of device pixels at any zoom and screen scale, on one grid', () => {
+	const b = bounds([ROW]);
+	for (const zoom of [0.35, 0.6, 0.85, 1, 1.4, 2.5])
+		for (const ratio of [1, 1.25, 1.5, 2, 3]) {
+			const g = glowGrid({ x: -600, y: -400, w: 1400 / zoom, h: 900 / zoom }, b, zoom, ratio);
+			const k = g.dot * zoom * ratio;
+			assert.ok(Math.abs(k - Math.round(k)) < 1e-9 && Math.round(k) === Math.max(1, Math.round(ratio)), `zoom ${zoom} ratio ${ratio}: ${k} device px a dot`);
+			// the grid starts on a whole dot from the world's origin, so two bakes at one zoom share their dots
+			assert.ok(Math.abs(g.x / g.dot - Math.round(g.x / g.dot)) < 1e-6 && Math.abs(g.y / g.dot - Math.round(g.y / g.dot)) < 1e-6);
+			assert.ok(Number.isInteger(g.w) && Number.isInteger(g.h) && g.w > 0 && g.h > 0);
+		}
+});
+
+test('the bake covers what is on screen of the glows, and zoomed into a big map no more than about two windows', () => {
+	const big = band(
+		'B',
+		Array.from({ length: 120 }, (_, i) => [(i % 12) * 230, Math.floor(i / 12) * 200] as [number, number])
+	);
+	const b = bounds([big]);
+	// zoomed out: the whole map is on screen and the whole glow is baked
+	const all = glowGrid({ x: b.x - 400, y: b.y - 400, w: b.w + 800, h: b.h + 800 }, b, 0.4, 1);
+	assert.ok(all.x <= b.x && all.y <= b.y && all.x + all.w * all.dot >= b.x + b.w && all.y + all.h * all.dot >= b.y + b.h);
+	// zoomed in: what is on screen and a margin round it for panning, not the whole map
+	for (const ratio of [1, 2]) {
+		const zoom = 1.5;
+		const view = { x: 300, y: 500, w: 1400 / zoom, h: 900 / zoom };
+		const g = glowGrid(view, b, zoom, ratio);
+		assert.ok(g.x <= view.x && g.y <= view.y && g.x + g.w * g.dot >= view.x + view.w && g.y + g.h * g.dot >= view.y + view.h, 'covers the screen');
+		const k = Math.max(1, Math.round(ratio));
+		const device = g.w * g.h * k * k;
+		assert.ok(device <= 2.3 * 1400 * 900 * ratio * ratio, `${(device / (1400 * 900 * ratio * ratio)).toFixed(2)} windows`);
+		assert.ok(g.w * g.dot < b.w, 'not the whole map');
+	}
+});
+
+test('a short pan keeps the bake; past its margin, or out where no glow can be, it asks only when glows would go missing', () => {
+	const big = band(
+		'B',
+		Array.from({ length: 60 }, (_, i) => [(i % 6) * 230, Math.floor(i / 6) * 200] as [number, number])
+	);
+	const b = bounds([big]);
+	const view = { x: 300, y: 500, w: 1400 / 1.5, h: 900 / 1.5 };
+	const g = glowGrid(view, b, 1.5, 1);
+	assert.ok(glowCovers(g, view, b));
+	assert.ok(glowCovers(g, { ...view, x: view.x + 100, y: view.y - 80 }, b), 'a short pan');
+	assert.ok(!glowCovers(g, { ...view, y: view.y + view.h }, b), 'a screen further down');
+	// far off to the side there is nothing to show, so no new bake
+	assert.ok(glowCovers(g, { ...view, x: b.x + b.w + 2000 }, b));
+});
+
+test('a glow is sparse dust in its module’s colour: every dot is the colour at one strength or nothing, never a gradient', () => {
+	const g = glowGrid({ x: -700, y: -450, w: 1400, h: 900 }, bounds([ROW]), 1, 1);
+	const d = paintGlow(g, [ROW], [PINK]);
+	const alphas = new Set<number>();
+	let lit = 0;
+	for (let p = 0; p < d.length; p += 4) {
+		if (d[p + 3] === 0) continue;
+		lit++;
+		alphas.add(d[p + 3]);
+		assert.deepEqual([d[p], d[p + 1], d[p + 2]], PINK);
+	}
+	assert.ok(lit > 500, `${lit} dots`);
+	assert.equal(alphas.size, 1, `strengths ${[...alphas].join(', ')}`);
+	const [a] = alphas;
+	assert.ok(a >= 60 && a <= 170, 'soft: a dot never shows at full strength');
+});
+
+test('a glow is thickest round its cards and fades to nothing away from them, sparse even at its heart', () => {
+	const g = glowGrid({ x: -900, y: -600, w: 1800, h: 1200 }, bounds([ROW]), 1, 1);
+	const d = paintGlow(g, [ROW], [PINK]);
+	const heart = litShare(d, g, { x: -330, y: -60, w: 660, h: 120 });
+	const edge = litShare(d, g, { x: -330, y: 110, w: 660, h: 40 });
+	// the bake ends where the glow can reach; just inside that it has faded out
+	const far = litShare(d, g, { x: -330, y: 285, w: 660, h: 30 });
+	assert.ok(heart > 0.05 && heart < 0.45, `heart ${heart.toFixed(3)}`);
+	assert.ok(edge > 0 && edge < heart, `edge ${edge.toFixed(3)} vs heart ${heart.toFixed(3)}`);
+	assert.ok(far < 0.002, `far ${far.toFixed(4)}`);
+	assert.ok(g.y + g.h * g.dot < 400, 'nothing baked out where no glow reaches');
+});
+
+test('panning bakes the same dots again: two bakes at one zoom agree wherever they overlap', () => {
+	const b = bounds([ROW]);
+	const g1 = glowGrid({ x: -700, y: -450, w: 700, h: 450 }, b, 1.25, 1.5);
+	const g2 = glowGrid({ x: -300, y: -200, w: 700, h: 450 }, b, 1.25, 1.5);
+	const d1 = paintGlow(g1, [ROW], [PINK]);
+	const d2 = paintGlow(g2, [ROW], [PINK]);
+	let both = 0;
+	for (let j = 0; j < g2.h; j++)
+		for (let i = 0; i < g2.w; i++) {
+			const x = g2.x + (i + 0.5) * g2.dot;
+			const y = g2.y + (j + 0.5) * g2.dot;
+			const v1 = dotAt(d1, g1, x, y);
+			if (!v1) continue;
+			const p = (j * g2.w + i) * 4;
+			assert.deepEqual(v1, [d2[p], d2[p + 1], d2[p + 2], d2[p + 3]]);
+			if (v1[3]) both++;
+		}
+	assert.ok(both > 100, 'the overlap has dots');
+});
+
+test('the dust never repeats as a tile: shifted by a dither tile’s width it is a different pattern', () => {
+	const g = glowGrid({ x: -700, y: -450, w: 1400, h: 900 }, bounds([ROW]), 1, 1);
+	const d = paintGlow(g, [ROW], [PINK]);
+	const on = (i: number, j: number) => d[(j * g.w + i) * 4 + 3] > 0;
+	const i0 = Math.floor((-300 - g.x) / g.dot);
+	const j0 = Math.floor((-40 - g.y) / g.dot);
+	for (const shift of [4, 8, 16, 32, 64]) {
+		let lit = 0;
+		let same = 0;
+		for (let j = j0; j < j0 + 80; j++)
+			for (let i = i0; i < i0 + 400; i++)
+				if (on(i, j)) {
+					lit++;
+					if (on(i + shift, j) && on(i, j + shift)) same++;
+				}
+		assert.ok(same < lit * 0.4, `shift ${shift}: ${same} of ${lit}`);
+	}
+});
+
+test('modules glow in their own colours round their own cards, and mingle where they meet', () => {
+	const left = band('L', [
+		[-260, 0],
+		[-30, 0]
+	]);
+	const right = band('R', [
+		[230, 0],
+		[460, 0]
+	]);
+	const g = glowGrid({ x: -800, y: -450, w: 1600, h: 900 }, bounds([left, right]), 1, 1);
+	const d = paintGlow(g, [left, right], [PINK, TEAL]);
+	const colours = (r: Box) => {
+		const seen = { pink: 0, teal: 0 };
+		for (let y = r.y; y < r.y + r.h; y += g.dot)
+			for (let x = r.x; x < r.x + r.w; x += g.dot) {
+				const v = dotAt(d, g, x, y);
+				if (!v || !v[3]) continue;
+				if (v[0] === PINK[0] && v[1] === PINK[1]) seen.pink++;
+				else if (v[0] === TEAL[0] && v[1] === TEAL[1]) seen.teal++;
+			}
+		return seen;
+	};
+	const l = colours({ x: -420, y: -120, w: 120, h: 240 });
+	const r = colours({ x: 520, y: -120, w: 120, h: 240 });
+	assert.ok(l.pink > 20 && l.teal === 0, JSON.stringify(l));
+	assert.ok(r.teal > 20 && r.pink === 0, JSON.stringify(r));
+	const mid = colours({ x: 70, y: 52, w: 60, h: 60 });
+	assert.ok(mid.pink > 0 && mid.teal > 0, JSON.stringify(mid));
+});

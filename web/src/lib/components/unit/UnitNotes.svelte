@@ -140,7 +140,7 @@
 			</div>
 		{:else if notes.status === 'missing'}
 			<div class="state">
-				<Button disabled={agentOff} busy={starting} title={agentOff ? 'The agents are off' : undefined} onclick={write}>Write notes</Button>
+				<Button disabled={agentOff} busy={starting} title={agentOff ? 'The agents are off' : undefined} onclick={write}>Generate notes</Button>
 				<span class="dx-faint">From every page this unit cites · 4–7 min</span>
 			</div>
 		{/if}

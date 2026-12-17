@@ -5,6 +5,7 @@
 	import type { ReadinessBand } from '#lib/api/bindings.ts';
 	import { goalCounts, type GoalRow } from './goals.ts';
 	import { jump } from './jump.ts';
+	import { foldOpen } from './fold.ts';
 
 	/**
 	 * A unit's goals, folded under one line (Goals · N; open or folded is kept on this device). Open: how many are
@@ -15,7 +16,7 @@
 	const id = $props.id();
 
 	const KEY = 'cram.unit.goals';
-	let open = $state(localStorage.getItem(KEY) === 'open');
+	let open = $state(foldOpen(localStorage.getItem(KEY)));
 	$effect(() => localStorage.setItem(KEY, open ? 'open' : 'folded'));
 
 	const WORD: Record<ReadinessBand, string> = { strong: 'strong', shaky: 'shaky', notStarted: 'new' };

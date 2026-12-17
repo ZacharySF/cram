@@ -543,11 +543,11 @@
 		font-weight: 650;
 	}
 	.verdict.correct strong {
-		color: var(--dx-accent-ink);
+		color: var(--dx-right-ink);
 	}
 	.verdict.partial strong,
 	.verdict.incorrect strong {
-		color: var(--dx-a2);
+		color: var(--dx-wrong-ink);
 	}
 	/* the keys: one full-width row under the card, the same row before and after the answer */
 	.keys {

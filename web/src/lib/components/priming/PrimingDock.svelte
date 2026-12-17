@@ -23,7 +23,9 @@
 	 * in; expanded to full screen it is the focused layout: a thin progress line with the count, one wide reading
 	 * column, the plan line and "Good enough" in the foot. Preparing (the first question shows as soon as it's
 	 * written), one question at a time (how sure before Check, then its feedback and Next) or the self-sort list, and
-	 * the result once it's finished. Closing the tab leaves an open session running; it resumes here.
+	 * the result once it's finished. Closing the tab leaves an open session running; it resumes here. A question
+	 * flagged as wrong or unclear goes at once (its unit's questions are written again when an agent can); the top line
+	 * counts the flags with Undo until the session ends.
 	 */
 	let { store, size }: { store: CourseStore; size: DockSize } = $props();
 
@@ -51,7 +53,7 @@
 	});
 	const beliefs = $derived(new Map(open?.beliefs.map((b) => [b.unitId, b.level]) ?? []));
 
-	let busy = $state<'answer' | 'next' | 'struggling' | 'finish' | 'stop' | 'restart' | null>(null);
+	let busy = $state<'answer' | 'next' | 'struggling' | 'flag' | 'finish' | 'stop' | 'restart' | null>(null);
 	let error = $state<string | null>(null);
 	let stopping = $state(false);
 	/** What the question area shows: an answer's feedback, or the question being asked. */
@@ -105,6 +107,10 @@
 			void store.graph.load();
 			void store.plan.load();
 		});
+
+	/** "Flag: wrong or unclear" on the question on screen, or Undo on the last flag. */
+	const flag = (questionId: string, on: boolean) =>
+		open && run('flag', on ? 'Couldn’t flag it' : 'Couldn’t take the flag off', async () => store.setPriming(await api.flagPriming(open.id, questionId, { flagged: on })));
 
 	/** A level picked by hand (the self-sort list, or a change once the questions are done). */
 	async function rate(unitId: string, level: Familiarity) {
@@ -167,6 +173,11 @@
 	</div>
 	<header class="top">
 		<span class="dx-label scope">{whole || !s ? 'find what you know' : 'check what you still know'}{scopeWords ? ` · ${scopeWords}` : ''}</span>
+		{#if open?.flagged.length}
+			<span class="flags dx-label"
+				>{open.flagged.length} flagged · <button type="button" class="dx-link" disabled={!!busy} onclick={() => flag(open.flagged.at(-1)!, false)}>Undo</button></span
+			>
+		{/if}
 		{#if count}<span class="count dx-label num">{count}</span>{/if}
 	</header>
 
@@ -191,10 +202,11 @@
 							question={shown}
 							feedback={open.feedback}
 							{compact}
-							busy={busy === 'answer' || busy === 'next' || busy === 'struggling' ? busy : null}
+							busy={busy === 'answer' || busy === 'next' || busy === 'struggling' || busy === 'flag' ? busy : null}
 							onanswer={answer}
 							onnext={next}
 							onstruggling={struggling}
+							onflag={() => flag(shown.id, true)}
 						/>
 					{/key}
 				{:else if open.status === 'preparing' && open.answered > 0}
@@ -308,6 +320,10 @@
 	.count {
 		flex: none;
 		font-variant-numeric: tabular-nums;
+	}
+	.flags {
+		flex: none;
+		color: var(--dx-wrong-ink);
 	}
 	/* one reading column, the same width in the stage and the foot */
 	.col {

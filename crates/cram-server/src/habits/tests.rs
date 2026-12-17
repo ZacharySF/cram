@@ -90,6 +90,7 @@ async fn take(app: &Arc<App>, course: &Course, unit: &Unit, answers: &[(Question
         status: QuizStatus::Grading,
         questions: answers.iter().map(|(q, _)| q.clone()).collect(),
         plan: vec![],
+        flagged: Vec::new(),
         answers: answers
             .iter()
             .map(|(q, right)| Answer {
@@ -283,6 +284,7 @@ async fn a_surprise_question_counts_on_its_older_unit_and_a_miss_drops_it() {
         ask_confidence: false,
         ask_thinking: false,
         reply: None,
+        flagged: false,
     };
     let m = ChatMessage {
         id: new_id(),

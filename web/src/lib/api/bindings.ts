@@ -1729,6 +1729,11 @@ export type PrimingSession = {
 	 *  is here no other question can be answered.
 	 */
 	feedback: PrimingFeedback | null,
+	/**
+	 *  Questions flagged as wrong or unclear in this session, oldest first: never asked again; the flag can come off
+	 *  until the session ends.
+	 */
+	flagged: string[],
 	answered: number,
 	/**  Rough number of questions left, for "about 6 more". */
 	remainingEstimate: number,
@@ -1879,6 +1884,15 @@ export type Question = {
 	difficulty: number,
 };
 
+/**
+ *  `POST /api/quizzes/{id}/questions/{qid}/flag` (answers the quiz), `POST /api/widgets/{id}/flag` (the card's
+ *  message) and `POST /api/priming/{id}/questions/{qid}/flag` (the session): flag a question as wrong or unclear, or
+ *  take the flag back. A quiz's or a session's flags can change until it ends.
+ */
+export type QuestionFlag = {
+	flagged: boolean,
+};
+
 export type QuestionKind = "mcq" | "multiSelect" | "trueFalse" | "short" | "numeric" | "cloze" | "explain" | 
 /**  Multi-step problem, graded by an agent against a worked solution. */
 "problem";
@@ -1907,6 +1921,11 @@ export type Quiz = {
 	/**  An Auto quiz's plan, one point per question; empty while it is being planned, and for a quiz of a set count. */
 	plan?: PlannedQuestion[],
 	answers: Answer[],
+	/**
+	 *  Questions the learner flagged as wrong or unclear while taking it, by id: they don't count (not in the score,
+	 *  the levels, readiness or the cards from misses) and are never asked again. They can change until it's finished.
+	 */
+	flagged?: string[],
 	score: number | null,
 	passed: boolean | null,
 	createdAt: number,
@@ -2779,6 +2798,11 @@ export type Widget = {
 	answer?: number | null,
 	/**  Why the right choice is right, revealed once answered; '' when the tutor gave none. */
 	explanation?: string | null,
+	/**
+	 *  The learner flagged it as wrong or unclear once answered: it doesn't count toward levels or readiness, and no
+	 *  new one is made like it.
+	 */
+	flagged?: boolean,
 };
 
 export type WidgetKind = 

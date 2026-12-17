@@ -179,6 +179,7 @@ async fn quiz(
         status: QuizStatus::Ready,
         questions,
         plan: vec![],
+        flagged: Vec::new(),
         answers: vec![],
         score: None,
         passed: None,

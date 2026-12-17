@@ -414,6 +414,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                 config,
                 status: QuizStatus::Writing,
                 plan: Vec::new(),
+                flagged: Vec::new(),
                 questions: Vec::new(),
                 answers: Vec::new(),
                 score: None,
@@ -1283,6 +1284,11 @@ pub async fn answer(app: &AppRef, quiz_id: String, input: AnswerInput) -> ApiRes
                 // Sent twice (a double press): the first one stands.
                 return Ok((q.clone(), given.clone()));
             }
+            if !quiz::counts(&q, &input.question_id) {
+                return Err(ApiErr::conflict(
+                    "This question is flagged as wrong or unclear. Take the flag off to answer it.",
+                ));
+            }
             if q.config.ask_confidence && input.pass.is_none() && sure.is_none() {
                 return Err(ApiErr::bad("Set how sure you are, from 1 to 10, before checking."));
             }
@@ -1759,6 +1765,7 @@ mod tests {
             config,
             status: QuizStatus::Writing,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: Vec::new(),
             answers: Vec::new(),
             score: None,
@@ -1914,6 +1921,7 @@ mod tests {
             config,
             status: if started { QuizStatus::InProgress } else { QuizStatus::Ready },
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: questions.into_iter().map(|q| Question { unit_id: unit.id.clone(), ..q }).collect(),
             answers: answered
                 .iter()

@@ -972,6 +972,7 @@ fn apply(
             },
             status: QuizStatus::Ready,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: q
                 .questions
                 .iter()

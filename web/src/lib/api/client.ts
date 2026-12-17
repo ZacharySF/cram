@@ -48,6 +48,7 @@ import type {
 	LikeThis,
 	MadeQuestion,
 	Question,
+	QuestionFlag,
 	UnitLevel,
 	LearningCatalog,
 	LearningPatch,
@@ -213,6 +214,10 @@ export interface Api {
 	likeQuestion(quizId: string, questionId: string, body: LikeThis): Promise<Question>;
 	/** "New one like this" on a chat question card: resolves with the new card's message once it is asked. */
 	likeWidget(widgetId: string, body: LikeThis): Promise<ChatMessage>;
+	/** Flags a question of a quiz being taken as wrong or unclear, or takes the flag off: it doesn't count. */
+	flagQuestion(quizId: string, questionId: string, body: QuestionFlag): Promise<Quiz>;
+	/** Flags an answered chat question card as wrong or unclear, or takes the flag off. */
+	flagWidget(widgetId: string, body: QuestionFlag): Promise<ChatMessage>;
 	deleteQuiz(id: string): Promise<void>;
 	plan(courseId: string): Promise<Plan>;
 	insights(courseId: string): Promise<Insights>;
@@ -265,6 +270,8 @@ export interface Api {
 	nextPriming(id: string, body: PrimingNext): Promise<PrimingSession>;
 	/** "I'm struggling with this" on a question, or taking it back: its unit moves up the plan and the tutor starts there. */
 	strugglingPriming(id: string, body: StrugglingWith): Promise<PrimingSession>;
+	/** Flags the question on screen as wrong or unclear (never asked again; its unit is written again), or takes the flag off. */
+	flagPriming(id: string, questionId: string, body: QuestionFlag): Promise<PrimingSession>;
 	/** Self-sort, or correcting a unit's level before finishing. */
 	ratePriming(id: string, body: SelfRating): Promise<PrimingSession>;
 	/** Applies the priors, seeds Known cards and writes the Prove it quiz. */
@@ -588,6 +595,8 @@ export const http: Api = {
 	madeQuestions: (quizId) => call('GET', `/quizzes/${enc(quizId)}/made`),
 	likeQuestion: (quizId, questionId, b) => call('POST', `/quizzes/${enc(quizId)}/questions/${enc(questionId)}/like`, b),
 	likeWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/like`, b),
+	flagQuestion: (quizId, questionId, b) => call('POST', `/quizzes/${enc(quizId)}/questions/${enc(questionId)}/flag`, b),
+	flagWidget: (widgetId, b) => call('POST', `/widgets/${enc(widgetId)}/flag`, b),
 	deleteQuiz: (id) => call('DELETE', `/quizzes/${enc(id)}`),
 	plan: (courseId) => call('GET', `/courses/${enc(courseId)}/plan`),
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
@@ -630,6 +639,7 @@ export const http: Api = {
 	answerPriming: (id, b) => call('POST', `/priming/${enc(id)}/answer`, b),
 	nextPriming: (id, b) => call('POST', `/priming/${enc(id)}/next`, b),
 	strugglingPriming: (id, b) => call('POST', `/priming/${enc(id)}/struggling`, b),
+	flagPriming: (id, questionId, b) => call('POST', `/priming/${enc(id)}/questions/${enc(questionId)}/flag`, b),
 	ratePriming: (id, b) => call('POST', `/priming/${enc(id)}/rate`, b),
 	finishPriming: (id) => call('POST', `/priming/${enc(id)}/finish`),
 	abandonPriming: (id) => call('POST', `/priming/${enc(id)}/abandon`),

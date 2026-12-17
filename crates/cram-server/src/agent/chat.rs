@@ -595,6 +595,7 @@ async fn ask(app: &AppRef, live: &Arc<Live>, call_id: &str, v: Value) {
         ask_confidence: a.ask_confidence,
         ask_thinking: a.ask_thinking,
         reply: None,
+        flagged: false,
     };
     let mut m = message(&live.chat_id, Author::Agent, String::new());
     m.widget = Some(widget.clone());
@@ -1666,6 +1667,7 @@ mod tests {
             config: cram_core::quiz::default_config(QuizKind::Checkpoint, vec!["u".into()], &course),
             status: QuizStatus::Done,
             plan: Vec::new(),
+            flagged: Vec::new(),
             questions: vec![Question {
                 id: "q1".into(),
                 unit_id: "u".into(),

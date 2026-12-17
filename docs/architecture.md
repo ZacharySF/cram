@@ -297,6 +297,7 @@ for, so it adapts by itself.
 | POST `/units/:id/level/quiz` | → `Quiz`: "Quiz me", five questions written at the unit's next step |
 | GET `/quizzes/:id/made` | → `MadeQuestion[]`: which questions CRAM made (twin or New one like this), at which step and which way |
 | POST `/quizzes/:id/questions/:qid/like`, POST `/widgets/:id/like` | `LikeThis {way: same \| harder \| combo \| exam}` → `Question` / `ChatMessage`: New one like this, answered once it is taken from the spares or made and checked, then put after the question (quiz, progress as `QuizProgress`) or asked as a new card (chat) |
+| POST `/quizzes/:id/questions/:qid/flag`, POST `/widgets/:id/flag`, POST `/priming/:id/questions/:qid/flag` | `QuestionFlag` (`flagged`) → `Quiz` / `ChatMessage` / `PrimingSession`: Flag: wrong or unclear, or Unflag (see "Flagged questions" below) |
 | GET `/courses/:id/plan` | → `Plan` |
 | GET `/courses/:id/insights` | → `Insights` |
 | PUT `/units/:id/flag` | `UnitFlagPatch` → `Unit` (Must cover / Not on my exam) |
@@ -344,6 +345,30 @@ links, in a separate `links.json`; readers accept 1 and 2 and an older CRAM says
 `cram-core::share` merge rules and the share service at `cram.songseeker.cc` (`share/`) are specified in
 [sharing.md](sharing.md). So are the optional account routes (`/account…`, `/auth/start|status|signout`,
 `/profile/…`, `/users/:id`, `/friends…` with invites and blocks, `/inbox…`, `/courses/:id/send`).
+
+### Flagged questions
+
+The ⋯ at the top right of a question (a quiz question, an answered chat question card, the Find what you know question
+on screen) holds **Flag: wrong or unclear**, beside "I'm struggling with this", which stays the learner's own signal
+about a unit. A flag says the question is bad (`flags.rs`, `QuestionFlag`, migration 040):
+
+- **It doesn't count.** A quiz's flagged questions (`Quiz.flagged`) are left out of its score and pass
+  (`cram_core::quiz::counts`), its level first tries, readiness, insights, the tutor's latest-quiz results and the
+  cards made from sure misses. A flagged chat card (`Widget.flagged`) loses its level first try (and the twins it
+  queued) and is no tutor check for readiness. In Find what you know the answer on screen is dropped before it counts.
+- **It is never asked again.** A flagged quiz question can't be answered while flagged, is skipped when the quiz
+  resumes, gets no twin and no "New one like this", and stays on its unit's seen list. A flagged bank question
+  (`priming_questions.flagged_in`) is never asked in any session.
+- **It is replaced where CRAM writes its own.** Find what you know rewrites the unit's unasked questions when the
+  session still needs the unit and an agent can write, the writer shown the flagged ones as what not to write; a
+  flagged twin is dropped so its miss gets a fresh one. In a quiz the question stays in place, marked, and the results
+  say how many were flagged.
+- **It can come off** until the quiz is finished or the session ends (a chat card's flag any time). Taking a chat
+  card's flag off records its answer again.
+
+Right and wrong answers are marked by fixed hues in every look (`--dx-right` purple, `--dx-wrong` orange, with `-ink`
+text variants in `lab.css`), never derived from the accent, and always with a second cue: a right choice is solid with
+a check, a wrong pick dashed with a cross.
 
 ### Accounts are optional
 

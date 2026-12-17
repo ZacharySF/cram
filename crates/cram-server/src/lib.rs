@@ -10,6 +10,7 @@ mod chat_images;
 mod cram;
 mod db;
 mod error;
+mod flags;
 mod guard;
 mod habits;
 mod hear;

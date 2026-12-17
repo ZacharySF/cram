@@ -273,6 +273,7 @@ impl Local {
                 },
                 status: QuizStatus::Ready,
                 plan: Vec::new(),
+                flagged: Vec::new(),
                 questions,
                 answers: vec![],
                 score: None,
@@ -439,6 +440,7 @@ fn sharer() -> Local {
         },
         status: QuizStatus::Done,
         plan: Vec::new(),
+        flagged: Vec::new(),
         questions: vec![question("q1", "a")],
         answers: vec![Answer {
             question_id: "q1".into(),

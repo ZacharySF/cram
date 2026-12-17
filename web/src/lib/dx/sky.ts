@@ -272,8 +272,8 @@ export function paintStars(period: number, extra: number, h: number, depth: 1 | 
 	return d;
 }
 
-/** How often a shooting star crosses: a wait drawn between these, in ms. */
-export const SHOOTING = { minWait: 120_000, maxWait: 300_000 } as const;
+/** How often a shooting star crosses: a wait drawn between these, in ms (one every two minutes or so). */
+export const SHOOTING = { minWait: 60_000, maxWait: 180_000 } as const;
 
 /**
  * Shooting star `n` of the sky seeded `seed`: it starts `wait` ms after the one before (or after the sky appears),
@@ -290,6 +290,11 @@ export function shootingStar(seed: number, n: number): { wait: number; x: number
 	const travel = 0.18 + 0.14 * next();
 	const ms = 600 + 500 * next();
 	return { wait, x, y, dx: side * Math.cos(angle) * travel, dy: Math.sin(angle) * travel, ms };
+}
+
+/** The colour shooting star `n` is drawn in: the theme's accent and its chat colour by turns. */
+export function shootingInk(n: number, c: SkyColours): Rgb {
+	return n % 2 === 0 ? c.accent : c.chat;
 }
 
 /**

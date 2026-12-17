@@ -576,10 +576,7 @@ async fn linked(app: &Arc<App>, course: &Course, title: &str, to: &Unit, builds_
         .expect("unit");
     let (from, until) = if builds_on { (unit.id.clone(), to.id.clone()) } else { (to.id.clone(), unit.id.clone()) };
     let cid = course.id.clone();
-    app.db
-        .call(move |c| db::insert_prereq(c, &cid, &Prereq { from, to: until }))
-        .await
-        .expect("prereq");
+    app.db.call(move |c| db::insert_prereq(c, &cid, &Prereq { from, to: until })).await.expect("prereq");
     unit
 }
 
@@ -644,13 +641,27 @@ async fn spares_fill_a_studied_unit_and_are_served_at_once_then_refilled() {
     assert!(same.prompt.starts_with("Spare 0 at step 1"), "the oldest spare: {}", same.prompt);
     let Json(harder) = like("harder").await.expect("the harder spare");
     assert!(harder.prompt.contains("at step 2"), "{}", harder.prompt);
-    let quiz_now = app.db.call({ let id = open.id.clone(); move |c| db::quiz(c, &id) }).await.expect("quiz");
+    let quiz_now = app
+        .db
+        .call({
+            let id = open.id.clone();
+            move |c| db::quiz(c, &id)
+        })
+        .await
+        .expect("quiz");
     let ids: Vec<&str> = quiz_now.questions.iter().map(|q| q.id.as_str()).collect();
     assert_eq!(ids, vec![open.questions[0].id.as_str(), harder.id.as_str(), same.id.as_str()]);
     let Json(made_in) = made_questions(State(Arc::clone(&app)), Path(open.id.clone())).await.expect("made");
     let ways: Vec<(u8, LikeWay)> = made_in.iter().map(|m| (m.level, m.way)).collect();
     assert_eq!(ways, vec![(2, LikeWay::Harder), (1, LikeWay::Same)]);
-    let seen = app.db.call({ let u = unit.id.clone(); move |c| seen(c, &u) }).await.expect("seen");
+    let seen = app
+        .db
+        .call({
+            let u = unit.id.clone();
+            move |c| seen(c, &u)
+        })
+        .await
+        .expect("seen");
     assert!(cram_core::levels::repeats(&same.prompt, &seen), "a served spare goes on the seen list");
 
     // the pool has room again: the next spare refills step 1, then step 2
@@ -711,8 +722,13 @@ async fn a_failed_spare_waits_a_day_and_a_spare_seen_since_is_thrown_away() {
     assert_eq!(next(&app).await, Some((unit.id.clone(), 2)), "step 1 waits; step 2 is still filled");
     let made = fill(&app).await;
     assert_eq!(made, vec![(unit.id.clone(), 2)]);
-    sql(&app, "UPDATE level_spares SET created_at = ?2 WHERE unit_id = ?1 AND status = 'dropped'", &unit.id, now_ms() - DAY - 1)
-        .await;
+    sql(
+        &app,
+        "UPDATE level_spares SET created_at = ?2 WHERE unit_id = ?1 AND status = 'dropped'",
+        &unit.id,
+        now_ms() - DAY - 1,
+    )
+    .await;
     assert_eq!(next(&app).await, Some((unit.id.clone(), 1)), "a day later it is tried again");
 
     // a spare that a quiz has asked since (now on the seen list) is never served
@@ -880,10 +896,8 @@ fn stubbed() -> (Arc<App>, std::path::PathBuf) {
 
 /// The stand-in's tool calls for one part, each `{"toolName": …, "arguments": …}` without its braces.
 fn script(bin: &std::path::Path, part: &str, calls: &[(&str, Value)]) {
-    let lines: Vec<String> = calls
-        .iter()
-        .map(|(tool, args)| format!("\"toolName\":\"{tool}\",\"arguments\":{args}"))
-        .collect();
+    let lines: Vec<String> =
+        calls.iter().map(|(tool, args)| format!("\"toolName\":\"{tool}\",\"arguments\":{args}")).collect();
     std::fs::write(bin.join(format!("{part}.jsonl")), lines.join("\n") + "\n").expect("calls");
 }
 
@@ -913,7 +927,11 @@ async fn a_combo_is_made_live_by_agents_and_checked_by_a_blind_solver() {
             ("submit_question", draft("A circle x² + y² = 169 traced as x = 5cos t: find dy/dx at (5, 12).")),
         ],
     );
-    script(&bin, "solver", &[("submit_solution", json!({ "answer": "3" })), ("submit_solution", json!({ "answer": "0" }))]);
+    script(
+        &bin,
+        "solver",
+        &[("submit_solution", json!({ "answer": "3" })), ("submit_solution", json!({ "answer": "0" }))],
+    );
     let body: LikeThis = serde_json::from_value(json!({ "way": "combo" })).expect("LikeThis");
     let Json(made) = like_in_quiz(State(Arc::clone(&app)), Path((quiz.id.clone(), base.id.clone())), Json(body))
         .await
@@ -960,10 +978,7 @@ async fn the_tutor_asks_a_checked_question_and_hears_the_answer() {
     let card = wait_for(|| {
         let (app, id) = (Arc::clone(&app), chat.id.clone());
         async move {
-            app.db
-                .call(move |c| Ok(db::messages(c, &id)?.into_iter().find_map(|m| m.widget)))
-                .await
-                .expect("messages")
+            app.db.call(move |c| Ok(db::messages(c, &id)?.into_iter().find_map(|m| m.widget))).await.expect("messages")
         }
     })
     .await;
@@ -990,7 +1005,11 @@ async fn the_tutor_asks_a_checked_question_and_hears_the_answer() {
     let uid = unit.id.clone();
     let demand: u8 = app
         .db
-        .call(move |c| Ok(c.query_row("SELECT demand FROM level_tries WHERE unit_id = ?1 AND source = 'chat'", [uid], |r| r.get(0))?))
+        .call(move |c| {
+            Ok(c.query_row("SELECT demand FROM level_tries WHERE unit_id = ?1 AND source = 'chat'", [uid], |r| {
+                r.get(0)
+            })?)
+        })
         .await
         .expect("try");
     assert_eq!(demand, 1);

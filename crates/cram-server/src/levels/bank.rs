@@ -218,7 +218,10 @@ pub async fn tutor_question(app: &AppRef, chat_id: &str, course_id: &str, v: Val
             let kinds = if typed { vec![QuestionKind::Short, QuestionKind::Numeric] } else { vec![QuestionKind::Mcq] };
             let at = (standing(c, &unit.id)?.level + 1).min(rule::TOP);
             let level = bank::level_for(way, at);
-            Ok((brief(c, &unit.id, base, level, way, kinds)?, if typed { WidgetKind::Text } else { WidgetKind::Choice }))
+            Ok((
+                brief(c, &unit.id, base, level, way, kinds)?,
+                if typed { WidgetKind::Text } else { WidgetKind::Choice },
+            ))
         })
         .await
         .map_err(|e| e.message)?;

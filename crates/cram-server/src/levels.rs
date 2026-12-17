@@ -165,18 +165,7 @@ fn insert_made(
     c.execute(
         "INSERT INTO level_twins (id, unit_id, level, root, base_json, question_json, status, not_before, created_at, \
          way) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            id,
-            unit_id,
-            level,
-            root,
-            json(base),
-            question.map(json),
-            status,
-            not_before,
-            now_ms(),
-            db::enc(&way)
-        ],
+        params![id, unit_id, level, root, json(base), question.map(json), status, not_before, now_ms(), db::enc(&way)],
     )?;
     Ok(())
 }
@@ -636,7 +625,7 @@ fn requeue_dropped(c: &Connection) -> ApiResult<()> {
 
 /// What the background maker does next: the oldest queued twin, else the next spare.
 enum Job {
-    Twin(Made, Id),
+    Twin(Box<Made>, Id),
     Spare { unit_id: Id, level: u8, course_id: Id },
 }
 
@@ -650,7 +639,7 @@ impl Job {
 
 fn next_job(c: &Connection) -> ApiResult<Option<Job>> {
     if let Some((twin, course_id)) = next_queued(c)? {
-        return Ok(Some(Job::Twin(twin, course_id)));
+        return Ok(Some(Job::Twin(Box::new(twin), course_id)));
     }
     Ok(bank::next_spare(c, now_ms())?.map(|(unit_id, level, course_id)| Job::Spare { unit_id, level, course_id }))
 }
@@ -696,7 +685,7 @@ pub fn kick(app: &AppRef) {
             let course_id = job.course_id().to_owned();
             match job {
                 Job::Twin(twin, _) => {
-                    make_twin(&app, twin, &course_id).await;
+                    make_twin(&app, *twin, &course_id).await;
                     app.emit(Event::GraphChanged { course_id });
                 }
                 Job::Spare { unit_id, level, .. } => bank::make_spare(&app, unit_id, level, &course_id).await,

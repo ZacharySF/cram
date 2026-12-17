@@ -453,7 +453,8 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
                 }
             }
             Frame::ToolStart { call_id, name, args } => {
-                if !tools::GUIDE_TOOLS.contains(&name.as_str()) {
+                // host tools say what they did themselves; this line is for omp's built-in ones
+                if !tools::GUIDE_TOOLS.contains(&name.as_str()) && !tools::TUTOR_TOOLS.contains(&name.as_str()) {
                     lock(&live.st).tool_starts.insert(call_id, (name, args));
                 }
             }

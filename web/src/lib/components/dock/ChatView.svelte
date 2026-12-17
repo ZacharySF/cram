@@ -387,16 +387,22 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
 	}
-	/* your side of the chat: a bubble in the chat colour (Profile → Look; the accent unless chosen), its corner by you
-	   squared; mixed in oklab so the panes' own hue never bends it */
+	/* your side of the chat: a prompt line, a › in the chat colour (Profile → Look) before your words, no bubble */
 	.you {
-		justify-self: end;
-		max-inline-size: 78%;
-		padding: 9px 14px;
-		border-radius: 12px 12px 3px 12px;
-		background: color-mix(in oklab, var(--dx-chat) 18%, var(--dx-pane-2));
-		border: 1px solid color-mix(in oklab, var(--dx-chat) 45%, transparent);
+		position: relative;
+		padding-inline-start: 20px;
+		font-family: var(--dx-mono);
+		font-size: 14px;
 		color: var(--dx-ink);
+	}
+	.you::before {
+		content: '›';
+		position: absolute;
+		inset-inline-start: 2px;
+		font-weight: 600;
+		font-size: 17px;
+		line-height: 1.3;
+		color: var(--dx-chat);
 	}
 	.you :global(p:first-child) {
 		margin-block-start: 0;
@@ -507,9 +513,6 @@
 		.log {
 			--top: 16px;
 			font-size: 15.5px;
-		}
-		.you {
-			max-inline-size: 88%;
 		}
 	}
 </style>

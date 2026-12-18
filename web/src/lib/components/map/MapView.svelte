@@ -24,7 +24,7 @@
 	import { studyRoute } from './route.ts';
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
 	import { labelSweep, moduleHues } from './hues.ts';
-	import { glowCovers, glowGrid, type GlowGrid, type GlowJob } from './glow.ts';
+	import { glowCovers, glowGrid, glowPlace, type GlowGrid, type GlowJob } from './glow.ts';
 	import { levelFill, statusFill } from './fills.ts';
 
 	/**
@@ -83,13 +83,18 @@
 	let tx = $state(0);
 	let ty = $state(0);
 
-	// The module glows, in their label colours, are baked by a worker (glow.worker.ts) into a bitmap that sits in the
-	// world: panning, zooming and the zoom's glide only move and scale it. A new bake is asked for when the modules or
-	// colours change (while a card is dragged, a few times a second), a moment after the zoom settles (so its dots are
-	// whole device pixels again), and when a pan nears the edge of the bake.
+	// The module glows, in their label colours, are baked by a worker (glow.worker.ts) into a bitmap that sits under the
+	// world, moved with it on whole device pixels and unscaled at the zoom it was baked for (glowPlace), so no browser
+	// resamples (and so dims) its dots while the map is dragged; panning, zooming and the zoom's glide only move and
+	// scale it. A new bake is asked for when the modules or colours change (while a card is dragged, a few times a
+	// second), a moment after the zoom settles (after the glide, when there is one), and when a pan has used half the
+	// bake's margin. A new bake replaces the old in the same frame, never through the glide's transition.
 	let glowCanvas = $state<HTMLCanvasElement>();
 	let glowAt = $state<GlowGrid | null>(null);
 	let glowWorker = $state<Worker | null>(null);
+	/** a bake just swapped in: shown where it belongs at once, not glided there */
+	let glowSwap = $state(false);
+	const glowShown = $derived(glowAt && glowPlace(glowAt, { k, tx, ty }, ratio));
 	$effect(() => {
 		const el = glowCanvas;
 		if (!el) return;
@@ -104,6 +109,9 @@
 			}
 			out.transferFromImageBitmap(bitmap);
 			glowAt = grid;
+			glowSwap = true;
+			// a frame's styles are worked out after its animation frame callbacks: wait one whole frame with the glide off
+			requestAnimationFrame(() => requestAnimationFrame(() => (glowSwap = false)));
 		};
 		glowWorker = w;
 		return () => {
@@ -137,7 +145,8 @@
 			return () => clearTimeout(id);
 		}
 		if (baked.zoom !== zoom) {
-			const id = setTimeout(bake, 160);
+			// after the zoom's glide, so the new bake never lands in the middle of it
+			const id = setTimeout(bake, animate ? 420 : 160);
 			return () => clearTimeout(id);
 		}
 		if (!glowCovers(baked.grid, view, bounds)) bake();
@@ -435,16 +444,15 @@
 	aria-label="Unit map, prerequisites above what they unlock. Tab through units; Enter opens one, Shift+Enter selects it. Arrow keys and Page Up/Down scroll, plus and minus zoom, 0 fits."
 	tabindex="0"
 >
+	<div
+		class="glow"
+		class:animate={animate && !glowSwap}
+		aria-hidden="true"
+		style:transform={glowShown ? `translate(${glowShown.x}px, ${glowShown.y}px) scale(${glowShown.scale})` : undefined}
+	>
+		<canvas bind:this={glowCanvas} style:width={`${glowShown?.w ?? 0}px`} style:height={`${glowShown?.h ?? 0}px`}></canvas>
+	</div>
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
-		<canvas
-			class="glow"
-			aria-hidden="true"
-			bind:this={glowCanvas}
-			style:left={`${glowAt?.x ?? 0}px`}
-			style:top={`${glowAt?.y ?? 0}px`}
-			style:width={`${glowAt ? glowAt.w * glowAt.dot : 0}px`}
-			style:height={`${glowAt ? glowAt.h * glowAt.dot : 0}px`}
-		></canvas>
 		<svg class="lines" style:left={`${L.bounds.x - 40}px`} style:top={`${L.bounds.y - 40}px`} width={L.bounds.w + 80} height={L.bounds.h + 80} viewBox={`${L.bounds.x - 40} ${L.bounds.y - 40} ${L.bounds.w + 80} ${L.bounds.h + 80}`}>
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
@@ -657,7 +665,8 @@
 		transform-origin: 0 0;
 		will-change: transform;
 	}
-	.world.animate {
+	.world.animate,
+	.glow.animate {
 		transition: transform 380ms var(--dx-ease);
 	}
 	.lines {
@@ -666,7 +675,13 @@
 	}
 	.glow {
 		position: absolute;
+		inset-block-start: 0;
+		inset-inline-start: 0;
+		transform-origin: 0 0;
 		pointer-events: none;
+	}
+	.glow canvas {
+		display: block;
 		image-rendering: pixelated;
 	}
 	.module {

@@ -1,29 +1,31 @@
 /**
- * A small black hole in the night sky (Sky.svelte), drawn like Saturn (saturn.ts) and kept pure so it can be tested:
- * where it sits, what a sight line through each dot meets as the hole bends it, and how its disk looks at any moment
- * of its turn, all in the sky's dither and the look's colours. blackhole.worker.ts paints it off the main thread.
+ * A black hole in the night sky (Sky.svelte), drawn like Saturn (saturn.ts) and kept pure so it can be tested: where
+ * it sits, what a sight line through each dot meets as the hole bends it, and how its disk looks at any moment of its
+ * turn, all in the sky's dither and the look's colours. blackhole.worker.ts paints it off the main thread.
  *
  * The model, in the hole's own units (its mass, M = 1): a Schwarzschild hole whose sight lines are traced as light
- * bends round it. A ray that passes within `B_C` (3√3) of the centre falls in, so the hole shows as a disc that dark,
- * its shadow, `B_C` across in the sky; rays that just miss it wind round before they leave, a thin bright photon ring
- * hugging the shadow. A thin accretion disk from `DISK.inner` (the innermost stable orbit, 6) to `DISK.outer` lies
- * nearly edge-on, open toward us by `DISK.tilt`, turned up to the right by `DISK.roll`. Its near half crosses in front
- * of the shadow as a thin band; its far half, behind the hole, is bent up over the shadow into a broad halo and, by
- * rays that pass under the hole, into a thinner arc beneath it, as in the film Interstellar.
+ * bends round it. A ray that passes within `B_C` (3√3) of the centre falls in, so the hole shows as a black disc that
+ * size, its shadow; rays that only just miss it wind round before they leave, a crisp photon ring hugging the shadow,
+ * the brightest thing in it. A thin accretion disk from `DISK.inner` (the innermost stable orbit, 6) to `DISK.outer`
+ * lies nearly edge-on, open toward us by `DISK.tilt`. Its near half crosses in front of the shadow's lower part as a
+ * wide band reaching well past it on both sides; its far half, behind the hole, is bent up over the shadow into a thick
+ * halo that meets the band at both ends, and by the rays that pass under the hole into a thinner arc beneath it: the
+ * look of Gargantua in the film Interstellar.
  *
  * Each ray is traced once per model: the orbit equation of light, u'' + u = 3u² (u the inverse radius), along the
- * plane the ray turns in, from the viewer in, noting where it first and second crosses the disk's plane and whether it
- * falls in. Where the disk is crossed, the gas there is on a circular orbit, its side coming toward us (the left,
- * `DISK.toward`) brighter and hotter (Doppler beaming) and all of it dimmed by climbing out of the hole's pull. The hot
- * inner edge leans to the ink, the disk's body to the look's sweep, its cooler outer parts and the side going away to
- * the end of the sweep.
+ * plane the ray turns in, from the viewer in, through its first three crossings of the disk's plane or until it falls
+ * in or leaves. The first crossing that lands on the disk is what the dot shows. The gas there is on a circular orbit:
+ * hottest and brightest at the disk's inner edge, cooling and dimming gently outward through brighter and darker
+ * ringlets; the side coming toward us (the left) brighter and whiter than the side going away (Doppler beaming), all of
+ * it dimmed a little climbing out of the hole's pull. Its colour runs by heat through the look: the ink at the white-hot
+ * inner edge, then a1, then a2, the last of the sweep (a3) only tinting the faint outer rim.
  *
  * The disk turns (`SWIRL`), its inner orbits faster, as Kepler has it. As on Saturn's rings, each orbit is cut into
- * cells about a dot long carrying its clumps and streaks, repeating `SPIN` times round, and a dot shows the blend of
- * the two cells it lies between; the dither holds still on screen, so as the clumps drift by a few dots change at a
+ * cells about a dot long carrying its streaks and hot clumps, repeating `SPIN` times round, and a dot shows the blend of
+ * the two cells it lies between; the dither holds still on screen, so as the streaks swirl by a few dots change at a
  * time, steadily, and nothing blinks.
  */
-import { saturnPlace } from './saturn.ts';
+import { grain, noise, saturnPlace } from './saturn.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
 
 /** The radius of the shadow, in M: rays closer to the centre than this fall in. */
@@ -31,55 +33,28 @@ const B_C = 3 * Math.sqrt(3);
 
 const DISK = {
 	/** how far it opens toward us, in radians */
-	tilt: 0.2,
+	tilt: 0.18,
 	/** how far its long axis turns up to the right, in radians */
-	roll: 0.07,
+	roll: 0.05,
 	/** its inner and outer edges, in M */
 	inner: 6,
-	outer: 15,
-	/** the side of it coming toward us */
-	toward: 'left' as const
+	outer: 16.5
 };
 
 /** How fast the disk turns: its inner edge moves `dotsPerSecond`, the rest slower as the orbits widen. */
 export const SWIRL = { dotsPerSecond: 7 } as const;
 
-/** Each orbit's clumps repeat every 1/SPIN of the way round. */
-const SPIN = 7;
+/** Each orbit's streaks repeat every 1/SPIN of the way round. */
+const SPIN = 6;
 
 /** How far it reaches from its centre across (`w`) and up (`h`), in shadow radii, traced once and rounded up a little
  * (blackhole.test.ts checks every painted dot lies inside). */
-const REACH = { w: 3.16, h: 2.06 };
+const REACH = { w: 3.4, h: 2.1 };
 
 const sT = Math.sin(DISK.tilt);
 const cT = Math.cos(DISK.tilt);
 const sR = Math.sin(DISK.roll);
 const cR = Math.cos(DISK.roll);
-
-/** A dither threshold or noise value at (`x`, `y`), 0 ≤ t < 1, hashed per point and well mixed both ways (Saturn's). */
-function grain(x: number, y: number, seed: number) {
-	let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y + 0x3c6ef372, 0x165667b1) ^ seed;
-	h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-	h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-/** Smooth value noise around 0.5 at (`x`, `y`) in lattice units, repeating every `period` along x. */
-function noise(x: number, y: number, period: number, seed: number) {
-	const xi = Math.floor(x);
-	const yi = Math.floor(y);
-	const u = x - xi;
-	const v = y - yi;
-	const su = u * u * (3 - 2 * u);
-	const sv = v * v * (3 - 2 * v);
-	const x0 = ((xi % period) + period) % period;
-	const x1 = (x0 + 1) % period;
-	const a = grain(x0, yi, seed);
-	const b = grain(x1, yi, seed);
-	const c = grain(x0, yi + 1, seed);
-	const e = grain(x1, yi + 1, seed);
-	return a + (b - a) * su + (c - a) * sv + (a - b - c + e) * su * sv;
-}
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (a: number, b: number, v: number) => {
@@ -88,13 +63,14 @@ const smooth = (a: number, b: number, v: number) => {
 };
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
-/** Where a sight line crosses the disk: the radius, the angle round it, and the light's shift `g` (above 1 bluer and
- * brighter, below 1 redder and dimmer) from the gas's motion and the hole's pull. */
-type DiskHit = { r: number; theta: number; g: number };
+/** Where a sight line crosses the disk: the radius, the angle round it, the light's shift `g` (above 1 bluer and
+ * brighter, below 1 redder and dimmer) from the gas's motion and the hole's pull, and whether the ray had already
+ * crossed the disk's plane once, wound round behind the hole. */
+type DiskHit = { r: number; theta: number; g: number; behind: boolean };
 
-/** What one sight line meets: whether it falls into the hole, the first place it crosses the disk (null if it misses
- * it), and whether it skims the photon sphere on its way out, winding round the hole. */
-type HoleHit = { falls: boolean; disk: DiskHit | null; ring: boolean };
+/** What one sight line meets: whether it falls into the hole, and the first place it crosses the disk (null if it
+ * misses it). */
+type HoleHit = { falls: boolean; disk: DiskHit | null };
 
 /** The orbit equation of light, u'' = 3u² − u, one fourth-order Runge-Kutta step of `h` from (u, u'). */
 function step(u: number, w: number, h: number): [number, number] {
@@ -121,11 +97,11 @@ function blackHoleAt(X: number, Y: number): HoleHit {
 	const a = X * cR + Y * sR;
 	const v = -X * sR + Y * cR;
 	const b = Math.hypot(a, v);
-	if (b === 0) return { falls: true, disk: null, ring: false };
+	if (b === 0) return { falls: true, disk: null };
 	const ea = a / b;
 	const ev = v / b;
-	// the ray turns in the plane of the line of sight o and the screen direction e; at an angle psi round from o
-	// it is at r (cos psi o + sin psi e), and crosses the disk where that is square to the disk's axis
+	// the ray turns in the plane of the line of sight o and the screen direction e; at an angle psi round from o it is
+	// at r (cos psi o + sin psi e), and crosses the disk where that is square to the disk's axis
 	// n = (0, cos tilt, sin tilt), every half turn from psi0
 	let psi0 = Math.atan2(-sT, ev * cT);
 	if (psi0 <= 0) psi0 += Math.PI;
@@ -136,32 +112,31 @@ function blackHoleAt(X: number, Y: number): HoleHit {
 	let disk: DiskHit | null = null;
 	let crossings = 0;
 	while (psi < 4 * Math.PI) {
-		while (!disk && crossings < 2 && cross <= psi + H) {
+		while (!disk && crossings < 3 && cross <= psi + H) {
 			const [cu, cw] = step(u, w, cross - psi);
 			crossings++;
 			if (cu > 0) {
 				const r = 1 / cu;
-				if (r >= DISK.inner && r <= DISK.outer) disk = hitAt(r, cw, cross, ea, ev);
+				if (r >= DISK.inner && r <= DISK.outer) disk = { ...hitAt(r, cw, cross, ea, ev), behind: crossings > 1 };
 			}
 			cross += Math.PI;
 		}
 		[u, w] = step(u, w, H);
 		psi += H;
-		if (u > 0.5) return { falls: true, disk, ring: false };
-		if (u < 0) return { falls: false, disk, ring: false };
+		if (u > 0.5) return { falls: true, disk };
+		if (u < 0) return { falls: false, disk };
 	}
-	return { falls: false, disk, ring: true };
+	return { falls: false, disk };
 }
 
 /** The disk where a ray crosses it at `r`, its u' `w`, `psi` round the hole in the plane of (`ea`, `ev`) on screen. */
-function hitAt(r: number, w: number, psi: number, ea: number, ev: number): DiskHit {
+function hitAt(r: number, w: number, psi: number, ea: number, ev: number): Omit<DiskHit, 'behind'> {
 	const s = Math.sin(psi);
 	const c = Math.cos(psi);
 	// where: in screen axes (a, v, z toward the viewer), then on the disk, along its long axis and toward the viewer
-	const pa = r * s * ea;
 	const pv = r * s * ev;
 	const pz = r * c;
-	const theta = Math.atan2(-pv * sT + pz * cT, pa);
+	const theta = Math.atan2(-pv * sT + pz * cT, r * s * ea);
 	// the way the light leaves toward us, against the way the ray was traced: r' = -w r²
 	const dr = -w * r * r;
 	let ka = -(dr * s * ea + r * c * ea);
@@ -172,9 +147,7 @@ function hitAt(r: number, w: number, psi: number, ea: number, ev: number): DiskH
 	kv /= kl;
 	kz /= kl;
 	// the gas goes round so that its left side comes toward us: along sin(theta) d1 − cos(theta) d2
-	const st = Math.sin(theta);
-	const ct = Math.cos(theta);
-	const along = st * ka - ct * (-kv * sT + kz * cT);
+	const along = Math.sin(theta) * ka - Math.cos(theta) * (-kv * sT + kz * cT);
 	// its speed as a still observer there sees it, and the shift of its light on its way to us
 	const speed = Math.sqrt(1 / (r - 2));
 	const g = (Math.sqrt(1 - 2 / r) * Math.sqrt(1 - speed * speed)) / (1 - speed * along);
@@ -186,14 +159,14 @@ export function blackHoleExtent(r: number): { w: number; h: number } {
 	return { w: REACH.w * r, h: REACH.h * r };
 }
 
-/** Where the black hole sits in a `W` × `H` window, in CSS px: its centre (`x`, `y`) up in the far left of the sky,
- * across from Saturn, in the margin the pages' columns leave in a wide window, and its shadow's radius `r`, about a
- * fifth of Saturn's planet's; none in a window too small for it to stay out of the page's way. */
+/** Where the black hole sits in a `W` × `H` window, in CSS px: its centre (`x`, `y`) down in the bottom left of the
+ * sky, across from Saturn, in the margin a wide window leaves beside the pages' columns, and its shadow's radius `r`,
+ * a little over a third of Saturn's planet's; none in a window too small for it to stay out of the page's way. */
 export function blackHolePlace(W: number, H: number): { x: number; y: number; r: number } | null {
 	if (Math.min(W, H) < 600) return null;
-	const r = 0.22 * saturnPlace(W, H).r;
+	const r = 0.38 * saturnPlace(W, H).r;
 	const e = blackHoleExtent(r);
-	return { x: Math.max(e.w + 0.02 * W, 0.07 * W), y: Math.max(e.h + 0.04 * H, 0.2 * H), r };
+	return { x: Math.max(e.w + 0.025 * W, 0.075 * W), y: H - Math.max(e.h + 0.05 * H, 0.16 * H), r };
 }
 
 /** The black hole's frame as blackhole.worker.ts paints it: `w` × `h` dots, its centre at (`cx`, `cy`). */
@@ -204,8 +177,21 @@ export type BlackHoleFrame = { w: number; h: number; cx: number; cy: number };
 export type BlackHoleModel = BlackHoleFrame & { paint: (ms: number, out: Uint8ClampedArray) => void };
 
 /**
+ * The disk's light at `r` M from the centre before beaming, 0 to about 1.3: sharp at the inner edge and brightest just
+ * outside it, dimming gently outward through brighter and darker ringlets and a narrow gap, fading at the outer edge.
+ */
+function diskGlow(r: number, seed: number): number {
+	const edge = smooth(DISK.inner, DISK.inner + 0.35, r) * (1 + 0.35 * Math.exp(-(((r - 6.7) / 0.7) ** 2)));
+	const fall = (DISK.inner / r) ** 0.55;
+	const rim = 1 - smooth(DISK.outer - 3, DISK.outer, r);
+	const ringlets = 1 + 0.5 * (0.6 * noise(r * 2.2, 0.5, 1 << 20, seed + 31) + 0.4 * noise(r * 5.5, 0.5, 1 << 20, seed + 32) - 0.5);
+	const gap = 1 - 0.55 * Math.exp(-(((r - 12.6) / 0.4) ** 2));
+	return edge * fall * rim * ringlets * gap;
+}
+
+/**
  * Everything about a black hole whose shadow is `Rs` dots across that holds still while its disk turns, worked out
- * once: the frame, what each dot sees, and the disk's cells with their clumps and dither thresholds. `paint` puts it
+ * once: the frame, what each dot sees, and the disk's cells with their streaks and dither thresholds. `paint` puts it
  * as it is `ms` into its turn into `out`, `w` × `h` dots.
  */
 export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): BlackHoleModel {
@@ -216,12 +202,12 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 	const cy = h / 2;
 	// dots per M
 	const s = Rs / B_C;
+	const TAU = 2 * Math.PI;
 
 	// the disk's orbits a dot apart, each cut into cells about a dot long, repeating `SPIN` times round
 	const nRing = Math.max(1, Math.ceil((DISK.outer - DISK.inner) * s));
 	const ring: { at: number; around: number; period: number; r: number; turn: number }[] = [];
 	let cells = 0;
-	const TAU = 2 * Math.PI;
 	// how far round the inner edge turns each ms, in radians, and each orbit as Kepler has it, slower further out
 	const innerTurn = SWIRL.dotsPerSecond / (DISK.inner * s) / 1000;
 	for (let i = 0; i < nRing; i++) {
@@ -230,22 +216,21 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 		ring.push({ at: cells, around: period * SPIN, period, r, turn: innerTurn * (DISK.inner / r) ** 1.5 });
 		cells += period;
 	}
+	// each cell's gas: streaks drawn out along the orbit, and hot clumps that whiten it
 	const tex = new Float32Array(cells);
 	for (const row of ring)
 		for (let a = 0; a < row.period; a++) {
 			const x = (a + 0.5) / row.period;
-			// clumps of gas drawn out into streaks along the orbit
-			const clump = 0.6 * noise(x * 4, row.r * s * 0.45, 4, seed + 21) + 0.4 * noise(x * 11, row.r * s * 0.9, 11, seed + 22);
-			tex[row.at + a] = 0.7 + 0.9 * (clump - 0.5);
+			const y = row.r * s;
+			const streak = 0.6 * noise(x * 5, y * 0.45, 5, seed + 21) + 0.4 * noise(x * 13, y * 0.9, 13, seed + 22);
+			const hot = smooth(0.62, 0.82, noise(x * 8, y * 0.3, 8, seed + 23));
+			tex[row.at + a] = 0.8 + 0.55 * (streak - 0.5) + 0.35 * hot;
 		}
-	const TEX_MAX = 1.15;
-	// the photon ring carries the inner edge's clumps only faintly, so it reads as a ring all the way round
-	const RING_TEX = 0.6;
+	const TEX_MAX = 0.8 + 0.55 * 0.5 + 0.35;
 
-	// the sweep from hot to cool: the ink, a1, a2, a3
+	// colour by heat, through the look: the ink when white-hot, then a1, then a2
 	const [a1, a2, a3] = c.sweep;
-	const heatColour = (q: number): Rgb =>
-		q > 1.05 ? mix(a1, c.ink, smooth(1.05, 1.35, q)) : q > 0.72 ? mix(a2, a1, smooth(0.72, 1.05, q)) : mix(a3, a2, smooth(0.42, 0.72, q));
+	const heatColour = (q: number): Rgb => (q > 0.85 ? mix(a1, c.ink, smooth(0.85, 1.15, q)) : mix(a2, a1, smooth(0.5, 0.85, q)));
 
 	// what each dot sees, once
 	const n = w * h;
@@ -258,6 +243,8 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 		const f = t / TAU;
 		return (f - Math.floor(f)) * around;
 	};
+	// the photon ring a dot and a half or so wide, just outside the shadow
+	const ringWidth = Math.max(1.2, 0.07 * Rs);
 	for (let y = 0; y < h; y++)
 		for (let x = 0; x < w; x++) {
 			const i = y * w + x;
@@ -266,30 +253,22 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const hit = blackHoleAt(X, Y);
 			if (hit.falls) kind[i] |= 1;
 			let col: Rgb | null = null;
-			if (hit.disk) {
+			const d = Math.hypot(X, Y) * s;
+			if (!hit.falls && d < Rs + ringWidth && (!hit.disk || hit.disk.behind)) {
+				// the photon ring, over the faint images of the disk wound round behind the hole there: brightest and
+				// white on the side coming toward us, a little warmer going away
+				kind[i] |= 4;
+				col = mix(a1, c.ink, 0.8 - 0.2 * Math.cos(Math.atan2(Y, X)));
+			} else if (hit.disk) {
 				const { r, theta, g } = hit.disk;
 				const ri = Math.min(nRing - 1, Math.floor((r - DISK.inner) * s));
-				// the gas shines most just outside the inner edge, less further out, fading at the outer edge
-				const shine = smooth(DISK.inner, DISK.inner + 0.6, r) * (DISK.inner / r) ** 1.4 * smooth(DISK.outer, DISK.outer - 3, r);
 				kind[i] |= 2;
 				row[i] = ri;
 				at[i] = along(theta, ring[ri].around);
-				// beamed as g^2.5, the whole softened by a square root so the side going away still shows, if thinly
-				glow[i] = Math.min(1.2, 1.45 * Math.sqrt(shine * g ** 2.5));
-				col = heatColour(g * (DISK.inner / r) ** 0.5);
-			} else {
-				// the photon ring: just outside the shadow, a dot or so wide, the light of the inner disk wound round
-				const d = Math.hypot(X, Y) * s;
-				if (hit.ring || (d >= Rs - 0.15 && d < Rs + 1.2 && !hit.falls)) {
-					const phi = Math.atan2(Y, X);
-					kind[i] |= 4;
-					row[i] = 0;
-					at[i] = along(phi, ring[0].around);
-					// brighter on the side coming toward us
-					const g = 1 - 0.22 * Math.cos(phi);
-					glow[i] = 1.2 * g;
-					col = heatColour(1.05 * g);
-				}
+				// beamed as g^1.6, brighter coming toward us, dimmer going away but still there
+				glow[i] = Math.min(1.8, 2 * diskGlow(r, seed) * g ** 1.6);
+				// whiter coming toward us, but the same hues going away; a3 only tints the faint outer rim
+				col = mix(heatColour((DISK.inner / r) ** 0.7 * g ** 0.4), a3, 0.55 * smooth(DISK.outer - 4, DISK.outer, r));
 			}
 			if (col) {
 				colour[i * 3] = col[0];
@@ -299,26 +278,34 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 		}
 
 	// The dither holds still on screen, one threshold per dot, and the disk turns beneath it, blended between its
-	// cells: a dot changes only where the value under it crosses its threshold. A dot shows where value^0.8 beats its
-	// threshold, a touch denser than the value: worked out once the other way round.
+	// cells: a dot changes only where the value under it crosses its threshold, or its shade drifts as a hot clump
+	// passes. A dot shows where value^0.8 beats its threshold, a touch denser than the value: worked out once the other
+	// way round.
 	const thr = new Float32Array(n);
-	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) thr[y * w + x] = grain(x, y, seed + 23) ** (1 / 0.8);
-	// the dots that can change as it turns, and the rest (the shadow, the dim gas, the empty sky round it)
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) thr[y * w + x] = grain(x, y, seed + 24) ** (1 / 0.8);
+	// the dots that can change as it turns, and the rest (the shadow, the photon ring, the dimmest gas, the sky round it)
 	const live: number[] = [];
 	const fixed: number[] = [];
 	for (let i = 0; i < n; i++) {
 		if (!kind[i]) continue;
-		(kind[i] & 6 && glow[i] * (kind[i] & 4 ? RING_TEX + (1 - RING_TEX) * TEX_MAX : TEX_MAX) > thr[i] ? live : fixed).push(i);
+		(kind[i] & 2 && glow[i] * TEX_MAX > thr[i] ? live : fixed).push(i);
 	}
 	const shift = new Float64Array(nRing);
 
 	const paint = (ms: number, out: Uint8ClampedArray) => {
 		for (const i of fixed) {
 			const o = i * 4;
+			if (kind[i] & 4) {
+				out[o] = colour[i * 3];
+				out[o + 1] = colour[i * 3 + 1];
+				out[o + 2] = colour[i * 3 + 2];
+				out[o + 3] = 255;
+				continue;
+			}
 			out[o] = c.ground[0];
 			out[o + 1] = c.ground[1];
 			out[o + 2] = c.ground[2];
-			// the shadow hides the stars behind it; the dim gas lets them through
+			// the shadow hides the stars behind it; the dimmest gas lets them through
 			out[o + 3] = kind[i] & 1 ? 255 : 0;
 		}
 		for (let r = 0; r < nRing; r++) shift[r] = (ms * ring[r].turn * ring[r].around) / TAU;
@@ -328,13 +315,15 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const p = at[i] + shift[row[i]];
 			const a = Math.floor(p);
 			const t = p - a;
-			const clumps = tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t;
-			const val = glow[i] * (kind[i] & 4 ? RING_TEX + (1 - RING_TEX) * clumps : clumps);
+			const val = glow[i] * (tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t);
 			if (val > thr[i]) {
-				const k = 0.4 + 0.6 * Math.min(1, val);
-				out[o] = c.ground[0] + (colour[i * 3] - c.ground[0]) * k;
-				out[o + 1] = c.ground[1] + (colour[i * 3 + 1] - c.ground[1]) * k;
-				out[o + 2] = c.ground[2] + (colour[i * 3 + 2] - c.ground[2]) * k;
+				// fainter gas a dimmer shade, the hottest clumps whiter
+				const k = 0.45 + 0.55 * Math.min(1, val);
+				const white = 0.6 * clamp01(val - 1.05);
+				for (let ch = 0; ch < 3; ch++) {
+					const v = colour[i * 3 + ch] + (c.ink[ch] - colour[i * 3 + ch]) * white;
+					out[o + ch] = c.ground[ch] + (v - c.ground[ch]) * k;
+				}
 				out[o + 3] = 255;
 			} else {
 				out[o] = c.ground[0];

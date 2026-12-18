@@ -69,7 +69,7 @@ const EYE = toBody(0, 0, 1);
  * A dither threshold or noise value at (`x`, `y`), 0 ≤ t < 1, hashed per point (white noise) and well mixed both
  * ways: the sky's `dust` is mixed less along its second coordinate, which shows as streaks in a dense dither.
  */
-function grain(x: number, y: number, seed: number) {
+export function grain(x: number, y: number, seed: number) {
 	let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y + 0x3c6ef372, 0x165667b1) ^ seed;
 	h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
 	h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
@@ -84,7 +84,7 @@ const smooth = (a: number, b: number, v: number) => {
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 /** Smooth value noise around 0.5 at (`x`, `y`) in lattice units, repeating every `period` along x. */
-function noise(x: number, y: number, period: number, seed: number) {
+export function noise(x: number, y: number, period: number, seed: number) {
 	const xi = Math.floor(x);
 	const yi = Math.floor(y);
 	const u = x - xi;

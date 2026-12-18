@@ -9,10 +9,10 @@
 
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
-	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts) and a small black hole up in the
-	 * left (blackhole.ts). It drifts: the band and the faint stars hold still while brighter, nearer stars slide slowly
-	 * left, the nearest fastest, a few of them slowly fade out and back in (twinkle), Saturn turns, the black hole's disk
-	 * swirls, a shooting star crosses every 8-25 s and a comet every minute or two.
+	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts) and a black hole down in the
+	 * bottom left (blackhole.ts). It drifts: the band and the faint stars hold still while brighter, nearer stars slide
+	 * slowly left, the nearest fastest, a few of them slowly fade out and back in (twinkle), Saturn turns, the black
+	 * hole's disk swirls, a shooting star crosses every 8-25 s and a comet every minute or two.
 	 * Each depth is painted once per window size and colours, one canvas pixel per dot, every dot the same whole number
 	 * of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide
 	 * by transform one whole dot at a time, a twinkling star is its own tiny sprite, a few to a beat that fades by

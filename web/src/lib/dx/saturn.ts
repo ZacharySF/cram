@@ -1,7 +1,8 @@
 /**
  * Saturn in the night sky (Sky.svelte), kept pure so it can be tested: where it sits, what a sight line through each
  * dot meets (the planet, its rings, which is nearer, what lies in shadow), and how it looks at any moment of its slow
- * turn, all in the sky's dither. saturn.worker.ts paints it off the main thread.
+ * turn, all in the sky's dither and in the look's three colours (its sweep), so picking another look recolours it.
+ * saturn.worker.ts paints it off the main thread.
  *
  * The model, in planet radii: an oblate planet (`SATURN.oblate`) whose rings lie in its equator, tilted toward us by
  * `SATURN.tilt` so we see their lit north face, and turned up to the right by `SATURN.roll`. Seen from the viewer the
@@ -11,12 +12,17 @@
  *
  * It turns continuously (`TURN`): everything that holds still is worked out once (`saturnModel`), and a frame is then
  * a quick pass over the dots. Each latitude row of the surface and each ringlet is cut into cells about one dot long,
- * repeating every `1/SPIN` of a turn (`1/RING_SPIN` for the rings), which carry its colours and clumps; at any moment
- * a dot shows the blend of the two cells it lies between. The dither holds still on screen, so as the bands' edges,
- * storms and ring clumps drift past, a few dots at a time change, steadily. (Stepping whole frames of a dither a dot
- * at a time, as it first did, changed half the face's dots at once every step: it blinked.)
+ * repeating every `1/SPIN` of a turn on the planet and going all the way round on the rings, which carry its colours,
+ * clumps and spokes; at any moment a dot shows the blend of the two cells it lies between. The dither holds still on
+ * screen, so as the bands' edges, storms and ring clumps drift past, a few dots at a time change, steadily. (Stepping
+ * whole frames of a dither a dot at a time, as it first did, changed half the face's dots at once every step: it
+ * blinked.)
+ *
+ * The planet turns slowly, but the rings spin several times faster, a whole turn in a minute or two, and their clumps
+ * and spokes are tens of dots long: faint clumps a few dots long creeping a dot or two a second read as rings standing
+ * still, and small ones moving fast would only shimmer.
  */
-import { SKY_SEED, type Rgb, type SkyColours } from './sky.ts';
+import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
 
 export const SATURN = {
 	/** how far the rings open toward us, in radians */
@@ -29,18 +35,15 @@ export const SATURN = {
 	light: [-0.78, 0.32, 0.54] as const
 };
 
-/** How Saturn turns: the planet's middle and the rings' outer edge each move `dotsPerSecond`, and saturn.worker.ts
- * paints a new frame `fps` times a second. */
-export const TURN = { dotsPerSecond: 1.5, fps: 20 } as const;
+/** How Saturn turns: the planet's middle moves `dotsPerSecond` and the rings' outer edge `ringDotsPerSecond`, and
+ * saturn.worker.ts paints a new frame `fps` times a second. */
+export const TURN = { dotsPerSecond: 1.5, ringDotsPerSecond: 8, fps: 20 } as const;
 
-/** The planet's surface repeats every 1/SPIN of a turn, and the rings' every 1/RING_SPIN. */
+/** The planet's surface repeats every 1/SPIN of a turn. */
 const SPIN = 6;
-const RING_SPIN = 14;
 /** The rings' inner and outer edges, in planet radii. */
 const RING_IN = 1.24;
 const RING_OUT = 2.27;
-/** The most the rings' clumps brighten them (their texture, `0.88 ± 0.15`, dimmed in the spokes). */
-const RING_TEX_MAX = 1.03;
 
 const sB = Math.sin(SATURN.tilt);
 const cB = Math.cos(SATURN.tilt);
@@ -209,7 +212,7 @@ export type SaturnModel = SaturnFrame & { paint: (ms: number, out: Uint8ClampedA
  * dots, the centre at (`cx`, `cy`)), what each dot sees, and the surface and ring cells with their colours,
  * strengths and dither thresholds. `paint` puts Saturn as it is `ms` into its turn into `out`, `w` × `h` dots.
  */
-export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnModel {
+export function saturnModel(R: number, c: LookColours, seed = SKY_SEED): SaturnModel {
 	const e = saturnExtent(R);
 	const w = 2 * Math.ceil(e.w) + 4;
 	const h = 2 * Math.ceil(e.h) + 4;
@@ -228,10 +231,14 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 	}
 	const pCol = new Float32Array(cells * 3);
 	const pAlb = new Float32Array(cells);
-	const zone = mix(c.ink, c.accent, 0.4);
-	const belt = mix(c.ink, c.chat, 0.7);
-	const pole = mix(c.ink, c.chat, 0.82);
-	const warm = mix(c.ink, c.accent, 0.6);
+	// the look's sweep, deep to pale: belts and the polar cap in the first colour, the bright equatorial zone in the
+	// middle one, the other zones and tints through the belts in the last
+	const [a1, a2, a3] = c.sweep;
+	const zone = mix(c.ink, a3, 0.4);
+	const equator = mix(c.ink, a2, 0.45);
+	const belt = mix(c.ink, a1, 0.7);
+	const pole = mix(c.ink, a1, 0.82);
+	const tint = mix(c.ink, a3, 0.6);
 	for (let i = 0; i < nLat; i++) {
 		const b = ((i + 0.5) / nLat - 0.5) * Math.PI;
 		const row = lat[i];
@@ -244,10 +251,10 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 			const prof = 0.5 + 0.36 * Math.sin(bb * 10.5 + 0.6) + 0.3 * (noise(bb * 6 + 40, 0.5, 1 << 20, seed + 3) - 0.5);
 			const z = smooth(0.38, 0.62, prof);
 			const eq = Math.exp(-((bb / 0.14) ** 2));
-			let col = mix(belt, zone, Math.max(z, eq));
+			let col = mix(belt, mix(zone, equator, eq), Math.max(z, eq));
 			let alb = 0.68 + 0.27 * z + 0.08 * eq;
-			// warm tints scattered through the belts, and small pale storms in them that show it turning
-			col = mix(col, warm, 0.5 * smooth(0.55, 0.8, noise(x * 9, bb * 14, 9, seed + 4)) * (1 - z));
+			// tints scattered through the belts, and small pale storms in them that show it turning
+			col = mix(col, tint, 0.5 * smooth(0.55, 0.8, noise(x * 9, bb * 14, 9, seed + 4)) * (1 - z));
 			const storm = smooth(0.74, 0.86, noise(x * 17, bb * 40, 17, seed + 5)) * (1 - z) * (1 - smooth(0.9, 1.1, Math.abs(bb)));
 			col = mix(col, c.ink, 0.7 * storm);
 			alb += 0.35 * storm;
@@ -269,30 +276,34 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 		}
 	}
 
-	// the rings: ringlets a dot apart, each cut into cells about a dot long, repeating `RING_SPIN` times round
+	// the rings: ringlets a dot apart, each cut into cells about a dot long all the way round, so nothing on them repeats
 	const nRing = Math.ceil((RING_OUT - RING_IN) * R);
 	const ring: (Row & { r: number; turns: number; col: Rgb })[] = [];
 	cells = 0;
-	const cRing = mix(c.ink, c.chat, 0.45);
-	const bRing = mix(c.ink, c.accent, 0.12);
-	const aRing = mix(c.ink, c.chat, 0.2);
+	const cRing = mix(c.ink, a1, 0.45);
+	const bRing = mix(c.ink, a2, 0.12);
+	const aRing = mix(c.ink, a3, 0.2);
 	for (let i = 0; i < nRing; i++) {
 		const r = RING_IN + (i + 0.5) / R;
-		const period = Math.max(1, Math.round((2 * Math.PI * r * R) / RING_SPIN));
+		const period = Math.max(1, Math.round(2 * Math.PI * r * R));
 		// the inner rings go round faster, as Kepler has it: twice as fast as the outer rings
-		ring.push({ at: cells, around: period * RING_SPIN, period, r, turns: r < 1.52 ? 2 : 1, col: r < 1.52 ? cRing : r < 1.95 ? bRing : aRing });
+		ring.push({ at: cells, around: period, period, r, turns: r < 1.52 ? 2 : 1, col: r < 1.52 ? cRing : r < 1.95 ? bRing : aRing });
 		cells += period;
 	}
 	const rTex = new Float32Array(cells);
+	let texMax = 0;
 	for (let i = 0; i < nRing; i++) {
 		const row = ring[i];
 		const bRegion = row.r >= 1.52 && row.r < 1.95 ? 1 : 0;
 		for (let a = 0; a < row.period; a++) {
 			const x = (a + 0.5) / row.period;
-			// clumps of particles drawn out along the orbit, and in the B ring a few dim spokes
-			const clump = 0.6 * noise(x * 6, row.r * R * 0.4, 6, seed + 7) + 0.4 * noise(x * 14, row.r * R * 0.7, 14, seed + 8);
-			const spoke = bRegion * smooth(0.66, 0.82, noise(x * 3, row.r * 3, 3, seed + 9));
-			rTex[row.at + a] = (0.88 + 0.3 * (clump - 0.5)) * (1 - 0.35 * spoke);
+			// clumps of particles drawn out along the orbit into arcs some tens of dots long, a few dots across
+			const clump = 0.65 * noise(x * 36, row.r * R * 0.18, 36, seed + 7) + 0.35 * noise(x * 90, row.r * R * 0.35, 90, seed + 8);
+			// and dark spokes across the B ring, which go round with it like a wheel's
+			const spoke = bRegion * smooth(0.62, 0.8, noise(x * 24, row.r * 1.5, 24, seed + 9));
+			const tex = (0.84 + 0.45 * (clump - 0.5)) * (1 - 0.55 * spoke);
+			rTex[row.at + a] = tex;
+			texMax = Math.max(texMax, tex);
 		}
 	}
 
@@ -345,9 +356,10 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 			ringThr[y * w + x] = t ** (1 / 0.8);
 			planetThr[y * w + x] = t ** (1 / 0.75);
 		}
-	// how far round the surface and the rings turn each ms, in radians: their middle and outer edge a dot or two a second
+	// how far round the surface and the rings turn each ms, in radians: the planet's middle a dot or two a second, the
+	// rings' outer edge several
 	const planetTurn = TURN.dotsPerSecond / R / 1000;
-	const ringTurn = TURN.dotsPerSecond / (RING_OUT * R) / 1000;
+	const ringTurn = TURN.ringDotsPerSecond / (RING_OUT * R) / 1000;
 	// the dots that can change as it turns, and the rest (the dark side, the planet's shadow, the gaps), which always
 	// look the same: only the first are worked out each frame
 	const live: number[] = [];
@@ -355,7 +367,7 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 	for (let i = 0; i < n; i++) {
 		const k = kind[i];
 		if (!k) continue;
-		const ringMay = k & 2 && (k & 4 || !(k & 1)) && rLight[i] * RING_TEX_MAX > ringThr[i];
+		const ringMay = k & 2 && (k & 4 || !(k & 1)) && rLight[i] * texMax > ringThr[i];
 		const planetMay = k & 1 && pLight[i] + 0.035 > planetThr[i];
 		(ringMay || planetMay ? live : fixed).push(i);
 	}
@@ -431,7 +443,7 @@ export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnMo
 }
 
 /** Saturn `ms` into its turn for a planet `R` dots across, on its own: see-through but for Saturn. */
-export function paintSaturn(R: number, c: SkyColours, ms: number, seed = SKY_SEED): { w: number; h: number; cx: number; cy: number; d: Uint8ClampedArray<ArrayBuffer> } {
+export function paintSaturn(R: number, c: LookColours, ms: number, seed = SKY_SEED): { w: number; h: number; cx: number; cy: number; d: Uint8ClampedArray<ArrayBuffer> } {
 	const m = saturnModel(R, c, seed);
 	const d = new Uint8ClampedArray(m.w * m.h * 4);
 	m.paint(ms, d);
@@ -440,4 +452,4 @@ export function paintSaturn(R: number, c: SkyColours, ms: number, seed = SKY_SEE
 
 /** What saturn.worker.ts paints: a planet `R` dots across in the colours `c`, held `still` or turning. `place` (where
  * the sky puts Saturn, its centre in CSS px, and the dots it was painted for) comes back with the frame. */
-export type SaturnJob = { R: number; c: SkyColours; still: boolean; place: { x: number; y: number; k: number; ratio: number } };
+export type SaturnJob = { R: number; c: LookColours; still: boolean; place: { x: number; y: number; k: number; ratio: number } };

@@ -1,11 +1,19 @@
 // node --test: Saturn in the night sky (saturn.ts): where it sits, which of planet and rings is nearer, the shadows,
-// the rings' gaps and the slow turn
+// the rings' gaps, the look's colours, the slow turn and the rings' spin
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnPlace } from './saturn.ts';
-import type { SkyColours } from './sky.ts';
+import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnPlace } from './saturn.ts';
+import type { LookColours } from './sky.ts';
 
-const C: SkyColours = { ground: [10, 12, 20], ink: [240, 240, 245], accent: [230, 120, 90], chat: [90, 170, 230] };
+const C: LookColours = {
+	ground: [10, 12, 20],
+	ink: [240, 240, 245],
+	sweep: [
+		[230, 120, 90],
+		[235, 180, 100],
+		[90, 170, 230]
+	]
+};
 
 /** A point given in the rings' own tilt (u along their long axis, v across it, planet radii) as on screen. */
 const screen = (u: number, v: number): [number, number] => {
@@ -116,17 +124,130 @@ test('a frame is the dither: see-through around Saturn, its disc opaque, every d
 	assert.equal(f.d[mid + 3], 255);
 });
 
-test('Saturn is painted in the theme: its dots lean toward both the main and the chat colour', () => {
-	const f = paintSaturn(40, C, 0);
-	let accent = 0;
-	let chat = 0;
-	for (let p = 0; p < f.d.length; p += 4) {
-		if (!f.d[p + 3]) continue;
-		const [r, , b] = [f.d[p], f.d[p + 1], f.d[p + 2]];
-		if (r - b > 25) accent++;
-		if (b - r > 25) chat++;
+test("Saturn is painted in the look: another look's colours recolour it, all three of them showing", () => {
+	// It took the accent and the chat colour, which stay put when you pick another look and have picked your own
+	// accent: Saturn didn't change with the look. Count the planet's lit dots by the way they lean.
+	const R = 40;
+	const lean = (c: LookColours) => {
+		const f = paintSaturn(R, c, 0);
+		let warm = 0;
+		let cool = 0;
+		let green = 0;
+		let lit = 0;
+		for (let y = 0; y < f.h; y++)
+			for (let x = 0; x < f.w; x++) {
+				const p = (y * f.w + x) * 4;
+				if (saturnAt((x + 0.5 - f.cx) / R, -(y + 0.5 - f.cy) / R).front !== 'planet' || !f.d[p + 3]) continue;
+				const [r, g, b] = [f.d[p], f.d[p + 1], f.d[p + 2]];
+				if (r === c.ground[0] && g === c.ground[1] && b === c.ground[2]) continue;
+				lit++;
+				if (r - b > 25) warm++;
+				if (b - r > 25) cool++;
+				if (g > r && g > b) green++;
+			}
+		return { warm, cool, green, lit };
+	};
+	const dusk = lean(C);
+	const moss = lean({
+		...C,
+		sweep: [
+			[70, 145, 85],
+			[135, 195, 105],
+			[185, 215, 160]
+		]
+	});
+	assert.ok(dusk.warm > 40 && dusk.cool > 40, `Dusk-like: ${dusk.warm} warm and ${dusk.cool} cool dots`);
+	assert.ok(dusk.green < 0.05 * dusk.lit, `Dusk-like: ${dusk.green} of ${dusk.lit} lit dots green`);
+	assert.ok(moss.green > 0.7 * moss.lit, `Moss-like: only ${moss.green} of ${moss.lit} lit dots green`);
+});
+
+/** Which of `n` equal slices round the rings an angle (a `saturnAt` ring's `theta`) falls in. */
+const slice = (theta: number, n: number) => Math.floor(((((theta / (2 * Math.PI)) % 1) + 1) % 1) * n) % n;
+
+/** The ring dots in plain view in a frame for a planet `R` dots across: in front, clear of the planet's disc and the
+ * shadow on them, `from` to `to` planet radii out and not in a gap, with the angle each sits at round the rings. */
+function openRing(m: { w: number; h: number; cx: number; cy: number }, R: number, from: number, to: number) {
+	const dots: { i: number; theta: number }[] = [];
+	for (let y = 0; y < m.h; y++)
+		for (let x = 0; x < m.w; x++) {
+			const hit = saturnAt((x + 0.5 - m.cx) / R, -(y + 0.5 - m.cy) / R);
+			if (hit.front !== 'ring' || hit.planet || !hit.ring || hit.ring.shadow) continue;
+			if (hit.ring.r > from && hit.ring.r < to && ringDensity(hit.ring.r) > 0.2) dots.push({ i: y * m.w + x, theta: hit.ring.theta });
+		}
+	return dots;
+}
+
+test('the disk spins: its edge goes round several dots a second, the near side left to right', () => {
+	// It turned, but its clumps were faint and its edge crept a dot or two a second: it read as standing still. Take
+	// what each ring dot shows less its average over a whole turn, gather that into slices round the rings, and see how
+	// far round the pattern has gone a few seconds on.
+	const R = 48;
+	const m = saturnModel(R, C);
+	const dots = openRing(m, R, 1.6, 2.2);
+	const out = new Uint8ClampedArray(m.w * m.h * 4);
+	const shade = (ms: number) => {
+		m.paint(ms, out);
+		return dots.map(({ i }) => (out[i * 4 + 3] ? out[i * 4] + out[i * 4 + 1] + out[i * 4 + 2] : 0));
+	};
+	let edge = 2.5;
+	while (ringDensity(edge) === 0) edge -= 0.0005;
+	const turnMs = ((2 * Math.PI * edge * R) / TURN.ringDotsPerSecond) * 1000;
+	const mean = new Float64Array(dots.length);
+	for (let f = 0; f < 60; f++) shade((f * turnMs) / 60).forEach((v, j) => (mean[j] += v / 60));
+	const SLICES = 180;
+	const profile = (ms: number) => {
+		const sum = new Float64Array(SLICES);
+		const count = new Float64Array(SLICES);
+		shade(ms).forEach((v, j) => {
+			const s = slice(dots[j].theta, SLICES);
+			sum[s] += v - mean[j];
+			count[s]++;
+		});
+		return Array.from(sum, (v, s) => (count[s] ? v / count[s] : NaN));
+	};
+	const start = profile(0);
+	for (const secs of [2, 4]) {
+		const later = profile(secs * 1000);
+		let best = 0;
+		let bestFit = -Infinity;
+		for (let s = -45; s <= 45; s++) {
+			let fit = 0;
+			for (let b = 0; b < SLICES; b++) {
+				const v = later[(b - s + SLICES) % SLICES];
+				if (Number.isFinite(start[b]) && Number.isFinite(v)) fit += start[b] * v;
+			}
+			if (fit > bestFit) [best, bestFit] = [s, fit];
+		}
+		// the angle counts up from the right round the near side, so its going left to right carries the pattern to
+		// smaller angles: it is found that many slices on
+		const speed = (((best / SLICES) * 2 * Math.PI) / secs) * edge * R;
+		assert.ok(best > 0, `in ${secs} s it went ${-best} slices the wrong way`);
+		assert.ok(speed >= 5, `in ${secs} s the edge moved ${speed.toFixed(1)} dots a second: too slow to see`);
+		const want = TURN.ringDotsPerSecond;
+		assert.ok(Math.abs(speed - want) <= 0.25 * want, `in ${secs} s the edge moved ${speed.toFixed(1)} dots a second, not ${want}`);
 	}
-	assert.ok(accent > 40 && chat > 40, `${accent} main, ${chat} chat`);
+});
+
+test('you can see it spin: spokes and clumps leave some stretches of the B ring clearly darker than others', () => {
+	const R = 48;
+	const m = saturnModel(R, C);
+	const dots = openRing(m, R, 1.62, 1.9);
+	const out = new Uint8ClampedArray(m.w * m.h * 4);
+	for (const secs of [0, 15, 30]) {
+		m.paint(secs * 1000, out);
+		const on = new Float64Array(36);
+		const all = new Float64Array(36);
+		for (const { i, theta } of dots) {
+			const s = slice(theta, 36);
+			all[s]++;
+			if (out[i * 4 + 3]) on[s]++;
+		}
+		const shares = Array.from(all, (n, s) => (n >= 30 ? on[s] / n : NaN)).filter(Number.isFinite);
+		const lo = Math.min(...shares);
+		const hi = Math.max(...shares);
+		assert.ok(shares.length >= 12, `only ${shares.length} tens of degrees of the B ring in view`);
+		assert.ok(lo <= 0.55 * hi, `at ${secs} s the darkest ten degrees show ${(lo * 100).toFixed(0)}% of their dots, the brightest ${(hi * 100).toFixed(0)}%`);
+	}
 });
 
 /** The share of Saturn's dots (any dot either frame shows) that visibly differ between two frames: on or off, or

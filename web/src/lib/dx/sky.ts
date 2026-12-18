@@ -98,6 +98,9 @@ export function dust(x: number, y: number, seed = SKY_SEED): number {
 export type Rgb = readonly [number, number, number];
 /** The colours the sky is painted in: the ground, star ink, the main colour and the chat colour. */
 export type SkyColours = { ground: Rgb; ink: Rgb; accent: Rgb; chat: Rgb };
+/** The colours Saturn and the black hole are painted in: the sky's ground and ink, and the look's sweep (its a1, a2
+ * and a3), so picking another look recolours them whatever accent and chat colour are picked. */
+export type LookColours = { ground: Rgb; ink: Rgb; sweep: readonly [Rgb, Rgb, Rgb] };
 
 /** How far away a star is: 0 far (painted with the band, holds still), 1 middle, 2 near. Brighter is nearer. */
 export function depthOf(s: Star): 0 | 1 | 2 {

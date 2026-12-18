@@ -1,12 +1,13 @@
 <script lang="ts">
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import NumberedChoices from '#lib/components/study/NumberedChoices.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import type { ChoiceStyle } from './spec.ts';
 
 	/**
 	 * A multiple-choice card's choices, before the card turns, in one of the styles asked about. `rows` is the app's own
-	 * ChoiceList (the quizzes' look); the others are drawn here. A click (or the screen's 1–4) picks one and can change
-	 * it. `bracket` writes the keys as `[1]` (the terminal look).
+	 * ChoiceList (the quizzes' look) and `numbered` the Review page's NumberedChoices; the others are drawn here. A click
+	 * (or the screen's 1–4) picks one and can change it. `bracket` writes the keys as `[1]` (the terminal look).
 	 */
 	let {
 		choices,
@@ -23,6 +24,10 @@
 	<div class="rows">
 		<ChoiceList {choices} {picked} label="Pick one" onpick={onpick} />
 	</div>
+{:else if style === 'numbered'}
+	<div class="numbered">
+		<NumberedChoices {choices} {picked} {bracket} {onpick} />
+	</div>
 {:else}
 	<div class="choices {style}" role="radiogroup" aria-label="Pick one">
 		{#each choices as c, i (i)}
@@ -35,8 +40,6 @@
 					<span class="dot">{letter(i)}</span>
 				{:else if style === 'radio'}
 					<span class="ring" aria-hidden="true"></span>
-				{:else if style === 'numbered'}
-					<span class="n dx-pixel">{bracket ? `[${i + 1}]` : i + 1}</span>
 				{:else}
 					<kbd>{i + 1}</kbd>
 				{/if}
@@ -195,27 +198,9 @@
 		background: radial-gradient(circle, var(--dx-accent) 0 4px, transparent 4.5px);
 	}
 
-	/* numbered in the accent */
+	/* the Review page's numbered choices, at the card's choice size */
 	.numbered {
-		gap: 14px;
-	}
-	.numbered .c {
-		align-items: baseline;
-		gap: 18px;
-	}
-	.n {
-		flex: none;
-		min-inline-size: 1.6em;
-		padding: 0.12em 0.3em;
-		font-size: 1.05em;
-		line-height: 1;
-		text-align: center;
-		color: var(--dx-accent-ink);
-		border-radius: var(--dx-r-sm);
-	}
-	.numbered .c.on .n {
-		color: var(--dx-on-accent, var(--dx-ground));
-		background: var(--dx-accent);
+		font-size: var(--rc-c);
 	}
 
 	/* cards that lift on hover */
@@ -262,8 +247,7 @@
 		border-color: var(--dx-line-3);
 	}
 	/* rows without a box show no dither foot */
-	.radio .c::before,
-	.numbered .c::before {
+	.radio .c::before {
 		display: none;
 	}
 </style>

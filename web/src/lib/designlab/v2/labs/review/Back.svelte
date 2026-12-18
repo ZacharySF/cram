@@ -3,7 +3,8 @@
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import type { Card } from '#lib/api/bindings.ts';
 	import { clozeShow } from '#lib/model.ts';
-	import { sentences, type Choices } from './mc.ts';
+	import type { Choices } from '#lib/components/study/choices.ts';
+	import { sentences } from './mc.ts';
 	import type { BackStyle } from './spec.ts';
 
 	/**

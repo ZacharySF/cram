@@ -24,6 +24,10 @@
  * cells about a dot long carrying its streaks and hot clumps, repeating `SPIN` times round, and a dot shows the blend of
  * the two cells it lies between; the dither holds still on screen, so as the streaks swirl by a few dots change at a
  * time, steadily, and nothing blinks.
+ *
+ * It is meant to read as farther off than Saturn (`HAZE`): smaller, its colours sunk toward the sky's ground, its
+ * dither sparser and its contrast lower, its photon ring a soft rather than stark white, its swirl slow, and the
+ * nearer stars drift in front of it (Sky.svelte lays its canvas under theirs).
  */
 import { grain, noise, saturnPlace } from './saturn.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
@@ -36,20 +40,28 @@ const DISK = {
 	tilt: 0.18,
 	/** how far its long axis turns up to the right, in radians */
 	roll: 0.05,
-	/** its inner and outer edges, in M */
+	/** its inner and outer edges, in M: wide, so the shadow is small beside the disk */
 	inner: 6,
-	outer: 16.5
+	outer: 19.5
 };
 
-/** How fast the disk turns: its inner edge moves `dotsPerSecond`, the rest slower as the orbits widen. */
-export const SWIRL = { dotsPerSecond: 7 } as const;
+/** How fast the disk turns: its inner edge moves `dotsPerSecond`, the rest slower as the orbits widen; slow, as a far
+ * thing seems. */
+export const SWIRL = { dotsPerSecond: 4.5 } as const;
+
+/** The air between: the share of each colour sunk toward the ground, and how much of its light (the dither's density)
+ * still gets through. */
+const HAZE = { fade: 0.3, light: 0.72 } as const;
+
+/** The folded course rail down the left of a course's pages, in CSS px, which the black hole keeps clear of. */
+const RAIL = 98;
 
 /** Each orbit's streaks repeat every 1/SPIN of the way round. */
 const SPIN = 6;
 
 /** How far it reaches from its centre across (`w`) and up (`h`), in shadow radii, traced once and rounded up a little
  * (blackhole.test.ts checks every painted dot lies inside). */
-const REACH = { w: 3.4, h: 2.1 };
+const REACH = { w: 4, h: 2.3 };
 
 const sT = Math.sin(DISK.tilt);
 const cT = Math.cos(DISK.tilt);
@@ -160,13 +172,14 @@ export function blackHoleExtent(r: number): { w: number; h: number } {
 }
 
 /** Where the black hole sits in a `W` × `H` window, in CSS px: its centre (`x`, `y`) down in the bottom left of the
- * sky, across from Saturn, in the margin a wide window leaves beside the pages' columns, and its shadow's radius `r`,
- * a little over a third of Saturn's planet's; none in a window too small for it to stay out of the page's way. */
+ * sky, across from Saturn, just clear of the folded course rail and, in a wide window, in the margin beside the pages'
+ * columns; and its shadow's radius `r`, so that it reaches 0.85 of Saturn's planet's radius either side, small with
+ * distance. None in a window too small for it to stay out of the page's way. */
 export function blackHolePlace(W: number, H: number): { x: number; y: number; r: number } | null {
 	if (Math.min(W, H) < 600) return null;
-	const r = 0.38 * saturnPlace(W, H).r;
+	const r = (0.85 * saturnPlace(W, H).r) / REACH.w;
 	const e = blackHoleExtent(r);
-	return { x: Math.max(e.w + 0.025 * W, 0.075 * W), y: H - Math.max(e.h + 0.05 * H, 0.16 * H), r };
+	return { x: Math.max(e.w + 0.025 * W, RAIL + e.w), y: H - Math.max(e.h + 0.05 * H, 0.16 * H), r };
 }
 
 /** The black hole's frame as blackhole.worker.ts paints it: `w` × `h` dots, its centre at (`cx`, `cy`). */
@@ -228,9 +241,11 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 		}
 	const TEX_MAX = 0.8 + 0.55 * 0.5 + 0.35;
 
-	// colour by heat, through the look: the ink when white-hot, then a1, then a2
+	// colour by heat, through the look: the ink when white-hot, then a1, then a2, all seen through the haze
 	const [a1, a2, a3] = c.sweep;
 	const heatColour = (q: number): Rgb => (q > 0.85 ? mix(a1, c.ink, smooth(0.85, 1.15, q)) : mix(a2, a1, smooth(0.5, 0.85, q)));
+	const far = (col: Rgb) => mix(col, c.ground, HAZE.fade);
+	const ink = far(c.ink);
 
 	// what each dot sees, once
 	const n = w * h;
@@ -256,9 +271,9 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const d = Math.hypot(X, Y) * s;
 			if (!hit.falls && d < Rs + ringWidth && (!hit.disk || hit.disk.behind)) {
 				// the photon ring, over the faint images of the disk wound round behind the hole there: brightest and
-				// white on the side coming toward us, a little warmer going away
+				// whitest on the side coming toward us, warmer going away, a soft white through the haze
 				kind[i] |= 4;
-				col = mix(a1, c.ink, 0.8 - 0.2 * Math.cos(Math.atan2(Y, X)));
+				col = far(mix(a1, c.ink, 0.6 - 0.25 * Math.cos(Math.atan2(Y, X))));
 			} else if (hit.disk) {
 				const { r, theta, g } = hit.disk;
 				const ri = Math.min(nRing - 1, Math.floor((r - DISK.inner) * s));
@@ -266,9 +281,9 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 				row[i] = ri;
 				at[i] = along(theta, ring[ri].around);
 				// beamed as g^1.6, brighter coming toward us, dimmer going away but still there
-				glow[i] = Math.min(1.8, 2 * diskGlow(r, seed) * g ** 1.6);
+				glow[i] = HAZE.light * Math.min(1.8, 2 * diskGlow(r, seed) * g ** 1.6);
 				// whiter coming toward us, but the same hues going away; a3 only tints the faint outer rim
-				col = mix(heatColour((DISK.inner / r) ** 0.7 * g ** 0.4), a3, 0.55 * smooth(DISK.outer - 4, DISK.outer, r));
+				col = far(mix(heatColour((DISK.inner / r) ** 0.7 * g ** 0.4), a3, 0.55 * smooth(DISK.outer - 4, DISK.outer, r)));
 			}
 			if (col) {
 				colour[i * 3] = col[0];
@@ -317,11 +332,11 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const t = p - a;
 			const val = glow[i] * (tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t);
 			if (val > thr[i]) {
-				// fainter gas a dimmer shade, the hottest clumps whiter
-				const k = 0.45 + 0.55 * Math.min(1, val);
-				const white = 0.6 * clamp01(val - 1.05);
+				// fainter gas a dimmer shade, the hottest clumps whiter, both gently with the distance
+				const k = 0.6 + 0.4 * Math.min(1, val);
+				const white = 0.5 * clamp01(val - 0.8);
 				for (let ch = 0; ch < 3; ch++) {
-					const v = colour[i * 3 + ch] + (c.ink[ch] - colour[i * 3 + ch]) * white;
+					const v = colour[i * 3 + ch] + (ink[ch] - colour[i * 3 + ch]) * white;
 					out[o + ch] = c.ground[ch] + (v - c.ground[ch]) * k;
 				}
 				out[o + 3] = 255;

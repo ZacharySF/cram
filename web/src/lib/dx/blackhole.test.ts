@@ -44,7 +44,7 @@ function density(f: { w: number; h: number; cx: number; cy: number; d: Uint8Clam
 	return { n, on, share: on / n };
 }
 
-test('the black hole sits down in the bottom left, about half Saturn’s width, clear of it, inside the window', () => {
+test('the black hole sits down in the bottom left, small with distance beside Saturn, clear of it, inside the window', () => {
 	for (const [W, H] of [
 		[1568, 958],
 		[1400, 900],
@@ -67,13 +67,18 @@ test('the black hole sits down in the bottom left, about half Saturn’s width, 
 		assert.ok(p.x - e.w >= 0 && p.y + e.h <= H, `inside the window at ${W}×${H}`);
 		assert.ok(p.x + e.w <= 0.3 * W && p.y - e.h >= 0.55 * H, `in the bottom left at ${W}×${H}`);
 		assert.ok(p.x + e.w < s.x - se.w && p.y - e.h > s.y + se.h, `clear of Saturn at ${W}×${H}`);
-		assert.ok(p.r >= 0.35 * s.r && p.r <= 0.42 * s.r, `its shadow ${(p.r / s.r).toFixed(2)} of Saturn's planet at ${W}×${H}`);
+		assert.ok(p.r >= 0.18 * s.r && p.r <= 0.25 * s.r, `its shadow ${(p.r / s.r).toFixed(2)} of Saturn's planet at ${W}×${H}`);
+		// the shadow small beside its wide disk
+		assert.ok(e.w >= 3.8 * p.r, `it reaches ${(e.w / p.r).toFixed(1)} shadow radii across at ${W}×${H}`);
 		const share = e.w / se.w;
-		assert.ok(share >= 0.4 && share <= 0.65, `${(share * 100).toFixed(0)}% of Saturn's width at ${W}×${H}`);
+		assert.ok(share >= 0.3 && share <= 0.45, `${(share * 100).toFixed(0)}% of Saturn's width at ${W}×${H}`);
 	}
-	// the user's window: the pages' columns start about 230 px in, and it sits in the margin left of them
+	// the user's window: on a course's pages it clears the folded course rail (about 95 px), and on Home it sits in the
+	// margin left of the courses, which start about 192 px in
 	const p = blackHolePlace(1568, 958)!;
-	assert.ok(p.x + blackHoleExtent(p.r).w <= 225, `in the left margin at 1568×958: reaches ${(p.x + blackHoleExtent(p.r).w).toFixed(0)} px`);
+	const e = blackHoleExtent(p.r);
+	assert.ok(p.x - e.w >= 95, `clear of the course rail at 1568×958: from ${(p.x - e.w).toFixed(0)} px`);
+	assert.ok(p.x + e.w <= 192, `in the left margin at 1568×958: reaches ${(p.x + e.w).toFixed(0)} px`);
 });
 
 test('every dot is whole, and the frame holds all of it', () => {
@@ -153,13 +158,14 @@ test('a dense band crosses in front of the shadow and reaches well past it both 
 test('the lensed far side arches unbroken over the shadow, with a thinner arc under it', () => {
 	const Rs = 21;
 	const f = paintBlackHole(Rs, DUSK, 0);
-	// every way out from the centre across the top meets the halo, outside the photon ring
+	// every way out from the centre across the top meets the halo, outside the photon ring, if sparsely through the
+	// haze on the side going away
 	for (let k = 20; k <= 160; k++) {
 		const a = (k * Math.PI) / 180;
 		let on = 0;
 		let n = 0;
 		for (let t = 1.15 * Rs; t < 2 * Rs; t += 0.5, n++) if (lit(f.d, (Math.floor(f.cy - t * Math.sin(a)) * f.w + Math.floor(f.cx + t * Math.cos(a))) * 4, DUSK)) on++;
-		assert.ok(on >= 0.4 * n, `the halo broken at ${k}°: ${on} of ${n}`);
+		assert.ok(on >= 0.25 * n, `the halo broken at ${k}°: ${on} of ${n}`);
 	}
 	const over = density(f, Rs, -1.2, 1.2, -2.1, -1.1);
 	const under = density(f, Rs, -1.2, 1.2, 1.1, 2.1);
@@ -260,7 +266,7 @@ test('the disk swirls smoothly: each painted frame changes only a few of its dot
 		assert.ok(max < 3 * mean, `Rs ${Rs}: no burst, ${(max * 100).toFixed(2)}% against ${(mean * 100).toFixed(2)}% on average`);
 		assert.ok(steps.filter((s) => s > 0).length >= 0.95 * steps.length, `Rs ${Rs}: it moves on nearly every frame`);
 	}
-	assert.ok(SWIRL.dotsPerSecond >= 4 && SWIRL.dotsPerSecond <= 10, 'calm, in step with Saturn’s rings');
+	assert.ok(SWIRL.dotsPerSecond >= 3 && SWIRL.dotsPerSecond < TURN.ringDotsPerSecond, 'slow, slower than Saturn’s rings, as a far thing seems');
 });
 
 test('over a few seconds the disk has clearly swirled, and the time it is shown at is all that matters', () => {

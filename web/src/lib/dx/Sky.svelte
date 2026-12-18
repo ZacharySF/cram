@@ -346,6 +346,8 @@
 
 <div class="sky" bind:this={box} aria-hidden="true">
 	<canvas bind:this={far}></canvas>
+	<!-- the black hole is far off: the nearer stars drift in front of it -->
+	<canvas class="hole" bind:this={holeCanvas} hidden></canvas>
 	<div class="moves" bind:this={mid}>
 		<canvas bind:this={midStars}></canvas>
 		{@render twinkles(0)}
@@ -360,7 +362,6 @@
 		</div>
 	</div>
 	<canvas class="saturn" bind:this={saturnCanvas}></canvas>
-	<canvas class="hole" bind:this={holeCanvas} hidden></canvas>
 	<canvas class="streak" bind:this={streak}></canvas>
 </div>
 

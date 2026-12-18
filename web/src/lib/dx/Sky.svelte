@@ -112,12 +112,13 @@
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
 		const css = { ground: ink.ground, ink: ink.ink, accent: theme.p.accent, chat: theme.chatStill };
+		// Saturn and the black hole are painted in the look's sweep rather than the accent, so picking another look
+		// recolours them
+		const sweep = ink.sweep;
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
 		const worker = saturnWorker;
 		const holePainter = holeWorker;
-		// the look's sweep, which the black hole is painted in: another look repaints it whatever the accent
-		const sweep = ink.sweep;
 		if (!W || !H || !worker || !holePainter || canvases.some((c) => !c)) return;
 		// at once the first time, then once a resize settles (painting the band takes a few tens of ms)
 		const id = setTimeout(
@@ -125,12 +126,11 @@
 				painted = paint(canvases as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement], W, H, ratio, css, held);
 				const { k } = dotGrid(W, H, ratio);
 				const place = saturnPlace(W / ratio, H / ratio);
-				worker.postMessage({ R: (place.r * ratio) / k, c: painted.c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
+				const c = { ground: painted.c.ground, ink: painted.c.ink, sweep: [rgb(sweep[0]), rgb(sweep[1]), rgb(sweep[2])] } as const;
+				worker.postMessage({ R: (place.r * ratio) / k, c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
 				const spot = blackHolePlace(W / ratio, H / ratio);
-				if (spot) {
-					const c = { ground: painted.c.ground, ink: painted.c.ink, sweep: [rgb(sweep[0]), rgb(sweep[1]), rgb(sweep[2])] as const };
-					holePainter.postMessage({ Rs: (spot.r * ratio) / k, c, still: held, place: { x: spot.x, y: spot.y, k, ratio } } satisfies BlackHoleJob);
-				} else {
+				if (spot) holePainter.postMessage({ Rs: (spot.r * ratio) / k, c, still: held, place: { x: spot.x, y: spot.y, k, ratio } } satisfies BlackHoleJob);
+				else {
 					holePainter.postMessage({ off: true } satisfies BlackHoleMessage);
 					hole = null;
 				}

@@ -1,20 +1,16 @@
-<script lang="ts" module>
-	/** one key shown before the card turns: Show the answer, Check, or a how-sure that turns it */
-	export type Before = { name: string; kbd?: string; hint?: string; minor?: boolean; disabled?: boolean; onclick: () => void };
-</script>
-
 <script lang="ts">
 	import { fly } from 'svelte/transition';
 	import type { Rating } from '#lib/api/bindings.ts';
 	import { RATING_LABEL } from '#lib/model.ts';
 	import { FLIP_MS } from '#lib/components/study/flip.ts';
+	import ReviewKeys, { type Before } from '#lib/components/study/ReviewKeys.svelte';
 	import type { KeyStyle } from './spec.ts';
 
 	/**
-	 * The keys under the card. Before it turns, `before` (Show the answer, or Check and Just show me on a typed card);
-	 * after, the four grades, Again (1) and Good (2) first, Hard and Easy a Shift away. Both rows lie in one place, as on
-	 * the Review page, so the card keeps its height; `slide` shows no row until the card has turned, then slides the
-	 * grades up.
+	 * The keys under the card. Before it turns, `before` (Show the answer, Check and Just show me on a typed card, or a
+	 * how-sure that turns it); after, the four grades, Again (1) and Good (2) first, Hard and Easy a Shift away. Both
+	 * rows lie in one place, as on the Review page, so the card keeps its height; `slide` shows no row until the card
+	 * has turned, then slides the grades up. `words` is the Review page's own ReviewKeys.
 	 */
 	let { style, revealed, before, ongrade }: { style: KeyStyle; revealed: boolean; before: Before[]; ongrade: (r: Rating) => void } = $props();
 
@@ -45,19 +41,7 @@
 		{/if}
 	</div>
 {:else if style === 'words'}
-	<div class="controls">
-		<div class="words" class:unseen={!revealed} inert={!revealed} role="group" aria-label="How well did you remember?">
-			{#each KEYS as k (k.rating)}
-				<button type="button" class="word" class:minor={k.minor} onclick={() => ongrade(k.rating)}>{RATING_LABEL[k.rating]}<kbd>{k.key}</kbd></button>
-			{/each}
-		</div>
-		<div class="words" class:unseen={revealed} inert={revealed}>
-			{#each before as b (b.name)}
-				<button type="button" class="word" class:minor={b.minor} disabled={b.disabled} onclick={b.onclick}>{b.name}{#if b.kbd}<kbd>{b.kbd}</kbd>{/if}</button>
-			{/each}
-			{#if before.find((b) => b.hint)}<span class="dx-label">{before.find((b) => b.hint)?.hint}</span>{/if}
-		</div>
-	</div>
+	<ReviewKeys {revealed} {before} {ongrade} />
 {:else if style === 'two'}
 	<div class="controls">
 		<div class="two" class:unseen={!revealed} inert={!revealed} role="group" aria-label="How well did you remember?">
@@ -231,14 +215,13 @@
 		font-size: 19px;
 	}
 
-	/* just the words, tiny key hints */
-	.words,
+	/* only after the turn: before it, quiet words with tiny key hints */
 	.quiet {
 		display: flex;
 		justify-content: center;
 		align-items: center;
-		gap: 44px;
-		padding-block: 14px;
+		gap: 24px;
+		padding-block: 18px;
 	}
 	.word {
 		display: inline-flex;
@@ -260,21 +243,11 @@
 		opacity: 0.5;
 		cursor: default;
 	}
-	.word.minor {
-		font-weight: 500;
-		color: var(--dx-ink-2);
-	}
 	.word kbd {
 		font-size: 10px;
 	}
-
-	/* only after the turn */
 	.slot {
 		min-block-size: 60px;
-	}
-	.quiet {
-		gap: 24px;
-		padding-block: 18px;
 	}
 	.quiet .word {
 		font-size: 14px;

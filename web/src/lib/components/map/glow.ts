@@ -5,7 +5,9 @@
  * world units and sampled per dot.
  *
  * The dust is baked on a dot grid (`glowGrid`) for one zoom and screen scale, every dot the same whole number of
- * device pixels, and the bake is moved and scaled with the map: panning and zooming never repaint it. Its dots are
+ * device pixels, and the bake is moved and scaled with the map: panning and zooming never repaint it. It is shown
+ * outside the map's scaled world, unscaled and on whole device pixels (`glowPlace`), so no browser resamples its dots
+ * while the map moves (smoothed, a dot smears over its neighbours at half strength and the glow fades). Its dots are
  * counted from the world's origin and their thresholds keyed to that count, so a fresh bake at the same zoom (after
  * panning past the bake's margin, or dragging a card) puts the same dots in the same places. glow.worker.ts bakes it
  * off the main thread.
@@ -13,8 +15,11 @@
 import { dust, type Rgb } from '../../dx/sky.ts';
 import { NODE_H, NODE_W, type Band, type Box } from './layout.ts';
 
-/** A bake's dot grid: its top left (`x`, `y`) in world units, `w` × `h` dots, each `dot` world units square. */
-export type GlowGrid = { x: number; y: number; w: number; h: number; dot: number };
+/**
+ * A bake's dot grid: its top left (`x`, `y`) in world units, `w` × `h` dots, each `dot` world units square, for the map
+ * at `zoom`.
+ */
+export type GlowGrid = { x: number; y: number; w: number; h: number; dot: number; zoom: number };
 /** What the worker bakes: the grid, the modules, and each module's colour as CSS. */
 export type GlowJob = { grid: GlowGrid; bands: Band[]; colours: string[] };
 
@@ -27,8 +32,11 @@ const CELL = 6;
 /** How far a glow reaches past its card's centre. */
 const REACH_X = RX + 3 * SIGMA;
 const REACH_Y = RY + 3 * SIGMA;
-/** How much of the view a bake adds on each side, so a short pan needs no new one. */
-const MARGIN = 0.25;
+/**
+ * How much of the view a bake adds on each side, so a short pan needs no new one. The next is asked for once a pan
+ * has used half of it, so it is ready (a bake takes tens of ms) before the screen reaches this one's edge.
+ */
+const MARGIN = 0.35;
 /** The share of dots lit where the cloud is thickest, and how strongly a dot shows. */
 const DENSITY = 0.17;
 const GLOW_DOT = 0.42;
@@ -47,6 +55,11 @@ function reach(bounds: Box): Box {
 	return { x, y, w: bounds.w - NODE_W + 2 * REACH_X, h: bounds.h - NODE_H + 2 * REACH_Y };
 }
 
+/** `view` with `share` of its width and height added on each side. */
+function widen(view: Box, share: number): Box {
+	return { x: view.x - view.w * share, y: view.y - view.h * share, w: view.w * (1 + 2 * share), h: view.h * (1 + 2 * share) };
+}
+
 /** `a` ∩ `b`, or null when they don't meet. */
 function meet(a: Box, b: Box): Box | null {
 	const x = Math.max(a.x, b.x);
@@ -59,20 +72,44 @@ function meet(a: Box, b: Box): Box | null {
 /**
  * The grid to bake for a map whose cards span `bounds`, seen at `zoom` on a screen of scale `ratio` with `view` (world
  * units) on screen: dots of `dotGrid`'s whole device pixels, covering the glows on screen and a margin round them for
- * panning, so zoomed into a big map a bake stays about two windows big however large the map is.
+ * panning, so zoomed into a big map a bake stays under three windows big however large the map is.
  */
 export function glowGrid(view: Box, bounds: Box, zoom: number, ratio: number): GlowGrid {
-	const dot = Math.max(1, Math.round(ratio)) / (ratio * zoom);
-	const wide = { x: view.x - view.w * MARGIN, y: view.y - view.h * MARGIN, w: view.w * (1 + 2 * MARGIN), h: view.h * (1 + 2 * MARGIN) };
-	const r = meet(wide, reach(bounds)) ?? { x: view.x, y: view.y, w: dot, h: dot };
+	const dot = dotPx(ratio) / zoom;
+	const r = meet(widen(view, MARGIN), reach(bounds)) ?? { x: view.x, y: view.y, w: dot, h: dot };
 	const i = Math.floor(r.x / dot);
 	const j = Math.floor(r.y / dot);
-	return { x: i * dot, y: j * dot, w: Math.max(1, Math.ceil((r.x + r.w) / dot) - i), h: Math.max(1, Math.ceil((r.y + r.h) / dot) - j), dot };
+	return { x: i * dot, y: j * dot, w: Math.max(1, Math.ceil((r.x + r.w) / dot) - i), h: Math.max(1, Math.ceil((r.y + r.h) / dot) - j), dot, zoom };
 }
 
-/** Whether a bake on `grid` still shows every glow on screen with `view` on it (else it is time for a new one). */
+/** A dot's size in CSS px on a screen of scale `ratio`: the scale rounded (at least 1) in whole device pixels. */
+function dotPx(ratio: number): number {
+	return Math.max(1, Math.round(ratio)) / ratio;
+}
+
+/**
+ * Where a bake on `grid` is shown on the map's ground (CSS px from its top left) with the world at scale `k` moved
+ * (`tx`, `ty`): its top left (`x`, `y`) on the nearest whole device pixel to where the world puts it, `w` × `h` its
+ * size at the zoom it was baked for, and `scale` to the zoom now (1 exactly when they are the same, so it is not
+ * resampled; otherwise only until the next bake lands).
+ */
+export function glowPlace(grid: GlowGrid, view: { k: number; tx: number; ty: number }, ratio: number): { x: number; y: number; w: number; h: number; scale: number } {
+	const px = dotPx(ratio);
+	return {
+		x: Math.round((view.tx + view.k * grid.x) * ratio) / ratio,
+		y: Math.round((view.ty + view.k * grid.y) * ratio) / ratio,
+		w: grid.w * px,
+		h: grid.h * px,
+		scale: view.k / grid.zoom
+	};
+}
+
+/**
+ * Whether a bake on `grid` still does for `view` on screen: it shows every glow on the screen and half its margin round
+ * it. Past that it is time for the next, while this one still covers the screen.
+ */
 export function glowCovers(grid: GlowGrid, view: Box, bounds: Box): boolean {
-	const need = meet(view, reach(bounds));
+	const need = meet(widen(view, MARGIN / 2), reach(bounds));
 	if (!need) return true;
 	return need.x >= grid.x && need.y >= grid.y && need.x + need.w <= grid.x + grid.w * grid.dot && need.y + need.h <= grid.y + grid.h * grid.dot;
 }

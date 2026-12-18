@@ -12,10 +12,15 @@
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import SureRail, { nudge, sureLevel } from '#lib/components/study/SureRail.svelte';
 	import FlipCard from '#lib/components/study/FlipCard.svelte';
+	import Prompt from '#lib/components/study/Prompt.svelte';
+	import NumberedChoices from '#lib/components/study/NumberedChoices.svelte';
+	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import ReviewKeys, { type Before } from '#lib/components/study/ReviewKeys.svelte';
+	import { frontDigit, pickResponse, rightChoice, splitChoices } from '#lib/components/study/choices.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { CheckResult, Rating, ReviewItem, ReviewQueue } from '#lib/api/bindings.ts';
-	import { RATING_LABEL, clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
+	import { clozeAnswers, clozeHide, clozeShow, sameAnswer } from '#lib/model.ts';
 	import { chooseNext, learnWithTutor, nextUnit } from '#lib/actions.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -26,10 +31,12 @@
 	import { bursts } from '#lib/comfort/bursts.svelte.ts';
 
 	/**
-	 * Review in focus: the card fills the page, a full-width row of keys runs under it, no chrome but a thin dithered
-	 * progress line. Say how sure on the 1–10 rail when asked (1–9, 0 for 10, or ← →), type the answer when the card
-	 * wants it, Space turns the card over to the answer, then grade: Again (1) / Good (2), with Hard (Shift 1) and Easy
-	 * (Shift 2) one key away; focus goes to the grades.
+	 * Review in focus: the card fills the page in the terminal look (mono type, the question at a prompt), a row of
+	 * words for keys runs under it, no chrome but a thin dithered progress line. A multiple-choice card lists its
+	 * choices numbered in the accent: 1–4 (or a click) picks one. Say how sure on the 1–10 rail when asked (1–9, 0 for
+	 * 10 on a card without choices, or ← →), type the answer when the card wants it, Space turns the card over to the
+	 * answer (the choices again, the right one marked and a wrong pick beside it), then grade: Again (1) / Good (2), with
+	 * Hard (Shift 1) and Easy (Shift 2) one key away; focus goes to the grades.
 	 * Lapsed cards come back before the end. The end is in words. Comfort settings: Short bursts break between cards;
 	 * Focus mode leaves the card alone (no study-together bar or chat), Esc the way out.
 	 */
@@ -56,6 +63,7 @@
 	let extra = $state(false);
 
 	let sure = $state<number | null>(null);
+	let picked = $state<number | null>(null);
 	let response = $state('');
 	let checking = $state(false);
 	let check = $state<CheckResult | null>(null);
@@ -96,7 +104,10 @@
 	const card = $derived(item?.card);
 	/** A card with a code block in its question takes its answer like an editor, and shows it back as code. */
 	const code = $derived(!!card && isCode(card.front));
-	const typed = $derived(!!card && (course.settings.typedAnswers || card.kind === 'explain' || card.kind === 'problem'));
+	/** A basic card whose front lists choices A, B, C…: they are picked, not typed, and marked on the back. */
+	const mc = $derived(card?.kind === 'basic' ? splitChoices(card.front) : null);
+	const right = $derived(mc && card ? rightChoice(card.back, mc.choices.length) : null);
+	const typed = $derived(!!card && !mc && (course.settings.typedAnswers || card.kind === 'explain' || card.kind === 'problem'));
 	const askSure = $derived(course.settings.askConfidence);
 	const needSure = $derived(askSure && sure === null);
 	const done = $derived(queue !== null && at >= items.length);
@@ -112,6 +123,7 @@
 
 	function reset() {
 		sure = null;
+		picked = null;
 		response = '';
 		check = null;
 		checkError = null;
@@ -153,7 +165,8 @@
 		gradeError = null;
 		try {
 			const confidence = sure === null ? null : sureLevel(sure);
-			const r = await api.grade({ cardId: card.id, rating, confidence, response: response.trim(), elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
+			const said = mc ? pickResponse(mc, picked) : response.trim();
+			const r = await api.grade({ cardId: card.id, rating, confidence, response: said, elapsedMs: Math.min(4_000_000_000, Date.now() - shownAt) });
 			seen++;
 			if (confidence === 'sure' && rating === 'again') confidentErrors.push(item);
 			if (r.requeue) {
@@ -190,9 +203,11 @@
 		}
 		if (!card || done || e.ctrlKey || e.metaKey || e.altKey) return;
 		if (!revealed) {
-			if (askSure && /^[0-9]$/.test(e.key)) {
+			const digit = frontDigit(e.key, mc?.choices.length ?? 0, askSure);
+			if (digit) {
 				e.preventDefault();
-				sure = e.key === '0' ? 10 : Number(e.key);
+				if ('pick' in digit) picked = digit.pick;
+				else sure = digit.sure;
 				return;
 			}
 			if (askSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -228,12 +243,16 @@
 		beforeExam: 'pulled forward for the exam',
 		extra: 'extra practice'
 	};
-	const KEYS: { rating: Rating; key: string; minor: boolean }[] = [
-		{ rating: 'again', key: '1', minor: false },
-		{ rating: 'good', key: '2', minor: false },
-		{ rating: 'hard', key: 'shift 1', minor: true },
-		{ rating: 'easy', key: 'shift 2', minor: true }
-	];
+	/** the keys before the turn; until how sure is said they wait, and say how to say it (digits pick choices) */
+	const before: Before[] = $derived.by(() => {
+		const hint = needSure ? (mc ? 'first, how sure? ← →' : 'first, how sure? 1 to 0') : undefined;
+		if (typed)
+			return [
+				{ name: checking ? 'Checking…' : 'Check', kbd: 'enter', hint, disabled: !response.trim() || needSure || checking, busy: checking, onclick: () => void runCheck() },
+				{ name: 'Just show me', minor: true, disabled: needSure, onclick: reveal }
+			];
+		return [{ name: 'Show the answer', kbd: 'space', hint, disabled: needSure, onclick: reveal }];
+	});
 	const progress = $derived(items.length ? Math.min(1, at / items.length) : 0);
 
 	let asking = $state(false);
@@ -332,10 +351,14 @@
 		{:else if item && card}
 			{#key `${at}-${card.id}`}
 				<div class="deck" in:dissolve={{ duration: 200 }}>
-					<FlipCard card={`${at}-${card.id}`} {revealed}>
+					<FlipCard card={`${at}-${card.id}`} {revealed} prompt>
 						{#snippet front()}
 							<p class="dx-label meta">{item.unitTitle} · {REASON[item.reason]}</p>
-							<div class="question"><Markdown text={card.kind === 'cloze' ? clozeHide(card.front) : card.front} /></div>
+							<div class="question"><Prompt text={mc ? mc.prompt : card.kind === 'cloze' ? clozeHide(card.front) : card.front} /></div>
+
+							{#if mc}
+								<div class="picks"><NumberedChoices choices={mc.choices} {picked} bracket onpick={(i) => (picked = i)} /></div>
+							{/if}
 
 							{#if askSure}
 								<SureRail size="large" bind:value={sure} label="How sure are you, before you look?" />
@@ -361,7 +384,7 @@
 							{#if card.kind === 'cloze'}
 								<div class="question"><Markdown text={clozeShow(card.front)} /></div>
 							{:else}
-								<div class="asked"><Markdown text={card.front} /></div>
+								<div class="asked"><Markdown text={mc ? mc.prompt : card.front} /></div>
 							{/if}
 							<!-- a check turns the card over even when it fails, so its error is said here, on the side in view -->
 							{#if checkError}
@@ -380,55 +403,17 @@
 							{#if response.trim() && typed}
 								<div class="yours"><span class="dx-label">You wrote</span><Markdown text={code ? asCode(response) : response} /></div>
 							{/if}
-							{#if card.back}<div class="answertext"><Markdown text={card.back} /></div>{/if}
+							<!-- the choices again, the right one solid and a wrong pick dashed; the answer in words only when the back names no choice -->
+							{#if mc}<div class="marked"><ChoiceList choices={mc.choices} {picked} {right} revealed /></div>{/if}
+							{#if card.back && (!mc || right === null)}<div class="answertext"><Markdown text={card.back} /></div>{/if}
 							{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
 							{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}
 						{/snippet}
 					</FlipCard>
 
-					<!-- both rows of keys lie in one place, the one for now on top, so the card keeps its height when it turns -->
-					<div class="controls">
-						<div
-							class="keys rate"
-							class:unseen={!revealed}
-							inert={!revealed}
-							role="group"
-							aria-label="How well did you remember?"
-							tabindex="-1"
-							{@attach (n) => {
-								if (revealed) n.focus({ preventScroll: true });
-							}}
-						>
-							{#each KEYS as k (k.rating)}
-								<button type="button" class="key dx-dith" class:minor={k.minor} class:on={check?.suggested === k.rating} class:suggested={check?.suggested === k.rating} disabled={grading} onclick={() => grade(k.rating)}>
-									<span class="name">{RATING_LABEL[k.rating]}</span>
-									<kbd>{k.key}</kbd>
-								</button>
-							{/each}
-						</div>
-						{#if typed}
-							<div class="keys two" class:unseen={revealed} inert={revealed}>
-								<button type="button" class="key dx-dith" disabled={!response.trim() || needSure || checking} aria-busy={checking} onclick={runCheck}>
-									<span class="name">{checking ? 'Checking…' : 'Check'}</span>
-									<kbd>enter</kbd>
-									{#if needSure}<span class="when dx-label">first, how sure? 1 to 0</span>{/if}
-								</button>
-								<button type="button" class="key minor dx-dith" disabled={needSure} onclick={reveal}>
-									<span class="name">Just show me</span>
-								</button>
-							</div>
-						{:else}
-							<div class="keys" class:unseen={revealed} inert={revealed}>
-								<button type="button" class="key dx-dith" disabled={needSure} onclick={reveal}>
-									<span class="name">Show the answer</span>
-									<kbd>space</kbd>
-									{#if needSure}<span class="when dx-label">first, how sure? press 1 to 0</span>{/if}
-								</button>
-							</div>
-						{/if}
-					</div>
+					<ReviewKeys {revealed} {before} ongrade={grade} suggested={check?.suggested ?? null} busy={grading} focus />
 					{#if revealed && gradeError}<div class="dx-error" role="alert"><span>Didn’t save the grade: {gradeError}</span><span class="dx-hint">Pick it again to retry.</span></div>{/if}
-					<!-- there before the answer too, unseen, for the same reason -->
+					<!-- there before the answer too, unseen, so the card keeps its height when it turns -->
 					<button type="button" class="dx-link change" class:unseen={!revealed} inert={!revealed} onclick={() => (changing = true)}>Change this card</button>
 					{#if changing}
 						<CardAsk
@@ -505,33 +490,27 @@
 	.change {
 		justify-self: center;
 	}
-	.controls {
-		display: grid;
-	}
-	.controls > .keys {
-		grid-area: 1 / 1;
-	}
 	.unseen {
 		visibility: hidden;
-	}
-	.rate:focus {
-		outline: none;
 	}
 	.meta {
 		margin-block-end: -14px;
 	}
+	/* the card's type, a size calmer than the page's titles: mono runs wide */
 	.question {
-		font-size: clamp(24px, 2.8vw, 40px);
+		font-size: clamp(17px, 1.75vw, 24px);
 		line-height: 1.25;
-		letter-spacing: -0.01em;
 		color: var(--dx-ink);
+	}
+	.picks {
+		font-size: clamp(15px, 1.4vw, 19px);
 	}
 	.answer {
 		display: grid;
 		gap: 10px;
 	}
 	.answer textarea {
-		font-size: clamp(16px, 1.6vw, 20px);
+		font-size: clamp(15px, 1.3vw, 18px);
 		line-height: 1.45;
 	}
 	.row {
@@ -543,12 +522,21 @@
 	.asked {
 		padding-block-end: 20px;
 		border-block-end: 1px solid var(--dx-line-2);
-		font-size: clamp(15px, 1.3vw, 18px);
+		font-size: clamp(14px, 1.1vw, 15px);
 		line-height: 1.45;
 		color: var(--dx-ink-3);
 	}
+	.marked :global(.choices) {
+		gap: 8px;
+	}
+	.marked :global(.choices .row) {
+		font-size: clamp(15px, 1.4vw, 19px);
+		line-height: 1.35;
+		padding: 12px 16px;
+		gap: 16px;
+	}
 	.answertext {
-		font-size: clamp(19px, 2.1vw, 30px);
+		font-size: clamp(18px, 1.8vw, 24px);
 		line-height: 1.4;
 		color: var(--dx-ink);
 	}
@@ -556,7 +544,7 @@
 	.yours {
 		display: grid;
 		gap: 8px;
-		font-size: clamp(16px, 1.4vw, 20px);
+		font-size: clamp(15px, 1.2vw, 17px);
 		line-height: 1.5;
 		color: var(--dx-ink-2);
 	}
@@ -566,7 +554,7 @@
 		font-style: italic;
 	}
 	.verdict {
-		font-size: clamp(16px, 1.4vw, 20px);
+		font-size: clamp(15px, 1.2vw, 17px);
 		color: var(--dx-ink-2);
 	}
 	.verdict strong {
@@ -579,72 +567,6 @@
 	.verdict.partial strong,
 	.verdict.incorrect strong {
 		color: var(--dx-wrong-ink);
-	}
-	/* the keys: one full-width row under the card, the same row before and after the answer */
-	.keys {
-		display: grid;
-		grid-template-columns: 1fr;
-		gap: 8px;
-		padding: 10px;
-		border: 1px solid var(--dx-line);
-		background: var(--dx-sunk);
-	}
-	.keys.two {
-		grid-template-columns: 1fr 0.6fr;
-	}
-	.keys.rate {
-		grid-template-columns: 1fr 1fr 0.8fr 0.8fr;
-	}
-	.key {
-		position: relative;
-		isolation: isolate;
-		display: grid;
-		justify-items: center;
-		align-content: center;
-		gap: 8px;
-		padding: 16px 10px 14px;
-		min-block-size: 116px;
-		background: var(--dx-pane-solid);
-		border: 1px solid var(--dx-line-2);
-		border-radius: var(--dx-r);
-		color: inherit;
-		font: inherit;
-		cursor: pointer;
-		transition:
-			translate 80ms var(--dx-ease),
-			border-color 120ms var(--dx-ease);
-	}
-	.key:hover:not(:disabled) {
-		border-color: var(--dx-line-3);
-	}
-	.key:active:not(:disabled) {
-		translate: 0 2px;
-	}
-	.key .name {
-		font-size: 22px;
-		font-weight: 600;
-		color: var(--dx-ink);
-	}
-	.key.minor .name {
-		font-weight: 500;
-		color: var(--dx-ink-2);
-	}
-	.key kbd {
-		font-size: 13px;
-	}
-	.key.suggested {
-		border-color: var(--dx-accent);
-	}
-	.key:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-	.key[aria-busy='true'] {
-		cursor: progress;
-	}
-	.when {
-		font-size: 12.5px;
-		text-align: center;
 	}
 	.end {
 		align-self: center;
@@ -678,27 +600,9 @@
 		.asked {
 			padding-block-end: 14px;
 		}
-		.keys {
-			gap: 6px;
-			padding: 6px;
-		}
-		.keys.rate {
-			grid-template-columns: 1fr 1fr;
-		}
-		.key {
-			min-block-size: 72px;
-			gap: 4px;
-			padding: 10px 6px 8px;
-			border-block-end-width: 3px;
-		}
-		.key .name {
-			font-size: 17px;
-		}
-		.key kbd {
-			font-size: 11px;
-		}
-		.when {
-			font-size: 11.5px;
+		.marked :global(.choices .row) {
+			padding: 10px 12px;
+			gap: 12px;
 		}
 	}
 </style>

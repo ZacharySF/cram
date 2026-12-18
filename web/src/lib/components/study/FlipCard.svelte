@@ -9,8 +9,9 @@
 	 * motion reduced, here or in the system, the sides just swap). The two sides lie in one place; the card is as tall
 	 * as the side up, at least the space it is given, and a turn moves the height while the side in view still fits
 	 * (flip.ts). The side down is inert and hidden. `card` names the card: another one arrives front-up, unturned.
+	 * `prompt` is the terminal look: both sides in mono type on a face a shade darker, nearer the sky.
 	 */
-	let { card, revealed, front, back }: { card: string; revealed: boolean; front: Snippet; back: Snippet } = $props();
+	let { card, revealed, front, back, prompt = false }: { card: string; revealed: boolean; front: Snippet; back: Snippet; prompt?: boolean } = $props();
 
 	let side = $state(untrack(() => sideFor(null, card, revealed, false)));
 	$effect.pre(() => {
@@ -46,10 +47,10 @@
 	style:--h-delay={timing && `${timing.delay}ms`}
 	style:--h-ms={timing && `${timing.duration}ms`}
 >
-	<div class="face dx-pane front" class:down={side.face === 'back'} inert={side.face === 'back'} aria-hidden={side.face === 'back'}>
+	<div class="face dx-pane front" class:prompt class:down={side.face === 'back'} inert={side.face === 'back'} aria-hidden={side.face === 'back'}>
 		<div class="side" bind:offsetHeight={frontH}>{@render front()}</div>
 	</div>
-	<div class="face dx-pane back" class:down={side.face === 'front'} inert={side.face === 'front'} aria-hidden={side.face === 'front'}>
+	<div class="face dx-pane back" class:prompt class:down={side.face === 'front'} inert={side.face === 'front'} aria-hidden={side.face === 'front'}>
 		<div class="side" bind:offsetHeight={backH}>{@render back()}</div>
 	</div>
 </div>
@@ -69,6 +70,11 @@
 		align-content: safe center;
 		background: var(--dx-pane-solid);
 		backface-visibility: hidden;
+	}
+	.face.prompt {
+		--dx-sans: var(--dx-mono);
+		font-family: var(--dx-mono);
+		background: color-mix(in oklch, var(--dx-ground) 70%, var(--dx-pane-solid));
 	}
 	.side {
 		display: grid;

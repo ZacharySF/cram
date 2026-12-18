@@ -9,17 +9,19 @@
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import FlipCard from '#lib/components/study/FlipCard.svelte';
+	import Prompt from '#lib/components/study/Prompt.svelte';
+	import type { Before } from '#lib/components/study/ReviewKeys.svelte';
 	import { nudge } from '#lib/components/study/SureRail.svelte';
 	import type { Rating } from '#lib/api/bindings.ts';
 	import { clozeHide } from '#lib/model.ts';
 	import Back from './Back.svelte';
 	import Choices from './Choices.svelte';
-	import Keys, { type Before } from './Keys.svelte';
+	import Keys from './Keys.svelte';
 	import Meta from './Meta.svelte';
 	import Sky from './Sky.svelte';
 	import Sure from './Sure.svelte';
 	import { COURSE, ITEMS, REASON, START, TOTAL } from './data.ts';
-	import { rightChoice, splitChoices } from './mc.ts';
+	import { rightChoice, splitChoices } from '#lib/components/study/choices.ts';
 	import { TODAY, pickable, type Spec } from './spec.ts';
 
 	/**
@@ -150,7 +152,7 @@
 
 {#snippet question()}
 	<div class="question">
-		<Markdown text={asked} />
+		{#if s.look === 'prompt'}<Prompt text={asked} />{:else}<Markdown text={asked} />{/if}
 	</div>
 {/snippet}
 
@@ -212,7 +214,7 @@
 				<div class="deck" in:dissolve={{ duration: 200 }}>
 					<div class="cardwrap">
 						{#if s.look === 'dither'}<div class="ring" aria-hidden="true"><DitherFill ramp="flat" from={0.22} to={0.22} cell={3} /></div>{/if}
-						<FlipCard card={`${n}-${card.id}`} {revealed}>
+						<FlipCard card={`${n}-${card.id}`} {revealed} prompt={s.look === 'prompt'}>
 							{#snippet front()}
 								{#if !revealed || live}
 									{#if s.look === 'split'}
@@ -482,41 +484,9 @@
 		border-inline-start: 1px solid var(--dx-line);
 	}
 
-	/* a terminal prompt */
-	.look-prompt .cardwrap :global(.face) {
-		--dx-sans: var(--dx-mono);
-		background: color-mix(in oklch, var(--dx-ground) 70%, var(--dx-pane-solid));
-		font-family: var(--dx-mono);
-	}
+	/* a terminal prompt (the Review page's Prompt, on FlipCard's mono face), its question a size down */
 	.look-prompt .question {
-		font-family: var(--dx-mono);
 		font-size: calc(var(--rc-q) * 0.8);
-		letter-spacing: -0.02em;
-	}
-	.look-prompt .question::before {
-		content: '> ';
-		color: var(--dx-accent-ink);
-	}
-	.look-prompt .question :global(.md) {
-		display: inline;
-	}
-	.look-prompt .question :global(p) {
-		display: inline;
-	}
-	.look-prompt .question::after {
-		content: '';
-		display: inline-block;
-		inline-size: 0.55em;
-		block-size: 1em;
-		margin-inline-start: 0.2em;
-		vertical-align: -0.12em;
-		background: var(--dx-accent);
-		animation: blink 1.1s steps(1) infinite;
-	}
-	@keyframes blink {
-		50% {
-			opacity: 0;
-		}
 	}
 
 	/* the card's number, big */

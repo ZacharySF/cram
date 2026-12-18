@@ -85,6 +85,8 @@
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
 		const css = { ground: ink.ground, ink: ink.ink, accent: theme.p.accent, chat: theme.chatStill };
+		// Saturn is painted in the look's sweep rather than the accent, so picking another look recolours it
+		const sweep = ink.sweep;
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
 		const worker = saturnWorker;
@@ -95,7 +97,8 @@
 				painted = paint(canvases as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement], W, H, ratio, css, held);
 				const { k } = dotGrid(W, H, ratio);
 				const place = saturnPlace(W / ratio, H / ratio);
-				worker.postMessage({ R: (place.r * ratio) / k, c: painted.c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
+				const c = { ground: painted.c.ground, ink: painted.c.ink, sweep: [rgb(sweep[0]), rgb(sweep[1]), rgb(sweep[2])] } as const;
+				worker.postMessage({ R: (place.r * ratio) / k, c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
 				once = true;
 			},
 			once ? 120 : 0

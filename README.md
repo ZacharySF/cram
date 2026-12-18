@@ -122,12 +122,12 @@ Not everything needs a course. Type a topic into Home's *What are we studying to
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/screenshots/review-v3.jpg" alt="A review card from Lines and planes, at the forgetting point: Equation of the plane through (x0, y0, z0) with normal ⟨a, b, c⟩? The how-sure rail is set to 7 of 10, Unsure, and Show the answer waits on Space."></td>
-    <td width="50%" valign="top"><img src="docs/screenshots/review-back-v3.jpg" alt="The same card flipped over: the question small at the top, the answer a(x − x0) + b(y − y0) + c(z − z0) = 0 under it, and four grade keys, Again (1), Good (2), Hard (shift 1) and Easy (shift 2), with Change this card below."></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/review-v3.jpg" alt="A new multiple-choice review card from Partial derivatives in mono type: a coral > prompt, For f(x, y) = x²y + sin y, f sub x =, and a blinking block cursor, then four choices numbered [1] to [4] in coral (2xy + cos y, x² + cos y, 2xy, x²) with [1] picked. Below, the ten-square how-sure rail is set to 8 of 10, Sure, and Show the answer waits on Space."></td>
+    <td width="50%" valign="top"><img src="docs/screenshots/review-back-v3.jpg" alt="The same card flipped over: the question small at the top, then the four choices as a list, 2xy + cos y in a dashed box marked Your pick with a cross and 2xy outlined in purple marked Right answer with a tick, then Why: Hold y fixed, sin y is a constant, so it drops out. Under the card the grade keys are words, Again 1, Good 2, Hard ⇧1 and Easy ⇧2, with Change this card below."></td>
   </tr>
 </table>
 
-Reviews take over the screen, one card at a time. Say how sure you are, recall the answer (or type it, and an agent grades explanations), then press Space: the card flips over to the answer, with the question small above it. Grade yourself with one key, and the card comes back when you're about to forget it. Sessions mix units, so you have to work out which idea a card is asking about. There's no backlog counter. When a session is done it says so, lists anything you were sure about and still got wrong, and offers to have the tutor go over those.
+Reviews take over the screen, one card at a time, set like a terminal: the question after a `>` prompt, and on a multiple-choice card the choices numbered `[1]` to `[4]` for a click or a key. Say how sure you are on ten squares, recall the answer (or pick one, or type it, and an agent grades explanations), then press Space: the card flips over, with the question small above the answer. On a choices card the back marks your pick and the right answer in the list, then says why. Grade yourself with one key, and the card comes back when you're about to forget it. Sessions mix units, so you have to work out which idea a card is asking about. There's no backlog counter. When a session is done it says so, lists anything you were sure about and still got wrong, and offers to have the tutor go over those.
 
 ### Quizzes you set up yourself
 
@@ -183,7 +183,7 @@ You never need an account. CRAM offers one once, with *Use without an account* r
 
 <table>
   <tr>
-    <td width="25%" valign="top"><img src="docs/screenshots/review-phone-v3.jpg" alt="A review card on a phone, flipped to its answer, with Again, Good, Hard and Easy below"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/review-phone-v3.jpg" alt="The multiple-choice review card on a phone, flipped: Your pick marked on 2xy + cos y, Right answer on 2xy, the Why line, and Again, Good, Hard and Easy below"></td>
     <td width="25%" valign="top"><img src="docs/screenshots/exam-phone-v3.jpg" alt="Exam prep on a phone: the meter with 30% ready, 4 strong, 2 shaky and 7 not started, recall, reviews and calibration, the recall chart, and the start of the road, with the tab bar along the bottom"></td>
     <td width="25%" valign="top"><img src="docs/screenshots/unit-phone-v3.jpg" alt="The Functions of several variables unit on a phone: the level chip, Review 1 card and More, the summary, Goals with one shaky and one new, the Notes and Cards pills and Generate notes"></td>
     <td width="25%" valign="top"><img src="docs/screenshots/results-phone-v3.jpg" alt="Checkpoint results on a phone: 33% against an 80% pass mark, Not yet, Learn what you missed with the tutor, and the unit's level staircase"></td>

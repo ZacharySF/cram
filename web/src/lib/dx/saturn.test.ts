@@ -2,7 +2,7 @@
 // the rings' gaps and the slow turn
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SATURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnLoop, saturnPlace, saturnSheet } from './saturn.ts';
+import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnPlace } from './saturn.ts';
 import type { SkyColours } from './sky.ts';
 
 const C: SkyColours = { ground: [10, 12, 20], ink: [240, 240, 245], accent: [230, 120, 90], chat: [90, 170, 230] };
@@ -129,90 +129,105 @@ test('Saturn is painted in the theme: its dots lean toward both the main and the
 	assert.ok(accent > 40 && chat > 40, `${accent} main, ${chat} chat`);
 });
 
-test('it turns in a seamless loop of tens of seconds, in calm steps', () => {
-	const R = 40;
-	const { frames, ms } = saturnLoop(R);
-	assert.ok(frames >= 24 && frames <= 96, `${frames} frames`);
-	assert.ok(ms * frames >= 20_000 && ms * frames <= 75_000, `a loop of ${((ms * frames) / 1000).toFixed(0)} s`);
-	assert.ok(ms >= 250, 'calm steps, not a flicker');
-	const a = paintSaturn(R, C, 0);
-	assert.deepEqual(paintSaturn(R, C, frames).d, a.d, 'frame N is frame 0');
-	for (const f of [1, frames >> 1, frames - 1]) assert.notDeepEqual(paintSaturn(R, C, f).d, a.d, `frame ${f} moved on`);
-});
-
-/** Whether the dot at (`x`, `y`) of a frame is lit (its shade follows the light, which holds still). */
-const lit = (f: { w: number; d: Uint8ClampedArray }, x: number, y: number) => {
-	const p = (y * f.w + x) * 4;
-	return f.d[p + 3] > 0 && (f.d[p] !== C.ground[0] || f.d[p + 1] !== C.ground[1] || f.d[p + 2] !== C.ground[2]);
+/** The share of Saturn's dots (any dot either frame shows) that visibly differ between two frames: on or off, or
+ * a shade more than a few steps apart (a colour drifting a step at a time reads as smooth). */
+const change = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+	let n = 0;
+	let on = 0;
+	for (let p = 0; p < a.length; p += 4) {
+		if (!a[p + 3] && !b[p + 3]) continue;
+		on++;
+		if (a[p + 3] !== b[p + 3] || Math.abs(a[p] - b[p]) + Math.abs(a[p + 1] - b[p + 1]) + Math.abs(a[p + 2] - b[p + 2]) > 24) n++;
+	}
+	return n / on;
 };
 
-test('the face turns without jitter: a step is the last frame slid sideways one dot, not reshuffled', () => {
-	// across the middle of the face the dots move as a whole, a dot a step, the way the planet turns; a dither keyed to
-	// latitude rows tilted across the rows of dots matched little better slid than left where it was
-	for (const R of [30, 48, 60]) {
-		const a = paintSaturn(R, C, 0);
-		const b = paintSaturn(R, C, 1);
-		const match = (sx: number, sy: number) => {
-			let n = 0;
-			let m = 0;
-			for (let y = Math.round(a.cy - R * 0.3); y < Math.round(a.cy + R * 0.1); y++)
-				for (let x = Math.round(a.cx - R * 0.25); x < Math.round(a.cx + R * 0.25); x++) {
-					n++;
-					if (lit(a, x, y) === lit(b, x + sx, y + sy)) m++;
+test('it turns smoothly: each painted frame changes only a few of its dots, steadily, never a burst', () => {
+	// it blinked when it stepped a frame every 650 ms: half the face's dots slid at once
+	for (const R of [30, 51]) {
+		const steps: number[] = [];
+		let prev = paintSaturn(R, C, 0).d;
+		for (let f = 1; f <= 80; f++) {
+			const next = paintSaturn(R, C, (f * 1000) / TURN.fps).d;
+			steps.push(change(prev, next));
+			prev = next;
+		}
+		const mean = steps.reduce((s, v) => s + v, 0) / steps.length;
+		const max = Math.max(...steps);
+		assert.ok(max < 0.02, `R ${R}: at most ${(max * 100).toFixed(2)}% of the dots change in a frame`);
+		assert.ok(max < 4 * mean, `R ${R}: no burst, ${(max * 100).toFixed(2)}% against ${(mean * 100).toFixed(2)}% on average`);
+		assert.ok(steps.filter((s) => s > 0).length >= 0.9 * steps.length, `R ${R}: it moves on nearly every frame`);
+	}
+	assert.ok(TURN.fps >= 15, 'often enough to read as motion');
+});
+
+test('over a few seconds it has clearly turned, and the time it is shown at is all that matters', () => {
+	const a = paintSaturn(40, C, 0);
+	assert.deepEqual(paintSaturn(40, C, 0).d, a.d);
+	assert.ok(change(a.d, paintSaturn(40, C, 10_000).d) > 0.05, 'ten seconds on, plenty has moved');
+});
+
+test('the bands turn the way the rings do: across the face from left to right, a dot or two a second', () => {
+	// The bands themselves look the same however far it has turned; what moves is their wavy edges and storms. Take the
+	// hue of the lit dots (not their shade, which follows the light), less its average over a whole repeat of the
+	// surface, and see how far along the rows across the face's middle that pattern has slid a few seconds on.
+	const R = 51;
+	const a = paintSaturn(R, C, 0);
+	const frames = Array.from({ length: 36 }, (_, s) => paintSaturn(R, C, s * 1000).d);
+	const hue = (d: Uint8ClampedArray, i: number) => (d[i * 4] - d[i * 4 + 2]) / (d[i * 4] + d[i * 4 + 2] + 1);
+	const lit = (d: Uint8ClampedArray, i: number) => d[i * 4] !== C.ground[0] || d[i * 4 + 1] !== C.ground[1] || d[i * 4 + 2] !== C.ground[2];
+	const still = new Float64Array(a.w * a.h);
+	const seen = new Float64Array(a.w * a.h);
+	for (const d of frames)
+		for (let i = 0; i < still.length; i++)
+			if (lit(d, i)) {
+				still[i] += hue(d, i);
+				seen[i]++;
+			}
+	for (let i = 0; i < still.length; i++) still[i] /= seen[i] || 1;
+	const slid = (secs: number) => {
+		const b = frames[secs];
+		let best = 0;
+		let bestFit = -Infinity;
+		for (let s = -8; s <= 16; s++) {
+			let fit = 0;
+			for (let y = Math.round(a.cy - R * 0.5); y < Math.round(a.cy + R * 0.1); y++)
+				for (let x = Math.round(a.cx - R * 0.35); x < Math.round(a.cx + R * 0.35); x++) {
+					const i = y * a.w + x;
+					if (lit(frames[0], i) && lit(b, i + s)) fit += (hue(frames[0], i) - still[i]) * (hue(b, i + s) - still[i + s]);
 				}
-			return m / n;
-		};
-		const slid = match(1, 0);
-		assert.ok(slid >= 0.88, `R ${R}: ${(slid * 100).toFixed(0)}% match slid one dot`);
-		for (const [sx, sy] of [
-			[0, 0],
-			[-1, 0],
-			[0, 1],
-			[0, -1]
-		])
-			assert.ok(match(sx, sy) < slid - 0.1, `R ${R}: slid beats (${sx}, ${sy})`);
+			if (fit > bestFit) [best, bestFit] = [s, fit];
+		}
+		return best;
+	};
+	// the middle of the face is a little way north, where a turn carries it a little less far than at the equator
+	for (const secs of [2, 8]) {
+		const best = slid(secs);
+		const most = TURN.dotsPerSecond * secs;
+		assert.ok(best >= 0.5 * most && best <= 1.1 * most, `the bands moved ${best} dots in ${secs} s (at most about ${most})`);
 	}
 });
 
-test('the rings turn without sparkle: their clumps drift through a dither that holds still, few dots changing a step', () => {
+test('the rings turn too: their clumps move on while their gaps and the shadow on them stay put', () => {
 	const R = 48;
 	const a = paintSaturn(R, C, 0);
-	const b = paintSaturn(R, C, 1);
-	const far = paintSaturn(R, C, saturnLoop(R).frames >> 1);
-	let n = 0;
-	let step = 0;
-	let half = 0;
+	const b = paintSaturn(R, C, 20_000);
+	let ring = 0;
+	let moved = 0;
+	let shadowLit = 0;
 	for (let y = 0; y < a.h; y++)
 		for (let x = 0; x < a.w; x++) {
 			const h = saturnAt((x + 0.5 - a.cx) / R, -(y + 0.5 - a.cy) / R);
-			if (h.front !== 'ring' || h.planet) continue;
-			n++;
-			if (lit(a, x, y) !== lit(b, x, y)) step++;
-			if (lit(a, x, y) !== lit(far, x, y)) half++;
+			if (h.front !== 'ring' || h.planet || !h.ring) continue;
+			const p = (y * a.w + x) * 4;
+			if (h.ring.shadow) {
+				if (b.d[p + 3]) shadowLit++;
+				continue;
+			}
+			ring++;
+			if (a.d[p + 3] !== b.d[p + 3]) moved++;
 		}
-	assert.ok(step > 0 && step / n < 0.05, `${((step / n) * 100).toFixed(1)}% of ring dots change a step`);
-	assert.ok(half > 2 * step, 'but over half a loop the clumps have moved on');
-});
-
-test('held still it paints a single frame; turning, a sheet of every frame, laid out in a grid', () => {
-	const one = saturnSheet(30, C, true);
-	assert.equal(one.frames, 1);
-	assert.equal(one.w, one.fw);
-	const all = saturnSheet(30, C, false);
-	assert.equal(all.frames, saturnLoop(30).frames);
-	assert.ok(all.cols * all.rows >= all.frames && all.cols * (all.rows - 1) < all.frames);
-	assert.equal(all.w, all.cols * all.fw);
-	assert.equal(all.h, all.rows * all.fh);
-	// the grid stays a sane texture, never one long strip
-	assert.ok(all.w <= 4096 && all.h <= 4096);
-	// frame 5 of the sheet is the frame painted on its own
-	const f = paintSaturn(30, C, 5);
-	const col = 5 % all.cols;
-	const r = Math.floor(5 / all.cols);
-	for (let y = 0; y < all.fh; y += 3)
-		for (let x = 0; x < all.fw; x += 3) {
-			const p = ((r * all.fh + y) * all.w + col * all.fw + x) * 4;
-			const q = (y * f.w + x) * 4;
-			assert.deepEqual([...all.d.subarray(p, p + 4)], [...f.d.subarray(q, q + 4)]);
-		}
+	assert.ok(moved > 0.03 * ring, `${moved} of ${ring} ring dots changed in 20 s`);
+	assert.ok(shadowLit < 20, `${shadowLit} dots lit in the planet's shadow`);
+	for (const r of [1.99, 2.21]) assert.ok(ringDensity(r) < 0.05, `a gap at ${r}`);
 });

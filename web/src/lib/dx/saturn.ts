@@ -1,7 +1,7 @@
 /**
  * Saturn in the night sky (Sky.svelte), kept pure so it can be tested: where it sits, what a sight line through each
- * dot meets (the planet, its rings, which is nearer, what lies in shadow), and the frames of its slow turn, all in the
- * sky's dither. saturn.worker.ts paints the frames off the main thread.
+ * dot meets (the planet, its rings, which is nearer, what lies in shadow), and how it looks at any moment of its slow
+ * turn, all in the sky's dither. saturn.worker.ts paints it off the main thread.
  *
  * The model, in planet radii: an oblate planet (`SATURN.oblate`) whose rings lie in its equator, tilted toward us by
  * `SATURN.tilt` so we see their lit north face, and turned up to the right by `SATURN.roll`. Seen from the viewer the
@@ -9,12 +9,12 @@
  * `SATURN.light` (the left, a little above and in front), so the planet has a terminator on its right, throws its
  * shadow onto the far rings behind it, and the rings throw theirs onto its southern face.
  *
- * It turns without anything being redrawn: the frames of one loop are painted once, as a sheet, and the compositor
- * steps through them. Each latitude row of the surface and each ringlet is cut into cells about one dot long, a whole
- * number of them repeating every `1/SPIN` of a turn (`1/ringSpin` for the rings), which carry its colours and
- * clumps: the loop turns the planet that far, its middle one dot a step, and comes back to where it began. The
- * planet's dither thresholds turn with it too, so its dots slide across the face a dot at a time instead of
- * reshuffling every step; the rings' hold still on screen, and their clumps drift through them, a few dots a step.
+ * It turns continuously (`TURN`): everything that holds still is worked out once (`saturnModel`), and a frame is then
+ * a quick pass over the dots. Each latitude row of the surface and each ringlet is cut into cells about one dot long,
+ * repeating every `1/SPIN` of a turn (`1/RING_SPIN` for the rings), which carry its colours and clumps; at any moment
+ * a dot shows the blend of the two cells it lies between. The dither holds still on screen, so as the bands' edges,
+ * storms and ring clumps drift past, a few dots at a time change, steadily. (Stepping whole frames of a dither a dot
+ * at a time, as it first did, changed half the face's dots at once every step: it blinked.)
  */
 import { SKY_SEED, type Rgb, type SkyColours } from './sky.ts';
 
@@ -29,13 +29,18 @@ export const SATURN = {
 	light: [-0.78, 0.32, 0.54] as const
 };
 
-/** The planet's surface repeats every 1/SPIN of a turn; one loop turns it that far. */
+/** How Saturn turns: the planet's middle and the rings' outer edge each move `dotsPerSecond`, and saturn.worker.ts
+ * paints a new frame `fps` times a second. */
+export const TURN = { dotsPerSecond: 1.5, fps: 20 } as const;
+
+/** The planet's surface repeats every 1/SPIN of a turn, and the rings' every 1/RING_SPIN. */
 const SPIN = 6;
-/** How long each frame of the turn shows, in ms. */
-const STEP_MS = 650;
+const RING_SPIN = 14;
 /** The rings' inner and outer edges, in planet radii. */
 const RING_IN = 1.24;
 const RING_OUT = 2.27;
+/** The most the rings' clumps brighten them (their texture, `0.88 ± 0.15`, dimmed in the spokes). */
+const RING_TEX_MAX = 1.03;
 
 const sB = Math.sin(SATURN.tilt);
 const cB = Math.cos(SATURN.tilt);
@@ -188,29 +193,28 @@ export function saturnPlace(W: number, H: number): { x: number; y: number; r: nu
 	return { x, y, r };
 }
 
-/** One loop of the turn for a planet `R` dots across: its `frames`, `ms` each. The planet's middle moves about a dot
- * a frame. */
-export function saturnLoop(R: number): { frames: number; ms: number } {
-	return { frames: Math.max(24, Math.min(96, Math.round((2 * Math.PI * R) / SPIN))), ms: STEP_MS };
-}
-
 /** A row of cells around the planet or the rings: where its cells start in the tables, how many go once round, and
  * how many before they repeat. */
 type Row = { at: number; around: number; period: number };
 
+/** Saturn's frame as saturn.worker.ts paints it: `w` × `h` dots, its centre at (`cx`, `cy`). */
+export type SaturnFrame = { w: number; h: number; cx: number; cy: number };
+
+/** Saturn worked out for a size and colours: its frame, and `paint`, which puts it as it is `ms` into its turn into
+ * `out` (`w` × `h` dots, see-through where Saturn isn't, left as it was there). */
+export type SaturnModel = SaturnFrame & { paint: (ms: number, out: Uint8ClampedArray) => void };
+
 /**
  * Everything about a planet `R` dots across that holds still while it turns, worked out once: the frame (`w` × `h`
  * dots, the centre at (`cx`, `cy`)), what each dot sees, and the surface and ring cells with their colours,
- * strengths and dither thresholds. `paint` puts frame `f` of the loop into `out` at (`ox`, `oy`), `stride` dots wide.
+ * strengths and dither thresholds. `paint` puts Saturn as it is `ms` into its turn into `out`, `w` × `h` dots.
  */
-function model(R: number, c: SkyColours, seed: number) {
+export function saturnModel(R: number, c: SkyColours, seed = SKY_SEED): SaturnModel {
 	const e = saturnExtent(R);
 	const w = 2 * Math.ceil(e.w) + 4;
 	const h = 2 * Math.ceil(e.h) + 4;
 	const cx = w / 2;
 	const cy = h / 2;
-	const { frames } = saturnLoop(R);
-	const ringSpin = Math.max(1, Math.round((2 * Math.PI * RING_OUT * R) / frames));
 
 	// the surface: rows of latitude about a dot apart, each cut into cells about a dot long
 	const nLat = Math.max(8, Math.round(Math.PI * R));
@@ -265,7 +269,7 @@ function model(R: number, c: SkyColours, seed: number) {
 		}
 	}
 
-	// the rings: ringlets a dot apart, each cut into cells about a dot long, repeating `ringSpin` times round
+	// the rings: ringlets a dot apart, each cut into cells about a dot long, repeating `RING_SPIN` times round
 	const nRing = Math.ceil((RING_OUT - RING_IN) * R);
 	const ring: (Row & { r: number; turns: number; col: Rgb })[] = [];
 	cells = 0;
@@ -274,9 +278,9 @@ function model(R: number, c: SkyColours, seed: number) {
 	const aRing = mix(c.ink, c.chat, 0.2);
 	for (let i = 0; i < nRing; i++) {
 		const r = RING_IN + (i + 0.5) / R;
-		const period = Math.max(1, Math.round((2 * Math.PI * r * R) / ringSpin));
-		// the inner rings go round faster, as Kepler has it: twice in a loop to the outer rings' once
-		ring.push({ at: cells, around: period * ringSpin, period, r, turns: r < 1.52 ? 2 : 1, col: r < 1.52 ? cRing : r < 1.95 ? bRing : aRing });
+		const period = Math.max(1, Math.round((2 * Math.PI * r * R) / RING_SPIN));
+		// the inner rings go round faster, as Kepler has it: twice as fast as the outer rings
+		ring.push({ at: cells, around: period * RING_SPIN, period, r, turns: r < 1.52 ? 2 : 1, col: r < 1.52 ? cRing : r < 1.95 ? bRing : aRing });
 		cells += period;
 	}
 	const rTex = new Float32Array(cells);
@@ -297,7 +301,6 @@ function model(R: number, c: SkyColours, seed: number) {
 	const kind = new Uint8Array(n); // bit 1 planet, 2 ring, 4 ring in front
 	// each dot's row of cells, and where along it the dot looks before any turn (in cells, from angle 0)
 	const pRow = new Int32Array(n);
-	const pLon = new Float64Array(n);
 	const pAt = new Float64Array(n);
 	const pLight = new Float32Array(n);
 	const rRow = new Int32Array(n);
@@ -315,7 +318,6 @@ function model(R: number, c: SkyColours, seed: number) {
 			if (hit.planet) {
 				kind[i] |= 1;
 				pRow[i] = Math.min(nLat - 1, Math.floor((hit.planet.lat / Math.PI + 0.5) * nLat));
-				pLon[i] = hit.planet.lon;
 				pAt[i] = along(hit.planet.lon, lat[pRow[i]].around);
 				pLight[i] = hit.planet.light;
 			}
@@ -329,107 +331,113 @@ function model(R: number, c: SkyColours, seed: number) {
 				rLight[i] = (hit.ring.shadow ? 0.04 : 1) * ringDensity(hit.ring.r);
 			}
 		}
-	// The planet's dither thresholds go round with it along the frame's rows of dots, not its rows of latitude: the bands
-	// are tilted on screen, so a row of dots crosses a latitude every few dots, and thresholds kept per latitude would
-	// reshuffle there every step. Along a row of dots, cut round at the latitude its middle shows, they slide.
-	const dRow: Row[] = [];
-	const dAt = new Float64Array(n);
-	cells = 0;
-	for (let y = 0; y < h; y++) {
-		let first = -1;
-		let last = -1;
-		for (let x = 0; x < w; x++)
-			if (kind[y * w + x] & 1) {
-				if (first < 0) first = x;
-				last = x;
-			}
-		const mid = saturnAt((Math.round((first + last) / 2) + 0.5 - cx) / R, -(y + 0.5 - cy) / R).planet;
-		const period = mid ? Math.max(1, Math.round((2 * Math.PI * R * Math.cos(mid.lat)) / SPIN)) : 1;
-		dRow.push({ at: cells, around: period * SPIN, period });
-		cells += period;
-		for (let x = first; x >= 0 && x <= last; x++) dAt[y * w + x] = along(pLon[y * w + x], period * SPIN);
+	// The dither holds still on screen, one threshold per dot, and the surface and the rings turn beneath it smoothly:
+	// their cells' colours and clumps are blended between neighbours wherever they have got to, so from one frame to
+	// the next a dot only changes where the value under it crosses its threshold, a few dots at a time all over, never
+	// the whole pattern at once. A dot shows where value^0.8 (rings) or value^0.75 (planet) beats its threshold, a touch
+	// denser than the value so the bright parts read as solid: worked out once the other way round, as the threshold
+	// the value itself must beat.
+	const ringThr = new Float32Array(n);
+	const planetThr = new Float32Array(n);
+	for (let y = 0; y < h; y++)
+		for (let x = 0; x < w; x++) {
+			const t = grain(x, y, seed + 6);
+			ringThr[y * w + x] = t ** (1 / 0.8);
+			planetThr[y * w + x] = t ** (1 / 0.75);
+		}
+	// how far round the surface and the rings turn each ms, in radians: their middle and outer edge a dot or two a second
+	const planetTurn = TURN.dotsPerSecond / R / 1000;
+	const ringTurn = TURN.dotsPerSecond / (RING_OUT * R) / 1000;
+	// the dots that can change as it turns, and the rest (the dark side, the planet's shadow, the gaps), which always
+	// look the same: only the first are worked out each frame
+	const live: number[] = [];
+	const fixed: number[] = [];
+	for (let i = 0; i < n; i++) {
+		const k = kind[i];
+		if (!k) continue;
+		const ringMay = k & 2 && (k & 4 || !(k & 1)) && rLight[i] * RING_TEX_MAX > ringThr[i];
+		const planetMay = k & 1 && pLight[i] + 0.035 > planetThr[i];
+		(ringMay || planetMay ? live : fixed).push(i);
 	}
-	const dThr = new Float32Array(cells);
-	for (let y = 0; y < h; y++) for (let a = 0; a < dRow[y].period; a++) dThr[dRow[y].at + a] = grain(a, y, seed + 6);
+	const latShift = new Float64Array(nLat);
+	const ringShift = new Float64Array(nRing);
 
-	// frame f turns the planet f / frames of a repeat, so each row's cells move on f · period / frames of a cell (the
-	// middle about one dot); the last frame leads exactly back to the first
-	const paint = (f: number, out: Uint8ClampedArray, stride: number, ox: number, oy: number) => {
-		for (let y = 0; y < h; y++)
-			for (let x = 0; x < w; x++) {
-				const i = y * w + x;
-				const k = kind[i];
-				if (!k) continue;
-				const o = ((oy + y) * stride + ox + x) * 4;
-				let col: Rgb | null = null;
-				let s = 0;
-				let veil = 0;
-				if (k & 2 && (k & 4 || !(k & 1))) {
-					const row = ring[rRow[i]];
-					const p = row.at + (Math.floor(rAt[i] + (f * row.period * row.turns) / frames) % row.period);
-					const val = rLight[i] * rTex[p];
-					veil = rLight[i];
-					// a touch denser than the value, so the bright rings read as bands, not sparkle
-					if (val ** 0.8 > grain(x, y, seed + 10)) {
-						col = row.col;
-						s = 0.4 + 0.6 * Math.min(1, val);
-					}
-				}
-				if (!col && k & 1) {
-					const row = lat[pRow[i]];
-					const p = row.at + (Math.floor(pAt[i] + (f * row.period) / frames) % row.period);
-					const dots = dRow[y];
-					const q = dots.at + (Math.floor(dAt[i] + (f * dots.period) / frames) % dots.period);
-					// seen through the near rings, the planet is a little dimmer; a glimmer of light off the rings shows its
-					// night side as a few faint dots
-					const val = pAlb[p] * (pLight[i] + 0.035) * (1 - 0.45 * veil);
-					if (val ** 0.75 > dThr[q]) {
-						col = [pCol[p * 3], pCol[p * 3 + 1], pCol[p * 3 + 2]];
-						s = 0.35 + 0.65 * Math.min(1, val);
-					}
-				}
-				if (col) {
-					out[o] = c.ground[0] + (col[0] - c.ground[0]) * s;
-					out[o + 1] = c.ground[1] + (col[1] - c.ground[1]) * s;
-					out[o + 2] = c.ground[2] + (col[2] - c.ground[2]) * s;
-					out[o + 3] = 255;
-				} else if (k & 1) {
-					// the planet's dark side hides the stars behind it
-					out[o] = c.ground[0];
-					out[o + 1] = c.ground[1];
-					out[o + 2] = c.ground[2];
-					out[o + 3] = 255;
+	const paint = (ms: number, out: Uint8ClampedArray) => {
+		for (const i of fixed) {
+			const o = i * 4;
+			out[o] = c.ground[0];
+			out[o + 1] = c.ground[1];
+			out[o + 2] = c.ground[2];
+			// the planet's dark side hides the stars behind it; the rings' gaps and shadow let them through
+			out[o + 3] = kind[i] & 1 ? 255 : 0;
+		}
+		for (let r = 0; r < nLat; r++) latShift[r] = (ms * planetTurn * lat[r].around) / TAU;
+		for (let r = 0; r < nRing; r++) ringShift[r] = (ms * ringTurn * ring[r].turns * ring[r].around) / TAU;
+		for (const i of live) {
+			const k = kind[i];
+			const o = i * 4;
+			let col0 = 0;
+			let col1 = 0;
+			let col2 = 0;
+			let s = 0;
+			let veil = 0;
+			if (k & 2 && (k & 4 || !(k & 1))) {
+				const row = ring[rRow[i]];
+				const at = rAt[i] + ringShift[rRow[i]];
+				const a = Math.floor(at);
+				const t = at - a;
+				const tex = rTex[row.at + (a % row.period)] * (1 - t) + rTex[row.at + ((a + 1) % row.period)] * t;
+				const val = rLight[i] * tex;
+				veil = rLight[i];
+				if (val > ringThr[i]) {
+					col0 = row.col[0];
+					col1 = row.col[1];
+					col2 = row.col[2];
+					s = 0.4 + 0.6 * Math.min(1, val);
 				}
 			}
+			if (!s && k & 1) {
+				const row = lat[pRow[i]];
+				const at = pAt[i] + latShift[pRow[i]];
+				const a = Math.floor(at);
+				const t = at - a;
+				const p = row.at + (a % row.period);
+				const q = row.at + ((a + 1) % row.period);
+				// seen through the near rings, the planet is a little dimmer; a glimmer of light off the rings shows its
+				// night side as a few faint dots
+				const val = (pAlb[p] * (1 - t) + pAlb[q] * t) * (pLight[i] + 0.035) * (1 - 0.45 * veil);
+				if (val > planetThr[i]) {
+					col0 = pCol[p * 3] * (1 - t) + pCol[q * 3] * t;
+					col1 = pCol[p * 3 + 1] * (1 - t) + pCol[q * 3 + 1] * t;
+					col2 = pCol[p * 3 + 2] * (1 - t) + pCol[q * 3 + 2] * t;
+					s = 0.35 + 0.65 * Math.min(1, val);
+				}
+			}
+			if (s) {
+				out[o] = c.ground[0] + (col0 - c.ground[0]) * s;
+				out[o + 1] = c.ground[1] + (col1 - c.ground[1]) * s;
+				out[o + 2] = c.ground[2] + (col2 - c.ground[2]) * s;
+				out[o + 3] = 255;
+			} else if (k & 1) {
+				// the planet's dark side hides the stars behind it
+				out[o] = c.ground[0];
+				out[o + 1] = c.ground[1];
+				out[o + 2] = c.ground[2];
+				out[o + 3] = 255;
+			} else out[o + 3] = 0;
+		}
 	};
-	return { w, h, cx, cy, frames, paint };
+	return { w, h, cx, cy, paint };
 }
 
-/** Frame `frame` of Saturn's turn for a planet `R` dots across, on its own: see-through but for Saturn. */
-export function paintSaturn(R: number, c: SkyColours, frame: number, seed = SKY_SEED): { w: number; h: number; cx: number; cy: number; d: Uint8ClampedArray<ArrayBuffer> } {
-	const m = model(R, c, seed);
+/** Saturn `ms` into its turn for a planet `R` dots across, on its own: see-through but for Saturn. */
+export function paintSaturn(R: number, c: SkyColours, ms: number, seed = SKY_SEED): { w: number; h: number; cx: number; cy: number; d: Uint8ClampedArray<ArrayBuffer> } {
+	const m = saturnModel(R, c, seed);
 	const d = new Uint8ClampedArray(m.w * m.h * 4);
-	m.paint(frame, d, m.w, 0, 0);
+	m.paint(ms, d);
 	return { w: m.w, h: m.h, cx: m.cx, cy: m.cy, d };
 }
 
-/** A sheet of Saturn's frames, `w` × `h` dots: `frames` of them, `cols` across and `rows` down, each `fw` × `fh` dots
- * with Saturn's centre at (`cx`, `cy`), shown `ms` apiece. */
-export type SaturnSheet = { w: number; h: number; fw: number; fh: number; cx: number; cy: number; cols: number; rows: number; frames: number; ms: number };
-
 /** What saturn.worker.ts paints: a planet `R` dots across in the colours `c`, held `still` or turning. `place` (where
- * the sky puts Saturn, its centre in CSS px, and the dots it was painted for) comes back with the sheet. */
+ * the sky puts Saturn, its centre in CSS px, and the dots it was painted for) comes back with the frame. */
 export type SaturnJob = { R: number; c: SkyColours; still: boolean; place: { x: number; y: number; k: number; ratio: number } };
-
-/** Every frame of Saturn's turn (or only the first, held `still`) for a planet `R` dots across, on one sheet. */
-export function saturnSheet(R: number, c: SkyColours, still: boolean, seed = SKY_SEED): SaturnSheet & { d: Uint8ClampedArray<ArrayBuffer> } {
-	const m = model(R, c, seed);
-	const frames = still ? 1 : m.frames;
-	const cols = Math.max(1, Math.min(frames, Math.round(Math.sqrt((frames * m.h) / m.w))));
-	const rows = Math.ceil(frames / cols);
-	const w = cols * m.w;
-	const h = rows * m.h;
-	const d = new Uint8ClampedArray(w * h * 4);
-	for (let f = 0; f < frames; f++) m.paint(f, d, w, (f % cols) * m.w, Math.floor(f / cols) * m.h);
-	return { w, h, fw: m.w, fh: m.h, cx: m.cx, cy: m.cy, cols, rows, frames, ms: STEP_MS, d };
-}

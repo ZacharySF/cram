@@ -1,7 +1,7 @@
 // node --test: the map's module glows (glow.ts): the dot grid they are baked on and the dust they are dithered into
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { glowCovers, glowGrid, paintGlow, type GlowGrid } from './glow.ts';
+import { glowCovers, glowGrid, glowPlace, paintGlow, type GlowGrid } from './glow.ts';
 import type { Band, Box } from './layout.ts';
 import type { Rgb } from '../../dx/sky.ts';
 
@@ -59,7 +59,36 @@ test('every glow dot is the same whole number of device pixels at any zoom and s
 		}
 });
 
-test('the bake covers what is on screen of the glows, and zoomed into a big map no more than about two windows', () => {
+test('at the zoom it was baked for, a bake is shown unscaled on whole device pixels, lined up with the cards, however the map was panned', () => {
+	// a dot straddling two device pixels, or resampled through the map's scale, is drawn smeared at about half
+	// strength wherever a browser filters the moving map smoothly: the glow faded while the map was dragged
+	const b = bounds([ROW]);
+	for (const zoom of [0.33, 0.85, 1, 1.4])
+		for (const ratio of [1, 1.25, 1.5, 2])
+			for (const [tx, ty] of [
+				[-202.1, -461.35],
+				[13.37, 0.5],
+				[407.77, -88.01]
+			]) {
+				const g = glowGrid({ x: -tx / zoom, y: -ty / zoom, w: 1400 / zoom, h: 900 / zoom }, b, zoom, ratio);
+				const p = glowPlace(g, { k: zoom, tx, ty }, ratio);
+				assert.equal(p.scale, 1, 'not resampled');
+				for (const v of [p.x, p.y, p.w, p.h]) assert.ok(Math.abs(v * ratio - Math.round(v * ratio)) < 1e-6, `zoom ${zoom} ratio ${ratio}: ${v} CSS px is not whole device pixels`);
+				assert.ok(Math.abs(p.w * ratio - g.w * Math.max(1, Math.round(ratio))) < 1e-6, 'a dot is its whole device pixels');
+				assert.ok(Math.abs(p.x - (tx + zoom * g.x)) <= 0.5 / ratio + 1e-9 && Math.abs(p.y - (ty + zoom * g.y)) <= 0.5 / ratio + 1e-9, 'within half a device pixel of the cards');
+			}
+});
+
+test('zoomed away from its bake (until the next lands), a bake scales and moves with the cards', () => {
+	const b = bounds([ROW]);
+	const g = glowGrid({ x: -700, y: -450, w: 1400, h: 900 }, b, 1, 1);
+	const p = glowPlace(g, { k: 1.3, tx: 10.2, ty: -5.7 }, 1);
+	assert.ok(Math.abs(p.scale - 1.3) < 1e-9);
+	assert.ok(Math.abs(p.x - (10.2 + 1.3 * g.x)) <= 0.5 && Math.abs(p.y - (-5.7 + 1.3 * g.y)) <= 0.5);
+	assert.ok(Math.abs(p.w * p.scale - g.w * g.dot * 1.3) < 1e-6, 'as wide as the world shows it');
+});
+
+test('the bake covers what is on screen of the glows, and zoomed into a big map no more than about three windows', () => {
 	const big = band(
 		'B',
 		Array.from({ length: 120 }, (_, i) => [(i % 12) * 230, Math.floor(i / 12) * 200] as [number, number])
@@ -76,22 +105,38 @@ test('the bake covers what is on screen of the glows, and zoomed into a big map 
 		assert.ok(g.x <= view.x && g.y <= view.y && g.x + g.w * g.dot >= view.x + view.w && g.y + g.h * g.dot >= view.y + view.h, 'covers the screen');
 		const k = Math.max(1, Math.round(ratio));
 		const device = g.w * g.h * k * k;
-		assert.ok(device <= 2.3 * 1400 * 900 * ratio * ratio, `${(device / (1400 * 900 * ratio * ratio)).toFixed(2)} windows`);
+		assert.ok(device <= 3 * 1400 * 900 * ratio * ratio, `${(device / (1400 * 900 * ratio * ratio)).toFixed(2)} windows`);
 		assert.ok(g.w * g.dot < b.w, 'not the whole map');
 	}
 });
 
-test('a short pan keeps the bake; past its margin, or out where no glow can be, it asks only when glows would go missing', () => {
+test('a short pan keeps the bake; a longer one asks for the next while the screen is still well inside this one', () => {
 	const big = band(
 		'B',
-		Array.from({ length: 60 }, (_, i) => [(i % 6) * 230, Math.floor(i / 6) * 200] as [number, number])
+		Array.from({ length: 120 }, (_, i) => [(i % 12) * 230, Math.floor(i / 12) * 200] as [number, number])
 	);
 	const b = bounds([big]);
-	const view = { x: 300, y: 500, w: 1400 / 1.5, h: 900 / 1.5 };
+	// the middle of a big map, so the bake is cut short by no edge of the glows
+	const view = { x: 900, y: 600, w: 1400 / 1.5, h: 900 / 1.5 };
 	const g = glowGrid(view, b, 1.5, 1);
 	assert.ok(glowCovers(g, view, b));
 	assert.ok(glowCovers(g, { ...view, x: view.x + 100, y: view.y - 80 }, b), 'a short pan');
 	assert.ok(!glowCovers(g, { ...view, y: view.y + view.h }, b), 'a screen further down');
+	// the bake reaches a good way past each edge of the screen, and the next is asked for with half of that still to
+	// go, so the bake (tens of ms in the worker) lands before the screen gets past the old one's edge
+	const room = Math.min(view.x - g.x, view.y - g.y, g.x + g.w * g.dot - view.x - view.w, g.y + g.h * g.dot - view.y - view.h);
+	assert.ok(room >= view.h * 0.3, `${room.toFixed(0)} units past the nearest edge`);
+	for (const [dx, dy] of [
+		[1, 0],
+		[-1, 0],
+		[0, 1],
+		[0, -1]
+	]) {
+		let step = 0;
+		while (step < 2000 && glowCovers(g, { ...view, x: view.x + dx * step, y: view.y + dy * step }, b)) step += 5;
+		const left = dx > 0 ? g.x + g.w * g.dot - (view.x + view.w + step) : dx < 0 ? view.x - step - g.x : dy > 0 ? g.y + g.h * g.dot - (view.y + view.h + step) : view.y - step - g.y;
+		assert.ok(step > 0 && left >= room * 0.4, `pan ${dx},${dy}: asks after ${step} with ${left.toFixed(0)} still baked past the screen`);
+	}
 	// far off to the side there is nothing to show, so no new bake
 	assert.ok(glowCovers(g, { ...view, x: b.x + b.w + 2000 }, b));
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { SKY_SEED, comet, cometAt, dotGrid, driftLoop, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
-	import { saturnPlace, type SaturnJob, type SaturnSheet } from './saturn.ts';
+	import { saturnPlace, type SaturnFrame, type SaturnJob } from './saturn.ts';
+	import type { SaturnMessage } from './saturn.worker.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
@@ -12,9 +13,9 @@
 	 * Each depth is painted once per window size and colours, one canvas pixel per dot, every dot the same whole number
 	 * of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide
 	 * by transform one whole dot at a time, a twinkling star is its own tiny sprite, a few to a beat that fades by
-	 * opacity, and Saturn's turn is a sheet of frames (painted by a worker) stepped through by transform, so the
-	 * browser's compositor does all of it and nothing is redrawn while the sky moves; the drift and the turn pause while
-	 * the tab is hidden. With motion reduced (here or in the system) the sky holds still.
+	 * opacity, so the browser's compositor does all of that and nothing on the page is redrawn while the sky moves;
+	 * Saturn's turn is painted a few times a second by a worker straight onto its own canvas, off the main thread. The
+	 * drift and the turn pause while the tab is hidden. With motion reduced (here or in the system) the sky holds still.
 	 */
 	let box = $state<HTMLDivElement>();
 	let far = $state<HTMLCanvasElement>();
@@ -28,9 +29,8 @@
 	let cometAcross = $state<HTMLDivElement>();
 	let cometDown = $state<HTMLDivElement>();
 	let cometSprite = $state<HTMLCanvasElement>();
-	/** Saturn: a window onto its sheet of frames */
-	let saturnBox = $state<HTMLDivElement>();
-	let saturnSheet = $state<HTMLCanvasElement>();
+	/** Saturn: a canvas its worker paints */
+	let saturnCanvas = $state<HTMLCanvasElement>();
 	/** the window in device px and the screen scale, as the browser lays it out */
 	let size = $state({ W: 0, H: 0, ratio: 1 });
 	/** the system asks for reduced motion */
@@ -60,23 +60,22 @@
 	let once = false;
 	let painted = $state.raw<{ c: SkyColours; w: number; h: number; k: number; ratio: number; period: number; beats: [Beat[], Beat[]] } | null>(null);
 
-	/** Saturn's painter (saturn.worker.ts), and the sheet it last sent with where it goes */
+	/** Saturn's painter (saturn.worker.ts), which owns its canvas, and the frame it last laid out with where it goes */
 	let saturnWorker = $state<Worker | null>(null);
-	let saturn = $state.raw<{ sheet: SaturnSheet; place: SaturnJob['place'] } | null>(null);
+	let saturn = $state.raw<{ frame: SaturnFrame; place: SaturnJob['place'] } | null>(null);
 	$effect(() => {
-		const el = saturnSheet;
+		const el = saturnCanvas;
 		if (!el) return;
-		const out = el.getContext('bitmaprenderer')!;
 		const w = new Worker(new URL('./saturn.worker.ts', import.meta.url), { type: 'module' });
-		w.onmessage = (e: MessageEvent<{ job: SaturnJob; sheet: SaturnSheet; bitmap: ImageBitmap }>) => {
-			const { job, sheet, bitmap } = e.data;
-			el.width = sheet.w;
-			el.height = sheet.h;
-			out.transferFromImageBitmap(bitmap);
-			saturn = { sheet, place: job.place };
-		};
+		const canvas = el.transferControlToOffscreen();
+		w.postMessage({ canvas } satisfies SaturnMessage, [canvas]);
+		w.onmessage = (e: MessageEvent<{ job: SaturnJob; frame: SaturnFrame }>) => (saturn = { frame: e.data.frame, place: e.data.job.place });
+		const hide = () => w.postMessage({ hidden: document.hidden } satisfies SaturnMessage);
+		hide();
+		document.addEventListener('visibilitychange', hide);
 		saturnWorker = w;
 		return () => {
+			document.removeEventListener('visibilitychange', hide);
 			w.terminate();
 			saturnWorker = null;
 		};
@@ -104,32 +103,17 @@
 		return () => clearTimeout(id);
 	});
 
-	// Saturn in its place, whole dots from the window's corner, and its turn: the sheet steps a frame at a time
+	// Saturn in its place, whole dots from the window's corner
 	$effect(() => {
 		const s = saturn;
-		const box = saturnBox;
-		const el = saturnSheet;
-		if (!s || !box || !el) return;
-		const { sheet, place } = s;
+		const el = saturnCanvas;
+		if (!s || !el) return;
+		const { frame, place } = s;
 		const dot = place.k / place.ratio;
-		box.style.left = `${Math.round(place.x / dot - sheet.cx) * dot}px`;
-		box.style.top = `${Math.round(place.y / dot - sheet.cy) * dot}px`;
-		box.style.inlineSize = `${sheet.fw * dot}px`;
-		box.style.blockSize = `${sheet.fh * dot}px`;
-		el.style.inlineSize = `${sheet.w * dot}px`;
-		el.style.blockSize = `${sheet.h * dot}px`;
-		if (sheet.frames < 2) return;
-		const at = (f: number) => `translate(${-(f % sheet.cols) * sheet.fw * dot}px, ${-Math.floor(f / sheet.cols) * sheet.fh * dot}px)`;
-		const keys: Keyframe[] = Array.from({ length: sheet.frames }, (_, f) => ({ transform: at(f), offset: f / sheet.frames, easing: 'steps(1, end)' }));
-		keys.push({ transform: at(0), offset: 1 });
-		const run = el.animate(keys, { duration: sheet.frames * sheet.ms, iterations: Infinity });
-		const hide = () => (document.hidden ? run.pause() : run.play());
-		hide();
-		document.addEventListener('visibilitychange', hide);
-		return () => {
-			document.removeEventListener('visibilitychange', hide);
-			run.cancel();
-		};
+		el.style.left = `${Math.round(place.x / dot - frame.cx) * dot}px`;
+		el.style.top = `${Math.round(place.y / dot - frame.cy) * dot}px`;
+		el.style.inlineSize = `${frame.w * dot}px`;
+		el.style.blockSize = `${frame.h * dot}px`;
 	});
 
 	let probe: CanvasRenderingContext2D | null = null;
@@ -322,9 +306,7 @@
 			<canvas bind:this={cometSprite}></canvas>
 		</div>
 	</div>
-	<div class="saturn" bind:this={saturnBox}>
-		<canvas bind:this={saturnSheet}></canvas>
-	</div>
+	<canvas class="saturn" bind:this={saturnCanvas}></canvas>
 	<canvas class="streak" bind:this={streak}></canvas>
 </div>
 
@@ -366,17 +348,10 @@
 		opacity: 0;
 		will-change: transform, opacity;
 	}
-	.saturn,
 	.comet,
 	.comet div {
 		position: absolute;
 		inset: 0 auto auto 0;
-	}
-	.saturn {
-		overflow: hidden;
-	}
-	.saturn canvas {
-		will-change: transform;
 	}
 	.comet,
 	.comet div {

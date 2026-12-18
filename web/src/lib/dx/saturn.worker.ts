@@ -1,33 +1,47 @@
 /// <reference lib="webworker" />
 /**
- * Paints Saturn's turn (saturn.ts) off the main thread and posts the sheet of frames back as an ImageBitmap with its
- * layout, so Sky.svelte shows it without copying a pixel. Only the newest job is painted: jobs that arrive while one
- * paints (a window being resized, a colour being picked) replace each other.
+ * Paints Saturn (saturn.ts) off the main thread, straight onto the sky's canvas (handed over as an OffscreenCanvas),
+ * `TURN.fps` times a second as it turns, or once when it holds still; the sky tells it when the tab is hidden, and it
+ * rests till it shows again. Frames go on a timer rather than animation frames: asking for animation frames kept the
+ * page painting at full rate even when Saturn had nothing new. Each job (a new size, colours, or motion setting)
+ * rebuilds the model and posts back the frame's layout, so the sky can put the canvas in its place.
  */
-import { saturnSheet, type SaturnJob } from './saturn.ts';
+import { TURN, saturnModel, type SaturnFrame, type SaturnJob, type SaturnModel } from './saturn.ts';
 
-const surface = new OffscreenCanvas(1, 1);
-const g = surface.getContext('2d')!;
-let next: SaturnJob | null = null;
-let queued = false;
+/** What the sky sends: its canvas once, then jobs, and whether the tab is hidden. */
+export type SaturnMessage = { canvas: OffscreenCanvas } | SaturnJob | { hidden: boolean };
 
-function paint() {
-	queued = false;
-	const job = next;
-	next = null;
-	if (!job) return;
-	const { d, ...sheet } = saturnSheet(job.R, job.c, job.still);
-	surface.width = sheet.w;
-	surface.height = sheet.h;
-	g.putImageData(new ImageData(d, sheet.w, sheet.h), 0, 0);
-	const bitmap = surface.transferToImageBitmap();
-	self.postMessage({ job, sheet, bitmap }, [bitmap]);
+let g: OffscreenCanvasRenderingContext2D | null = null;
+let frame: { model: SaturnModel; image: ImageData; still: boolean } | null = null;
+let hidden = false;
+let timer = 0;
+
+function draw(ms: number) {
+	if (!g || !frame) return;
+	frame.model.paint(ms, frame.image.data);
+	g.putImageData(frame.image, 0, 0);
 }
 
-self.onmessage = (e: MessageEvent<SaturnJob>) => {
-	next = e.data;
-	if (!queued) {
-		queued = true;
-		setTimeout(paint, 0);
+function run() {
+	clearInterval(timer);
+	if (!frame || frame.still || hidden) return;
+	draw(performance.now());
+	timer = self.setInterval(() => draw(performance.now()), 1000 / TURN.fps);
+}
+
+self.onmessage = (e: MessageEvent<SaturnMessage>) => {
+	const m = e.data;
+	if ('canvas' in m) g = m.canvas.getContext('2d');
+	else if ('hidden' in m) {
+		hidden = m.hidden;
+		run();
+	} else {
+		const model = saturnModel(m.R, m.c);
+		frame = { model, image: new ImageData(model.w, model.h), still: m.still };
+		g!.canvas.width = model.w;
+		g!.canvas.height = model.h;
+		if (m.still) draw(0);
+		run();
+		self.postMessage({ job: m, frame: { w: model.w, h: model.h, cx: model.cx, cy: model.cy } satisfies SaturnFrame });
 	}
 };

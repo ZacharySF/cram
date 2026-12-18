@@ -2,20 +2,24 @@
 	import { SKY_SEED, comet, cometAt, dotGrid, driftLoop, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
 	import { saturnPlace, type SaturnFrame, type SaturnJob } from './saturn.ts';
 	import type { SaturnMessage } from './saturn.worker.ts';
+	import { blackHolePlace, type BlackHoleFrame, type BlackHoleJob } from './blackhole.ts';
+	import type { BlackHoleMessage } from './blackhole.worker.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
-	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts). It drifts: the band and the
-	 * faint stars hold still while brighter, nearer stars slide slowly left, the nearest fastest, a few of them slowly
-	 * fade out and back in (twinkle), Saturn turns, a shooting star crosses every 8-25 s and a comet every minute or two.
+	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts) and a small black hole up in the
+	 * left (blackhole.ts). It drifts: the band and the faint stars hold still while brighter, nearer stars slide slowly
+	 * left, the nearest fastest, a few of them slowly fade out and back in (twinkle), Saturn turns, the black hole's disk
+	 * swirls, a shooting star crosses every 8-25 s and a comet every minute or two.
 	 * Each depth is painted once per window size and colours, one canvas pixel per dot, every dot the same whole number
 	 * of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide
 	 * by transform one whole dot at a time, a twinkling star is its own tiny sprite, a few to a beat that fades by
 	 * opacity, so the browser's compositor does all of that and nothing on the page is redrawn while the sky moves;
-	 * Saturn's turn is painted a few times a second by a worker straight onto its own canvas, off the main thread. The
-	 * drift and the turn pause while the tab is hidden. With motion reduced (here or in the system) the sky holds still.
+	 * Saturn's turn and the black hole's swirl are each painted a few times a second by a worker straight onto its own
+	 * canvas, off the main thread. The drift and the turns pause while the tab is hidden. With motion reduced (here or in
+	 * the system) the sky holds still.
 	 */
 	let box = $state<HTMLDivElement>();
 	let far = $state<HTMLCanvasElement>();
@@ -29,8 +33,9 @@
 	let cometAcross = $state<HTMLDivElement>();
 	let cometDown = $state<HTMLDivElement>();
 	let cometSprite = $state<HTMLCanvasElement>();
-	/** Saturn: a canvas its worker paints */
+	/** Saturn and the black hole: each a canvas its worker paints */
 	let saturnCanvas = $state<HTMLCanvasElement>();
+	let holeCanvas = $state<HTMLCanvasElement>();
 	/** the window in device px and the screen scale, as the browser lays it out */
 	let size = $state({ W: 0, H: 0, ratio: 1 });
 	/** the system asks for reduced motion */
@@ -81,6 +86,28 @@
 		};
 	});
 
+	/** The black hole's painter (blackhole.worker.ts), and the frame it last laid out with where it goes; none in a
+	 * window too small for it */
+	let holeWorker = $state<Worker | null>(null);
+	let hole = $state.raw<{ frame: BlackHoleFrame; place: BlackHoleJob['place'] } | null>(null);
+	$effect(() => {
+		const el = holeCanvas;
+		if (!el) return;
+		const w = new Worker(new URL('./blackhole.worker.ts', import.meta.url), { type: 'module' });
+		const canvas = el.transferControlToOffscreen();
+		w.postMessage({ canvas } satisfies BlackHoleMessage, [canvas]);
+		w.onmessage = (e: MessageEvent<{ job: BlackHoleJob; frame: BlackHoleFrame }>) => (hole = { frame: e.data.frame, place: e.data.job.place });
+		const hide = () => w.postMessage({ hidden: document.hidden } satisfies BlackHoleMessage);
+		hide();
+		document.addEventListener('visibilitychange', hide);
+		holeWorker = w;
+		return () => {
+			document.removeEventListener('visibilitychange', hide);
+			w.terminate();
+			holeWorker = null;
+		};
+	});
+
 	$effect(() => {
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
@@ -88,7 +115,10 @@
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
 		const worker = saturnWorker;
-		if (!W || !H || !worker || canvases.some((c) => !c)) return;
+		const holePainter = holeWorker;
+		// the look's sweep, which the black hole is painted in: another look repaints it whatever the accent
+		const sweep = ink.sweep;
+		if (!W || !H || !worker || !holePainter || canvases.some((c) => !c)) return;
 		// at once the first time, then once a resize settles (painting the band takes a few tens of ms)
 		const id = setTimeout(
 			() => {
@@ -96,6 +126,14 @@
 				const { k } = dotGrid(W, H, ratio);
 				const place = saturnPlace(W / ratio, H / ratio);
 				worker.postMessage({ R: (place.r * ratio) / k, c: painted.c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
+				const spot = blackHolePlace(W / ratio, H / ratio);
+				if (spot) {
+					const c = { ground: painted.c.ground, ink: painted.c.ink, sweep: [rgb(sweep[0]), rgb(sweep[1]), rgb(sweep[2])] as const };
+					holePainter.postMessage({ Rs: (spot.r * ratio) / k, c, still: held, place: { x: spot.x, y: spot.y, k, ratio } } satisfies BlackHoleJob);
+				} else {
+					holePainter.postMessage({ off: true } satisfies BlackHoleMessage);
+					hole = null;
+				}
 				once = true;
 			},
 			once ? 120 : 0
@@ -109,6 +147,21 @@
 		const el = saturnCanvas;
 		if (!s || !el) return;
 		const { frame, place } = s;
+		const dot = place.k / place.ratio;
+		el.style.left = `${Math.round(place.x / dot - frame.cx) * dot}px`;
+		el.style.top = `${Math.round(place.y / dot - frame.cy) * dot}px`;
+		el.style.inlineSize = `${frame.w * dot}px`;
+		el.style.blockSize = `${frame.h * dot}px`;
+	});
+
+	// the black hole in its place the same way, or hidden where the window is too small for it
+	$effect(() => {
+		const h = hole;
+		const el = holeCanvas;
+		if (!el) return;
+		el.hidden = !h;
+		if (!h) return;
+		const { frame, place } = h;
 		const dot = place.k / place.ratio;
 		el.style.left = `${Math.round(place.x / dot - frame.cx) * dot}px`;
 		el.style.top = `${Math.round(place.y / dot - frame.cy) * dot}px`;
@@ -307,6 +360,7 @@
 		</div>
 	</div>
 	<canvas class="saturn" bind:this={saturnCanvas}></canvas>
+	<canvas class="hole" bind:this={holeCanvas} hidden></canvas>
 	<canvas class="streak" bind:this={streak}></canvas>
 </div>
 

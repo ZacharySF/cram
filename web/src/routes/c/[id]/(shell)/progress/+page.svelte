@@ -8,7 +8,8 @@
 
 	/**
 	 * Exam prep: under the title line a band with the meter (readiness and how memory is holding, MeterCard); under
-	 * it, the main thing, the exam as a road of topics (TopicRoad) at full width.
+	 * it, the main thing, the exam as a road of topics (TopicRoad) at full width, kept small (40px stops, 13px names,
+	 * tight rows) so the whole road sits on the page with the meter.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -30,7 +31,7 @@
 	{#if plan.error && !plan.value}
 		<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
 	{/if}
-	<TopicRoad {store} stopSize={64} labelSize={18} />
+	<TopicRoad {store} stopSize={40} labelSize={13} rowGap={20} />
 </section>
 
 <style>

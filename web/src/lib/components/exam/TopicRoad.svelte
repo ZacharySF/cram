@@ -21,6 +21,7 @@
 		store,
 		stopSize = 28,
 		labelSize = 12,
+		rowGap = 46,
 		per: perRow,
 		climb = false,
 		districts = false,
@@ -32,6 +33,8 @@
 		stopSize?: number;
 		/** a stop's name, px */
 		labelSize?: number;
+		/** room from a two-line name down to the next row's chapter title or you marker, px */
+		rowGap?: number;
 		/** stops to a row (default: as many as fit); 1 runs the road straight down with each name beside its stop */
 		per?: number;
 		/** the rows run bottom to top, the last stop at the top */
@@ -56,7 +59,8 @@
 	/** a stop's slot across, the room its name wraps in (112 at the smallest size) */
 	const slotW = $derived(line ? 640 : Math.max(112, Math.round(labelSize * 9.3), stopSize + 48));
 	const PAD = $derived(line ? stopSize / 2 + 4 : slotW / 2);
-	const ROW = $derived(line ? stopSize + 50 : 132 + (stopSize - 28) + (labelSize - 12) * 2.5 + (districts ? 28 : 0));
+	/** a row holds the stop, two lines of name under it, 28 above it for a chapter title or the you marker, then the gap */
+	const ROW = $derived(line ? stopSize + 50 : stopSize + labelSize * 2.5 + 28 + rowGap + (districts ? 28 : 0));
 	const TOP = $derived(44 + (stopSize - 28) / 2);
 	let width = $state(1000);
 	const per = $derived(perRow ?? Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / (slotW + 28)) + 1)));
@@ -282,7 +286,8 @@
 		fill: none;
 	}
 	.big .chapter {
-		font-size: calc(var(--label) * 0.86);
+		/* a chapter title a little under its stops' names, never under 12px so a small road stays readable */
+		font-size: max(12px, calc(var(--label) * 0.86));
 	}
 	.line li {
 		transform: translate(calc(var(--stop) / -2), calc(var(--stop) / -2));
@@ -420,6 +425,11 @@
 	.stop:hover .tip,
 	.stop:focus-visible .tip {
 		display: block;
+	}
+	/* each stop's transform stacks it on its own, so lift the one showing its tooltip over the stops after it, whose
+	   chapter titles sit just under a tooltip when the rows are tight */
+	.stops li:has(.stop:hover, .stop:focus-visible) {
+		z-index: 1;
 	}
 	.detail {
 		display: grid;

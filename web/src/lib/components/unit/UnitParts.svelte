@@ -13,8 +13,8 @@
 	 * it, and the one in view is marked and kept in sight. Where this device keeps them (`theme.parts`, also in
 	 * Settings › This device): a bar over the notes that stays on top as you scroll, its pills scrolling sideways in one
 	 * row on a narrow screen; or, where the page has room for it (`fits`), a quiet list down the margin on the notes'
-	 * left that stays in view, never moving the column. Beside them: the switch between the two and Narrow / Wide, the
-	 * page's width on this device (`theme.width`, also in Settings).
+	 * left, its line running the whole height of the window, that stays in view, never moving the column. Beside them:
+	 * the switch between the two and Narrow / Wide, the page's width on this device (`theme.width`, also in Settings).
 	 */
 	let {
 		parts,
@@ -190,8 +190,8 @@
 		inline-size: var(--list-w);
 		display: grid;
 		gap: 10px;
-		/* the room's height (its container), less the list's offsets */
-		max-block-size: calc(100cqb - 52px);
+		/* down the whole side: the room's height (its container), less the list's offsets */
+		block-size: calc(100cqb - 52px);
 		grid-template-rows: auto minmax(0, 1fr);
 	}
 	.switches {
@@ -205,19 +205,25 @@
 		border: 0;
 	}
 	.items {
-		display: grid;
-		align-content: start;
+		display: flex;
+		flex-direction: column;
 		overflow-y: auto;
 		scrollbar-width: none;
+	}
+	/* the line the parts hang on runs on below the last of them, to the foot of the window */
+	.items::after {
+		content: '';
+		flex: 1 0 0;
+		border-inline-start: 1px solid var(--dx-line);
 	}
 	.items .place {
 		display: flex;
 		align-items: baseline;
 		gap: 8px;
-		padding: 4px 0 4px 11px;
+		padding: 7px 0 7px 11px;
 		border-inline-start: 1px solid var(--dx-line);
 		color: var(--dx-ink-3);
-		font-size: 12.5px;
+		font-size: 13px;
 		line-height: 1.4;
 		text-decoration: none;
 		overflow-wrap: anywhere;
@@ -237,8 +243,9 @@
 	.items .place.cur b {
 		color: var(--dx-accent-ink);
 	}
+	/* set apart by padding, not a margin, so the line runs on unbroken above it */
 	.items .cards {
-		margin-block-start: 8px;
+		padding-block-start: 15px;
 	}
 
 	/* ── the switches ── */

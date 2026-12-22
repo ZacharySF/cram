@@ -12,10 +12,11 @@
 	import type { PaletteId } from '#lib/api/bindings.ts';
 
 	/**
-	 * Profile → Look: pick a look (the world: Dusk, Ember, Tide, Moss or Plum, each a live little CRAM in its palette),
-	 * then its accent (the world's own, a swatch, or any colour picked by hand; it shows through the dither and the
-	 * accent ink) and the chat colour (your side of a chat; the accent unless chosen), beside a small live preview.
-	 * Every pick applies everywhere at once and is saved on this computer; a course with a look of its own keeps it.
+	 * Profile → Look: pick a look (the world: Dusk, Ember, Tide, Moss, Plum or Cherry, each a live little CRAM in its
+	 * palette), then its accent (the world's own, a swatch, or any colour picked by hand; it shows through the dither
+	 * and the accent ink) and the chat colour (your side of a chat; the accent unless chosen), beside a small live
+	 * preview. Every pick applies everywhere at once and is saved on this computer; a course with a look of its own
+	 * keeps it.
 	 */
 	/** a swatch: `name` under it, `label` (when longer) read out */
 	type Option = { id: string; name: string; label?: string; colors: string[] };

@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PALETTES, PALETTE_IDS, SWATCHES, hueAccent, hueInk, lookOf, markColours, onAccent, paletteVars, resolvePalette, tones } from './palettes.ts';
 import { contrast } from './colour.ts';
+import type { PaletteId } from '../api/bindings.ts';
 
 const OKLCH = /^oklch\(\s*[\d.]+\s+[\d.]+\s+[\d.]+\s*\)$/;
 
-test('five palettes, each in the same oklch shape with a field hue', () => {
-	assert.deepEqual(PALETTE_IDS, ['dusk', 'ember', 'tide', 'moss', 'plum']);
+test('six palettes, each in the same oklch shape with a field hue', () => {
+	assert.deepEqual(PALETTE_IDS, ['dusk', 'ember', 'tide', 'moss', 'plum', 'cherry']);
 	for (const id of PALETTE_IDS) {
 		const p = PALETTES[id];
 		assert.ok(p.name && p.about, id);
@@ -18,11 +19,25 @@ test('five palettes, each in the same oklch shape with a field hue', () => {
 	}
 });
 
-test('Moss leans green and Plum violet', () => {
+test('Moss leans green, Plum violet and Cherry red', () => {
 	assert.equal(PALETTES.moss.name, 'Moss');
 	assert.equal(PALETTES.moss.h, 150);
 	assert.equal(PALETTES.plum.name, 'Plum');
 	assert.equal(PALETTES.plum.h, 310);
+	assert.equal(PALETTES.cherry.name, 'Cherry');
+	assert.equal(PALETTES.cherry.h, 20);
+});
+
+test('each look’s own accent is its own: no two closer than Dusk’s coral and Ember’s amber, the nearest of the first five', () => {
+	// an accent in oklab, where distance is how different two colours look
+	const lab = (c: string) => {
+		const [l, ch, h] = /oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(c)!.slice(1).map(Number);
+		return [l, ch * Math.cos((h * Math.PI) / 180), ch * Math.sin((h * Math.PI) / 180)];
+	};
+	const apart = (a: PaletteId, b: PaletteId) => Math.hypot(...lab(PALETTES[a].accent).map((v, k) => v - lab(PALETTES[b].accent)[k]));
+	const least = apart('dusk', 'ember');
+	for (const a of PALETTE_IDS)
+		for (const b of PALETTE_IDS) if (a < b) assert.ok(apart(a, b) >= least, `${a} and ${b}: ${apart(a, b).toFixed(3)} apart, under ${least.toFixed(3)}`);
 });
 
 test('the app look is the world, with its own accent or a picked one', () => {

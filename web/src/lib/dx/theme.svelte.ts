@@ -1,11 +1,11 @@
 /**
  * CRAM's look, chosen (the palettes themselves are data in palettes.ts): one source for both sides. CSS reads it as
  * variables set on the `.dx` root (`cssVars`); canvases read `ink`, whose getters follow the palette in use, so every
- * dithered thing redraws when it changes. The world is one of Dusk, Ember, Tide, Moss and Plum (grounds, hairlines,
- * the sweep, the field); the accent is the world's own or a colour the learner picks (a swatch or any hue), and it only
- * ever shows through the dither and the accent ink. Inside a course with a look of its own, that palette (accent and
- * all) stands in for the app's until you leave (`theme.course`). The chat colour tints your side of a chat. All of it
- * but the course's look, the dot style, reduced motion, how wide unit pages read, where their parts sit, how
+ * dithered thing redraws when it changes. The world is one of Dusk, Ember, Tide, Moss, Plum and Cherry (grounds,
+ * hairlines, the sweep, the field); the accent is the world's own or a colour the learner picks (a swatch or any hue),
+ * and it only ever shows through the dither and the accent ink. Inside a course with a look of its own, that palette
+ * (accent and all) stands in for the app's until you leave (`theme.course`). The chat colour tints your side of a chat.
+ * All of it but the course's look, the dot style, reduced motion, how wide unit pages read, where their parts sit, how
  * see-through panes are and how blurred the sky behind them, and the Cat tutor easter egg (whose rainbow turns the
  * accent round the hue wheel) persist in localStorage.
  */

@@ -218,7 +218,12 @@ const smooth = (a: number, b: number, v: number) => {
 	const t = clamp01((v - a) / (b - a));
 	return t * t * (3 - 2 * t);
 };
-const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+export const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/**
+ * The Milky Way's slow clumps at (`x`, `y`) in dots: 0 where its dust thins, 1 where it gathers, changing over a few
+ * hundred. The map's module glows (glow.ts) clump the same way, in world units.
+ */
+export const clumpAt = (x: number, y: number, seed: number) => smooth(0.25, 0.8, fbm(x / 140, y / 140, seed, 4));
 
 /** How strongly a band dust dot shows, and a band tiny star at its faintest. */
 const BAND_DOT = 0.24;
@@ -256,7 +261,7 @@ export function paintBand(w: number, h: number, c: SkyColours, seed = SKY_SEED):
 			const y = j * COARSE;
 			const along = (x * dx + (y - y0) * dy) / len;
 			const across = (x * dy - (y - y0) * dx) / len;
-			clumps[j * cw + i] = smooth(0.25, 0.8, fbm(x / 140, y / 140, seed + 22, 4));
+			clumps[j * cw + i] = clumpAt(x, y, seed + 22);
 			lanes[j * cw + i] = Math.exp(-(((across + 0.12 * spread) / (0.22 * spread)) ** 2)) * smooth(0.4, 0.62, fbm(along / 260, across / 90, seed + 21, 3));
 		}
 	const sample = (g: Float32Array, x: number, y: number) => {

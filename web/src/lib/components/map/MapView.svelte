@@ -83,12 +83,13 @@
 	let tx = $state(0);
 	let ty = $state(0);
 
-	// The module glows, in their label colours, are baked by a worker (glow.worker.ts) into a bitmap that sits under the
-	// world, moved with it on whole device pixels and unscaled at the zoom it was baked for (glowPlace), so no browser
-	// resamples (and so dims) its dots while the map is dragged; panning, zooming and the zoom's glide only move and
-	// scale it. A new bake is asked for when the modules or colours change (while a card is dragged, a few times a
-	// second), a moment after the zoom settles (after the glide, when there is one), and when a pan has used half the
-	// bake's margin. A new bake replaces the old in the same frame, never through the glide's transition.
+	// The module glows, in their label colours drawn toward the stars' ink, are baked by a worker (glow.worker.ts) into
+	// a bitmap that sits under the world, moved with it on whole device pixels and unscaled at the zoom it was baked for
+	// (glowPlace), so no browser resamples (and so dims) its dots while the map is dragged; panning, zooming and the
+	// zoom's glide only move and scale it. A new bake is asked for when the modules or colours change (while a card is
+	// dragged, a few times a second), a moment after the zoom settles (after the glide, when there is one), and when a
+	// pan has used half the bake's margin. A new bake replaces the old in the same frame, never through the glide's
+	// transition.
 	let glowCanvas = $state<HTMLCanvasElement>();
 	let glowAt = $state<GlowGrid | null>(null);
 	let glowWorker = $state<Worker | null>(null);
@@ -121,23 +122,25 @@
 		};
 	});
 	/** what the last bake asked for was made from, and when */
-	let baked: { bands: GlowJob['bands']; colours: string; zoom: number; ratio: number; grid: GlowGrid; at: number } | null = null;
+	let baked: { bands: GlowJob['bands']; paint: string; zoom: number; ratio: number; grid: GlowGrid; at: number } | null = null;
+	/** a bake's colours as one string, to tell when they change */
+	const paintKey = (job: Pick<GlowJob, 'colours' | 'ink'>) => [...job.colours, job.ink].join();
 	/** the least time between bakes while the layout keeps changing (a card being dragged), in ms */
 	const REBAKE = 150;
 	$effect(() => {
 		const w = glowWorker;
 		if (!w || !vw || !vh) return;
 		const { bands, bounds } = L;
-		const colours = hues.map((h) => h.label);
+		const paint = { colours: hues.map((h) => h.label), ink: ink.ink };
 		const zoom = k;
 		const r = ratio;
 		const view = { x: -tx / zoom, y: -ty / zoom, w: vw / zoom, h: vh / zoom };
 		const bake = () => {
 			const grid = glowGrid(view, bounds, zoom, r);
-			baked = { bands, colours: colours.join(), zoom, ratio: r, grid, at: performance.now() };
-			w.postMessage({ grid, bands, colours } satisfies GlowJob);
+			baked = { bands, paint: paintKey(paint), zoom, ratio: r, grid, at: performance.now() };
+			w.postMessage({ grid, bands, ...paint } satisfies GlowJob);
 		};
-		if (!baked || baked.colours !== colours.join() || baked.ratio !== r) return bake();
+		if (!baked || baked.paint !== paintKey(paint) || baked.ratio !== r) return bake();
 		if (baked.bands !== bands) {
 			const wait = baked.at + REBAKE - performance.now();
 			if (wait <= 0) return bake();

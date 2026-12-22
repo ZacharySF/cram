@@ -50,9 +50,12 @@ jobs:
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web build
 
-      # The tests' stand-in agents are shell scripts; Git for Windows' sh runs them.
+      # The tests' stand-in agents are shell scripts, which Git for Windows' sh runs; the first-page pictures are
+      # rendered by poppler.
       - name: Tests
-        run: cargo test --locked -p cram-core -p cram-server
+        run: |
+          choco install poppler --yes --no-progress
+          cargo test --locked -p cram-core -p cram-server
 
       - name: The desktop app compiles
         run: cargo check --locked -p cram-desktop

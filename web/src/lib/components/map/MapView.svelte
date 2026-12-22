@@ -618,18 +618,10 @@
 		<button type="button" class="dx-icon" aria-label="Fit all cards" title="Fit all cards (0)" onclick={() => ((touched = false), fitAll())}><Maximize /></button>
 	</div>
 
-	<!-- the map's foot: the chats about no unit in their own tray, and the legend while finding what you know -->
-	{#if docks.course.length || cells}
+	<!-- the map's foot: the chats about no unit in their own tray -->
+	{#if docks.course.length}
 		<div class="foot">
-			{#if docks.course.length}<ChatStack chats={docks.course} courseId={store.id} tray />{/if}
-			{#if cells}
-				<p class="legend dx-label" aria-hidden="true">
-					<span><i class="sw p-known"></i>known</span>
-					<span><i class="sw p-partial"></i>some of it</span>
-					<span><i class="sw p-new"></i>new</span>
-					<span><i class="sw p-asking"></i>asking now</span>
-				</p>
-			{/if}
+			<ChatStack chats={docks.course} courseId={store.id} tray />
 		</div>
 	{/if}
 
@@ -972,39 +964,6 @@
 	}
 	.foot > :global(*) {
 		pointer-events: auto;
-	}
-	.legend {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 14px;
-		margin: 0;
-	}
-	.foot > .legend {
-		pointer-events: none;
-	}
-	.legend span {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.sw {
-		inline-size: 8px;
-		block-size: 8px;
-		border: 1px solid var(--dx-line-3);
-	}
-	.sw.p-known {
-		background: var(--dx-accent);
-	}
-	/* the accent dithered to half, as the cards it stands for */
-	.sw.p-partial {
-		background: repeating-conic-gradient(var(--dx-accent) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
-	}
-	.sw.p-new {
-		border: 1px solid var(--dx-line-3);
-	}
-	.sw.p-asking {
-		border: 1px solid var(--dx-ink);
-		background: var(--dx-pane-solid);
 	}
 	.link-error {
 		position: absolute;

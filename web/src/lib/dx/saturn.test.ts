@@ -2,7 +2,9 @@
 // the rings' gaps, the look's colours, the slow turn and the rings' spin
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnRadius } from './saturn.ts';
+import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnRadius, skySweep } from './saturn.ts';
+import { PALETTES, SWATCHES, hueAccent } from './palettes.ts';
+import { hexHue } from './colour.ts';
 import type { LookColours } from './sky.ts';
 
 const C: LookColours = {
@@ -156,6 +158,42 @@ test("Saturn is painted in the look: another look's colours recolour it, all thr
 	assert.ok(dusk.warm > 40 && dusk.cool > 40, `Dusk-like: ${dusk.warm} warm and ${dusk.cool} cool dots`);
 	assert.ok(dusk.green < 0.05 * dusk.lit, `Dusk-like: ${dusk.green} of ${dusk.lit} lit dots green`);
 	assert.ok(moss.green > 0.7 * moss.lit, `Moss-like: only ${moss.green} of ${moss.lit} lit dots green`);
+});
+
+/** An `oklch(l c h)` colour's three numbers. */
+const lch = (s: string) => {
+	const m = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(s);
+	assert.ok(m, `not an oklch colour: ${s}`);
+	return [+m[1], +m[2], +m[3]];
+};
+/** How far apart two hues are round the wheel, 0 to 180. */
+const apart = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+test("with the look's own accent Saturn and the black hole keep the look's own sweep, exactly", () => {
+	for (const p of Object.values(PALETTES)) assert.deepEqual(skySweep(p, p.accent), [p.a1, p.a2, p.a3], p.name);
+});
+
+test('a picked accent paints them in its own colours, stepped like the look', () => {
+	// Zachary, on Dusk with Purple picked: "this needs to update the saturn and black hole"
+	const purple = SWATCHES.find((s) => s.id === 'purple')!.hue;
+	for (const p of Object.values(PALETTES))
+		for (const hue of [purple, SWATCHES.find((s) => s.id === 'blue')!.hue, hexHue('#2fb84a')!, 100.4]) {
+			const sweep = skySweep(p, hueAccent(hue));
+			const own = [p.a1, p.a2, p.a3].map(lch);
+			sweep.map(lch).forEach(([l, c, h], i) => {
+				// the look's lightness and chroma steps, so the bands and the disk's heat read the same way
+				assert.equal(l, own[i][0], `${p.name} at ${hue}: stop ${i + 1}'s lightness`);
+				assert.equal(c, own[i][1], `${p.name} at ${hue}: stop ${i + 1}'s chroma`);
+				// all three of the accent's family
+				assert.ok(apart(h, hue) <= 40, `${p.name} at ${hue}: stop ${i + 1} at hue ${h}, ${apart(h, hue)}° off`);
+			});
+			// not one flat colour: the hues still step as the look's do
+			assert.ok(new Set(sweep.map((s) => lch(s)[2])).size >= 2, `${p.name} at ${hue}: ${sweep}`);
+		}
+	// on Dusk, Purple turns every stop purple, its warm coral and its sky blue gone
+	for (const [, , h] of skySweep(PALETTES.dusk, hueAccent(purple)).map(lch)) assert.ok(h >= 270 && h <= 350, `Dusk with Purple: a stop at hue ${h}`);
+	// a custom colour: another hue, other colours
+	assert.notDeepEqual(skySweep(PALETTES.dusk, hueAccent(100)), skySweep(PALETTES.dusk, hueAccent(140)));
 });
 
 /** Which of `n` equal slices round the rings an angle (a `saturnAt` ring's `theta`) falls in. */

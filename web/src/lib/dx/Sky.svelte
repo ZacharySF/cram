@@ -6,10 +6,11 @@
 
 <script lang="ts">
 	import { SKY_SEED, comet, cometAt, dotGrid, driftLoop, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
-	import type { SaturnFrame, SaturnJob } from './saturn.ts';
+	import { skySweep, type SaturnFrame, type SaturnJob } from './saturn.ts';
 	import type { SaturnMessage } from './saturn.worker.ts';
 	import { skyPlaces, type BlackHoleFrame, type BlackHoleJob } from './blackhole.ts';
 	import type { BlackHoleMessage } from './blackhole.worker.ts';
+	import { PALETTES } from './palettes.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
@@ -119,9 +120,10 @@
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
 		const css = { ground: ink.ground, ink: ink.ink, accent: theme.p.accent, chat: theme.chatStill };
-		// Saturn and the black hole are painted in the look's sweep rather than the accent, so picking another look
-		// recolours them
-		const sweep = ink.sweep;
+		// Saturn and the black hole are painted in the look's sweep, built from the accent when one is picked, so
+		// picking another look or accent recolours them; never the Cat tutor's rainbow. A custom colour streams in as it
+		// is dragged: like a resize, only the colour it settles on is painted
+		const sweep = skySweep(PALETTES[theme.course ?? theme.world], theme.p.accent);
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
 		const worker = saturnWorker;

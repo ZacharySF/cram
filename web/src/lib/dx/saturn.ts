@@ -1,8 +1,8 @@
 /**
  * Saturn in the night sky (Sky.svelte), kept pure so it can be tested: how big it is, what a sight line through each
  * dot meets (the planet, its rings, which is nearer, what lies in shadow), and how it looks at any moment of its slow
- * turn, all in the sky's dither and in the look's three colours (its sweep), so picking another look recolours it.
- * saturn.worker.ts paints it off the main thread.
+ * turn, all in the sky's dither and in three colours (`skySweep`): the look's sweep, or one built from the accent
+ * picked, so picking another look or accent recolours it. saturn.worker.ts paints it off the main thread.
  *
  * The model, in planet radii: an oblate planet (`SATURN.oblate`) whose rings lie in its equator, tilted toward us by
  * `SATURN.tilt` so we see their lit north face, and turned up to the right by `SATURN.roll`. Seen from the viewer the
@@ -22,6 +22,7 @@
  * and spokes are tens of dots long: faint clumps a few dots long creeping a dot or two a second read as rings standing
  * still, and small ones moving fast would only shimmer.
  */
+import { hueOf, wrap, type Palette } from './palettes.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
 
 export const SATURN = {
@@ -190,6 +191,28 @@ export function saturnExtent(r: number): { w: number; h: number } {
  * Where it sits is `skyPlaces` (blackhole.ts), which lands it and the black hole together. */
 export function saturnRadius(W: number, H: number): number {
 	return Math.max(16, Math.min(72, 0.057 * Math.min(W, H)));
+}
+
+/** How far round the wheel, in degrees, a sweep built from a picked accent strays from the accent's hue. */
+const FAMILY = 40;
+
+/**
+ * The three colours (the sweep, first to last) Saturn and the black hole are painted in, for a `look` and the `accent`
+ * in use: with the look's own accent, the look's own sweep. With another one picked (a swatch or a custom hue), a sweep
+ * of the accent's colour built like the look's: each stop keeps its lightness and chroma, so the bands and the disk's
+ * heat read the same way, and its step of hue away from the look's accent, held within `FAMILY` degrees so all three
+ * stay the accent's (Dusk's sky-blue last stop is otherwise half the wheel away from it).
+ */
+export function skySweep(look: Palette, accent: string): [string, string, string] {
+	const own: [string, string, string] = [look.a1, look.a2, look.a3];
+	if (accent === look.accent) return own;
+	const from = hueOf(look.accent);
+	const to = hueOf(accent);
+	return own.map((stop) => {
+		const [, l, c, h] = /oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(stop)!;
+		const step = ((((+h - from) % 360) + 540) % 360) - 180;
+		return `oklch(${l} ${c} ${wrap(to + Math.max(-FAMILY, Math.min(FAMILY, step)))})`;
+	}) as [string, string, string];
 }
 
 /** A row of cells around the planet or the rings: where its cells start in the tables, how many go once round, and

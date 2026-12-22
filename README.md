@@ -254,12 +254,14 @@ For Windows 10 and 11, 64-bit. Three steps, all in PowerShell. You don't need WS
 ```powershell
 winget install --exact --accept-source-agreements --accept-package-agreements Git.Git OpenJS.NodeJS.LTS pnpm.pnpm Rustlang.Rustup oschwartz10612.Poppler QPDF.QPDF
 winget install --exact --accept-source-agreements --accept-package-agreements --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+setx QPDF_BIN "$env:ProgramFiles\qpdf\bin\qpdf.exe"
+$ProgressPreference = 'SilentlyContinue'   # Windows' progress bar makes the next download take ten minutes
 irm https://omp.sh/install.ps1 | iex
 ```
 
 Say yes each time Windows asks for permission. It's a few GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
 
-**2. Sign in to a model.** Type `omp`, then `/login`, and follow what it says. This is what runs the tutor. You can skip it: the map, reviews and the plan work without it.
+**2. Sign in to a model.** Type `omp` and sign in; if it doesn't ask, type `/login`. Then close it. This is what runs the tutor. You can skip it: the map, reviews and the plan work without it.
 
 **3. Build CRAM and open it.**
 
@@ -272,7 +274,7 @@ cargo install --locked --path crates/cram-server
 cram --open
 ```
 
-CRAM opens in your browser at `http://127.0.0.1:7357`. Keep the PowerShell window open while you study; closing it stops CRAM.
+The `cargo` line takes several minutes the first time. Then CRAM opens in your browser, at `http://127.0.0.1:7357`. Keep the PowerShell window open while you study; closing it stops CRAM.
 
 **From then on, open PowerShell and type `cram --open`.**
 

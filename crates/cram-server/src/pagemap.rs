@@ -125,7 +125,8 @@ async fn extract(path: &str) -> Result<String, String> {
          nixpkgs#poppler-utils`; Homebrew: `brew install poppler`; Windows: `winget install oschwartz10612.Poppler`, \
          then restart CRAM).",
     )?;
-    let out = run(&bin, &["-enc".as_ref(), "UTF-8".as_ref(), path.as_ref(), "-".as_ref()], EXTRACT_TIMEOUT).await?;
+    let args = ["-enc".as_ref(), "UTF-8".as_ref(), "-eol".as_ref(), "unix".as_ref(), path.as_ref(), "-".as_ref()];
+    let out = run(&bin, &args, EXTRACT_TIMEOUT).await?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");

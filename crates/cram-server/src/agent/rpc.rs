@@ -485,7 +485,7 @@ impl Omp {
     pub async fn kill(&self) {
         self.close();
         if let Some(c) = self.child.lock().await.as_mut() {
-            let _ = c.start_kill();
+            platform::kill(c).await;
         }
     }
 

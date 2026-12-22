@@ -550,7 +550,7 @@ mod tests {
     /// Courses come from other people's computers, with names this one may not be able to keep.
     #[test]
     fn a_file_named_on_another_system_is_extracted_whole() {
-        let dir = temp_dir("names");
+        let dir = dunce::canonicalize(temp_dir("names")).expect("canonical");
         let cram = dir.join("x.cram");
         let entry = "sources/s1/Lecture 3: limits?.pdf";
         std::fs::write(&cram, raw_zip(&[(entry, b"hello")])).expect("cram");

@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// How long [`remove_dir`] waits for a program to leave the folder; omp exits soon after its stdin closes.
 const LEAVING: Duration = Duration::from_secs(10);
@@ -41,6 +41,25 @@ pub fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command.creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+/// Ends `child` at once.
+#[cfg(not(windows))]
+pub async fn kill(child: &mut Child) {
+    let _ = child.start_kill();
+}
+
+/// Ends `child` and what it started at once: npm's `omp.cmd` and bun's `omp.exe` only launch the real omp, which would
+/// go on thinking without them.
+#[cfg(windows)]
+pub async fn kill(child: &mut Child) {
+    use std::process::Stdio;
+    if let Some(pid) = child.id() {
+        let mut taskkill = command(Path::new("taskkill.exe"));
+        taskkill.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+        let _ = taskkill.status().await;
+    }
+    let _ = child.start_kill();
 }
 
 /// Opens a web page in the browser (or a `mailto:` link in the mail app).

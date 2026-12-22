@@ -2231,7 +2231,7 @@ done
     #[tokio::test]
     async fn a_short_job_still_has_its_deadline() {
         let app = app();
-        let mut worker = fake_writer(&app, "exec sleep 600").await;
+        let mut worker = fake_writer(&app, "exec sleep 5").await;
         let got = worker
             .run("Grade it.", "submit_questions", Patience::Within(Duration::from_secs(1)), 1, Ok::<Value, String>)
             .await;

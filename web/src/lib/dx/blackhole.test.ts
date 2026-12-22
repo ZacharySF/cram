@@ -1,8 +1,9 @@
 // node --test: the black hole in the night sky (blackhole.ts): where it and Saturn land, its shadow and photon ring, the dense disk
-// band and the lensed halo over the shadow, the side coming toward us brighter, the look's colours and the smooth swirl
+// band and the lensed halo over the shadow, the side coming toward us brighter, the look's colours, the smooth swirl, and
+// the haze its glow bleeds into, fading into the sky with no edge
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SWIRL, blackHoleExtent, blackHoleModel, paintBlackHole, skyPlaces } from './blackhole.ts';
+import { GLOW, SWIRL, blackHoleExtent, blackHoleModel, blackHoleReach, hazeDensity, paintBlackHole, rimThin, skyPlaces } from './blackhole.ts';
 import { TURN, saturnExtent, saturnRadius } from './saturn.ts';
 import type { LookColours, Rgb } from './sky.ts';
 
@@ -25,9 +26,15 @@ const PLUM: LookColours = {
 	]
 };
 
-/** A frame's dots that show something other than the ground (lit), and how bright they are over it. */
-const lit = (d: Uint8ClampedArray, p: number, c: LookColours) => d[p + 3] === 255 && (d[p] !== c.ground[0] || d[p + 1] !== c.ground[1] || d[p + 2] !== c.ground[2]);
-const shine = (d: Uint8ClampedArray, p: number, c: LookColours) => d[p] + d[p + 1] + d[p + 2] - c.ground[0] - c.ground[1] - c.ground[2];
+/** The opacity the disk's gas and the photon ring are drawn at, or more where the haze lies under them; the haze on its
+ * own is fainter (`GLOW.alpha`). */
+const SOLID = 200;
+/** A frame's dots of the hole itself (the disk, the photon ring) that show something other than the ground (lit), and
+ * how bright they are over it as they show. */
+const lit = (d: Uint8ClampedArray, p: number, c: LookColours) => d[p + 3] >= SOLID && (d[p] !== c.ground[0] || d[p + 1] !== c.ground[1] || d[p + 2] !== c.ground[2]);
+const shine = (d: Uint8ClampedArray, p: number, c: LookColours) => ((d[p] + d[p + 1] + d[p + 2] - c.ground[0] - c.ground[1] - c.ground[2]) * d[p + 3]) / 255;
+/** A dot of the haze alone: fainter than the hole's own dots. */
+const haze = (d: Uint8ClampedArray, p: number) => d[p + 3] > 0 && d[p + 3] < SOLID;
 
 /** The share of the dots in a box (in shadow radii from the centre, y down) that are lit. */
 function density(f: { w: number; h: number; cx: number; cy: number; d: Uint8ClampedArray }, Rs: number, x0: number, x1: number, y0: number, y1: number, c = DUSK) {
@@ -83,8 +90,9 @@ test('wherever they land, they never clash, stay inside the window and clear of 
 		for (const seed of SEEDS) {
 			const { saturn, hole } = skyPlaces(W, H, seed);
 			const at = `${W}×${H}, seed ${seed}`;
+			// the black hole as drawn, its haze and all
 			const boxes = [reach(saturn, saturnExtent(saturn.r))];
-			if (hole) boxes.push(reach(hole, blackHoleExtent(hole.r)));
+			if (hole) boxes.push(reach(hole, blackHoleReach(hole.r)));
 			for (const [l, t, r, b] of boxes) {
 				assert.ok(r <= W - 16 && b <= H - 16, `inside the window with a margin at ${at}`);
 				// the folded course rail down the left (about 98 px) and the top bar or Home's header (up to about 66 px)
@@ -151,20 +159,87 @@ test('a resize keeps each where it was relative to the window, still inside it',
 	assert.ok(moved <= 0.03 * 2 * SEEDS.length, `the black hole jumped on ${moved} resizes of ${2 * SEEDS.length}`);
 });
 
-test('every dot is whole, and the frame holds all of it', () => {
+test('the frame holds all of it, the haze too, and the hole’s own dots are past the disk’s extent only as haze', () => {
 	for (const Rs of [8, 14, 21]) {
 		const f = paintBlackHole(Rs, DUSK, 0);
 		const e = blackHoleExtent(Rs);
+		const box = blackHoleReach(Rs);
 		let solid = 0;
 		for (let y = 0; y < f.h; y++)
 			for (let x = 0; x < f.w; x++) {
 				const a = f.d[(y * f.w + x) * 4 + 3];
 				if (a === 0) continue;
-				assert.equal(a, 255, 'a dot is there or not');
+				const dx = Math.abs(x + 0.5 - f.cx);
+				const dy = Math.abs(y + 0.5 - f.cy);
+				assert.ok(dx <= box.w + 0.5 && dy <= box.h + 0.5, `Rs ${Rs}: a dot at (${x}, ${y}) past the hole's box`);
+				if (a < SOLID) continue;
 				solid++;
-				assert.ok(Math.abs(x + 0.5 - f.cx) <= e.w + 0.5 && Math.abs(y + 0.5 - f.cy) <= e.h + 0.5, `Rs ${Rs}: a dot at (${x}, ${y}) past its extent`);
+				assert.ok(dx <= e.w + 0.5 && dy <= e.h + 0.5, `Rs ${Rs}: a solid dot at (${x}, ${y}) past the disk's extent`);
 			}
 		assert.ok(solid > 0);
+	}
+});
+
+test('the haze fades smoothly to nothing at its reach: no edge anywhere round it', () => {
+	for (const Rs of [8, 11.6, 21]) {
+		const box = blackHoleReach(Rs);
+		const peak = hazeDensity(0, 0, Rs);
+		assert.ok(peak > 0.2, `Rs ${Rs}: densest at the centre, ${peak}`);
+		for (let k = 0; k < 72; k++) {
+			const a = (k * Math.PI) / 36;
+			let prev = peak;
+			for (let d = 0.5; d < 1.5 * Math.max(box.w, box.h); d += 0.5) {
+				const x = d * Math.cos(a);
+				const y = d * Math.sin(a);
+				const v = hazeDensity(x, y, Rs);
+				assert.ok(v <= prev + 1e-12, `Rs ${Rs}: it thickens again ${d} out at ${k * 5}°`);
+				assert.ok(prev - v < 0.01, `Rs ${Rs}: a step ${d} out at ${k * 5}°`);
+				// where it ends it has already all but gone: no rim
+				if (v === 0 && prev > 0) assert.ok(prev < 0.003 * peak, `Rs ${Rs}: it stops at ${prev.toFixed(4)} ${d} out at ${k * 5}°`);
+				if (Math.abs(x) > box.w || Math.abs(y) > box.h) assert.equal(v, 0, `Rs ${Rs}: haze past the hole's box at ${k * 5}°`);
+				prev = v;
+			}
+			assert.equal(prev, 0);
+		}
+	}
+});
+
+test('at the strong level he picked, the haze spreads well past the disk, wider across than up, like the disk', () => {
+	const Rs = 11.6;
+	const e = blackHoleExtent(Rs);
+	const f = paintBlackHole(Rs, DUSK, 0);
+	let across = 0;
+	let up = 0;
+	let n = 0;
+	for (let y = 0; y < f.h; y++)
+		for (let x = 0; x < f.w; x++) {
+			if (!haze(f.d, (y * f.w + x) * 4)) continue;
+			n++;
+			across = Math.max(across, Math.abs(x + 0.5 - f.cx));
+			up = Math.max(up, Math.abs(y + 0.5 - f.cy));
+		}
+	assert.ok(across > 2.2 * e.w, `it reaches ${(across / e.w).toFixed(1)} of the disk's extent across`);
+	assert.ok(up > 2.5 * e.h, `it reaches ${(up / e.h).toFixed(1)} of the disk's extent up`);
+	assert.ok(across > up, 'wider across than up');
+	// the strong haze, not the medium the lab offered beside it
+	const medium = paintBlackHole(Rs, DUSK, 0, undefined, 1);
+	let m = 0;
+	for (let p = 0; p < medium.d.length; p += 4) if (haze(medium.d, p)) m++;
+	assert.ok(GLOW.strength > 1 && n > 1.4 * m, `${n} haze dots at the strong level, ${m} at the medium`);
+});
+
+test('the disk thins at its rim to the sky’s own density, and only there', () => {
+	const inner = 6;
+	const outer = 19.5;
+	const floor = 0.1;
+	assert.equal(rimThin(inner, inner, outer, 0.65, floor), 1);
+	assert.equal(rimThin(9, inner, outer, 0.65, floor), 1);
+	assert.ok(Math.abs(rimThin(outer, inner, outer, 0.65, floor) - floor) < 1e-9);
+	let prev = 1;
+	for (let r = inner; r <= outer; r += 0.1) {
+		const v = rimThin(r, inner, outer, 0.65, floor);
+		assert.ok(v <= prev + 1e-12 && v >= floor - 1e-12, `at ${r.toFixed(1)} M`);
+		prev = v;
 	}
 });
 
@@ -188,16 +263,25 @@ test('the shadow is an opaque black disc, hugged by a crisp, unbroken photon rin
 				}
 			}
 		assert.ok(dark === inside, `Rs ${Rs}: ${inside - dark} lit dots in the shadow`);
-		// all round its top half, every step of the way, a bright dot just outside the shadow
+		// all round its top half a bright dot just outside the shadow nearly every step of the way: the ring is a soft
+		// dither through the air, not a drawn line, but never a long gap
 		let ringShine = 0;
+		let on = 0;
+		let gap = 0;
+		let longest = 0;
 		for (let k = 0; k <= 180; k++) {
 			const a = (k * Math.PI) / 180;
 			const x = Math.floor(f.cx + (Rs + 0.6) * Math.cos(a));
 			const y = Math.floor(f.cy - (Rs + 0.6) * Math.sin(a));
 			const p = (y * f.w + x) * 4;
-			assert.ok(lit(f.d, p, DUSK), `Rs ${Rs}: the ring broken at ${k}°`);
-			ringShine += shine(f.d, p, DUSK);
+			if (lit(f.d, p, DUSK)) {
+				on++;
+				gap = 0;
+				ringShine += shine(f.d, p, DUSK);
+			} else longest = Math.max(longest, ++gap);
 		}
+		assert.ok(on >= 0.75 * 181, `Rs ${Rs}: the ring ${on} of 181 steps lit`);
+		assert.ok(longest * (Math.PI / 180) * Rs < 2.5, `Rs ${Rs}: a gap ${longest}° long`);
 		let diskShine = 0;
 		let disk = 0;
 		for (let p = 0; p < f.d.length; p += 4)
@@ -205,7 +289,7 @@ test('the shadow is an opaque black disc, hugged by a crisp, unbroken photon rin
 				diskShine += shine(f.d, p, DUSK);
 				disk++;
 			}
-		assert.ok(ringShine / 181 > 1.3 * (diskShine / disk), `Rs ${Rs}: the ring ${(ringShine / 181).toFixed(0)} against ${(diskShine / disk).toFixed(0)} on average`);
+		assert.ok(ringShine / on > 1.3 * (diskShine / disk), `Rs ${Rs}: the ring ${(ringShine / on).toFixed(0)} against ${(diskShine / disk).toFixed(0)} on average`);
 	}
 });
 
@@ -229,17 +313,17 @@ test('the lensed far side arches unbroken over the shadow, with a thinner arc un
 	const Rs = 21;
 	const f = paintBlackHole(Rs, DUSK, 0);
 	// every way out from the centre across the top meets the halo, outside the photon ring, if sparsely through the
-	// haze on the side going away
+	// air on the side going away (the disk dithers thinner since it sank into the sky's haze, his pick in the lab)
 	for (let k = 20; k <= 160; k++) {
 		const a = (k * Math.PI) / 180;
 		let on = 0;
 		let n = 0;
 		for (let t = 1.15 * Rs; t < 2 * Rs; t += 0.5, n++) if (lit(f.d, (Math.floor(f.cy - t * Math.sin(a)) * f.w + Math.floor(f.cx + t * Math.cos(a))) * 4, DUSK)) on++;
-		assert.ok(on >= 0.25 * n, `the halo broken at ${k}°: ${on} of ${n}`);
+		assert.ok(on >= 0.18 * n, `the halo broken at ${k}°: ${on} of ${n}`);
 	}
 	const over = density(f, Rs, -1.2, 1.2, -2.1, -1.1);
 	const under = density(f, Rs, -1.2, 1.2, 1.1, 2.1);
-	assert.ok(over.share > 0.6, `the halo ${(over.share * 100).toFixed(0)}% lit`);
+	assert.ok(over.share > 0.4, `the halo ${(over.share * 100).toFixed(0)}% lit`);
 	assert.ok(under.on > 0.25 * over.on, `an arc under the shadow: ${under.on} dots`);
 	assert.ok(under.on < 0.8 * over.on, `the arc under it (${under.on}) thinner than the halo (${over.on})`);
 });
@@ -305,13 +389,14 @@ test('it is painted by heat in the look: white-hot ink, then a1 and a2, and a3 o
 	assert.ok(same < 0.2 * (a.length / 4), `${same} dots the same in another look`);
 });
 
-/** The share of its dots (any dot either frame shows) that visibly differ between two frames: on or off, or a shade
- * more than a few steps apart (a colour drifting a step at a time reads as smooth). */
+/** The share of the hole's own dots (any dot of the disk, ring or shadow either frame shows; the haze has its own test)
+ * that visibly differ between two frames: on or off, or a shade more than a few steps apart (a colour drifting a step
+ * at a time reads as smooth). */
 const change = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
 	let n = 0;
 	let on = 0;
 	for (let p = 0; p < a.length; p += 4) {
-		if (!a[p + 3] && !b[p + 3]) continue;
+		if (a[p + 3] < SOLID && b[p + 3] < SOLID) continue;
 		on++;
 		if (a[p + 3] !== b[p + 3] || Math.abs(a[p] - b[p]) + Math.abs(a[p + 1] - b[p + 1]) + Math.abs(a[p + 2] - b[p + 2]) > 24) n++;
 	}
@@ -337,6 +422,41 @@ test('the disk swirls smoothly: each painted frame changes only a few of its dot
 		assert.ok(steps.filter((s) => s > 0).length >= 0.95 * steps.length, `Rs ${Rs}: it moves on nearly every frame`);
 	}
 	assert.ok(SWIRL.dotsPerSecond >= 3 && SWIRL.dotsPerSecond < TURN.ringDotsPerSecond, 'slow, slower than Saturn’s rings, as a far thing seems');
+});
+
+test('the haze turns slowly with the disk: a frame changes only a sliver of it, and over a minute it has moved', () => {
+	const Rs = 11.6;
+	const m = blackHoleModel(Rs, DUSK);
+	const e = blackHoleExtent(Rs);
+	// the haze on its own, out past the disk
+	const outside = (x: number, y: number) => Math.abs(x + 0.5 - m.cx) > e.w || Math.abs(y + 0.5 - m.cy) > e.h;
+	const frame = (ms: number) => {
+		const d = new Uint8ClampedArray(m.w * m.h * 4);
+		m.paint(ms, d);
+		return d;
+	};
+	const hazeChange = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+		let n = 0;
+		let on = 0;
+		for (let y = 0; y < m.h; y++)
+			for (let x = 0; x < m.w; x++) {
+				const p = (y * m.w + x) * 4;
+				if (!outside(x, y) || (!a[p + 3] && !b[p + 3])) continue;
+				on++;
+				if (a[p + 3] !== b[p + 3]) n++;
+			}
+		return n / on;
+	};
+	let prev = frame(0);
+	let worst = 0;
+	for (let f = 1; f <= 40; f++) {
+		const next = frame((f * 1000) / TURN.fps);
+		worst = Math.max(worst, hazeChange(prev, next));
+		prev = next;
+	}
+	assert.ok(worst < 0.005, `at most ${(worst * 100).toFixed(2)}% of the haze changes in a frame`);
+	const later = hazeChange(frame(0), frame(60_000));
+	assert.ok(later > 0.02, `a minute on, ${(later * 100).toFixed(1)}% of the haze has moved`);
 });
 
 test('over a few seconds the disk has clearly swirled, and the time it is shown at is all that matters', () => {

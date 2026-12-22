@@ -1,6 +1,7 @@
 // Black hole glow: he wants the hole's glow "to be kinda from the background, not look like it's on top". Every
 // preview is the real hole on its patch of his sky (his 1568 × 958 window, the look in use), at 1:1 and magnified 3×,
-// with the stars drifting and the disk swirling; each option draws the glow one way (glow.ts).
+// with the stars drifting and the disk swirling; each option draws the glow one way (glow.ts). He picked C at the
+// strong level, and the real sky draws it now: option C is the real hole (lib/dx/blackhole.ts).
 import type { LabOption, LabSection } from '../../types.ts';
 import Mock from './Mock.svelte';
 import type { Treatment } from './glow.ts';
@@ -20,7 +21,7 @@ const section: LabSection = {
 			layout: 'wide',
 			canvas: { width: 1240, height: 440 },
 			options: [
-				way('A', 'Today', 'today', 'Bright dots drawn over the stars.'),
+				way('A', 'Before', 'today', 'Bright dots drawn over the stars, as it was.'),
 				way('B', 'Lensed starlight', 'lensed', 'The hole bends the stars and dust behind it into its glow.'),
 				way('C', 'Nebula haze', 'haze', 'The disk bleeds into a faint haze that fades into the stars.', { recommended: true }),
 				way('D', 'Behind the stars', 'behind', 'Fainter, with the Milky Way and drifting stars in front.'),

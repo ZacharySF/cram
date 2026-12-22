@@ -3,8 +3,9 @@
  * (sky.ts paints the band and both drifting depths of stars, blackhole.ts places the hole), with the hole's glow drawn
  * one of several ways so it reads as part of the sky rather than stuck on top of it. Mock.svelte shows it.
  *
- * Every treatment but Today draws the disk from the ray traces in trace.ts (the same physics as the real hole), then
- * changes how its light meets the sky:
+ * Before is the hole as the sky drew it when he asked, and `haze` is the real hole as the sky draws it now (he picked
+ * it: blackhole.ts), at the strength asked for. The rest draw the disk from the ray traces in trace.ts (the same physics
+ * as the real hole), then change how its light meets the sky:
  * - `lensed`: the hole bends the starlight behind it, so the band's dust and the drifting stars sweep into arcs round
  *   the shadow, brightened where they are stretched most; the disk is only a dim thread in the middle of that light.
  * - `haze`: the disk's colours bleed out into a faint haze in the band's own dither, fading to nothing with no edge,
@@ -18,7 +19,7 @@
  */
 import { DRIFT, SKY_SEED, driftLoop, dust, paintBand, paintStars, type Rgb, type SkyColours } from '#lib/dx/sky.ts';
 import { grain, noise } from '#lib/dx/saturn.ts';
-import { blackHoleExtent, blackHoleModel, skyPlaces, SWIRL } from '#lib/dx/blackhole.ts';
+import { blackHoleExtent, blackHoleModel, rimThin, skyPlaces, SWIRL } from '#lib/dx/blackhole.ts';
 import { B_C, DISK, bendAt, traceRay } from './trace.ts';
 
 /** His window, in dots (one CSS px each at his screen scale): the sky is painted for it and the hole sized for it. */
@@ -53,26 +54,6 @@ export function lensSource(b: number, bend: number, thetaE: number, reach: numbe
 	if (b >= reach) return b;
 	const D = (thetaE * thetaE) / 4;
 	return b - D * Math.min(bend, 4 * Math.PI) * (1 - smooth(reach / 2, reach, b));
-}
-
-/**
- * The haze round the hole at (`dx`, `dy`) dots from its centre (y down), as a dither density: densest at the centre,
- * an ellipse wider than the disk and turned with it by `roll`, thinning smoothly to nothing, so it has no edge.
- */
-export function hazeDensity(dx: number, dy: number, ext: { w: number; h: number }, roll: number): number {
-	const u = dx * Math.cos(roll) - dy * Math.sin(roll);
-	const v = dx * Math.sin(roll) + dy * Math.cos(roll);
-	return HAZE_PEAK * Math.exp(-((u / (1.5 * ext.w)) ** 2) - (v / (2.1 * ext.h)) ** 2);
-}
-const HAZE_PEAK = 0.3;
-
-/**
- * How much of the disk's light still shows at `r` M (between `inner` and `outer`): all of it but over the outer `rim`
- * share, where it thins smoothly to `floor`, the sky's own dither density, so its edge dissolves into the stars.
- */
-export function rimThin(r: number, inner: number, outer: number, rim: number, floor: number): number {
-	if (rim <= 0) return 1;
-	return 1 - (1 - floor) * smooth(outer - rim * (outer - inner), outer, r);
 }
 
 /** A star site: a dot whose hash is the lowest of the nine round it, about one dot in nine, and never two touching,
@@ -431,9 +412,9 @@ export function mockFor(kind: Treatment, c: Look, strength = 1): Mock {
 	const { hole } = s;
 	const lc = { ground: c.ground, ink: c.ink, sweep: c.sweep };
 
-	if (kind === 'today') {
-		// the real hole, as the sky draws it today: over the far sky, under both drifting depths
-		const m = blackHoleModel(hole.Rs, lc);
+	if (kind === 'haze') {
+		// the real hole, as the sky draws it: over the far sky, under both drifting depths
+		const m = blackHoleModel(hole.Rs, lc, SKY_SEED, strength);
 		const d = new Uint8ClampedArray(m.w * m.h * 4);
 		const left = Math.round(hole.x - m.cx);
 		const top = Math.round(hole.y - m.cy);
@@ -462,32 +443,13 @@ export function mockFor(kind: Treatment, c: Look, strength = 1): Mock {
 
 	if (kind === 'lensed') return lensed(s, t, c);
 
-	if (kind === 'haze') {
-		const L = holeLayer(t, c, { fade: 0.3, light: 0.62, alpha: 0.85, rim: 0.65, ring: 0.85, ringAlpha: 0.85, stars: false }, SKY_SEED);
-		// the haze's dots: every dot of the patch it reaches, its density, and where it is round the hole
-		const spots: { o: number; dens: number; turn: number; rho: number; thr: number; col: Rgb }[] = [];
-		const [a1, a2, a3] = c.sweep;
-		for (let y = 0; y < VIEW.h; y++)
-			for (let x = 0; x < VIEW.w; x++) {
-				const dx = x + 0.5 - hole.x;
-				const dy = y + 0.5 - hole.y;
-				const dens = hazeDensity(dx, dy, ext, DISK.roll);
-				if (dens < 0.004) continue;
-				// the disk's colour, cooling outward: a1 near it, a2, then a3 at the far wisps, all sunk toward the ground
-				const q = Math.hypot(dx / (1.5 * ext.w), dy / (2.1 * ext.h));
-				const col = mix(q < 0.6 ? mix(a1, a2, smooth(0.15, 0.6, q)) : mix(a2, a3, smooth(0.6, 1.4, q)), c.ground, 0.25);
-				spots.push({ o: (y * VIEW.w + x) * 4, dens, turn: Math.atan2(dy, dx) / TAU, rho: Math.hypot(dx / ext.w, dy / ext.h), thr: dust(s.x0 + x, s.y0 + y, SKY_SEED + 40), col });
-			}
+	if (kind === 'today') {
+		// the hole as the sky drew it when he asked: solid dots, no haze, its rim as sharp as its gas
+		const L = holeLayer(t, c, { fade: 0.3, light: 0.72, alpha: 1, rim: 0, ring: 1, ringAlpha: 1, stars: false }, SKY_SEED);
 		return {
 			scene: s,
 			render(ms, out) {
 				out.set(s.far);
-				// the wisps turn with the disk, slowly: a full turn every four minutes
-				const spin = (ms / 240_000) * 14;
-				for (const p of spots) {
-					const wisp = noise(p.turn * 14 + spin, p.rho * 2.2, 14, SKY_SEED + 41);
-					if (strength * p.dens * (0.4 + 1.2 * wisp) > p.thr) lay(out, p.o, p.col[0], p.col[1], p.col[2], Math.min(0.6, 0.36 * Math.sqrt(strength)));
-				}
 				L.paint(ms);
 				layLayer(L, out);
 				const sh = shifts(s, ms);

@@ -96,6 +96,8 @@
               ];
               # nixpkgs links libsqlite3-sys against its sqlite rather than rusqlite's bundled copy.
               buildInputs = [ pkgs.sqlite ];
+              # The first-page picture tests render a real PDF with poppler's pdftoppm, which the server finds on PATH.
+              nativeCheckInputs = [ pkgs.poppler-utils ];
               cargoBuildFlags = [ "-p" "cram-server" ];
               cargoTestFlags = [ "-p" "cram-server" "-p" "cram-core" ];
               postInstall = ''

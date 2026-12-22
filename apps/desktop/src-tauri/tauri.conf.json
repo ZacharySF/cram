@@ -19,7 +19,7 @@
     "targets": ["deb", "appimage"],
     "category": "Education",
     "shortDescription": "Study maps, spaced repetition and agent tutors",
-    "longDescription": "CRAM turns a course's syllabus, textbooks and notes into a map of units with prerequisites, teaches each unit with an omp agent, keeps it in memory with exam-aware spaced repetition, and plans every day to the exam.",
+    "longDescription": "CRAM turns a course's syllabus, textbooks and notes into a map of units with prerequisites, teaches each unit with an AI tutor, keeps it in memory with exam-aware spaced repetition, and plans every day to the exam.",
     "homepage": "https://github.com/nunera/cram",
     "icon": [
       "icons/32x32.png",

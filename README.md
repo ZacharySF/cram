@@ -260,7 +260,7 @@ For Windows 10 and 11. Three steps, and nothing else to install.
 
 ### 2. Open the file you downloaded
 
-It's called **CRAM-Setup** and it's in your *Downloads* folder. Double-click it, then keep clicking **Next** until CRAM opens.
+It's called **CRAM-Setup** and it's in your *Downloads* folder. Double-click it, keep clicking **Next**, then **Finish**. CRAM opens by itself.
 
 Windows doesn't know CRAM yet, so it may try to stop you. That's normal:
 
@@ -284,7 +284,7 @@ CRAM asks for it when it opens. Click in the box and press **Ctrl+V**. That's it
 
 **Already pay for ChatGPT or Claude?** Click **Sign in with ChatGPT** or **Sign in with Claude** instead. You don't need a key.
 
-From now on, open CRAM from the Start menu.
+From now on, open CRAM from your desktop or the Start menu.
 
 | If… | Then… |
 | --- | --- |

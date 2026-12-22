@@ -1,6 +1,7 @@
 // The text of a unit's notes as read on the page, for highlights (study.ts finds them in it): every text node under
-// the notes in order, leaving out KaTeX's hidden MathML copy and the controls (buttons, the part marks).
-const SKIP = '.katex-mathml, button, [data-no-highlight]';
+// the notes in order, leaving out KaTeX's hidden MathML copy and the controls (buttons, the part marks). A part's
+// heading, though a button (it folds the part), is the notes' words: kept in, so highlights in and around it are found.
+const SKIP = '.katex-mathml, button:not([data-part-toggle]), [data-no-highlight]';
 
 export type TextMap = { text: string; nodes: Text[]; starts: number[] };
 

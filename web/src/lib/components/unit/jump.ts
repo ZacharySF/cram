@@ -1,6 +1,7 @@
 /*
  * Finding your way on a unit page: going to one of its places (a part of the notes, the notes, the cards) with a brief
- * flash so the eye lands on it, and following which place is in view as the page (its `.screen`) scrolls.
+ * flash so the eye lands on it, and following which place is in view as the page (its `.screen`) scrolls. A folded
+ * part opens as the click that goes to it comes down the page (NotesBody), so it is open by the time `goTo` measures.
  */
 import { reducedMotion } from '#lib/dx/dither.ts';
 

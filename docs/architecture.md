@@ -242,12 +242,13 @@ for, so it adapts by itself.
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
 | DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
 | POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
-| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`: the Home pane's Ready meter and Exam prep's gauge, a band per unit) |
+| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`: the Home pane's Ready meter and Exam prep's gauge, a band per unit; `mapBuiltAt`: when a Builder turn last ended well, null until one has here) |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
+| GET `/sources/:id/thumb` | → a PNG of a PDF's first page, 200 px on its long side, for Sources: rendered once with poppler's `pdftoppm` (two at a time), kept as `<course>/thumbs/<sourceId>.png` until the source is removed, cached by the browser for good. 404 for anything else or a PDF that won't render |
 | DELETE `/sources/:id` | → 204 |
-| PATCH `/sources/:id` | `SourcePatch` `{priority?, note?}` → `Source` (the learner flags it as a priority or comments on it; both reach every agent's source list, and stay local: never shared) |
+| PATCH `/sources/:id` | `SourcePatch` `{priority?, note?, kind?}` → `Source` (the learner flags it as a priority, comments on it or changes its kind; all reach every agent's source list, and the marks stay local: never shared. 400 for a file made a link or a link made a file) |
 | POST `/sources/:id/accept` | → `Source` (lets agents open a link that came in an imported course) |
 | POST `/links/check` | `NewLink` → `CheckedLink` (url, host): the one link check, before a course exists (New course and Quick cram say what's wrong as a link is added); 400 with the reason |
 | POST `/hear` | `HearRequest` → `Heard` (course, subject, exam day and time, topics, worries, material hints) from the hearer worker; 503 when omp is off or can't hear it, and New course goes on without |
@@ -483,13 +484,24 @@ encrypts it, which is why its address comes first.
   under one line unless this device kept them open (`cram.unit.cards`; the Cards pill opens them; each with its state;
   a row opens to edit, pause or delete it, and Add a card uses the card editor). Wide, or a centred readable column on
   this device (`theme.width`). Its Map link returns with `?from=` so the map starts at that unit and marks it.
-- **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts`): the course's
-  material, newest first, a priority always on top. Sort by newest, oldest, name, size or type; show all, one file
-  type (PDF, image, text, video, link, other file) or one label (Syllabus, Past exam…); both remembered per course on
-  this computer (`cram.sources.<courseId>`). Rows select with their box (shown on hover and focus) or a click on
-  their empty space, Shift-click for a run, the top box for all shown, a row's date for everything added that day,
-  or By date (on, before, after a day). "N selected · Remove" asks once with the count and removes them through
-  `DELETE /sources/:id` each; changing the filter clears the selection.
+- **Sources page** (`routes/c/[id]/(shell)/sources`, logic in `components/sources/arrange.ts` and `shelves.ts`): the
+  course's material in a box per kind (Textbooks, Syllabus, Slides, Notes, Past exams, Links, Other), each a band of
+  its colour's dither over a pane like a course on Home, previewing its three most recently added rows (a priority
+  always among them) with Show all for the rest. A run of pictures numbered one after another (a phone's photos) is
+  one row with the pictures in it; each picture opens in the reader and the row unfolds to a row per photo. In front
+  of every source a tiny picture (`SourceThumb`): a PDF's first page (`GET /sources/:id/thumb`), a photo itself, a
+  small text's first lines as a page, else a tile for its kind; links and videos are always a tile, so nothing is
+  asked of another site. A row's actions (Prioritize, Comment, Voice, its kind, Remove) show on hover and focus, always
+  on touch; at rest only what is set shows (the lit flag, the comment's mark, the voice). Adding: a bar on top takes a
+  link or text (text opens a sheet for its title and keeps it as a Markdown note), Choose files, or files dropped
+  anywhere on the page (a dashed outline and "Drop to add to <course>"), uploaded at once with their kind guessed.
+  Rebuild the map is a bar along the foot: how many sources were added since the map was built (only when
+  `mapBuiltAt` is known), a note, Effort and the button. Sort by newest, oldest, name, size or type (inside each box);
+  show all, one file type (PDF, image, text, video, link, other file) or one label; both remembered per course on
+  this computer (`cram.sources.<courseId>`). Rows select with their box (on their picture, shown on hover and focus)
+  or a click on their empty space, Shift-click for a run, the top box for all shown, a row's date for everything
+  added that day, or By date (on, before, after a day). "N selected · Remove" asks once with the count and removes
+  them through `DELETE /sources/:id` each; changing the filter clears the selection.
 - **Source reader** (`routes/c/[id]/(shell)/sources/[sid]`, `components/sources/`): every name on the Sources page
   opens it. A source picker and pager on top; the source on the left: a PDF as scrolling pages (pdf.js, drawn only
   near the view, dark paper, with its text layer), a text file as one sheet, a picture as itself, a link as an Open

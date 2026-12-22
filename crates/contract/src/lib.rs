@@ -330,6 +330,11 @@ pub struct CourseGraph {
     pub readiness: Readiness,
     /// Chats as map nodes, attached to units and to their parent chat.
     pub chats: Vec<Chat>,
+    /// When a Builder turn last ended well, so Sources can say what was added since. `None` until a builder has run
+    /// here since CRAM started keeping it (an imported course's map came with it, and isn't dated).
+    #[serde(default)]
+    #[specta(type = Option<Num>)]
+    pub map_built_at: Option<Ms>,
 }
 
 // ───────────────────────────── cards and memory ─────────────────────────────
@@ -3130,8 +3135,9 @@ pub struct UnitStruggling {
     pub struggling: bool,
 }
 
-/// The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left
-/// out stays as it was; an empty or blank note clears it.
+/// The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, comment on it, or say what kind
+/// of file it is (Textbook, Past exam…; a link stays a link and a file can't become one). A field left out stays as it
+/// was; an empty or blank note clears it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SourcePatch {
@@ -3139,6 +3145,8 @@ pub struct SourcePatch {
     pub priority: Option<bool>,
     #[specta(optional)]
     pub note: Option<String>,
+    #[specta(optional)]
+    pub kind: Option<SourceKind>,
 }
 
 // ───────────────────────────── priming ("Find what you know") ─────────────────────────────

@@ -92,7 +92,7 @@ pub async fn forget(app: &AppRef, s: &Source) {
 }
 
 /// `var`, else `name` on `PATH`.
-fn tool(var: &str, name: &str) -> Option<PathBuf> {
+pub(crate) fn tool(var: &str, name: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(var).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
     }
@@ -100,7 +100,11 @@ fn tool(var: &str, name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| is_executable(p))
 }
 
-async fn run(bin: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Result<std::process::Output, String> {
+pub(crate) async fn run(
+    bin: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
     let what = bin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let child = Command::new(bin)
         .args(args)

@@ -29,6 +29,7 @@ mod scheduler;
 mod share;
 mod share_client;
 mod sheet;
+mod thumbs;
 mod titles;
 mod together;
 mod transcribe;

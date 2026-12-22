@@ -198,7 +198,7 @@ async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
     let p = app
         .patch_source(
             s.id.clone(),
-            SourcePatch { priority: Some(true), note: Some("  Chapters 4–6 are the exam.  ".into()) },
+            SourcePatch { priority: Some(true), note: Some("  Chapters 4–6 are the exam.  ".into()), kind: None },
         )
         .await
         .expect("patch");
@@ -207,7 +207,7 @@ async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
 
     // one field at a time: the other stays
     let p = app
-        .patch_source(s.id.clone(), SourcePatch { priority: None, note: Some("Skip the appendix.".into()) })
+        .patch_source(s.id.clone(), SourcePatch { note: Some("Skip the appendix.".into()), ..Default::default() })
         .await
         .expect("note");
     assert!(p.priority, "priority kept when only the note changes");
@@ -227,7 +227,7 @@ async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
 
     // taking it back
     let p = app
-        .patch_source(s.id.clone(), SourcePatch { priority: Some(false), note: Some("   ".into()) })
+        .patch_source(s.id.clone(), SourcePatch { priority: Some(false), note: Some("   ".into()), kind: None })
         .await
         .expect("clear");
     assert!(!p.priority && p.note.is_empty());
@@ -235,12 +235,67 @@ async fn a_source_can_be_made_priority_and_carry_a_note_the_agents_read() {
     assert!(!lines.contains("PRIORITY") && !lines.contains("note"), "{lines}");
 
     let long = "x".repeat(crate::priming::NOTE_MAX + 1);
-    let err =
-        app.patch_source(s.id.clone(), SourcePatch { priority: None, note: Some(long) }).await.expect_err("too long");
+    let err = app
+        .patch_source(s.id.clone(), SourcePatch { note: Some(long), ..Default::default() })
+        .await
+        .expect_err("too long");
     assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
-    let err =
-        app.patch_source("nope".into(), SourcePatch { priority: Some(true), note: None }).await.expect_err("missing");
+    let err = app
+        .patch_source("nope".into(), SourcePatch { priority: Some(true), ..Default::default() })
+        .await
+        .expect_err("missing");
     assert_eq!(err.status, axum::http::StatusCode::NOT_FOUND);
+    std::fs::remove_dir_all(&app.data).ok();
+}
+
+#[tokio::test]
+async fn a_files_kind_can_change_but_a_link_stays_a_link() {
+    let app = app("kind");
+    let c = course(&app).await;
+    let file = Source {
+        id: new_id(),
+        course_id: c.id.clone(),
+        name: "Stewart-Calculus-Early-Transcendentals.pdf".into(),
+        kind: SourceKind::Other,
+        path: "/nowhere/Stewart.pdf".into(),
+        bytes: 46_853_871,
+        added_at: 1,
+        accepted: true,
+        priority: true,
+        note: "The whole course.".into(),
+    };
+    let copy = file.clone();
+    app.db.call(move |c| db::insert_source(c, &copy)).await.expect("insert");
+    let mut events = app.events.subscribe();
+
+    let p = app
+        .patch_source(file.id.clone(), SourcePatch { kind: Some(SourceKind::Textbook), ..Default::default() })
+        .await
+        .expect("kind");
+    assert_eq!(p.kind, SourceKind::Textbook);
+    assert!(p.priority && p.note == "The whole course.", "the rest stays: {p:?}");
+    assert!(matches!(events.try_recv(), Ok(Event::GraphChanged { .. })));
+    let graph = app.graph(c.id.clone()).await.expect("graph");
+    assert_eq!(graph.sources[0].kind, SourceKind::Textbook, "stored");
+
+    let err = app
+        .patch_source(file.id.clone(), SourcePatch { kind: Some(SourceKind::Link), ..Default::default() })
+        .await
+        .expect_err("a file isn't a link");
+    assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
+    let link =
+        app.add_link(c.id.clone(), link("https://pages.cs.wisc.edu/~remzi/OSTEP/", "OSTEP")).await.expect("link");
+    let err = app
+        .patch_source(link.id.clone(), SourcePatch { kind: Some(SourceKind::Textbook), ..Default::default() })
+        .await
+        .expect_err("a link stays a link");
+    assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
+    // a link may still be told it is a link, alongside its other marks
+    let p = app
+        .patch_source(link.id.clone(), SourcePatch { kind: Some(SourceKind::Link), priority: Some(true), note: None })
+        .await
+        .expect("same kind");
+    assert_eq!((p.kind, p.priority), (SourceKind::Link, true));
     std::fs::remove_dir_all(&app.data).ok();
 }
 

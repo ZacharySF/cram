@@ -57,6 +57,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/037_habits.sql"),
     include_str!("../migrations/040_question_flags.sql"),
     include_str!("../migrations/041_short_titles.sql"),
+    include_str!("../migrations/042_map_built.sql"),
 ];
 
 #[derive(Clone)]
@@ -768,12 +769,39 @@ pub fn accept_source(c: &Connection, id: &str) -> ApiResult<Source> {
 }
 
 /// The learner's marks on a source: a field left `None` stays as it was. The note arrives checked and trimmed.
-pub fn set_source_marks(c: &Connection, id: &str, priority: Option<bool>, note: Option<&str>) -> ApiResult<Source> {
+pub fn set_source_marks(
+    c: &Connection,
+    id: &str,
+    priority: Option<bool>,
+    note: Option<&str>,
+    kind: Option<SourceKind>,
+) -> ApiResult<Source> {
     c.execute(
-        "UPDATE sources SET priority = COALESCE(?2, priority), note = COALESCE(?3, note) WHERE id = ?1",
-        params![id, priority, note],
+        "UPDATE sources SET priority = COALESCE(?2, priority), note = COALESCE(?3, note), kind = COALESCE(?4, kind) \
+         WHERE id = ?1",
+        params![id, priority, note, kind.as_ref().map(enc)],
     )?;
     source(c, id)
+}
+
+/// Dates the map of the course chat `chat_id` belongs to, when it is a Builder chat: its course's id, else `None`.
+pub fn set_map_built(c: &Connection, chat_id: &str, at: Ms) -> ApiResult<Option<Id>> {
+    let course: Option<Id> = c
+        .query_row(
+            "SELECT course_id FROM chats WHERE id = ?1 AND role = ?2",
+            params![chat_id, enc(&ChatRole::Builder)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = &course {
+        c.execute("UPDATE courses SET map_built_at = ?2 WHERE id = ?1", params![id, at])?;
+    }
+    Ok(course)
+}
+
+/// When the course's map was last built here (`set_map_built`).
+pub fn map_built_at(c: &Connection, course_id: &str) -> ApiResult<Option<Ms>> {
+    Ok(c.query_row("SELECT map_built_at FROM courses WHERE id = ?1", [course_id], |r| r.get(0)).optional()?.flatten())
 }
 
 pub fn delete_source(c: &Connection, id: &str) -> ApiResult<()> {

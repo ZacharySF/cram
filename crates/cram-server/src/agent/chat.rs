@@ -101,6 +101,17 @@ async fn set_status(app: &AppRef, chat_id: &str, status: ChatStatus, error: &str
     }
 }
 
+/// A turn of chat `chat_id` ended well: when it is a Builder's, the map was just built, so its course is dated
+/// (`CourseGraph::map_built_at`) and the Sources page can say what was added since.
+pub(crate) async fn map_built(app: &AppRef, chat_id: &str) {
+    let id = chat_id.to_owned();
+    match app.db.call(move |c| db::set_map_built(c, &id, now_ms())).await {
+        Ok(Some(course_id)) => app.emit(Event::GraphChanged { course_id }),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("dating the map: {e}"),
+    }
+}
+
 async fn store(app: &AppRef, m: ChatMessage) -> ApiResult<ChatMessage> {
     let copy = m.clone();
     app.db.call(move |c| db::insert_message(c, &copy)).await?;
@@ -488,7 +499,9 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
                 if idle {
                     map_entries(&app, &live).await;
                     if status != "error" {
-                        // A Builder turn may have made the map: write its priming questions ahead of Start.
+                        // A Builder turn may have made the map: date it, and write its priming questions ahead of
+                        // Start.
+                        map_built(&app, &live.chat_id).await;
                         crate::priming::after_builder_turn(&app, &live.chat_id);
                     }
                 }
@@ -1736,6 +1749,48 @@ mod tests {
             together: Default::default(),
             auth: Default::default(),
         })
+    }
+
+    #[tokio::test]
+    async fn a_builder_turn_that_ends_well_dates_the_map_and_other_chats_dont() {
+        let app = app();
+        let course = app
+            .create_course(NewCourse {
+                title: "MATH 151".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let graph = app.graph(course.id.clone()).await.expect("graph");
+        assert_eq!(graph.map_built_at, None, "never built here: not known");
+
+        let tutor = new_row(&course.id, "Questions".into(), ChatRole::Tutor, vec![], Effort::Normal);
+        let builder = new_row(&course.id, "Building the map".into(), ChatRole::Builder, vec![], Effort::Normal);
+        let rows = [tutor.clone(), builder.clone()];
+        app.db.call(move |c| rows.iter().try_for_each(|r| db::insert_chat(c, r))).await.expect("chats");
+        let mut events = app.events.subscribe();
+
+        map_built(&app, &tutor.chat.id).await;
+        let graph = app.graph(course.id.clone()).await.expect("graph");
+        assert_eq!(graph.map_built_at, None, "a tutor's turn builds nothing");
+
+        let before = now_ms();
+        map_built(&app, &builder.chat.id).await;
+        let at = app.graph(course.id.clone()).await.expect("graph").map_built_at.expect("dated");
+        assert!(at >= before && at <= now_ms(), "now: {at}");
+        assert!(
+            matches!(events.try_recv(), Ok(Event::GraphChanged { course_id }) if course_id == course.id),
+            "the open Sources page hears of it"
+        );
+
+        // a later build moves it on
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        map_built(&app, &builder.chat.id).await;
+        assert!(app.graph(course.id.clone()).await.expect("graph").map_built_at.expect("dated") > at);
     }
 
     #[tokio::test]

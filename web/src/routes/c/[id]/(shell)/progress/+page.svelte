@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import MeterCard from '#lib/components/exam/MeterCard.svelte';
 	import TopicRoad from '#lib/components/exam/TopicRoad.svelte';
 	import { live } from '#lib/api/events.svelte.ts';
 	import { examLine } from '#lib/plan.ts';
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 
 	/**
-	 * Exam prep: under the title line a band with the meter (readiness and how memory is holding, MeterCard); under
-	 * it, the main thing, the exam as a road of topics (TopicRoad) at full width, kept small (40px stops, 13px names,
-	 * tight rows) so the whole road sits on the page with the meter.
+	 * Exam prep: the exam as a road of topics (TopicRoad) under the title line, kept small (40px stops, 13px names,
+	 * tight rows), and how ready you are now in the bottom right corner, below the road as it scrolls, never over it.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -19,33 +17,43 @@
 <svelte:head><title>Exam prep · {g.course.title}</title></svelte:head>
 
 <section class="page dx-pane">
-	<header class="head">
-		<h1 class="dx-title">Exam prep</h1>
-		<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam', Date.now(), comfort.calm)}</span>
-	</header>
+	<div class="road">
+		<header class="head">
+			<h1 class="dx-title">Exam prep</h1>
+			<span class="dx-soft">{examLine(g.course.examAt, g.course.examLabel || 'Exam', Date.now(), comfort.calm)}</span>
+		</header>
 
-	<section class="band">
-		<MeterCard {store} />
-	</section>
+		{#if plan.error && !plan.value}
+			<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
+		{/if}
+		<TopicRoad {store} stopSize={40} labelSize={13} rowGap={20} />
+	</div>
 
-	{#if plan.error && !plan.value}
-		<div class="dx-error" role="alert"><span>Couldn’t make the plan: {plan.error}</span><button type="button" class="dx-link" onclick={() => plan.load()}>Try again</button></div>
+	{#if g.readiness.unitsTotal}
+		<p class="ready">
+			<span class="fig dx-pixel">{Math.round(g.readiness.ready * 100)}<small>%</small></span>
+			<span class="dx-label">ready now</span>
+		</p>
 	{/if}
-	<TopicRoad {store} stopSize={40} labelSize={13} rowGap={20} />
 </section>
 
 <style>
 	.page {
 		position: absolute;
 		inset: 0;
+		display: grid;
+		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.road {
 		overflow: auto;
 		display: grid;
 		align-content: start;
-		/* every row as tall as its content: the page scrolls, nothing in it shrinks */
+		/* every row as tall as its content: the road scrolls, nothing in it shrinks */
 		grid-auto-rows: max-content;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 32px;
-		padding: 28px 32px 56px;
+		padding: 28px 32px;
 	}
 	.head {
 		display: flex;
@@ -53,17 +61,25 @@
 		flex-wrap: wrap;
 		gap: 6px 18px;
 	}
-	.band {
-		padding: 24px 28px;
-		border: 1px solid var(--dx-line-2);
-		background: var(--dx-sunk);
+	.ready {
+		justify-self: end;
+		display: grid;
+		justify-items: end;
+		gap: 6px;
+		margin: 0;
+		padding: 0 32px 28px;
+	}
+	.fig {
+		font-size: 44px;
+		line-height: 1;
+	}
+	.fig small {
+		font-size: 20px;
 	}
 	@media (max-width: 760px) {
-		.page {
+		.road,
+		.ready {
 			padding-inline: 12px;
-		}
-		.band {
-			padding: 14px;
 		}
 	}
 </style>

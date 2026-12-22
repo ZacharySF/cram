@@ -118,7 +118,7 @@
 		gap: 12px;
 		min-inline-size: 0;
 		padding: 18px 18px 16px;
-		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+		background-color: var(--dx-glass);
 		color: inherit;
 		text-decoration: none;
 		transition: border-color 160ms var(--dx-ease);

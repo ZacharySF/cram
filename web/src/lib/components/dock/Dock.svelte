@@ -306,7 +306,7 @@
 		grid-template-rows: auto minmax(0, 1fr);
 		min-block-size: 0;
 		min-inline-size: 0;
-		background: var(--dx-pane-solid);
+		background: var(--dx-pane-full);
 		transition: opacity 120ms var(--dx-ease);
 	}
 	.dock.closing {

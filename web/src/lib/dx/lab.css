@@ -24,11 +24,20 @@
 	--dx-wrong: oklch(0.74 0.16 var(--dx-wrong-h));
 	--dx-wrong-ink: oklch(0.84 0.11 var(--dx-wrong-h));
 	--dx-ground: oklch(0.07 calc(var(--dx-c) * 0.9) var(--dx-h));
-	--dx-pane: oklch(0.12 var(--dx-c) var(--dx-h) / 0.92);
+	/* Transparency on this device (glass.ts) comes in on the root as `--dx-see`: 0 keeps every pane as made, toward -1
+	   they fill in to solid, toward 1 they all clear to the same 0.55. Split into its two halves, so each pane's
+	   opacity is one sum: as made, plus what it fills in, minus what it clears */
+	--dx-solid: max(0, -1 * var(--dx-see, 0));
+	--dx-clear: max(0, var(--dx-see, 0));
+	--dx-pane: oklch(0.12 var(--dx-c) var(--dx-h) / calc(0.92 + 0.08 * var(--dx-solid) - 0.37 * var(--dx-clear)));
 	--dx-pane-solid: oklch(0.135 calc(var(--dx-c) * 1.1) var(--dx-h));
+	/* a pane made solid (the dock, the map's units): it only thins past the usual transparency */
+	--dx-pane-full: color-mix(in oklch, var(--dx-pane-solid) calc(100% - 45% * var(--dx-clear)), transparent);
+	/* a pane a little see-through so the field shows (a course on Home) */
+	--dx-glass: color-mix(in oklch, var(--dx-pane-solid) calc(72% + 28% * var(--dx-solid) - 17% * var(--dx-clear)), transparent);
 	/* overlays stay near-solid: what floats must read */
 	--dx-pane-2: oklch(0.155 calc(var(--dx-c) * 1.15) var(--dx-h) / 0.98);
-	--dx-sunk: oklch(0.09 var(--dx-c) var(--dx-h) / 0.92);
+	--dx-sunk: oklch(0.09 var(--dx-c) var(--dx-h) / calc(0.92 + 0.08 * var(--dx-solid) - 0.37 * var(--dx-clear)));
 	--dx-line: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.09);
 	--dx-line-2: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.18);
 	--dx-line-3: oklch(0.9 calc(var(--dx-c) * 2) var(--dx-h) / 0.32);
@@ -124,6 +133,21 @@ body {
 	position: relative;
 	background-color: var(--dx-pane);
 	border: 1px solid var(--dx-line);
+}
+/* Blur on this device: the sky behind a pane frosted (`--dx-backdrop`, set on the root). The filter sits on a layer
+   under the pane, not on the pane: a backdrop filter makes its element the containing block of everything fixed inside
+   it, and panes hold fixed menus and popovers. Overlays are near-solid, so they go without. `.dx-frost` frosts a
+   surface that is not a pane (the ask box on Home). Each frost is a pass of its own on every frame the sky moves, so
+   what hardly shows the sky goes without: a course's dithered band on Home cost Home its smooth scroll at the most */
+.dx-pane:not(.dx-raised)::before,
+.dx-frost::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	-webkit-backdrop-filter: var(--dx-backdrop, none);
+	backdrop-filter: var(--dx-backdrop, none);
+	pointer-events: none;
 }
 .dx-raised {
 	background-color: var(--dx-pane-2);

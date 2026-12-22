@@ -39,6 +39,6 @@
 		overflow: hidden;
 		border: 1px solid var(--dx-line);
 		border-block-end: 0;
-		background: color-mix(in oklch, var(--dx-accent) 10%, color-mix(in oklch, var(--dx-pane-solid) 72%, transparent));
+		background: color-mix(in oklch, var(--dx-accent) 10%, var(--dx-glass));
 	}
 </style>

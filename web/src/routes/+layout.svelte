@@ -18,6 +18,7 @@
 	import ImportSheet from '#lib/components/share/ImportSheet.svelte';
 	import ShareSheet from '#lib/components/share/ShareSheet.svelte';
 	import { cssVars, spinRainbow, theme } from '#lib/dx/theme.svelte.ts';
+	import { glassVars } from '#lib/dx/glass.ts';
 	import { reducedMotion } from '#lib/dx/dither.ts';
 	import { catKey, toggleCat } from '#lib/cat/cat.ts';
 	import { demo } from '#lib/api/client.ts';
@@ -167,7 +168,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="dx root" style={cssVars()}>
+<div class="dx root" style={`${cssVars()}; ${glassVars(theme.transparencyInUse, theme.blur)}`}>
 	<Sky />
 	<div class="app">
 		{@render children()}

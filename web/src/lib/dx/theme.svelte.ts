@@ -5,14 +5,17 @@
  * the sweep, the field); the accent is the world's own or a colour the learner picks (a swatch or any hue), and it only
  * ever shows through the dither and the accent ink. Inside a course with a look of its own, that palette (accent and
  * all) stands in for the app's until you leave (`theme.course`). The chat colour tints your side of a chat. All of it
- * but the course's look, the dot style, reduced motion, how wide unit pages read, where their parts sit and the Cat
- * tutor easter egg (whose rainbow turns the accent round the hue wheel) persist in localStorage.
+ * but the course's look, the dot style, reduced motion, how wide unit pages read, where their parts sit, how
+ * see-through panes are and how blurred the sky behind them, and the Cat tutor easter egg (whose rainbow turns the
+ * accent round the hue wheel) persist in localStorage.
  */
 
 import { getContext, setContext } from 'svelte';
+import { MediaQuery } from 'svelte/reactivity';
 import type { PaletteId } from '../api/bindings.ts';
 import { hexHue } from './colour.ts';
 import { levelTile, rampTile } from './dither.ts';
+import { readGlass, transparencyNow } from './glass.ts';
 import { pageWidth, partsPlace, type PageWidth, type PartsPlace } from './width.ts';
 import { PALETTES, SWATCHES, hueAccent, hueInk, hueOf, isPalette, markColours, neutral, paletteVars, resolvePalette, tones, wrap, type Palette, type SwatchId } from './palettes.ts';
 
@@ -52,6 +55,8 @@ type Saved = {
 	motion?: MotionPref;
 	width?: unknown;
 	parts?: unknown;
+	transparency?: unknown;
+	blur?: unknown;
 	cat?: unknown;
 	catFound?: unknown;
 };
@@ -70,6 +75,8 @@ const DEFAULT_WORLD: PaletteId = 'dusk';
 const DEFAULT_ACCENT_HUE = 310;
 const DEFAULT_CHAT_HUE = 190;
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** the system asks for less transparency: panes are solid until a transparency is chosen here */
+const systemLess = new MediaQuery('(prefers-reduced-transparency: reduce)');
 
 class Theme {
 	world = $state<PaletteId>(DEFAULT_WORLD);
@@ -85,6 +92,12 @@ class Theme {
 	width = $state<PageWidth>('wide');
 	/** where a unit page lists its parts: a bar on top of the notes, or down the margin on their left */
 	parts = $state<PartsPlace>('top');
+	/** how see-through panes are over the sky (glass.ts), chosen here; null follows the system */
+	transparency = $state<number | null>(null);
+	/** how much the sky behind panes is blurred, in CSS pixels */
+	blur = $state(0);
+	/** the transparency in use: the one chosen here or the system's */
+	transparencyInUse = $derived(transparencyNow(this.transparency, systemLess.current));
 	/** the Cat tutor easter egg is on: the accent turns through the rainbow and tutors are a cat at a whiteboard */
 	cat = $state(false);
 	/** the egg was found once: from then on it has a switch in Look and the palette */
@@ -109,6 +122,7 @@ class Theme {
 		if (s.motion === 'reduce' || s.motion === 'system') this.motion = s.motion;
 		this.width = pageWidth(s.width);
 		this.parts = partsPlace(s.parts);
+		({ transparency: this.transparency, blur: this.blur } = readGlass(s));
 		this.cat = s.cat === true;
 		this.catFound = s.catFound === true || this.cat;
 		if (this.cat) this.catHue = this.hue;
@@ -184,8 +198,8 @@ class Theme {
 
 	save() {
 		try {
-			const { world, accent, accentHue, chat, chatHue, dots, motion, width, parts, cat, catFound } = this;
-			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion, width, parts, cat, catFound }));
+			const { world, accent, accentHue, chat, chatHue, dots, motion, width, parts, transparency, blur, cat, catFound } = this;
+			localStorage.setItem(KEY, JSON.stringify({ world, accent, accentHue, chat, chatHue, dots, motion, width, parts, transparency, blur, cat, catFound }));
 		} catch {
 			// storage full or disabled: the choice lasts for this tab
 		}

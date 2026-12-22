@@ -65,7 +65,7 @@
 <section class="ask" aria-labelledby="ask-title">
 	<h2 id="ask-title" class="question">What are we studying today?</h2>
 	<form
-		class="field"
+		class="field dx-frost"
 		onsubmit={(e) => {
 			e.preventDefault();
 			void ask();

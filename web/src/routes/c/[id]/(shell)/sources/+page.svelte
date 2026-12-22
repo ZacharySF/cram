@@ -836,7 +836,7 @@
 		display: grid;
 		min-inline-size: 0;
 		border: 1px solid var(--dx-line);
-		background: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+		background: var(--dx-glass);
 	}
 	.band {
 		position: relative;

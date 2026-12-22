@@ -59,7 +59,7 @@
 		align-content: start;
 		gap: 6px;
 		padding: 18px 20px 20px;
-		background-color: color-mix(in oklch, var(--dx-pane-solid) 72%, transparent);
+		background-color: var(--dx-glass);
 	}
 	.like {
 		border-color: color-mix(in oklch, var(--dx-accent) 40%, var(--dx-line));

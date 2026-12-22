@@ -15,6 +15,7 @@
 	import CourseVisibility from '#lib/components/account/CourseVisibility.svelte';
 	import EffortSlider from '#lib/components/EffortSlider.svelte';
 	import { DOT_STYLES, theme, type DotStyle } from '#lib/dx/theme.svelte.ts';
+	import { BLUR, TRANSPARENCY } from '#lib/dx/glass.ts';
 	import { PALETTES, PALETTE_IDS, isPalette } from '#lib/dx/palettes.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -340,6 +341,25 @@
 						<span class="dx-label">Dots</span>
 						<Segmented options={dots} bind:value={theme.dots} onchange={() => theme.save()} label="Dot style" />
 						<span class="dx-hint">The dither’s grain, in the field and on what you point at. Saved on this computer.</span>
+					</div>
+					<div class="dx-field">
+						<span class="dx-label">Transparency</span>
+						<Slider
+							bind:value={() => theme.transparencyInUse, (v) => (theme.transparency = v)}
+							min={TRANSPARENCY.min}
+							max={TRANSPARENCY.max}
+							step={TRANSPARENCY.step}
+							mark={TRANSPARENCY.default}
+							label="Transparency"
+							format={(v) => `${v}%`}
+							onchange={() => theme.save()}
+						/>
+						<span class="dx-hint">How much of the sky shows through the panes and cards, from solid to clear. The notch is the usual. Until you move it, your system’s reduce transparency setting is followed.</span>
+					</div>
+					<div class="dx-field">
+						<span class="dx-label">Blur</span>
+						<Slider bind:value={theme.blur} min={BLUR.min} max={BLUR.max} step={BLUR.step} label="Blur" format={(v) => (v ? `${v}px` : 'Off')} onchange={() => theme.save()} />
+						<span class="dx-hint">How much the sky behind them is blurred, up to frosted. The map itself stays sharp.</span>
 					</div>
 					<Toggle
 						checked={theme.motion === 'reduce'}

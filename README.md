@@ -19,6 +19,7 @@
   <a href="#a-look-around">A look around</a> ·
   <a href="#why-it-studies-this-way">The learning science</a> ·
   <a href="#agents-wired-in">Agents</a> ·
+  <a href="#install-on-windows"><b>Install on Windows</b></a> ·
   <a href="#run-it">Run it</a> ·
   <a href="#reference">Reference</a>
 </p>
@@ -244,19 +245,61 @@ The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-se
 
 <br>
 
+## Install on Windows
+
+For Windows 10 and 11, 64-bit. Three steps, all in PowerShell. You don't need WSL.
+
+**1. Get the tools.** Press Start, type `powershell`, press Enter, and paste this in:
+
+```powershell
+winget install --exact --accept-source-agreements --accept-package-agreements Git.Git OpenJS.NodeJS.LTS pnpm.pnpm Rustlang.Rustup oschwartz10612.Poppler QPDF.QPDF
+winget install --exact --accept-source-agreements --accept-package-agreements --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+irm https://omp.sh/install.ps1 | iex
+```
+
+Say yes each time Windows asks for permission. It's a few GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
+
+**2. Sign in to a model.** Type `omp`, then `/login`, and follow what it says. This is what runs the tutor. You can skip it: the map, reviews and the plan work without it.
+
+**3. Build CRAM and open it.**
+
+```powershell
+git clone https://github.com/nunera/cram
+cd cram
+pnpm --dir web install
+pnpm --dir web build
+cargo install --locked --path crates/cram-server
+cram --open
+```
+
+CRAM opens in your browser at `http://127.0.0.1:7357`. Keep the PowerShell window open while you study; closing it stops CRAM.
+
+**From then on, open PowerShell and type `cram --open`.**
+
+| If… | Then… |
+| --- | --- |
+| you want the newest version | Close CRAM. In the `cram` folder run `git pull`, then step 3 again from `pnpm --dir web install`. |
+| PowerShell doesn't know `winget` | Install [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) from the Microsoft Store and start again at step 1. |
+| PowerShell doesn't know `git`, `pnpm`, `cargo`, `omp` or `cram` | Close PowerShell and open a new one. |
+| Cargo can't find `link.exe` | The C++ tools didn't finish installing. Run the second line of step 1 again. |
+| CRAM says the agents are off | Do step 2, then close CRAM and start it again. |
+| you're looking for your courses | They're in `C:\Users\<you>\.local\share\cram`. |
+
+<br>
+
 ## Run it
 
-CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents need [oh-my-pi](https://github.com/can1357/oh-my-pi) with a model set up.
+CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents need [oh-my-pi](https://github.com/can1357/oh-my-pi) with a model set up. On Windows, start with [Install on Windows](#install-on-windows).
 
-### Desktop app (Linux)
+### Desktop app
 
 - **Nix:** `nix run github:nunera/cram#cram-desktop`. Install omp yourself; the app uses the one on your `PATH`.
-- **AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases), once one is published. They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. On NixOS, use the Nix line above instead.
-- **From source:** with the Tauri CLI (`cargo install tauri-cli --version '^2' --locked`) and the [Tauri Linux dependencies](https://v2.tauri.app/start/prerequisites/#linux), or inside `nix develop`:
+- **Windows installer, AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases), once one is published. They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. The Windows installer isn't signed, so Windows warns about it: click *More info*, then *Run anyway*. On NixOS, use the Nix line above instead.
+- **From source:** with the Tauri CLI (`cargo install tauri-cli --version '^2' --locked`) and the [Tauri dependencies](https://v2.tauri.app/start/prerequisites/) for your system, or inside `nix develop`:
 
   ```bash
   cd apps/desktop
-  cargo tauri build          # builds the UI first; AppImage and .deb land in target/release/bundle/
+  cargo tauri build          # builds the UI first; the installer, or AppImage and .deb, land in target/release/bundle/
   ```
 
 The app runs the server inside itself on `127.0.0.1:7357` (or a free port if that one is busy) and stops it, agents included, when you close the window. If `cram` is already running from a terminal, the app opens a window on that one instead. **Open in CRAM** on a share page opens the app through its `cram://` link. Set `CRAM_DATA` to use a different library folder and `CRAM_PORT` to use a different port.
@@ -285,14 +328,14 @@ cargo build --release -p cram-server
 
 New course's first step, "Tell omp about this course", listens to you, and so does the mic under Send in every chat's message box (the dock and the Cat tutor): tap it, talk, and the words appear in the box; tap again to stop. Chrome and Safari hear you with their own speech recognition. Firefox, the desktop app and Chromium builds without Google's speech service record the mic instead, and the CRAM server turns it into words with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer, a few seconds at a time so the words show up as you talk.
 
-1. Install whisper.cpp and ffmpeg. CRAM's Nix packages (`cram` and `cram-desktop`) bring both. Elsewhere use `nixpkgs#whisper-cpp nixpkgs#ffmpeg`, `brew install whisper-cpp ffmpeg`, or your distribution's ffmpeg with a [whisper.cpp build](https://github.com/ggml-org/whisper.cpp). CRAM runs `whisper-cli` and `ffmpeg` from your `PATH`, or `WHISPER_BIN` and `FFMPEG_BIN`.
+1. Install whisper.cpp and ffmpeg. CRAM's Nix packages (`cram` and `cram-desktop`) bring both. Elsewhere use `nixpkgs#whisper-cpp nixpkgs#ffmpeg`, `brew install whisper-cpp ffmpeg`, or your distribution's ffmpeg with a [whisper.cpp build](https://github.com/ggml-org/whisper.cpp). On Windows run `winget install Gyan.FFmpeg`, unzip `whisper-bin-x64.zip` from a [whisper.cpp release](https://github.com/ggml-org/whisper.cpp/releases), set `WHISPER_BIN` to the `whisper-cli.exe` in it, and restart CRAM. CRAM runs `whisper-cli` and `ffmpeg` from your `PATH`, or `WHISPER_BIN` and `FFMPEG_BIN`.
 2. The first time you tap the mic, CRAM downloads the speech model `ggml-base.en.bin` (148 MB, English) into `models/` in the data folder and shows its progress. `CRAM_WHISPER_MODEL` picks another: a model name such as `small` (any language) or `medium.en`, downloaded the same way, or the absolute path of a model you already have.
 
 Without them New course and the mic say what to install, and you type instead.
 
 ### Unit notes from your PDFs
 
-A unit's **Generate notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf`; `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
+A unit's **Generate notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf` (on Windows, step 1 of the install got both); `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
 
 **Voice** on a PDF book's row on Sources has CRAM read 18 sample pages of it and write a short card (its symbols, how its worked examples are laid out, its tone, its names for rules) that the tutor, notes and quizzes follow, each behind a switch in Settings › Voice, where the card can also be edited (see [docs/voice.md](docs/voice.md)).
 

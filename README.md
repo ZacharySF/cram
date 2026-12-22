@@ -156,9 +156,9 @@ The **Quizzes** page groups them by kind, each kind in its own colour, newest fi
 
 ### Exam prep
 
-<img src="docs/screenshots/exam-v3.jpg" width="100%" alt="Exam prep for MATH 251, final exam on Dec 28, in 11 days. The meter card: 30% ready now, a bar of 13 cells for the 13 units on the exam (4 strong, 2 shaky, 7 not started); recall now 90% against a 90% target, 13 reviews this week (about 2 a day), calibration 93% right when you're sure, and a dithered chart of recall falling from 90% today to 73% on Dec 28 under the target line. Below, the road of topics winds from Vectors and space through Vector functions and Partial derivatives to Multiple integrals and Vector calculus, with a checkpoint flag closing each chapter: the strong stops are solid coral, Lines and planes is shaky, and the road is solid up to you on Partial derivatives and dashed beyond.">
+<img src="docs/screenshots/exam-v3.jpg" width="100%" alt="Exam prep for MATH 251, final exam on Jan 2, in 11 days. The road of topics winds from Vectors and space through Vector functions and Partial derivatives to Multiple integrals and Vector calculus, with a checkpoint flag closing each chapter: the strong stops are solid coral, Lines and planes is shaky, and the road is solid up to you on Partial derivatives and dashed beyond. In the bottom right corner, 30% ready now.">
 
-**Exam prep** is the course's page for the exam. On top is the meter: how ready you are now, as one bar with a cell per unit (strong, shaky, not started), and how your memory is holding: recall now against your target, reviews this week, calibration (how often you're right when you say you're sure), and a small chart of where recall goes by the exam if you stop reviewing. Below it, the exam as a road: every unit on it in course order, a checkpoint closing each chapter, and *you* on the unit **Continue** would open. A stretch of road turns solid once the stop it leaves is started. Click a stop for **Learn**, **Quiz** or **Open**, or a checkpoint for **Take it** or **Practice**; the arrow keys walk the road.
+**Exam prep** is the course's page for the exam: the exam as a road, every unit on it in course order, a checkpoint closing each chapter, and *you* on the unit **Continue** would open, with how ready you are now in the bottom right corner. A stretch of road turns solid once the stop it leaves is started. Click a stop for **Learn**, **Quiz** or **Open**, or a checkpoint for **Take it** or **Practice**; the arrow keys walk the road.
 
 ### How you learn
 
@@ -190,7 +190,7 @@ You never need an account. CRAM offers one once, with *Use without an account* r
 <table>
   <tr>
     <td width="25%" valign="top"><img src="docs/screenshots/review-phone-v3.jpg" alt="The multiple-choice review card on a phone, flipped: Your pick marked on 2xy + cos y, Right answer on 2xy, the Why line, and Again, Good, Hard and Easy below"></td>
-    <td width="25%" valign="top"><img src="docs/screenshots/exam-phone-v3.jpg" alt="Exam prep on a phone: the meter with 30% ready, 4 strong, 2 shaky and 7 not started, recall, reviews and calibration, the recall chart, and the start of the road, with the tab bar along the bottom"></td>
+    <td width="25%" valign="top"><img src="docs/screenshots/exam-phone-v3.jpg" alt="Exam prep on a phone: the road of topics winding down the screen from Vectors and space to you on Partial derivatives, with 30% ready now in the bottom right corner above the tab bar"></td>
     <td width="25%" valign="top"><img src="docs/screenshots/unit-phone-v3.jpg" alt="The Functions of several variables unit on a phone: the level chip, Review 1 card and More, the summary, Goals with one shaky and one new, the Notes and Cards pills and Generate notes"></td>
     <td width="25%" valign="top"><img src="docs/screenshots/results-phone-v3.jpg" alt="Checkpoint results on a phone: 33% against an 80% pass mark, Not yet, Learn what you missed with the tutor, and the unit's level staircase"></td>
   </tr>

@@ -1,7 +1,7 @@
 /**
  * A black hole in the night sky (Sky.svelte), drawn like Saturn (saturn.ts) and kept pure so it can be tested: where
- * it sits, what a sight line through each dot meets as the hole bends it, and how its disk looks at any moment of its
- * turn, all in the sky's dither and the look's colours. blackhole.worker.ts paints it off the main thread.
+ * it and Saturn land, what a sight line through each dot meets as the hole bends it, and how its disk looks at any
+ * moment of its turn, all in the sky's dither and the look's colours. blackhole.worker.ts paints it off the main thread.
  *
  * The model, in the hole's own units (its mass, M = 1): a Schwarzschild hole whose sight lines are traced as light
  * bends round it. A ray that passes within `B_C` (3√3) of the centre falls in, so the hole shows as a black disc that
@@ -29,7 +29,7 @@
  * dither sparser and its contrast lower, its photon ring a soft rather than stark white, its swirl slow, and the
  * nearer stars drift in front of it (Sky.svelte lays its canvas under theirs).
  */
-import { grain, noise, saturnPlace } from './saturn.ts';
+import { grain, noise, saturnExtent, saturnRadius } from './saturn.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
 
 /** The radius of the shadow, in M: rays closer to the centre than this fall in. */
@@ -53,8 +53,14 @@ export const SWIRL = { dotsPerSecond: 4.5 } as const;
  * still gets through. */
 const HAZE = { fade: 0.3, light: 0.72 } as const;
 
-/** The folded course rail down the left of a course's pages, in CSS px, which the black hole keeps clear of. */
-const RAIL = 98;
+/** Where Saturn and the black hole may land, in CSS px: `margin` inside the window's edges, below `top` (the top bar,
+ * or Home's header) and right of `rail` (the folded course rail down the left of a course's pages), with `gap` between
+ * the two, and their centres in the outer `side` of the window's width on either side: the middle column is where
+ * pages keep their text. */
+const LAND = { margin: 16, top: 72, rail: 98, gap: 40, side: 0.3 } as const;
+
+/** How many spots the black hole tries before it gives up on a window too cramped to keep it clear of Saturn. */
+const TRIES = 64;
 
 /** Each orbit's streaks repeat every 1/SPIN of the way round. */
 const SPIN = 6;
@@ -171,15 +177,47 @@ export function blackHoleExtent(r: number): { w: number; h: number } {
 	return { w: REACH.w * r, h: REACH.h * r };
 }
 
-/** Where the black hole sits in a `W` × `H` window, in CSS px: its centre (`x`, `y`) down in the bottom left of the
- * sky, across from Saturn, just clear of the folded course rail and, in a wide window, in the margin beside the pages'
- * columns; and its shadow's radius `r`, so that it reaches 0.85 of Saturn's planet's radius either side, small with
- * distance. None in a window too small for it to stay out of the page's way. */
-export function blackHolePlace(W: number, H: number): { x: number; y: number; r: number } | null {
-	if (Math.min(W, H) < 600) return null;
-	const r = (0.85 * saturnPlace(W, H).r) / REACH.w;
-	const e = blackHoleExtent(r);
-	return { x: Math.max(e.w + 0.025 * W, RAIL + e.w), y: H - Math.max(e.h + 0.05 * H, 0.16 * H), r };
+/** Where something reaching `e` from its centre lands in a `W` × `H` window for three draws in [0, 1): `side` picks
+ * the strip down the left or the right of the sky (`LAND.side`), `across` and `down` how far along it its centre goes.
+ * The draws are shares of the room it has, so the same draws land in the same place relative to the window at any
+ * size, always inside it. A strip too narrow to hold it gives way to the other, and with neither (a tiny window) the
+ * whole width will do. */
+function landing(W: number, H: number, e: { w: number; h: number }, side: number, across: number, down: number) {
+	const lo = LAND.rail + LAND.margin + e.w;
+	const hi = W - LAND.margin - e.w;
+	const strips = [
+		[lo, Math.min(hi, LAND.side * W)],
+		[Math.max(lo, (1 - LAND.side) * W), hi]
+	].filter(([a, b]) => a <= b);
+	const [a, b] = strips[side < 0.5 ? 0 : strips.length - 1] ?? [lo, Math.max(lo, hi)];
+	const top = LAND.top + e.h;
+	const bottom = Math.max(top, H - LAND.margin - e.h);
+	return { x: a + across * (b - a), y: top + down * (bottom - top) };
+}
+
+/**
+ * Where Saturn and the black hole sit in a `W` × `H` window for a page load's `seed`, in CSS px: each one's centre
+ * (`x`, `y`) and radius `r` (Saturn's planet's, a little more than a twentieth of the window's short side; the black
+ * hole's shadow's, so that it reaches 0.85 of that either side, small with distance). Another seed lands them somewhere
+ * else; the same seed keeps them where they are as the window changes size (`landing`).
+ *
+ * Each lands anywhere in the strips down either side of the sky, high or low, inside the window, below the top bar and
+ * clear of the course rail (`LAND`), so neither parks behind the middle column where the pages keep their text. Saturn
+ * lands first; the black hole then takes the first of its spots that leaves a clear gap between them, and in a window
+ * too small or cramped for that it is left out, rather than crowding Saturn or the page.
+ */
+export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: number; y: number; r: number }; hole: { x: number; y: number; r: number } | null } {
+	const r = saturnRadius(W, H);
+	const se = saturnExtent(r);
+	const saturn = { ...landing(W, H, se, grain(0, 0, seed), grain(1, 0, seed), grain(2, 0, seed)), r };
+	if (Math.min(W, H) < 600) return { saturn, hole: null };
+	const Rs = (0.85 * r) / REACH.w;
+	const e = blackHoleExtent(Rs);
+	for (let t = 1; t <= TRIES; t++) {
+		const p = landing(W, H, e, grain(3 * t, 0, seed), grain(3 * t + 1, 0, seed), grain(3 * t + 2, 0, seed));
+		if (Math.abs(p.x - saturn.x) >= se.w + e.w + LAND.gap || Math.abs(p.y - saturn.y) >= se.h + e.h + LAND.gap) return { saturn, hole: { ...p, r: Rs } };
+	}
+	return { saturn, hole: null };
 }
 
 /** The black hole's frame as blackhole.worker.ts paints it: `w` × `h` dots, its centre at (`cx`, `cy`). */

@@ -2,7 +2,7 @@
 // the rings' gaps, the look's colours, the slow turn and the rings' spin
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnPlace } from './saturn.ts';
+import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnRadius } from './saturn.ts';
 import type { LookColours } from './sky.ts';
 
 const C: LookColours = {
@@ -22,9 +22,9 @@ const screen = (u: number, v: number): [number, number] => {
 	return [u * c - v * s, u * s + v * c];
 };
 
-test('Saturn sits in the right of the sky, a feature but not the whole view, inside the window at any size', () => {
-	const { x, r } = saturnPlace(1400, 900);
-	const wide = 2 * saturnExtent(r).w;
+// where it sits is blackhole.test.ts's, which places Saturn and the black hole together
+test('Saturn is a feature of the sky but never the whole view, at any size', () => {
+	const wide = 2 * saturnExtent(saturnRadius(1400, 900)).w;
 	assert.ok(wide >= 180 && wide <= 260, `${wide.toFixed(0)} px wide at 1400×900`);
 	for (const [W, H] of [
 		[1400, 900],
@@ -34,11 +34,8 @@ test('Saturn sits in the right of the sky, a feature but not the whole view, ins
 		[900, 700],
 		[390, 844]
 	]) {
-		const p = saturnPlace(W, H);
-		const e = saturnExtent(p.r);
-		assert.ok(p.x - e.w >= W / 2, `kept off the left at ${W}×${H}`);
-		assert.ok(p.x + e.w <= W && p.y - e.h >= 0 && p.y + e.h <= H / 2 + e.h, `inside the window and high at ${W}×${H}`);
-		assert.ok(2 * e.w <= W * 0.45, `never fills the view at ${W}×${H}`);
+		const e = saturnExtent(saturnRadius(W, H));
+		assert.ok(2 * e.w <= W * 0.45 && 2 * e.h <= H * 0.3, `never fills the view at ${W}×${H}`);
 	}
 });
 

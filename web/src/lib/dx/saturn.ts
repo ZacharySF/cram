@@ -1,5 +1,5 @@
 /**
- * Saturn in the night sky (Sky.svelte), kept pure so it can be tested: where it sits, what a sight line through each
+ * Saturn in the night sky (Sky.svelte), kept pure so it can be tested: how big it is, what a sight line through each
  * dot meets (the planet, its rings, which is nearer, what lies in shadow), and how it looks at any moment of its slow
  * turn, all in the sky's dither and in the look's three colours (its sweep), so picking another look recolours it.
  * saturn.worker.ts paints it off the main thread.
@@ -186,14 +186,10 @@ export function saturnExtent(r: number): { w: number; h: number } {
 	};
 }
 
-/** Where Saturn sits in a `W` × `H` window, in CSS px: its centre (`x`, `y`) up in the right of the sky, where pages
- * are emptiest, and the planet's radius `r`, a little more than a twentieth of the window's short side. */
-export function saturnPlace(W: number, H: number): { x: number; y: number; r: number } {
-	const r = Math.max(16, Math.min(72, 0.057 * Math.min(W, H)));
-	const e = saturnExtent(r);
-	const x = Math.max(W / 2 + e.w, Math.min(0.81 * W, W - e.w - 0.04 * W));
-	const y = Math.min(H / 2, Math.max(0.27 * H, e.h + 0.05 * H));
-	return { x, y, r };
+/** The planet's radius in a `W` × `H` window, in CSS px: a little more than a twentieth of the window's short side.
+ * Where it sits is `skyPlaces` (blackhole.ts), which lands it and the black hole together. */
+export function saturnRadius(W: number, H: number): number {
+	return Math.max(16, Math.min(72, 0.057 * Math.min(W, H)));
 }
 
 /** A row of cells around the planet or the rings: where its cells start in the tables, how many go once round, and

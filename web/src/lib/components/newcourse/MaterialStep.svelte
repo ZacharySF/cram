@@ -4,6 +4,7 @@
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Globe from '@lucide/svelte/icons/globe';
 	import Link from '@lucide/svelte/icons/link';
+	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import Upload from '@lucide/svelte/icons/upload';
 	import X from '@lucide/svelte/icons/x';
 	import Button from '#lib/dx/Button.svelte';
@@ -21,8 +22,8 @@
 	 * One big drop zone with three doors under it (Documents, Photos, Links), and everything added listed with what it
 	 * is, its state once Build sends it, and remove. Links are web pages and videos omp reads by address; each is
 	 * checked as it is added (public web addresses only), so a bad one is named here and not at Build. Pasted or dropped
-	 * text that isn't a list of addresses goes in as notes. Material the learner mentioned on the first step is listed
-	 * as a reminder.
+	 * text that isn't a list of addresses goes in as notes. Anything added can carry a comment for the agents, which
+	 * becomes its source's Comment. Material the learner mentioned on the first step is listed as a reminder.
 	 */
 	let { draft }: { draft: Draft } = $props();
 
@@ -36,8 +37,11 @@
 	let checking = $state(false);
 	let url = $state('');
 	let title = $state('');
+	let note = $state('');
 	let linkError = $state<string | null>(null);
 	let urlField = $state<HTMLInputElement>();
+	/** The item whose comment is open: one at a time. */
+	let commenting = $state<number | null>(null);
 
 	async function drop(e: DragEvent) {
 		e.preventDefault();
@@ -75,17 +79,27 @@
 		e.preventDefault();
 		if (!url.trim() || checking) return;
 		checking = true;
-		linkError = await draft.addLink(url, title);
+		linkError = await draft.addLink(url, title, note);
 		checking = false;
 		if (linkError) return;
 		url = '';
 		title = '';
+		note = '';
 		urlField?.focus();
 	}
 
 	function meta(it: Item): string {
 		if (it.kind === 'link') return `Link · ${it.host}`;
 		return `${it.photo ? 'Photo' : (SOURCE_KINDS.find((k) => k.value === it.source)?.label ?? 'File')} · ${bytes(it.file.size)}`;
+	}
+
+	function commentKey(e: KeyboardEvent) {
+		// the comment is kept as it is typed: these only close it, and Escape stays out of the window's own close
+		if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+			e.preventDefault();
+			e.stopPropagation();
+			commenting = null;
+		}
 	}
 
 	const ready = $derived(draft.items.filter((i) => !i.error).length);
@@ -174,6 +188,10 @@
 			<span class="dx-label">Call it <span class="dx-faint">(optional)</span></span>
 			<input class="dx-input" bind:value={title} placeholder="Multivariable chain rule" autocomplete="off" />
 		</label>
+		<label class="dx-field note">
+			<span class="dx-label">Comment <span class="dx-faint">(optional)</span></span>
+			<input class="dx-input" bind:value={note} placeholder="A note for the agents" maxlength="2000" autocomplete="off" />
+		</label>
 		<Button type="submit" disabled={!url.trim()} busy={checking}>Add link</Button>
 		{#if linkError}<p class="dx-hint bad" role="alert">{linkError}</p>{/if}
 	</form>
@@ -191,6 +209,7 @@
 				<span class="text">
 					<span class="name" title={it.kind === 'link' ? it.url : it.file.name}>{it.kind === 'link' ? it.title || it.url.replace(/^https?:\/\//, '') : it.file.name}</span>
 					<span class="meta">{it.error || meta(it)}</span>
+					{#if it.note.trim() && commenting !== it.key}<span class="said">{it.note}</span>{/if}
 				</span>
 				{#if it.kind === 'file' && !it.photo && it.status === 'added'}
 					<Select look="chip" options={SOURCE_KINDS} bind:value={it.source} label={`Kind of ${it.file.name}`} />
@@ -202,8 +221,36 @@
 				{:else if it.status === 'failed' || it.error}
 					<span class="state bad">{it.status === 'failed' ? 'Didn’t go' : 'Can’t use'}</span>
 				{/if}
-				{#if it.status !== 'sent' && it.status !== 'sending'}
+				{#if it.status !== 'sent' && it.status !== 'sending' && !(it.error && it.status === 'added')}
+					<button
+						type="button"
+						class="dx-icon"
+						class:set={!!it.note.trim()}
+						aria-expanded={commenting === it.key}
+						title="A comment for the agents: what to use it for, which parts matter"
+						aria-label={`${it.note.trim() ? 'Edit comment on' : 'Comment on'} ${it.kind === 'link' ? it.url : it.file.name}`}
+						onclick={() => (commenting = commenting === it.key ? null : it.key)}><MessageSquare /></button
+					>
+				{/if}
+				{#if it.status !== 'sent' && it.status !== 'sending' && !it.sourceId}
 					<button type="button" class="dx-icon" aria-label={`Remove ${it.kind === 'link' ? it.url : it.file.name}`} onclick={() => draft.remove(it.key)}><X /></button>
+				{/if}
+				{#if commenting === it.key}
+					<div class="comment" transition:dissolve={{ duration: 160 }} {@attach (el) => el.scrollIntoView({ block: 'nearest' })}>
+						<textarea
+							class="dx-textarea"
+							bind:value={it.note}
+							rows="2"
+							maxlength="2000"
+							{@attach (el) => el.focus({ preventScroll: true })}
+							aria-label={`Comment on ${it.kind === 'link' ? it.url : it.file.name}`}
+							placeholder="Only chapters 4–6 are on the exam. Use its notation for the questions."
+							onkeydown={commentKey}
+						></textarea>
+						<span class="dx-hint"
+							>The agents read it with this source; it shows as its Comment on Sources. <button type="button" class="dx-link" onclick={() => (commenting = null)}>Done</button></span
+						>
+					</div>
 				{/if}
 			</li>
 		{/each}
@@ -336,7 +383,7 @@
 	}
 	.link {
 		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
 		align-items: end;
 		gap: 10px;
 	}
@@ -365,6 +412,7 @@
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 12px;
 		min-block-size: 56px;
@@ -415,6 +463,27 @@
 	.failed .meta {
 		color: var(--dx-a2);
 	}
+	.said {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--dx-ink-2);
+		font-size: 13px;
+	}
+	.dx-icon.set {
+		color: var(--dx-accent);
+	}
+	/* the comment opens under its row, lined up with the name, and scrolls clear of the window's sticky Back / Next */
+	.comment {
+		flex-basis: 100%;
+		display: grid;
+		gap: 6px;
+		padding: 2px 4px 4px 50px;
+		scroll-margin-block-end: 96px;
+	}
+	.comment .dx-hint {
+		margin: 0;
+	}
 	.state {
 		display: inline-flex;
 		align-items: center;
@@ -455,6 +524,9 @@
 		}
 		.link {
 			grid-template-columns: 1fr;
+		}
+		.comment {
+			padding-inline-start: 0;
 		}
 	}
 </style>

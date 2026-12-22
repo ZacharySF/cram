@@ -4,6 +4,7 @@ import { message } from '#lib/api/events.svelte.ts';
 import { DAY, toDateInput } from '#lib/format.ts';
 import { guessKind } from '#lib/model.ts';
 import { pastedName } from './pasted.ts';
+import { sendItem } from './send.ts';
 
 /**
  * Everything New course collects before Build, one question per screen: what the learner told omp (and the chips
@@ -12,8 +13,10 @@ import { pastedName } from './pasted.ts';
 
 export type Status = 'added' | 'sending' | 'sent' | 'failed';
 
-export type FileItem = { key: number; kind: 'file'; file: File; source: SourceKind; photo: string | null; status: Status; error: string };
-export type LinkItem = { key: number; kind: 'link'; url: string; host: string; title: string; status: Status; error: string };
+/** `note` is the learner's comment for the agents, the source's Comment once sent; `sourceId` is that source once made. */
+type Staged = { key: number; note: string; sourceId: string | null; status: Status; error: string };
+export type FileItem = Staged & { kind: 'file'; file: File; source: SourceKind; photo: string | null };
+export type LinkItem = Staged & { kind: 'link'; url: string; host: string; title: string };
 export type Item = FileItem | LinkItem;
 
 /** One thing omp heard, as a chip: what it says, whether it is kept, and whether the learner fixed it by hand. */
@@ -52,6 +55,8 @@ export class Material {
 				file,
 				source: photo || image ? 'notes' : guessKind(file.name),
 				photo: image ? URL.createObjectURL(file) : null,
+				note: '',
+				sourceId: null,
 				status: 'added',
 				error: file.size === 0 ? 'This file is empty.' : ''
 			});
@@ -68,12 +73,15 @@ export class Material {
 	 * Adds a link once the server's link check (the one every source gets) passes it; a bare `example.com/page` gets
 	 * `https://`. What's wrong with it when it isn't added, null when it is (or was already there).
 	 */
-	async addLink(url: string, title = ''): Promise<string | null> {
+	async addLink(url: string, title = '', note = ''): Promise<string | null> {
 		const t = url.trim();
 		const u = /^[\w-]+(\.[\w-]+)+(?:[/?#:]|$)/.test(t) ? `https://${t}` : t;
 		try {
 			const ok = await api.checkLink({ url: u, title: title.trim() });
-			if (!this.links.some((l) => l.url === ok.url)) this.items.push({ key: ++keys, kind: 'link', url: ok.url, host: ok.host, title: title.trim(), status: 'added', error: '' });
+			const had = this.links.find((l) => l.url === ok.url);
+			// the same link again with a comment comments on the one already there
+			if (had) had.note = note.trim() || had.note;
+			else this.items.push({ key: ++keys, kind: 'link', url: ok.url, host: ok.host, title: title.trim(), note: note.trim(), sourceId: null, status: 'added', error: '' });
 			return null;
 		} catch (err) {
 			return message(err);
@@ -94,8 +102,7 @@ export class Material {
 			it.error = '';
 			it.status = 'sending';
 			try {
-				if (it.kind === 'file') await api.uploadSources(courseId, [{ file: it.file, kind: it.source }]);
-				else await api.addLink(courseId, { url: it.url, title: it.title });
+				await sendItem(api, courseId, it);
 				it.status = 'sent';
 			} catch (err) {
 				it.status = 'failed';

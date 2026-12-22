@@ -16,7 +16,7 @@
         pkgs:
         let
           inherit (pkgs) lib;
-          version = "0.1.0";
+          version = "0.1.1";
           pnpm = pkgs.pnpm_11;
           nodejs = pkgs.nodejs_22;
           fs = lib.fileset;

@@ -67,9 +67,10 @@ export type AgentSignIn = {
 
 /**
  *  A subscription the agents can run on, signed in to in a window (`POST /agent/sign-in`) or, where none can open, in a
- *  terminal (`POST /agent/signed-in` afterwards).
+ *  terminal (`POST /agent/signed-in` afterwards). Only of a company that lets other apps offer its sign-in: Anthropic
+ *  doesn't, so Claude takes an API key.
  */
-export type AiAccount = "claude" | "chatGpt";
+export type AiAccount = "chatGpt";
 
 export type Answer = {
 	questionId: string,

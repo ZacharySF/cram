@@ -239,7 +239,7 @@ for, so it adapts by itself.
 |---|---|
 | GET `/agent` | → `AgentInfo` |
 | POST `/agent/key` | `AgentKey` → `AgentInfo`: an API key, told apart by how it starts (Anthropic, OpenAI, Google, OpenRouter), tried with its company, then kept by `omp auth import`; the agents are looked for again (`AgentChanged`). 400 with the reason when it isn't a key or the company refuses it, 503 when the company can't be reached; nothing is kept then |
-| POST `/agent/sign-in` | `AgentSignIn` (Claude or ChatGPT) → 204: on Windows opens `omp login` in a window of its own, and looks for the agents again when it closes (`AgentChanged`); elsewhere 503 with the command to run |
+| POST `/agent/sign-in` | `AgentSignIn` (ChatGPT; Anthropic doesn't let other apps offer Claude's) → 204: on Windows opens `omp login` in a window of its own, and looks for the agents again when it closes (`AgentChanged`); elsewhere 503 with the command to run |
 | POST `/agent/signed-in` | `AgentSignIn` → `AgentInfo`: that sign-in was done in a terminal |
 | GET `/courses` | → `Course[]` |
 | POST `/courses` | `NewCourse` → `Course` |
@@ -452,7 +452,7 @@ encrypts it, which is why its address comes first.
   units open now, by the server's unit status (so the gating is respected), in the planner's order, then the ones
   a step away; it never repeats what Begin already offers and shows no counts.
 - **Connect your AI** (`components/ai/ConnectAi.svelte`): one box for an API key, which pasting into is enough, where to
-  get one, and signing in with ChatGPT or Claude instead. A first launch shows it once, after the welcome
+  get one, and signing in with ChatGPT instead. A first launch shows it once, after the welcome
   (`ConnectFirst.svelte`); later it is a sheet (`ui.connect`) behind the banner that shows while the agents are off,
   the palette and Your AI on the profile. The app says "CRAM" or "the agents" everywhere: a learner needn't know omp.
 - **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views

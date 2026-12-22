@@ -1,6 +1,6 @@
 //! Connecting an AI account from CRAM's own pages. The agents run on omp, which comes with the desktop app; a learner
-//! needn't know that. A pasted API key is tried with the company it is from, then handed to `omp auth import`; ChatGPT
-//! and Claude subscriptions sign in through `omp login` in a window. After either, the agents use that account, and CRAM
+//! needn't know that. A pasted API key is tried with the company it is from, then handed to `omp auth import`; a ChatGPT
+//! subscription signs in through `omp login` in a window. After either, the agents use that account, and CRAM
 //! looks for them again, so nothing has to be restarted.
 
 use std::path::{Path, PathBuf};
@@ -187,7 +187,6 @@ async fn keep(program: &Path, provider: &str, key: &str) -> ApiResult<()> {
 
 fn id_of(account: AiAccount) -> &'static str {
     match account {
-        AiAccount::Claude => "anthropic",
         AiAccount::ChatGpt => "openai-codex",
     }
 }
@@ -530,18 +529,18 @@ done
         let (app, bin) = app("sign-in");
         assert!(!app.agents.info(&app).await.available);
         let mut events = app.events.subscribe();
-        let opened = sign_in(&app, AiAccount::Claude);
+        let opened = sign_in(&app, AiAccount::ChatGpt);
         if cfg!(windows) {
             opened.expect("a window");
             let event = tokio::time::timeout(Duration::from_secs(30), events.recv()).await.expect("in time");
             assert_eq!(event.expect("an event"), Event::AgentChanged);
-            assert_eq!(std::fs::read_to_string(bin.join("signed-in")).expect("signed in").trim(), "anthropic");
+            assert_eq!(std::fs::read_to_string(bin.join("signed-in")).expect("signed in").trim(), "openai-codex");
             assert!(app.agents.info(&app).await.available);
-            assert!(!settings(&app)["disabledProviders"].to_string().contains("anthropic"));
+            assert!(!settings(&app)["disabledProviders"].to_string().contains("openai-codex"));
         } else {
             // no one way to open a terminal here: the page shows the command instead
             let err = opened.expect_err("no window");
-            assert!(err.message.contains("omp login anthropic"), "{}", err.message);
+            assert!(err.message.contains("omp login openai-codex"), "{}", err.message);
         }
         std::fs::remove_dir_all(&app.data).ok();
     }

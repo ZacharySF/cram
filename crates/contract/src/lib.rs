@@ -2051,11 +2051,11 @@ pub struct AgentInfo {
 }
 
 /// A subscription the agents can run on, signed in to in a window (`POST /agent/sign-in`) or, where none can open, in a
-/// terminal (`POST /agent/signed-in` afterwards).
+/// terminal (`POST /agent/signed-in` afterwards). Only of a company that lets other apps offer its sign-in: Anthropic
+/// doesn't, so Claude takes an API key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AiAccount {
-    Claude,
     ChatGpt,
 }
 
@@ -3454,5 +3454,14 @@ mod tests {
         assert_eq!(look(r#"{"look":"neon"}"#), None, "saved by a newer build");
         assert_eq!(look(r#"{"look":null}"#), None);
         assert_eq!(look("{}"), None);
+    }
+
+    /// Anthropic doesn't let other apps offer Claude's sign-in, or run on a Claude plan
+    /// (code.claude.com/docs/en/legal-and-compliance): in CRAM, Claude takes an API key.
+    #[test]
+    fn a_chatgpt_plan_is_signed_in_to_and_a_claude_one_is_not() {
+        let account = |json: &str| serde_json::from_str::<AgentSignIn>(json).map(|s| s.account).ok();
+        assert_eq!(account(r#"{"account":"chatGpt"}"#), Some(AiAccount::ChatGpt));
+        assert_eq!(account(r#"{"account":"claude"}"#), None);
     }
 }

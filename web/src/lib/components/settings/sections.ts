@@ -11,12 +11,11 @@ export const SECTIONS = [
 	{ id: 'study', name: 'How you study', save: true },
 	{ id: 'voice', name: 'Voice', save: false },
 	{ id: 'sharing', name: 'Sharing', save: false },
-	{ id: 'look', name: 'Look', save: false },
+	{ id: 'appearance', name: 'Appearance', save: false },
 	{ id: 'sessions', name: 'Sessions', save: true, more: true },
 	{ id: 'memory', name: 'Memory', save: true },
 	{ id: 'unlocking', name: 'Unlocking', save: true },
 	{ id: 'agents', name: 'Agents', save: true },
-	{ id: 'device', name: 'This device', save: false },
 	{ id: 'delete', name: 'Delete course', save: false }
 ] as const satisfies readonly { id: string; name: string; save: boolean; more?: boolean }[];
 

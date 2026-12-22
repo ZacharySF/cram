@@ -27,6 +27,13 @@ test('every section is listed once, and the ones Save covers are known', () => {
 	assert.ok(SECTIONS.some((s) => s.save) && SECTIONS.some((s) => !s.save));
 });
 
+test('the course’s look and this device’s settings are one section, Appearance, with the first few', () => {
+	const ids: string[] = SECTIONS.map((s) => s.id);
+	assert.equal(SECTIONS.find((s) => s.id === 'appearance')?.name, 'Appearance');
+	for (const old of ['look', 'device']) assert.ok(!ids.includes(old), `no ${old} section of its own`);
+	assert.ok(ids.indexOf('appearance') < SECTIONS.findIndex((s) => 'more' in s), 'above More');
+});
+
 test('an edit marks only the section it was made in, so a hidden section’s edit still shows and saves', () => {
 	const saved = { general: { title: 'MATH 151' }, exam: { day: '2026-12-11' }, memory: { r: 0.9 } };
 	assert.deepEqual(changedSections(saved, structuredClone(saved)), []);

@@ -6,6 +6,7 @@
  */
 import { api } from './api/client.ts';
 import type { Account, LocalProfile, Me, MePatch, SignInStatus } from './api/bindings.ts';
+import { Fresh } from './fresh.ts';
 
 /** How often a waiting sign-in asks whether it finished (the `accountChanged` event usually says so first). */
 const POLL_MS = 2500;
@@ -25,7 +26,15 @@ export function initials(name: string): string {
 
 class AccountStore {
 	/** `null` until the first load lands (or when it failed: see `error`). */
-	current = $state<Account | null>(null);
+	#current = $state<Account | null>(null);
+	get current(): Account | null {
+		return this.#current;
+	}
+	/** A change made here: a read still on its way from before it won't undo it. */
+	set current(a: Account) {
+		this.#account.changed();
+		this.#current = a;
+	}
 	/** Why the account couldn't be read; screens then carry on as if there were no accounts. */
 	error = $state('');
 	me = $derived<Me | null>(this.current?.me ?? null);
@@ -47,7 +56,13 @@ class AccountStore {
 	 * The first sign-in's one question: signed in, no school yet, and not closed before on this computer.
 	 */
 	needsSchool = $derived(!!this.me && !this.me.school && !this.#schoolAsked.includes(this.me.id));
-	#loading: Promise<Account | null> | null = null;
+	#account = new Fresh(
+		() => api.account(),
+		(a) => {
+			this.#current = a;
+			this.error = '';
+		}
+	);
 	/**
 	 * The device sign-in started here: while `waiting` the code and page to show; `expired` or `failed` with the
 	 * reason; `null` when none is under way.
@@ -68,19 +83,10 @@ class AccountStore {
 	}
 
 	refresh(): Promise<Account | null> {
-		this.#loading ??= api
-			.account()
-			.then((a) => {
-				this.current = a;
-				this.error = '';
-				return a;
-			})
-			.catch((e: unknown) => {
-				this.error = e instanceof Error ? e.message : String(e);
-				return null;
-			})
-			.finally(() => (this.#loading = null));
-		return this.#loading;
+		return this.#account.read().catch((e: unknown) => {
+			this.error = e instanceof Error ? e.message : String(e);
+			return null;
+		});
 	}
 
 	/**

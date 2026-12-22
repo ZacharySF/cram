@@ -29,7 +29,7 @@ function bake() {
 	next = null;
 	if (!job) return;
 	const { grid } = job;
-	const d = paintGlow(grid, job.bands, job.colours.map(rgb), clouds);
+	const d = paintGlow(grid, job.bands, job.colours.map(rgb), rgb(job.ink), clouds);
 	surface.width = grid.w;
 	surface.height = grid.h;
 	g.putImageData(new ImageData(d, grid.w, grid.h), 0, 0);

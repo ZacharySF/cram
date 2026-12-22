@@ -13,6 +13,9 @@ const band = (module: string, units: [number, number][]): Band => ({
 });
 const PINK: Rgb = [240, 170, 200];
 const TEAL: Rgb = [140, 220, 210];
+/** the sky's star ink (sky.ts), a cool white, and a warm one from another look */
+const INK: Rgb = [236, 236, 242];
+const WARM: Rgb = [250, 232, 205];
 /** a module of three cards in a row, 230 apart, centred on (0, 0) */
 const ROW = band('A', [
 	[-230, 0],
@@ -141,30 +144,59 @@ test('a short pan keeps the bake; a longer one asks for the next while the scree
 	assert.ok(glowCovers(g, { ...view, x: b.x + b.w + 2000 }, b));
 });
 
-test('a glow is sparse dust in its module’s colour: every dot is the colour at one strength or nothing, never a gradient', () => {
+test('a glow is sparse dust like the Milky Way’s: its module’s colour drawn toward the sky’s star ink, one colour at one strength or nothing', () => {
+	// the module's colour at full strength is a layer laid over the sky; drawn toward the stars' own ink, it is of it
 	const g = glowGrid({ x: -700, y: -450, w: 1400, h: 900 }, bounds([ROW]), 1, 1);
-	const d = paintGlow(g, [ROW], [PINK]);
-	const alphas = new Set<number>();
-	let lit = 0;
-	for (let p = 0; p < d.length; p += 4) {
-		if (d[p + 3] === 0) continue;
-		lit++;
-		alphas.add(d[p + 3]);
-		assert.deepEqual([d[p], d[p + 1], d[p + 2]], PINK);
+	for (const ink of [INK, WARM]) {
+		const d = paintGlow(g, [ROW], [PINK], ink);
+		const colours = new Set<string>();
+		const alphas = new Set<number>();
+		let lit = 0;
+		for (let p = 0; p < d.length; p += 4) {
+			if (d[p + 3] === 0) continue;
+			lit++;
+			alphas.add(d[p + 3]);
+			colours.add(`${d[p]},${d[p + 1]},${d[p + 2]}`);
+		}
+		assert.ok(lit > 500, `${lit} dots`);
+		assert.equal(colours.size, 1, `colours ${[...colours].join(' ')}`);
+		assert.equal(alphas.size, 1, `strengths ${[...alphas].join(', ')}`);
+		const [a] = alphas;
+		assert.ok(a >= 60 && a <= 170, 'soft: a dot never shows at full strength');
+		// on the line from the ink to the module's colour, nearer the colour: every channel the same share of the way
+		const c = [...colours][0].split(',').map(Number);
+		const k = [0, 1, 2].reduce((m, i) => (Math.abs(PINK[i] - ink[i]) > Math.abs(PINK[m] - ink[m]) ? i : m));
+		const share = (c[k] - ink[k]) / (PINK[k] - ink[k]);
+		assert.ok(share > 0.5 && share < 0.85, `${ink}: ${share.toFixed(2)} of the way to the module's colour`);
+		for (let i = 0; i < 3; i++) assert.ok(Math.abs(c[i] - (ink[i] + (PINK[i] - ink[i]) * share)) <= 1.5, `${ink}: ${c} is not between the ink and the module's colour`);
 	}
-	assert.ok(lit > 500, `${lit} dots`);
-	assert.equal(alphas.size, 1, `strengths ${[...alphas].join(', ')}`);
-	const [a] = alphas;
-	assert.ok(a >= 60 && a <= 170, 'soft: a dot never shows at full strength');
+});
+
+test('a glow clumps like the Milky Way’s dust: thick and thin patches where its cloud is as strong', () => {
+	// even dust at one density reads as a sheet laid over the sky; the sky's own dust comes in clumps
+	const big = band(
+		'B',
+		Array.from({ length: 64 }, (_, i) => [(i % 8) * 230, Math.floor(i / 8) * 200] as [number, number])
+	);
+	const g = glowGrid({ x: 0, y: 0, w: 1610, h: 1400 }, bounds([big]), 1, 1);
+	const d = paintGlow(g, [big], [PINK], INK);
+	// the middle of the module, where its cards' clouds have run together into one about as strong all through
+	const shares: number[] = [];
+	for (let y = 300; y < 1100; y += 50) for (let x = 300; x < 1300; x += 50) shares.push(litShare(d, g, { x, y, w: 50, h: 50 }));
+	shares.sort((a, b) => a - b);
+	const thin = shares[Math.floor(shares.length * 0.1)];
+	const thick = shares[Math.floor(shares.length * 0.9)];
+	assert.ok(thin > 0.01, `the thinnest tenth ${thin.toFixed(3)}: thinned, not torn open`);
+	assert.ok(thick > 2 * thin, `the thickest tenth ${thick.toFixed(3)}, the thinnest ${thin.toFixed(3)}`);
 });
 
 test('a glow is thickest round its cards and fades to nothing away from them, sparse even at its heart', () => {
 	const g = glowGrid({ x: -900, y: -600, w: 1800, h: 1200 }, bounds([ROW]), 1, 1);
-	const d = paintGlow(g, [ROW], [PINK]);
+	const d = paintGlow(g, [ROW], [PINK], INK);
 	const heart = litShare(d, g, { x: -330, y: -60, w: 660, h: 120 });
 	const edge = litShare(d, g, { x: -330, y: 110, w: 660, h: 40 });
 	// the bake ends where the glow can reach; just inside that it has faded out
-	const far = litShare(d, g, { x: -330, y: 285, w: 660, h: 30 });
+	const far = litShare(d, g, { x: -330, y: g.y + g.h * g.dot - 30, w: 660, h: 25 });
 	assert.ok(heart > 0.05 && heart < 0.45, `heart ${heart.toFixed(3)}`);
 	assert.ok(edge > 0 && edge < heart, `edge ${edge.toFixed(3)} vs heart ${heart.toFixed(3)}`);
 	assert.ok(far < 0.002, `far ${far.toFixed(4)}`);
@@ -175,8 +207,8 @@ test('panning bakes the same dots again: two bakes at one zoom agree wherever th
 	const b = bounds([ROW]);
 	const g1 = glowGrid({ x: -700, y: -450, w: 700, h: 450 }, b, 1.25, 1.5);
 	const g2 = glowGrid({ x: -300, y: -200, w: 700, h: 450 }, b, 1.25, 1.5);
-	const d1 = paintGlow(g1, [ROW], [PINK]);
-	const d2 = paintGlow(g2, [ROW], [PINK]);
+	const d1 = paintGlow(g1, [ROW], [PINK], INK);
+	const d2 = paintGlow(g2, [ROW], [PINK], INK);
 	let both = 0;
 	for (let j = 0; j < g2.h; j++)
 		for (let i = 0; i < g2.w; i++) {
@@ -193,7 +225,7 @@ test('panning bakes the same dots again: two bakes at one zoom agree wherever th
 
 test('the dust never repeats as a tile: shifted by a dither tile’s width it is a different pattern', () => {
 	const g = glowGrid({ x: -700, y: -450, w: 1400, h: 900 }, bounds([ROW]), 1, 1);
-	const d = paintGlow(g, [ROW], [PINK]);
+	const d = paintGlow(g, [ROW], [PINK], INK);
 	const on = (i: number, j: number) => d[(j * g.w + i) * 4 + 3] > 0;
 	const i0 = Math.floor((-300 - g.x) / g.dot);
 	const j0 = Math.floor((-40 - g.y) / g.dot);
@@ -220,15 +252,23 @@ test('modules glow in their own colours round their own cards, and mingle where 
 		[460, 0]
 	]);
 	const g = glowGrid({ x: -800, y: -450, w: 1600, h: 900 }, bounds([left, right]), 1, 1);
-	const d = paintGlow(g, [left, right], [PINK, TEAL]);
+	const d = paintGlow(g, [left, right], [PINK, TEAL], INK);
+	/** the one colour a module's dots are on their own */
+	const dotOf = (b: Band, colour: Rgb) => {
+		const alone = paintGlow(g, [b], [colour], INK);
+		const p = alone.findIndex((v, i) => i % 4 === 3 && v > 0) - 3;
+		return [alone[p], alone[p + 1], alone[p + 2]];
+	};
+	const pink = dotOf(left, PINK);
+	const teal = dotOf(right, TEAL);
 	const colours = (r: Box) => {
 		const seen = { pink: 0, teal: 0 };
 		for (let y = r.y; y < r.y + r.h; y += g.dot)
 			for (let x = r.x; x < r.x + r.w; x += g.dot) {
 				const v = dotAt(d, g, x, y);
 				if (!v || !v[3]) continue;
-				if (v[0] === PINK[0] && v[1] === PINK[1]) seen.pink++;
-				else if (v[0] === TEAL[0] && v[1] === TEAL[1]) seen.teal++;
+				if (v[0] === pink[0] && v[1] === pink[1] && v[2] === pink[2]) seen.pink++;
+				else if (v[0] === teal[0] && v[1] === teal[1] && v[2] === teal[2]) seen.teal++;
 			}
 		return seen;
 	};

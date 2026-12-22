@@ -1,8 +1,9 @@
 /**
- * The map's module glows: a soft cloud in each module's label colour behind its cards, drawn like the sky behind it
- * (sky.ts) as sparse dust, a dot wherever the cloud's strength beats a hashed white-noise threshold, so it never bands
- * or tiles. Each module's cards melt into one cloud (their ellipses' union, blurred), worked out on a coarse grid in
- * world units and sampled per dot.
+ * The map's module glows: a soft cloud behind each module's cards, drawn as the Milky Way behind it is (sky.ts), so it
+ * reads as part of the sky and not as a layer laid over it: sparse dust in the module's label colour drawn toward the
+ * stars' ink, gathered into the band's slow clumps, a dot wherever the cloud's strength beats a hashed white-noise
+ * threshold, so it never bands or tiles. Each module's cards melt into one cloud (their ellipses' union, blurred, then
+ * clumped), worked out on a coarse grid in world units and sampled per dot.
  *
  * The dust is baked on a dot grid (`glowGrid`) for one zoom and screen scale, every dot the same whole number of
  * device pixels, and the bake is moved and scaled with the map: panning and zooming never repaint it. It is shown
@@ -12,7 +13,7 @@
  * panning past the bake's margin, or dragging a card) puts the same dots in the same places. glow.worker.ts bakes it
  * off the main thread.
  */
-import { dust, type Rgb } from '../../dx/sky.ts';
+import { clumpAt, dust, mix, type Rgb } from '../../dx/sky.ts';
 import { NODE_H, NODE_W, type Band, type Box } from './layout.ts';
 
 /**
@@ -20,14 +21,14 @@ import { NODE_H, NODE_W, type Band, type Box } from './layout.ts';
  * at `zoom`.
  */
 export type GlowGrid = { x: number; y: number; w: number; h: number; dot: number; zoom: number };
-/** What the worker bakes: the grid, the modules, and each module's colour as CSS. */
-export type GlowJob = { grid: GlowGrid; bands: Band[]; colours: string[] };
+/** What the worker bakes: the grid, the modules, each module's colour and the stars' ink, as CSS. */
+export type GlowJob = { grid: GlowGrid; bands: Band[]; colours: string[]; ink: string };
 
 /** Each card's ellipse in the cloud, in world units. */
 const RX = NODE_W * 1.3;
 const RY = NODE_H * 2;
 /** The cloud's blur (world units) and the coarse grid it is worked out on. */
-const SIGMA = 36;
+const SIGMA = 56;
 const CELL = 6;
 /** How far a glow reaches past its card's centre. */
 const REACH_X = RX + 3 * SIGMA;
@@ -37,9 +38,13 @@ const REACH_Y = RY + 3 * SIGMA;
  * has used half of it, so it is ready (a bake takes tens of ms) before the screen reaches this one's edge.
  */
 const MARGIN = 0.35;
-/** The share of dots lit where the cloud is thickest, and how strongly a dot shows. */
+/** The share of dots lit where the cloud is strongest, before its clumps, and how strongly a dot shows. */
 const DENSITY = 0.17;
-const GLOW_DOT = 0.42;
+const GLOW_DOT = 0.32;
+/** How far the clumps thin the cloud where it thins most, and thicken it where it gathers most. */
+const LUMPS = [0.3, 1.7] as const;
+/** How far a dot's colour goes from the stars' ink toward its module's colour (the Milky Way's toward the chat colour). */
+const TINT = 0.65;
 /** The cloud's falloff along a card's ellipse, from its centre (0) to its rim (1). */
 const STOPS: readonly [number, number][] = [
 	[0, 1],
@@ -144,12 +149,15 @@ function boxPass(src: Float32Array, tmp: Float32Array, w: number, h: number, r: 
 	src.set(tmp);
 }
 
-/** A module's cloud: its strength (0–1) on the coarse grid, `w` × `h` cells from (`x`, `y`) in world units. */
+/**
+ * A module's cloud: its strength on the coarse grid, `w` × `h` cells from (`x`, `y`) in world units, from 0 up to
+ * `LUMPS[1]` where it is strongest and gathered into a clump.
+ */
 export type Cloud = { x: number; y: number; w: number; h: number; a: Float32Array };
 
 /**
  * A module's cloud from its own cards only (so a bake anywhere gives it the same cloud): the union of the cards'
- * ellipses, blurred by three box passes each way (about a Gaussian of `SIGMA`).
+ * ellipses, blurred by three box passes each way (about a Gaussian of `SIGMA`), then clumped.
  */
 function cloud(band: Band): Cloud {
 	const x = Math.floor((Math.min(...band.units.map((u) => u.x)) - REACH_X) / CELL) * CELL;
@@ -175,14 +183,21 @@ function cloud(band: Band): Cloud {
 		boxPass(a, tmp, w, h, box, true);
 		boxPass(a, tmp, w, h, box, false);
 	}
+	// the clumps at each cell's centre, fixed in the world: a bake anywhere and at any zoom has the same ones
+	for (let j = 0; j < h; j++)
+		for (let i = 0; i < w; i++) {
+			const p = j * w + i;
+			if (a[p] > 0) a[p] *= LUMPS[0] + (LUMPS[1] - LUMPS[0]) * clumpAt(x + (i + 0.5) * CELL, y + (j + 0.5) * CELL, 0x6150);
+		}
 	return { x, y, w, h, a };
 }
 
 /**
- * Every module's glow on `grid` as RGBA dots, module `i` in `colours[i]`; see-through between the dots. `clouds` keeps
- * each module's cloud between bakes, keyed by where its cards are, so dragging a card works out only its module's.
+ * Every module's glow on `grid` as RGBA dots, module `i` in `colours[i]` drawn toward the stars' `ink`; see-through
+ * between the dots. `clouds` keeps each module's cloud between bakes, keyed by where its cards are, so dragging a card
+ * works out only its module's.
  */
-export function paintGlow(grid: GlowGrid, bands: readonly Band[], colours: readonly Rgb[], clouds = new Map<string, Cloud>()): Uint8ClampedArray<ArrayBuffer> {
+export function paintGlow(grid: GlowGrid, bands: readonly Band[], colours: readonly Rgb[], ink: Rgb, clouds = new Map<string, Cloud>()): Uint8ClampedArray<ArrayBuffer> {
 	const { w, h, dot } = grid;
 	const d = new Uint8ClampedArray(w * h * 4);
 	const i0 = Math.round(grid.x / dot);
@@ -195,7 +210,7 @@ export function paintGlow(grid: GlowGrid, bands: readonly Band[], colours: reado
 		used.add(key);
 		let c = clouds.get(key);
 		if (!c) clouds.set(key, (c = cloud(band)));
-		const col = colours[m];
+		const col = mix(ink, colours[m], TINT);
 		// the dots that fall inside the cloud's cells (whose centres sit half a cell in), and where each column samples it
 		const ia = Math.max(0, Math.ceil((c.x + CELL / 2) / dot - 0.5) - i0);
 		const ib = Math.min(w, Math.floor((c.x + (c.w - 1.5) * CELL) / dot - 0.5) - i0);
@@ -216,7 +231,7 @@ export function paintGlow(grid: GlowGrid, bands: readonly Band[], colours: reado
 			for (let i = ia; i < ib; i++) {
 				// most dots stay dark even where the cloud is thickest: rule them out before sampling it
 				const t = dust(i0 + i, j0 + j, 0x6107 + m);
-				if (t >= DENSITY) continue;
+				if (t >= DENSITY * LUMPS[1]) continue;
 				const fu = fus[i - ia];
 				const p = cj * c.w + cols[i - ia];
 				const s = c.a[p] * (1 - fu) * (1 - fv) + c.a[p + 1] * fu * (1 - fv) + c.a[p + c.w] * (1 - fu) * fv + c.a[p + c.w + 1] * fu * fv;

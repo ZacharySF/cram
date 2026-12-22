@@ -1,9 +1,9 @@
-// node --test: the black hole in the night sky (blackhole.ts): where it sits, its shadow and photon ring, the dense disk
+// node --test: the black hole in the night sky (blackhole.ts): where it and Saturn land, its shadow and photon ring, the dense disk
 // band and the lensed halo over the shadow, the side coming toward us brighter, the look's colours and the smooth swirl
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SWIRL, blackHoleExtent, blackHoleModel, blackHolePlace, paintBlackHole } from './blackhole.ts';
-import { TURN, saturnExtent, saturnPlace } from './saturn.ts';
+import { SWIRL, blackHoleExtent, blackHoleModel, paintBlackHole, skyPlaces } from './blackhole.ts';
+import { TURN, saturnExtent, saturnRadius } from './saturn.ts';
 import type { LookColours, Rgb } from './sky.ts';
 
 const DUSK: LookColours = {
@@ -44,41 +44,111 @@ function density(f: { w: number; h: number; cx: number; cy: number; d: Uint8Clam
 	return { n, on, share: on / n };
 }
 
-test('the black hole sits down in the bottom left, small with distance beside Saturn, clear of it, inside the window', () => {
-	for (const [W, H] of [
-		[1568, 958],
-		[1400, 900],
-		[1280, 720],
-		[1920, 1080],
-		[2560, 1440],
-		[900, 700],
-		[390, 844],
-		[844, 390]
-	]) {
-		const p = blackHolePlace(W, H);
-		const s = saturnPlace(W, H);
-		const se = saturnExtent(s.r);
-		if (!p) {
+/** The windows they must land well in: his, the common laptop and desktop ones, a phone and a narrow one. */
+const WINDOWS = [
+	[1568, 958],
+	[1400, 900],
+	[1920, 1080],
+	[390, 844],
+	[1000, 800],
+	[1280, 720],
+	[2560, 1440],
+	[844, 390]
+] as const;
+const SEEDS = Array.from({ length: 400 }, (_, i) => (i * 2654435761) >>> 0);
+
+/** Where something with centre (`x`, `y`) and extent `e` reaches, as [left, top, right, bottom]. */
+const reach = (p: { x: number; y: number }, e: { w: number; h: number }) => [p.x - e.w, p.y - e.h, p.x + e.w, p.y + e.h] as const;
+
+test('the black hole is small with distance beside Saturn, and left out of a window too small for it', () => {
+	for (const [W, H] of WINDOWS) {
+		const { saturn, hole } = skyPlaces(W, H, 1);
+		assert.equal(saturn.r, saturnRadius(W, H), `Saturn keeps its size at ${W}×${H}`);
+		if (!hole) {
 			assert.ok(Math.min(W, H) < 600, `only left out of a small window, not ${W}×${H}`);
 			continue;
 		}
 		assert.ok(Math.min(W, H) >= 600, `left out of a small window ${W}×${H}`);
-		const e = blackHoleExtent(p.r);
-		assert.ok(p.x - e.w >= 0 && p.y + e.h <= H, `inside the window at ${W}×${H}`);
-		assert.ok(p.x + e.w <= 0.3 * W && p.y - e.h >= 0.55 * H, `in the bottom left at ${W}×${H}`);
-		assert.ok(p.x + e.w < s.x - se.w && p.y - e.h > s.y + se.h, `clear of Saturn at ${W}×${H}`);
-		assert.ok(p.r >= 0.18 * s.r && p.r <= 0.25 * s.r, `its shadow ${(p.r / s.r).toFixed(2)} of Saturn's planet at ${W}×${H}`);
+		const e = blackHoleExtent(hole.r);
+		assert.ok(hole.r >= 0.18 * saturn.r && hole.r <= 0.25 * saturn.r, `its shadow ${(hole.r / saturn.r).toFixed(2)} of Saturn's planet at ${W}×${H}`);
 		// the shadow small beside its wide disk
-		assert.ok(e.w >= 3.8 * p.r, `it reaches ${(e.w / p.r).toFixed(1)} shadow radii across at ${W}×${H}`);
-		const share = e.w / se.w;
+		assert.ok(e.w >= 3.8 * hole.r, `it reaches ${(e.w / hole.r).toFixed(1)} shadow radii across at ${W}×${H}`);
+		const share = e.w / saturnExtent(saturn.r).w;
 		assert.ok(share >= 0.3 && share <= 0.45, `${(share * 100).toFixed(0)}% of Saturn's width at ${W}×${H}`);
 	}
-	// the user's window: on a course's pages it clears the folded course rail (about 95 px), and on Home it sits in the
-	// margin left of the courses, which start about 192 px in
-	const p = blackHolePlace(1568, 958)!;
-	const e = blackHoleExtent(p.r);
-	assert.ok(p.x - e.w >= 95, `clear of the course rail at 1568×958: from ${(p.x - e.w).toFixed(0)} px`);
-	assert.ok(p.x + e.w <= 192, `in the left margin at 1568×958: reaches ${(p.x + e.w).toFixed(0)} px`);
+});
+
+test('wherever they land, they never clash, stay inside the window and clear of the course rail and the top bar', () => {
+	for (const [W, H] of WINDOWS)
+		for (const seed of SEEDS) {
+			const { saturn, hole } = skyPlaces(W, H, seed);
+			const at = `${W}×${H}, seed ${seed}`;
+			const boxes = [reach(saturn, saturnExtent(saturn.r))];
+			if (hole) boxes.push(reach(hole, blackHoleExtent(hole.r)));
+			for (const [l, t, r, b] of boxes) {
+				assert.ok(r <= W - 16 && b <= H - 16, `inside the window with a margin at ${at}`);
+				// the folded course rail down the left (about 98 px) and the top bar or Home's header (up to about 66 px)
+				assert.ok(l >= 98 + 16, `clear of the course rail at ${at}: from ${l.toFixed(0)} px`);
+				assert.ok(t >= 72, `clear of the top bar at ${at}: from ${t.toFixed(0)} px`);
+			}
+			if (Math.min(W, H) >= 600) assert.ok(hole, `the black hole always finds a spot at ${at}`);
+			if (!hole) continue;
+			const [a, b] = boxes;
+			const apart = Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
+			assert.ok(apart >= 40, `a clear gap between them at ${at}: ${apart.toFixed(0)} px`);
+		}
+});
+
+test('they land in the sides of the sky, not behind the middle column where pages keep their text', () => {
+	for (const [W, H] of WINDOWS) {
+		const sides = { saturn: new Set<string>(), hole: new Set<string>() };
+		for (const seed of SEEDS) {
+			const { saturn, hole } = skyPlaces(W, H, seed);
+			for (const [name, p] of [['saturn', saturn], ['hole', hole]] as const) {
+				if (!p) continue;
+				assert.ok(p.x <= 0.3 * W || p.x >= 0.7 * W, `${name} in the middle column at ${W}×${H}, seed ${seed}: ${(p.x / W).toFixed(2)} across`);
+				sides[name].add(p.x < W / 2 ? 'left' : 'right');
+				sides[name].add(p.y < H / 2 ? 'high' : 'low');
+			}
+		}
+		// both sides, high and low, wherever there is room for them (a phone's left is the rail's)
+		const want = W >= 1000 ? 4 : 2;
+		assert.ok(sides.saturn.size >= want, `Saturn lands ${[...sides.saturn]} at ${W}×${H}`);
+		if (Math.min(W, H) >= 600) assert.ok(sides.hole.size >= want, `the black hole lands ${[...sides.hole]} at ${W}×${H}`);
+	}
+});
+
+test('each page load lands them somewhere new; the same load keeps them put', () => {
+	const key = (s: number) => {
+		const { saturn, hole } = skyPlaces(1568, 958, s);
+		return `${Math.round(saturn.x)},${Math.round(saturn.y)} ${Math.round(hole!.x)},${Math.round(hole!.y)}`;
+	};
+	assert.deepEqual(skyPlaces(1568, 958, 7), skyPlaces(1568, 958, 7), 'the same seed, the same spots');
+	const spots = new Set(SEEDS.slice(0, 50).map(key));
+	assert.ok(spots.size >= 49, `50 loads gave ${spots.size} different pairs of spots`);
+	// spread out rather than piled against an edge: Saturn's centre across 20 px cells of his window
+	const cells = new Set(SEEDS.map((s) => {
+		const { saturn } = skyPlaces(1568, 958, s);
+		return `${Math.floor(saturn.x / 20)},${Math.floor(saturn.y / 20)}`;
+	}));
+	assert.ok(cells.size >= 0.8 * SEEDS.length, `Saturn's ${SEEDS.length} spots fall in ${cells.size} cells`);
+});
+
+test('a resize keeps each where it was relative to the window, still inside it', () => {
+	let moved = 0;
+	for (const seed of SEEDS)
+		for (const [[W1, H1], [W2, H2]] of [
+			[[1568, 958], [1500, 930]],
+			[[1920, 1080], [1700, 1000]]
+		] as const) {
+			const a = skyPlaces(W1, H1, seed);
+			const b = skyPlaces(W2, H2, seed);
+			const near = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.abs(p.x / W1 - q.x / W2) < 0.04 && Math.abs(p.y / H1 - q.y / H2) < 0.04;
+			assert.ok(near(a.saturn, b.saturn), `Saturn stays put at seed ${seed}: ${W1}×${H1} → ${W2}×${H2}`);
+			// the black hole only jumps when the smaller window would put it against Saturn
+			if (!near(a.hole!, b.hole!)) moved++;
+		}
+	assert.ok(moved <= 0.03 * 2 * SEEDS.length, `the black hole jumped on ${moved} resizes of ${2 * SEEDS.length}`);
 });
 
 test('every dot is whole, and the frame holds all of it', () => {

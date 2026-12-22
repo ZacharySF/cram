@@ -1,18 +1,26 @@
+<script lang="ts" module>
+	/** Where Saturn and the black hole land (`skyPlaces`): rolled once per page load, so a refresh or opening CRAM puts
+	 * them somewhere new, and kept here for the life of the page, so moving between its pages never moves them. */
+	const LANDING = (Math.random() * 2 ** 32) >>> 0;
+</script>
+
 <script lang="ts">
 	import { SKY_SEED, comet, cometAt, dotGrid, driftLoop, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, twinkleSprites, type Rgb, type SkyColours, type Twinkle } from './sky.ts';
-	import { saturnPlace, type SaturnFrame, type SaturnJob } from './saturn.ts';
+	import { skySweep, type SaturnFrame, type SaturnJob } from './saturn.ts';
 	import type { SaturnMessage } from './saturn.worker.ts';
-	import { blackHolePlace, type BlackHoleFrame, type BlackHoleJob } from './blackhole.ts';
+	import { skyPlaces, type BlackHoleFrame, type BlackHoleJob } from './blackhole.ts';
 	import type { BlackHoleMessage } from './blackhole.worker.ts';
+	import { PALETTES } from './palettes.ts';
 	import { watchScreenSize } from './screen.ts';
 	import { ink, theme } from './theme.svelte.ts';
 
 	/**
 	 * The ground every page sits on, the only background layer in the app: a night sky with the Milky Way across it, in
-	 * the app's dither (sky.ts paints it), with Saturn up in the right of it (saturn.ts) and a black hole down in the
-	 * bottom left (blackhole.ts). It drifts: the band and the faint stars hold still while brighter, nearer stars slide
-	 * slowly left, the nearest fastest, a few of them slowly fade out and back in (twinkle), Saturn turns, the black
-	 * hole's disk swirls, a shooting star crosses every 8-25 s and a comet every minute or two.
+	 * the app's dither (sky.ts paints it), with Saturn (saturn.ts) and a small far-off black hole (blackhole.ts) in it,
+	 * somewhere new each time the page loads, out to the sides and never in each other's way (`skyPlaces`). It drifts:
+	 * the band and the faint stars hold still while brighter, nearer stars slide slowly left, the nearest fastest, a few
+	 * of them slowly fade out and back in (twinkle), Saturn turns, the black hole's disk swirls, a shooting star crosses
+	 * every 8-25 s and a comet every minute or two.
 	 * Each depth is painted once per window size and colours, one canvas pixel per dot, every dot the same whole number
 	 * of device pixels (`dotGrid`) so a fractional screen scale can't stretch them into stripes. The moving depths slide
 	 * by transform one whole dot at a time, a twinkling star is its own tiny sprite, a few to a beat that fades by
@@ -112,9 +120,10 @@
 		const { W, H, ratio } = size;
 		// the palette's own accent, not the Cat tutor's turning rainbow: the sky is painted once, not 15 times a second
 		const css = { ground: ink.ground, ink: ink.ink, accent: theme.p.accent, chat: theme.chatStill };
-		// Saturn and the black hole are painted in the look's sweep rather than the accent, so picking another look
-		// recolours them
-		const sweep = ink.sweep;
+		// Saturn and the black hole are painted in the look's sweep, built from the accent when one is picked, so
+		// picking another look or accent recolours them; never the Cat tutor's rainbow. A custom colour streams in as it
+		// is dragged: like a resize, only the colour it settles on is painted
+		const sweep = skySweep(PALETTES[theme.course ?? theme.world], theme.p.accent);
 		const canvases = [far, midStars, nearStars] as const;
 		const held = still;
 		const worker = saturnWorker;
@@ -125,10 +134,9 @@
 			() => {
 				painted = paint(canvases as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement], W, H, ratio, css, held);
 				const { k } = dotGrid(W, H, ratio);
-				const place = saturnPlace(W / ratio, H / ratio);
+				const { saturn: place, hole: spot } = skyPlaces(W / ratio, H / ratio, LANDING);
 				const c = { ground: painted.c.ground, ink: painted.c.ink, sweep: [rgb(sweep[0]), rgb(sweep[1]), rgb(sweep[2])] } as const;
 				worker.postMessage({ R: (place.r * ratio) / k, c, still: held, place: { x: place.x, y: place.y, k, ratio } } satisfies SaturnJob);
-				const spot = blackHolePlace(W / ratio, H / ratio);
 				if (spot) holePainter.postMessage({ Rs: (spot.r * ratio) / k, c, still: held, place: { x: spot.x, y: spot.y, k, ratio } } satisfies BlackHoleJob);
 				else {
 					holePainter.postMessage({ off: true } satisfies BlackHoleMessage);

@@ -25,9 +25,14 @@
  * the two cells it lies between; the dither holds still on screen, so as the streaks swirl by a few dots change at a
  * time, steadily, and nothing blinks.
  *
- * It is meant to read as farther off than Saturn (`HAZE`): smaller, its colours sunk toward the sky's ground, its
- * dither sparser and its contrast lower, its photon ring a soft rather than stark white, its swirl slow, and the
- * nearer stars drift in front of it (Sky.svelte lays its canvas under theirs).
+ * It is meant to read as farther off than Saturn and part of the sky rather than drawn on top of it (`AIR`): smaller,
+ * its colours sunk toward the sky's ground, its dither sparser, its dots a little see-through, its photon ring a soft
+ * dither rather than a stark white line, its disk thinning at its rim to the sky's own density (`rimThin`), its swirl
+ * slow, and the nearer stars drift in front of it (Sky.svelte lays its canvas under theirs). Its glow bleeds into a
+ * haze (`GLOW`): faint see-through dots in the Milky Way's own dither and the disk's colours, cooling outward, densest
+ * round the hole and fading smoothly to nothing (`hazeDensity`), its wisps turning slowly with the disk. Zachary picked
+ * it in the design lab (`hole/glow` C, Nebula haze, at `hole/haze` C, Strong): "i watn teh glow to be kinda from teh
+ * background not look like its on top".
  */
 import { grain, noise, saturnExtent, saturnRadius } from './saturn.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
@@ -49,15 +54,32 @@ const DISK = {
  * thing seems. */
 export const SWIRL = { dotsPerSecond: 4.5 } as const;
 
-/** The air between: the share of each colour sunk toward the ground, and how much of its light (the dither's density)
- * still gets through. */
-const HAZE = { fade: 0.3, light: 0.72 } as const;
+/** The air between: the share of each colour sunk toward the ground, how much of the disk's light (the dither's
+ * density) still gets through, how opaque its lit dots are, the share of the outer disk that thins to `SKY_DENSITY`,
+ * and the photon ring's dither density. */
+const AIR = { fade: 0.3, light: 0.62, alpha: 0.85, rim: 0.65, ring: 0.85 } as const;
+
+/** The dither density of the Milky Way's dust round the hole, which the disk's rim thins to. */
+const SKY_DENSITY = 0.12;
+
+/**
+ * The haze the glow bleeds into: its density at the centre (`peak`); an ellipse turned with the disk, `across` and `up`
+ * times the disk's extent to where it has thinned to 1/e; fading out from `fade` of those to nothing at `reach`; how
+ * strongly it is drawn (`strength`: he picked the strong one, 1.8 times the medium); and its wisps, `wisps` round,
+ * turning once every `turn` ms, each dot of it looked at again every `every` ms.
+ */
+export const GLOW = { peak: 0.3, across: 1.5, up: 2.1, fade: 1.5, reach: 2.2, strength: 1.8, wisps: 14, turn: 240_000, every: 500 } as const;
 
 /** Where Saturn and the black hole may land, in CSS px: `margin` inside the window's edges, below `top` (the top bar,
  * or Home's header) and right of `rail` (the folded course rail down the left of a course's pages), with `gap` between
  * the two, and their centres in the outer `side` of the window's width on either side: the middle column is where
  * pages keep their text. */
 const LAND = { margin: 16, top: 72, rail: 98, gap: 40, side: 0.3 } as const;
+/** The runs the haze's dots are kept in by their moment in `GLOW.every`, so a frame looks only at the dots whose moment
+ * came round since the last one. */
+const BUCKETS = 64;
+/** Room for rounding where a dot is sorted as never changing: one that close is looked at every time instead. */
+const SURE = 1e-9;
 
 /** How many spots the black hole tries before it gives up on a window too cramped to keep it clear of Saturn. */
 const TRIES = 64;
@@ -80,6 +102,31 @@ const smooth = (a: number, b: number, v: number) => {
 	return t * t * (3 - 2 * t);
 };
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/** The haze at (`dx`, `dy`) dots from the centre (y down) of a hole whose shadow is `Rs` across, as a dither density
+ * (before `GLOW.strength`): densest at the centre, and thinning smoothly to exactly nothing at `GLOW.reach`, so it
+ * has no edge. */
+export function hazeDensity(dx: number, dy: number, Rs: number): number {
+	const q = hazeRadius(dx, dy, Rs);
+	if (q >= GLOW.reach) return 0;
+	return GLOW.peak * Math.exp(-q * q) * (1 - smooth(GLOW.fade, GLOW.reach, q));
+}
+
+/** How far out (`dx`, `dy`) dots is in the haze's ellipse, 1 where it has thinned to 1/e. */
+function hazeRadius(dx: number, dy: number, Rs: number): number {
+	const u = dx * cR - dy * sR;
+	const v = dx * sR + dy * cR;
+	return Math.hypot(u / (GLOW.across * REACH.w * Rs), v / (GLOW.up * REACH.h * Rs));
+}
+
+/**
+ * How much of the disk's light still shows at `r` M (between `inner` and `outer`): all of it but over the outer `rim`
+ * share, where it thins smoothly to `floor`, so its edge dissolves into the sky's dither.
+ */
+export function rimThin(r: number, inner: number, outer: number, rim: number, floor: number): number {
+	if (rim <= 0) return 1;
+	return 1 - (1 - floor) * smooth(outer - rim * (outer - inner), outer, r);
+}
 
 /** Where a sight line crosses the disk: the radius, the angle round it, the light's shift `g` (above 1 bluer and
  * brighter, below 1 redder and dimmer) from the gas's motion and the hole's pull, and whether the ray had already
@@ -177,6 +224,14 @@ export function blackHoleExtent(r: number): { w: number; h: number } {
 	return { w: REACH.w * r, h: REACH.h * r };
 }
 
+/** How far the black hole reaches as drawn, its haze and all, across (`w`) and up (`h`) from its centre, for a shadow
+ * `r` across: the box round the haze's ellipse where it ends. */
+export function blackHoleReach(r: number): { w: number; h: number } {
+	const a = GLOW.reach * GLOW.across * REACH.w * r;
+	const b = GLOW.reach * GLOW.up * REACH.h * r;
+	return { w: Math.hypot(a * cR, b * sR), h: Math.hypot(a * sR, b * cR) };
+}
+
 /** Where something reaching `e` from its centre lands in a `W` × `H` window for three draws in [0, 1): `side` picks
  * the strip down the left or the right of the sky (`LAND.side`), `across` and `down` how far along it its centre goes.
  * The draws are shares of the room it has, so the same draws land in the same place relative to the window at any
@@ -203,8 +258,9 @@ function landing(W: number, H: number, e: { w: number; h: number }, side: number
  *
  * Each lands anywhere in the strips down either side of the sky, high or low, inside the window, below the top bar and
  * clear of the course rail (`LAND`), so neither parks behind the middle column where the pages keep their text. Saturn
- * lands first; the black hole then takes the first of its spots that leaves a clear gap between them, and in a window
- * too small or cramped for that it is left out, rather than crowding Saturn or the page.
+ * lands first; the black hole then lands by its disk, its haze free to fade off the window or under the page, and takes
+ * the first of its spots that leaves a clear gap between Saturn and all of it, haze and all (`blackHoleReach`). In a
+ * window too small or cramped for that it is left out, rather than crowding Saturn or the page.
  */
 export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: number; y: number; r: number }; hole: { x: number; y: number; r: number } | null } {
 	const r = saturnRadius(W, H);
@@ -212,10 +268,11 @@ export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: nu
 	const saturn = { ...landing(W, H, se, grain(0, 0, seed), grain(1, 0, seed), grain(2, 0, seed)), r };
 	if (Math.min(W, H) < 600) return { saturn, hole: null };
 	const Rs = (0.85 * r) / REACH.w;
-	const e = blackHoleExtent(Rs);
+	const disk = blackHoleExtent(Rs);
+	const haze = blackHoleReach(Rs);
 	for (let t = 1; t <= TRIES; t++) {
-		const p = landing(W, H, e, grain(3 * t, 0, seed), grain(3 * t + 1, 0, seed), grain(3 * t + 2, 0, seed));
-		if (Math.abs(p.x - saturn.x) >= se.w + e.w + LAND.gap || Math.abs(p.y - saturn.y) >= se.h + e.h + LAND.gap) return { saturn, hole: { ...p, r: Rs } };
+		const p = landing(W, H, disk, grain(3 * t, 0, seed), grain(3 * t + 1, 0, seed), grain(3 * t + 2, 0, seed));
+		if (Math.abs(p.x - saturn.x) >= se.w + haze.w + LAND.gap || Math.abs(p.y - saturn.y) >= se.h + haze.h + LAND.gap) return { saturn, hole: { ...p, r: Rs } };
 	}
 	return { saturn, hole: null };
 }
@@ -224,7 +281,8 @@ export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: nu
 export type BlackHoleFrame = { w: number; h: number; cx: number; cy: number };
 
 /** The black hole worked out for a size and colours: its frame, and `paint`, which puts it as it is `ms` into its
- * turn into `out` (`w` × `h` dots, see-through where it isn't, left as it was there). */
+ * turn into `out` (`w` × `h` dots, see-through where it isn't, left as it was there). Painting again a moment later into
+ * the same `out`, it puts only the dots that can have changed, so nothing else may draw into that `out` in between. */
 export type BlackHoleModel = BlackHoleFrame & { paint: (ms: number, out: Uint8ClampedArray) => void };
 
 /**
@@ -242,11 +300,12 @@ function diskGlow(r: number, seed: number): number {
 
 /**
  * Everything about a black hole whose shadow is `Rs` dots across that holds still while its disk turns, worked out
- * once: the frame, what each dot sees, and the disk's cells with their streaks and dither thresholds. `paint` puts it
- * as it is `ms` into its turn into `out`, `w` × `h` dots.
+ * once: the frame, what each dot sees, the disk's cells with their streaks and dither thresholds, and the haze round
+ * it, drawn `haze` strong (the design lab shows the other strengths he was offered). `paint` puts it as it is `ms`
+ * into its turn into `out`, `w` × `h` dots.
  */
-export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): BlackHoleModel {
-	const e = blackHoleExtent(Rs);
+export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED, haze: number = GLOW.strength): BlackHoleModel {
+	const e = blackHoleReach(Rs);
 	const w = 2 * Math.ceil(e.w) + 4;
 	const h = 2 * Math.ceil(e.h) + 4;
 	const cx = w / 2;
@@ -277,12 +336,11 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const hot = smooth(0.62, 0.82, noise(x * 8, y * 0.3, 8, seed + 23));
 			tex[row.at + a] = 0.8 + 0.55 * (streak - 0.5) + 0.35 * hot;
 		}
-	const TEX_MAX = 0.8 + 0.55 * 0.5 + 0.35;
 
 	// colour by heat, through the look: the ink when white-hot, then a1, then a2, all seen through the haze
 	const [a1, a2, a3] = c.sweep;
 	const heatColour = (q: number): Rgb => (q > 0.85 ? mix(a1, c.ink, smooth(0.85, 1.15, q)) : mix(a2, a1, smooth(0.5, 0.85, q)));
-	const far = (col: Rgb) => mix(col, c.ground, HAZE.fade);
+	const far = (col: Rgb) => mix(col, c.ground, AIR.fade);
 	const ink = far(c.ink);
 
 	// what each dot sees, once
@@ -298,8 +356,14 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 	};
 	// the photon ring a dot and a half or so wide, just outside the shadow
 	const ringWidth = Math.max(1.2, 0.07 * Rs);
-	for (let y = 0; y < h; y++)
-		for (let x = 0; x < w; x++) {
+	// only sight lines within the disk's extent meet anything; the haze round it needs no tracing
+	const disk = blackHoleExtent(Rs);
+	const x0 = Math.max(0, Math.floor(cx - disk.w) - 1);
+	const x1 = Math.min(w, Math.ceil(cx + disk.w) + 1);
+	const y0 = Math.max(0, Math.floor(cy - disk.h) - 1);
+	const y1 = Math.min(h, Math.ceil(cy + disk.h) + 1);
+	for (let y = y0; y < y1; y++)
+		for (let x = x0; x < x1; x++) {
 			const i = y * w + x;
 			const X = (x + 0.5 - cx) / s;
 			const Y = -(y + 0.5 - cy) / s;
@@ -318,8 +382,8 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 				kind[i] |= 2;
 				row[i] = ri;
 				at[i] = along(theta, ring[ri].around);
-				// beamed as g^1.6, brighter coming toward us, dimmer going away but still there
-				glow[i] = HAZE.light * Math.min(1.8, 2 * diskGlow(r, seed) * g ** 1.6);
+				// beamed as g^1.6, brighter coming toward us, dimmer going away but still there; thinning at the rim
+				glow[i] = AIR.light * Math.min(1.8, 2 * diskGlow(r, seed) * g ** 1.6) * rimThin(r, DISK.inner, DISK.outer, AIR.rim, SKY_DENSITY / AIR.light);
 				// whiter coming toward us, but the same hues going away; a3 only tints the faint outer rim
 				col = far(mix(heatColour((DISK.inner / r) ** 0.7 * g ** 0.4), a3, 0.55 * smooth(DISK.outer - 4, DISK.outer, r)));
 			}
@@ -336,34 +400,105 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 	// way round.
 	const thr = new Float32Array(n);
 	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) thr[y * w + x] = grain(x, y, seed + 24) ** (1 / 0.8);
-	// the dots that can change as it turns, and the rest (the shadow, the photon ring, the dimmest gas, the sky round it)
-	const live: number[] = [];
-	const fixed: number[] = [];
-	for (let i = 0; i < n; i++) {
-		if (!kind[i]) continue;
-		(kind[i] & 2 && glow[i] * TEX_MAX > thr[i] ? live : fixed).push(i);
-	}
-	const shift = new Float64Array(nRing);
-
-	const paint = (ms: number, out: Uint8ClampedArray) => {
-		for (const i of fixed) {
-			const o = i * 4;
-			if (kind[i] & 4) {
-				out[o] = colour[i * 3];
-				out[o + 1] = colour[i * 3 + 1];
-				out[o + 2] = colour[i * 3 + 2];
-				out[o + 3] = 255;
-				continue;
-			}
-			out[o] = c.ground[0];
-			out[o + 1] = c.ground[1];
-			out[o + 2] = c.ground[2];
-			// the shadow hides the stars behind it; the dimmest gas lets them through
-			out[o + 3] = kind[i] & 1 ? 255 : 0;
+	// The haze's dots, in their own still dither, each with its density, colour and place among the wisps. Its colour
+	// is the disk's cooling outward: a1 near it, then a2, a3 in the far wisps, sunk a little toward the ground.
+	const cool = (q: number): Rgb => mix(q < 0.6 ? mix(a1, a2, smooth(0.15, 0.6, q)) : mix(a2, a3, smooth(0.6, 1.4, q)), c.ground, 0.25);
+	const hazeAt = new Int32Array(n).fill(-1);
+	const hz: { dens: number; turn: number; rho: number; thr: number }[] = [];
+	const hzColour: number[] = [];
+	const hzDot: number[] = [];
+	for (let y = 0; y < h; y++)
+		for (let x = 0; x < w; x++) {
+			const dx = x + 0.5 - cx;
+			const dy = y + 0.5 - cy;
+			const dens = haze * hazeDensity(dx, dy, Rs);
+			if (dens <= 0) continue;
+			hazeAt[y * w + x] = hz.length;
+			hzDot.push(y * w + x);
+			hz.push({ dens, turn: Math.atan2(dy, dx) / TAU, rho: Math.hypot(dx / disk.w, dy / disk.h), thr: grain(x, y, seed + 40) });
+			hzColour.push(...cool(hazeRadius(dx, dy, Rs)));
 		}
-		for (let r = 0; r < nRing; r++) shift[r] = (ms * ring[r].turn * ring[r].around) / TAU;
-		for (const i of live) {
-			const o = i * 4;
+	// the haze's dots fainter the fainter it is drawn, never as solid as the disk's
+	const hzAlpha = Math.min(0.6, 0.36 * Math.sqrt(haze));
+	// The wisps turn so slowly that a dot of haze is looked at again only every `GLOW.every` ms, each dot at its own
+	// moment in that, so the few that change are spread over the frames and each frame works out a share of them: a dot
+	// shows the haze as it was at the last of its moments, whatever was painted before.
+	const due = new Float64Array(hz.length);
+	for (let j = 0; j < hz.length; j++) due[j] = grain(j, 7, seed + 42) * GLOW.every;
+	const seen = new Float64Array(hz.length).fill(NaN);
+	const on = new Uint8Array(hz.length);
+	// The wisps scale a dot's density by 0.4 to 1.6, `noise` staying within [0, 1]: a dot that shows even at the least
+	// always shows, one that doesn't even at the most never does, and only the rest come and go, looked at again at
+	// their moments, kept in runs by when in `GLOW.every` those come.
+	const turns = new Uint8Array(hz.length);
+	const turning: number[] = [];
+	for (let j = 0; j < hz.length; j++) {
+		const { dens, thr: t } = hz[j];
+		if (dens * 0.4 * (1 - SURE) > t) on[j] = 1;
+		else if (dens * 1.6 * (1 + SURE) > t) {
+			turns[j] = 1;
+			turning.push(j);
+		}
+	}
+	// run `b` of them is byMoment[first[b]] up to byMoment[first[b + 1]]
+	const byMoment = Int32Array.from(turning).sort((p, q) => due[p] - due[q]);
+	const first = new Int32Array(BUCKETS + 1);
+	for (let b = 1, q = 0; b <= BUCKETS; b++) {
+		while (q < byMoment.length && due[byMoment[q]] < (b * GLOW.every) / BUCKETS) q++;
+		first[b] = q;
+	}
+	// every dot anything is ever drawn on, and the gas that can ever light there, where the disk's turning shows
+	const dots: number[] = [];
+	for (let i = 0; i < n; i++) if (kind[i] || hazeAt[i] >= 0) dots.push(i);
+	let texMax = 0;
+	for (const v of tex) if (v > texMax) texMax = v;
+	const live = dots.filter((i) => kind[i] & 2 && glow[i] * texMax * (1 + SURE) > thr[i]);
+	const shift = new Float64Array(nRing);
+	const top: number[] = [0, 0, 0];
+	const under: number[] = [0, 0, 0];
+
+	/** Brings dot `j` of the haze to how it is at `ms`, as it was at the last of its moments: whether it changed. */
+	const wisp = (j: number, ms: number) => {
+		const when = Math.floor((ms - due[j]) / GLOW.every) * GLOW.every + due[j];
+		if (seen[j] === when) return false;
+		seen[j] = when;
+		const p = hz[j];
+		const was = on[j];
+		on[j] = p.dens * (0.4 + 1.2 * noise(p.turn * GLOW.wisps + (when / GLOW.turn) * GLOW.wisps, p.rho * 2.2, GLOW.wisps, seed + 41)) > p.thr ? 1 : 0;
+		return on[j] !== was;
+	};
+	/** Puts dot `i` as it is at `ms` into `out`, the rings' `shift` worked out for `ms`. */
+	const put = (i: number, ms: number, out: Uint8ClampedArray) => {
+		const o = i * 4;
+		const k = kind[i];
+		// what lies under the hole's own dot: the shadow, which hides everything behind it, or a dot of the haze if one
+		// shows here now
+		let ha = 0;
+		const j = hazeAt[i];
+		if (k & 1) {
+			ha = 1;
+			under[0] = c.ground[0];
+			under[1] = c.ground[1];
+			under[2] = c.ground[2];
+		} else if (j >= 0) {
+			if (turns[j]) wisp(j, ms);
+			if (on[j]) {
+				ha = hzAlpha;
+				under[0] = hzColour[j * 3];
+				under[1] = hzColour[j * 3 + 1];
+				under[2] = hzColour[j * 3 + 2];
+			}
+		}
+		// the hole's own dot: the ring and the gas, which let a little of what is under them through
+		let ta = 0;
+		if (k & 4) {
+			if (AIR.ring > thr[i]) {
+				ta = AIR.alpha;
+				top[0] = colour[i * 3];
+				top[1] = colour[i * 3 + 1];
+				top[2] = colour[i * 3 + 2];
+			}
+		} else if (k & 2) {
 			const rr = ring[row[i]];
 			const p = at[i] + shift[row[i]];
 			const a = Math.floor(p);
@@ -371,27 +506,58 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED): Bla
 			const val = glow[i] * (tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t);
 			if (val > thr[i]) {
 				// fainter gas a dimmer shade, the hottest clumps whiter, both gently with the distance
-				const k = 0.6 + 0.4 * Math.min(1, val);
+				const kk = 0.6 + 0.4 * Math.min(1, val);
 				const white = 0.5 * clamp01(val - 0.8);
 				for (let ch = 0; ch < 3; ch++) {
 					const v = colour[i * 3 + ch] + (ink[ch] - colour[i * 3 + ch]) * white;
-					out[o + ch] = c.ground[ch] + (v - c.ground[ch]) * k;
+					top[ch] = c.ground[ch] + (v - c.ground[ch]) * kk;
 				}
-				out[o + 3] = 255;
-			} else {
-				out[o] = c.ground[0];
-				out[o + 1] = c.ground[1];
-				out[o + 2] = c.ground[2];
-				out[o + 3] = kind[i] & 1 ? 255 : 0;
+				ta = AIR.alpha;
 			}
 		}
+		const a = ta + ha * (1 - ta);
+		if (!a) {
+			// nothing here now: see-through, the same whatever was painted before
+			out[o] = c.ground[0];
+			out[o + 1] = c.ground[1];
+			out[o + 2] = c.ground[2];
+			out[o + 3] = 0;
+			return;
+		}
+		for (let ch = 0; ch < 3; ch++) out[o + ch] = (top[ch] * ta + under[ch] * ha * (1 - ta)) / a;
+		out[o + 3] = a * 255;
+	};
+
+	// Painting a moment later (less than `GLOW.every`) into the `out` it painted last, it puts only the dots that can
+	// have changed: the gas that can light, and the haze's dots whose moment came round since. Anything else (another
+	// `out`, time gone back, or a longer wait, as while the tab was hidden) puts every dot.
+	let last: Uint8ClampedArray | null = null;
+	let lastMs = 0;
+	const paint = (ms: number, out: Uint8ClampedArray) => {
+		for (let r = 0; r < nRing; r++) shift[r] = (ms * ring[r].turn * ring[r].around) / TAU;
+		const step = ms - lastMs;
+		if (out !== last || !(step >= 0 && step < GLOW.every)) for (const i of dots) put(i, ms, out);
+		else {
+			// the runs from the last frame's moment in `GLOW.every` round to this one's, with one to spare either side
+			const from = ((((lastMs % GLOW.every) + GLOW.every) % GLOW.every) / GLOW.every) * BUCKETS;
+			const b0 = Math.floor(from) - 1;
+			const runs = Math.min(BUCKETS, Math.floor(from + (step / GLOW.every) * BUCKETS) - b0 + 2);
+			for (let k = 0; k < runs; k++) {
+				const b = (b0 + k + BUCKETS) % BUCKETS;
+				for (let q = first[b]; q < first[b + 1]; q++) if (wisp(byMoment[q], ms)) put(hzDot[byMoment[q]], ms, out);
+			}
+			for (const i of live) put(i, ms, out);
+		}
+		last = out;
+		lastMs = ms;
 	};
 	return { w, h, cx, cy, paint };
 }
 
-/** The black hole `ms` into its turn for a shadow `Rs` dots across, on its own: see-through but for the hole. */
-export function paintBlackHole(Rs: number, c: LookColours, ms: number, seed = SKY_SEED): BlackHoleFrame & { d: Uint8ClampedArray<ArrayBuffer> } {
-	const m = blackHoleModel(Rs, c, seed);
+/** The black hole `ms` into its turn for a shadow `Rs` dots across, on its own: see-through but for the hole; its
+ * haze drawn `haze` strong. */
+export function paintBlackHole(Rs: number, c: LookColours, ms: number, seed = SKY_SEED, haze: number = GLOW.strength): BlackHoleFrame & { d: Uint8ClampedArray<ArrayBuffer> } {
+	const m = blackHoleModel(Rs, c, seed, haze);
 	const d = new Uint8ClampedArray(m.w * m.h * 4);
 	m.paint(ms, d);
 	return { w: m.w, h: m.h, cx: m.cx, cy: m.cy, d };

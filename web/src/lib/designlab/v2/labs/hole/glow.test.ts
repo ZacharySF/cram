@@ -1,8 +1,9 @@
-// node --test: the light-bending and the glow's shapes behind the hole lab's mocks (trace.ts, glow.ts)
+// node --test: the light-bending and the glow's shapes behind the hole lab's mocks (trace.ts, glow.ts); the haze he
+// picked is the real sky's now, tested in lib/dx/blackhole.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { B_C, bendAt, traceRay } from './trace.ts';
-import { hazeDensity, isSite, laneCover, lensSource, rimThin } from './glow.ts';
+import { isSite, laneCover, lensSource } from './glow.ts';
 
 test('far from the hole a sight line bends by about 4/b + 15π/4b², as Einstein has it', () => {
 	for (const b of [40, 60, 120, 300]) {
@@ -40,41 +41,6 @@ test('the lens fades out smoothly: no seam where it stops', () => {
 		assert.ok(s > prev && s - prev < 0.6, `at b ${b.toFixed(2)} the sky jumps from ${prev} to ${s}`);
 		prev = s;
 	}
-});
-
-test('the haze is densest at the hole and thins to nothing with no edge', () => {
-	const ext = { w: 46, h: 27 };
-	const roll = 0.05;
-	const peak = hazeDensity(0, 0, ext, roll);
-	assert.ok(peak > 0.1 && peak < 0.5, `peak ${peak}`);
-	for (const ang of [0, 0.7, 1.6, 2.5, 3.6, 5]) {
-		let prev = peak;
-		for (let d = 1; d < 400; d++) {
-			const v = hazeDensity(d * Math.cos(ang), d * Math.sin(ang), ext, roll);
-			assert.ok(v <= prev + 1e-12, `rises at ${d} along ${ang}`);
-			assert.ok(prev - v < 0.02, `a step at ${d} along ${ang}`);
-			prev = v;
-		}
-		assert.ok(prev < 0.002, `still ${prev} far out along ${ang}`);
-	}
-	// wider across than up, like the disk
-	assert.ok(hazeDensity(60, 0, ext, 0) > hazeDensity(0, 60, ext, 0));
-});
-
-test('the disk thins at its rim to the sky’s own density, and only there', () => {
-	const inner = 6;
-	const outer = 19.5;
-	const floor = 0.1;
-	assert.equal(rimThin(inner, inner, outer, 0.6, floor), 1);
-	assert.equal(rimThin(9, inner, outer, 0.6, floor), 1);
-	assert.ok(Math.abs(rimThin(outer, inner, outer, 0.6, floor) - floor) < 1e-9);
-	let prev = 1;
-	for (let r = inner; r <= outer; r += 0.1) {
-		const v = rimThin(r, inner, outer, 0.6, floor);
-		assert.ok(v <= prev + 1e-12 && v >= floor - 1e-12);
-		prev = v;
-	}
-	assert.equal(rimThin(14, inner, outer, 0, floor), 1, 'no thinning asked for, none done');
 });
 
 test('star sites are single dots like the stars: no two touch', () => {

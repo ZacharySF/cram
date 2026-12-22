@@ -1,6 +1,7 @@
 // node --test: the night sky behind every page (sky.ts): where its stars fall, the Milky Way, the drift and the shooting stars
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { firstDifference } from './frames.ts';
 import { BEATS, COMET, DRIFT, SHOOTING, SKY_CELL, TWINKLE, comet, cometAt, depthOf, dotGrid, driftLoop, dust, paintBand, paintComet, paintStars, paintStreak, shootingInk, shootingStar, stars, twinkleOf, twinkleSprites, type SkyColours } from './sky.ts';
 
 const key = (s: { x: number; y: number }) => `${s.x.toFixed(3)},${s.y.toFixed(3)}`;
@@ -134,7 +135,7 @@ test('a star’s depth follows its brightness: the faint far, the bright and hal
 test('the band is the same every time and denser along its middle than out in the sky', () => {
 	const [w, h] = [700, 450];
 	const a = paintBand(w, h, C, 3);
-	assert.deepEqual(a, paintBand(w, h, C, 3));
+	assert.equal(firstDifference(a, paintBand(w, h, C, 3)), -1, 'the same band every time');
 	// the band runs from low left to high right; its middle passes the centre of the window
 	const density = (off: number) => {
 		let n = 0;
@@ -321,7 +322,7 @@ test('a twinkling star leaves its drifting layer for its own sprite, which repea
 		}
 		// held still, nothing leaves the layer
 		assert.equal(twinkleSprites(period, extra, h, depth, C, true, 3).length, 0);
-		assert.deepEqual(paintStars(period, extra, h, depth, C, 3, true), paintStars(period, extra, h, depth, C, 3));
+		assert.equal(firstDifference(paintStars(period, extra, h, depth, C, 3, true), paintStars(period, extra, h, depth, C, 3)), -1, `the same layer at depth ${depth}`);
 	}
 });
 

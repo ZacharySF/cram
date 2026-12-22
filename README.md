@@ -3,33 +3,136 @@
 </p>
 
 <p align="center">
-  Drop in your syllabus and textbooks, set the exam date, and CRAM turns the course into a map of units you unlock one at a time.<br>
+  Drop in your syllabus and textbooks and set the exam date.<br>
+  CRAM turns the course into a map of units you unlock one at a time.<br>
   Agents teach each unit, quizzes prove it, and spaced repetition keeps it in your head until the exam.
 </p>
 
 <p align="center">
-  <a href="https://github.com/nunera/cram/releases/latest/download/CRAM-Setup.exe"><img alt="Download CRAM for Windows" height="44" src="https://img.shields.io/badge/Download_CRAM_for_Windows-e98066?style=for-the-badge"></a><br>
-  <sub><a href="#install-on-windows">How to install it on Windows</a> · <a href="#run-it">Linux and macOS</a></sub>
-</p>
-
-<p align="center">
-  <img alt="Rust core" src="https://img.shields.io/badge/Rust-core%20%C2%B7%20axum%20%C2%B7%20SQLite-f3f4f0?style=flat-square&labelColor=141414&logo=rust&logoColor=f3f4f0">
-  <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5%20%C2%B7%20SvelteKit%203-f3f4f0?style=flat-square&labelColor=141414&logo=svelte&logoColor=f3f4f0">
-  <img alt="Agents: oh-my-pi" src="https://img.shields.io/badge/agents-oh--my--pi%20RPC-e98066?style=flat-square&labelColor=141414">
-  <img alt="Scheduler: FSRS-7" src="https://img.shields.io/badge/scheduler-FSRS--7%2C%20exam--aware-e98066?style=flat-square&labelColor=141414">
-</p>
-
-<p align="center">
+  <a href="#download"><b>Download</b></a> ·
+  <a href="#why-cram">Why CRAM</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#a-look-around">A look around</a> ·
   <a href="#why-it-studies-this-way">The learning science</a> ·
   <a href="#agents-wired-in">Agents</a> ·
-  <a href="#install-on-windows"><b>Install on Windows</b></a> ·
   <a href="#run-it">Run it</a> ·
   <a href="#reference">Reference</a>
 </p>
 
+## Download
+
+<p>
+  <a href="https://github.com/nunera/cram/releases/latest/download/CRAM-Setup.exe"><picture><source media="(max-width: 600px)" srcset="docs/assets/download-windows-phone.png"><img src="docs/assets/download-windows.png" width="512" alt="Download for Windows: CRAM-Setup.exe, for Windows 10 and 11"></picture></a>
+  <a href="https://github.com/nunera/cram/releases/latest"><img src="docs/assets/download-linux.png" width="158" alt="Linux: AppImage or .deb"></a>
+  <a href="#command-line"><img src="docs/assets/download-macos.png" width="158" alt="macOS: build it yourself"></a>
+</p>
+
+## Install on Windows
+
+### 1. Download it
+
+Press **Download for Windows** above. CRAM is new, so your browser may hold the file back:
+
+- **Edge:** click **⋯** beside the file, then **Keep**. In the box that opens, click the small arrow on **Delete**, then **Keep anyway**.
+- **Chrome:** click *Suspicious download blocked*, then **Download suspicious file**.
+
+### 2. Open the file you downloaded
+
+It's called **CRAM-Setup** and it's in your *Downloads* folder. Double-click it. Windows doesn't know CRAM yet, so it shows a blue box. That's expected if you got the file from this page. Click **More info**, then **Run anyway**:
+
+<picture><source media="(max-width: 600px)" srcset="docs/assets/windows-asks-phone.png"><img src="docs/assets/windows-asks.png" width="100%" alt="The blue box Windows shows, twice. First it says Windows protected your PC: click More info, under the text. Then it also names the app, CRAM-Setup.exe, and its publisher, Unknown publisher: click Run anyway, at the bottom right, beside Don't run."></picture>
+
+No **Run anyway** button? Open *Stuck?* under these steps.
+
+Then keep clicking **Next**, and **Finish** at the end. CRAM opens by itself. On its first page, click **Use without an account**. (**Continue with Google** is for sharing with friends. It doesn't get you a key.)
+
+### 3. Get an API key and paste it
+
+CRAM's tutor runs on an AI account of yours. An API key is the long password that lets it in, and Google's is free to start.
+
+<img align="right" src="docs/screenshots/connect-v3.jpg" width="380" alt="CRAM's Connect your AI screen: Your tutor needs one to think with, paste an API key and it's ready. A box says Paste your API key here, with a Connect button beside it. Under No key yet? are buttons that open Google (free to start), OpenAI and Anthropic.">
+
+1. Open [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and sign in with your own Google account, not your school's. You have to be 18 or older.
+2. If a key is already listed, copy it. If not, click **Create API key** and copy the new one.
+3. Go back to CRAM, click in the box and press **Ctrl+V**. That's it, your tutor is on.
+
+**Already pay for ChatGPT?** You don't need a key. Click **Sign in with ChatGPT** on that page instead.
+
+From now on, open CRAM from your desktop or the Start menu.
+
+<br clear="both">
+
+<details>
+<summary><b>Stuck?</b></summary>
+
+| If… | Then… |
+| --- | --- |
+| Edge has no arrow on **Delete** | It's an older Edge. Click **Show more**, then **Keep anyway**. |
+| *Smart App Control* blocked it | There's no button to get past this one. CRAM only runs with it off: **Windows Security** › **App & browser control** › **Smart App Control settings** › **Off**. It keeps other unknown apps out too, so that's your call. |
+| Windows says it only runs apps verified by Microsoft | Your PC is in S mode, which only takes apps from the Microsoft Store. Leaving it is free, but you can't go back: [Microsoft's steps](https://support.microsoft.com/en-us/windows/experience/platform-variants/switching-out-of-s-mode-in-windows). |
+| Google won't let you into AI Studio | School accounts are often blocked, so try your own. Or paste a key from [OpenAI](https://platform.openai.com/api-keys) or [Anthropic](https://console.anthropic.com/settings/keys); both need credit on the account. |
+
+</details>
+
+<details>
+<summary><b>Updating, changing your key, or removing CRAM</b></summary>
+
+| If… | Then… |
+| --- | --- |
+| you want the newest version | Download CRAM-Setup again and open it. Your courses stay. |
+| you want to use another key | Click the sliders at the top right of CRAM's first page, then **Change it** under *Your AI*. |
+| you want to talk instead of typing, or have notes checked against your textbook's pages | Each needs a few more programs: [voice](#talking-to-new-course-and-the-chats), [notes](#unit-notes-from-your-pdfs). |
+| you're looking for your courses | They're in `C:\Users\<you>\.local\share\cram`. |
+| you want to remove CRAM | Windows **Settings** › **Apps** › **Installed apps** › **CRAM** › **Uninstall**. Your courses stay in that folder until you delete it. |
+
+</details>
+
+<details>
+<summary><b>Build it yourself instead</b> (for developers)</summary>
+
+All in PowerShell, and most of it is waiting. You don't need WSL. Copy a box below with the button in its corner, right-click in PowerShell to paste it, and press Enter.
+
+**1. Get the tools.** Press Start, type `powershell`, press Enter, and paste in:
+
+```powershell
+winget install --exact --accept-source-agreements --accept-package-agreements Git.Git OpenJS.NodeJS.LTS pnpm.pnpm Rustlang.Rustup oschwartz10612.Poppler QPDF.QPDF
+winget install --exact --accept-source-agreements --accept-package-agreements --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+setx QPDF_BIN "$env:ProgramFiles\qpdf\bin\qpdf.exe"
+$ProgressPreference = 'SilentlyContinue'   # Windows' progress bar makes the next download take ten minutes
+irm https://omp.sh/install.ps1 | iex
+```
+
+Say yes each time Windows asks for permission. It takes about 7 GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
+
+Only if your PC has an ARM chip (a Snapdragon laptop, for example), run this too: `rustup default stable-x86_64-pc-windows-msvc --force-non-host`
+
+**2. Build CRAM and open it.**
+
+```powershell
+git clone https://github.com/nunera/cram
+cd cram
+pnpm --dir web install
+pnpm --dir web build
+cargo install --locked --path crates/cram-server
+cram --open
+```
+
+The `cargo` line takes several minutes the first time. Then CRAM opens in your browser, at `http://127.0.0.1:7357`, and asks for your API key. Keep the PowerShell window open while you study; closing it stops CRAM.
+
+**From then on, open PowerShell and type `cram --open`.**
+
+| If… | Then… |
+| --- | --- |
+| you want the newest version | Close CRAM. In the `cram` folder run `git pull`, then step 2 again from `pnpm --dir web install`. |
+| PowerShell doesn't know `winget` | Install [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) from the Microsoft Store and start again at step 1. |
+| PowerShell doesn't know `git`, `pnpm`, `cargo`, `omp` or `cram` | Close PowerShell and open a new one. |
+| Cargo can't find `link.exe` | The C++ tools didn't finish installing: run the second line of step 1 again. On an ARM PC, run the ARM line under step 1. |
+
+</details>
+
 <br>
+
+## Why CRAM
 
 Finals week usually goes the same way. You reread the slides, it all feels familiar, and familiar feels like knowing it. Then the exam asks you to use the divergence theorem on a surface you've never seen, and it turns out you recognized it without being able to do it. The parts you studied first, three weeks ago, are already gone.
 
@@ -46,31 +149,33 @@ CRAM is built around what actually works instead. It reads your course material 
 
 <table>
   <tr>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <b>Map</b><br>
-      <sub>An agent reads the syllabus, textbook, slides and past exams and splits the course into units (one teachable idea each) linked by what you need to know first.</sub>
+      An agent reads the syllabus, textbook, slides and past exams and splits the course into units (one teachable idea each) linked by what you need to know first.
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <b>Learn</b><br>
-      <sub>A tutor agent finds where your understanding stops, then teaches one step at a time. It asks you to predict, checks each step, and writes cards for what you got wrong.</sub>
-    </td>
-    <td width="33%" valign="top">
-      <b>Prove</b><br>
-      <sub>Checkpoint quizzes you configure: how many questions, which kinds, difficulty, time limit, pass mark. Passing unlocks the next units.</sub>
+      A tutor agent finds where your understanding stops, then teaches one step at a time. It asks you to predict, checks each step, and writes cards for what you got wrong.
     </td>
   </tr>
   <tr>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
+      <b>Prove</b><br>
+      Checkpoint quizzes you configure: how many questions, which kinds, difficulty, time limit, pass mark. Passing unlocks the next units.
+    </td>
+    <td width="50%" valign="top">
       <b>Keep</b><br>
-      <sub>FSRS-7 spaced repetition. A card shows up when you're about to forget it, never earlier, and every card gets one last review in the 36 hours before the exam.</sub>
+      FSRS-7 spaced repetition. A card shows up when you're about to forget it, never earlier, and every card gets one last review in the 36 hours before the exam.
     </td>
-    <td width="33%" valign="top">
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <b>Exam prep</b><br>
-      <sub>One page for the exam: how ready you are unit by unit, how your memory is holding, and a road of every topic on it. Behind it, a plan to exam day that follows what you actually do. No hours to fill in.</sub>
+      One page for the exam: how ready you are unit by unit, how your memory is holding, and a road of every topic on it. Behind it, a plan to exam day that follows what you actually do. No hours to fill in.
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <b>Branch</b><br>
-      <sub>Select any sentence an agent wrote and branch a new chat from it. The branch keeps the conversation up to that point and shows up on the map under its parent.</sub>
+      Select any sentence an agent wrote and branch a new chat from it. The branch keeps the conversation up to that point and shows up on the map under its parent.
     </td>
   </tr>
 </table>
@@ -250,94 +355,6 @@ The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-se
 
 <br>
 
-## Install on Windows
-
-For Windows 10 and 11. Three steps, and nothing else to install.
-
-### 1. Download it
-
-<a href="https://github.com/nunera/cram/releases/latest/download/CRAM-Setup.exe"><img alt="Download CRAM for Windows" height="44" src="https://img.shields.io/badge/Download_CRAM_for_Windows-e98066?style=for-the-badge"></a>
-
-### 2. Open the file you downloaded
-
-It's called **CRAM-Setup** and it's in your *Downloads* folder. Double-click it, keep clicking **Next**, then **Finish**. CRAM opens by itself.
-
-Windows doesn't know CRAM yet, so it may try to stop you. That's normal:
-
-| You see | You click |
-| --- | --- |
-| *Windows protected your PC*, in a blue window | **More info**, then **Run anyway** |
-| *CRAM-Setup.exe isn't commonly downloaded*, in your browser | **⋯** beside it, then **Keep**. Edge asks once more: **Show more**, then **Keep anyway** |
-| *Smart App Control* blocked it | There's no button to get past this one. CRAM only runs with it off: **Windows Security** › **App & browser control** › **Smart App Control settings** › **Off**. It keeps other unknown apps out too, so that's your call |
-
-### 3. Paste your API key
-
-CRAM asks for it when it opens. Click in the box and press **Ctrl+V**. That's it, your tutor is on.
-
-<img src="docs/screenshots/connect-v3.jpg" width="60%" alt="CRAM's Connect your AI screen: Your tutor needs one to think with, paste an API key and it's ready. A box says Paste your API key here, with a Connect button beside it. Under No key yet? are buttons for Google (free to start), OpenAI and Anthropic, then Already pay for ChatGPT or Claude? with Sign in with ChatGPT and Sign in with Claude, and Not now, look around first at the bottom.">
-
-**No key yet?** An API key is a long password that lets CRAM use an AI on your account. Google's is the easiest to get, and free to start:
-
-1. Open [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and sign in with your Google account.
-2. Click **Create API key**, then copy the key.
-3. Go back to CRAM and paste it.
-
-**Already pay for ChatGPT or Claude?** Click **Sign in with ChatGPT** or **Sign in with Claude** instead. You don't need a key.
-
-From now on, open CRAM from your desktop or the Start menu.
-
-| If… | Then… |
-| --- | --- |
-| you want the newest version | Download CRAM-Setup again and open it. Your courses stay. |
-| you want to use another key | Click the sliders at the top right of CRAM's first page, then **Change it** under *Your AI*. |
-| you're looking for your courses | They're in `C:\Users\<you>\.local\share\cram`. |
-| you want to remove CRAM | Windows **Settings** › **Apps** › **Installed apps** › **CRAM** › **Uninstall**. Your courses stay in that folder until you delete it. |
-
-<details>
-<summary><b>Build it yourself instead</b> (for developers)</summary>
-
-All in PowerShell, and most of it is waiting. You don't need WSL. Copy a box below with the button in its corner, right-click in PowerShell to paste it, and press Enter.
-
-**1. Get the tools.** Press Start, type `powershell`, press Enter, and paste in:
-
-```powershell
-winget install --exact --accept-source-agreements --accept-package-agreements Git.Git OpenJS.NodeJS.LTS pnpm.pnpm Rustlang.Rustup oschwartz10612.Poppler QPDF.QPDF
-winget install --exact --accept-source-agreements --accept-package-agreements --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-setx QPDF_BIN "$env:ProgramFiles\qpdf\bin\qpdf.exe"
-$ProgressPreference = 'SilentlyContinue'   # Windows' progress bar makes the next download take ten minutes
-irm https://omp.sh/install.ps1 | iex
-```
-
-Say yes each time Windows asks for permission. It takes about 7 GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
-
-Only if your PC has an ARM chip (a Snapdragon laptop, for example), run this too: `rustup default stable-x86_64-pc-windows-msvc --force-non-host`
-
-**2. Build CRAM and open it.**
-
-```powershell
-git clone https://github.com/nunera/cram
-cd cram
-pnpm --dir web install
-pnpm --dir web build
-cargo install --locked --path crates/cram-server
-cram --open
-```
-
-The `cargo` line takes several minutes the first time. Then CRAM opens in your browser, at `http://127.0.0.1:7357`, and asks for your API key. Keep the PowerShell window open while you study; closing it stops CRAM.
-
-**From then on, open PowerShell and type `cram --open`.**
-
-| If… | Then… |
-| --- | --- |
-| you want the newest version | Close CRAM. In the `cram` folder run `git pull`, then step 2 again from `pnpm --dir web install`. |
-| PowerShell doesn't know `winget` | Install [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) from the Microsoft Store and start again at step 1. |
-| PowerShell doesn't know `git`, `pnpm`, `cargo`, `omp` or `cram` | Close PowerShell and open a new one. |
-| Cargo can't find `link.exe` | The C++ tools didn't finish installing: run the second line of step 1 again. On an ARM PC, run the ARM line under step 1. |
-
-</details>
-
-<br>
-
 ## Run it
 
 CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents run on [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp), which the downloads below bring with them, and use the accounts it already has; with none, CRAM asks for an API key the first time you open it. On Windows, start with [Install on Windows](#install-on-windows).
@@ -345,7 +362,7 @@ CRAM runs on your own computer, either as a desktop app or as a small server you
 ### Desktop app
 
 - **Nix:** `nix run github:nunera/cram#cram-desktop`. Install omp yourself; the app uses the one on your `PATH`.
-- **Windows installer, AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases). They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. On NixOS, use the Nix line above instead.
+- **Windows installer, AppImage or .deb:** from [Download](#download). They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. On NixOS, use the Nix line above instead.
 - **From source:** with the Tauri CLI (`cargo install tauri-cli --version '^2' --locked`) and the [Tauri dependencies](https://v2.tauri.app/start/prerequisites/) for your system, or inside `nix develop`:
 
   ```bash
@@ -406,6 +423,8 @@ The Cat tutor (the easter egg: type `meow`) talks in one of three ways, switched
 <br>
 
 ## Reference
+
+The core is Rust (axum, SQLite) and the app is Svelte 5 with SvelteKit 3. Agents run on [oh-my-pi](https://github.com/can1357/oh-my-pi) over its RPC mode, and [FSRS-7](https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-7) schedules the reviews.
 
 <details>
 <summary><b>Layout</b></summary>

@@ -91,9 +91,9 @@ test('wherever they land, they never clash, stay inside the window and clear of 
 		for (const seed of SEEDS) {
 			const { saturn, hole } = skyPlaces(W, H, seed);
 			const at = `${W}×${H}, seed ${seed}`;
-			// the black hole as drawn, its haze and all
+			// Saturn, and the black hole's disk: its haze fades to nothing, so it may run off the window or under the page
 			const boxes = [reach(saturn, saturnExtent(saturn.r))];
-			if (hole) boxes.push(reach(hole, blackHoleReach(hole.r)));
+			if (hole) boxes.push(reach(hole, blackHoleExtent(hole.r)));
 			for (const [l, t, r, b] of boxes) {
 				assert.ok(r <= W - 16 && b <= H - 16, `inside the window with a margin at ${at}`);
 				// the folded course rail down the left (about 98 px) and the top bar or Home's header (up to about 66 px)
@@ -102,10 +102,28 @@ test('wherever they land, they never clash, stay inside the window and clear of 
 			}
 			if (Math.min(W, H) >= 600) assert.ok(hole, `the black hole always finds a spot at ${at}`);
 			if (!hole) continue;
-			const [a, b] = boxes;
+			// but none of it, haze and all, comes near Saturn
+			const [a] = boxes;
+			const b = reach(hole, blackHoleReach(hole.r));
 			const apart = Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
-			assert.ok(apart >= 40, `a clear gap between them at ${at}: ${apart.toFixed(0)} px`);
+			assert.ok(apart >= 40, `a clear gap between Saturn and the black hole's haze at ${at}: ${apart.toFixed(0)} px`);
 		}
+});
+
+test('its haze doesn’t push the black hole in toward the page, behind the text: its disk lands right up to the rail and the window’s edges', () => {
+	for (const [W, H] of [
+		[1568, 958],
+		[1920, 1080]
+	] as const) {
+		// the closest its disk comes to the rail, the top bar, and the right and bottom edges, over many page loads
+		const near = [Infinity, Infinity, Infinity, Infinity];
+		for (const seed of SEEDS) {
+			const { hole } = skyPlaces(W, H, seed);
+			const [l, t, r, b] = reach(hole!, blackHoleExtent(hole!.r));
+			[l - (98 + 16), t - 72, W - 16 - r, H - 16 - b].forEach((v, k) => (near[k] = Math.min(near[k], v)));
+		}
+		assert.ok(Math.max(...near) < 8, `at ${W}×${H} its disk comes within ${near.map((v) => v.toFixed(0)).join(', ')} px of the rail, the top bar, the right and the bottom`);
+	}
 });
 
 test('they land in the sides of the sky, not behind the middle column where pages keep their text', () => {
@@ -470,4 +488,26 @@ test('over a few seconds the disk has clearly swirled, and the time it is shown 
 	m.paint(7300, d);
 	m.paint(0, d);
 	assert.equal(firstDifference(d, a.d), -1, 'a model painted at another time first paints the same frame');
+});
+
+test('painted frame after frame into the same dots, as the worker does, each frame is what it would be painted afresh', () => {
+	for (const Rs of [11.6, 21]) {
+		const m = blackHoleModel(Rs, DUSK);
+		const fresh = blackHoleModel(Rs, DUSK);
+		const afresh = (ms: number) => {
+			const d = new Uint8ClampedArray(m.w * m.h * 4);
+			fresh.paint(ms, d);
+			return d;
+		};
+		const out = new Uint8ClampedArray(m.w * m.h * 4);
+		// three seconds of frames, a moment, nearly and then all of the haze's round, back in time, a long while on (a
+		// hidden tab), and once another buffer painted in between
+		const steady = Array.from({ length: 60 }, (_, f) => (f * 1000) / TURN.fps);
+		const times = [...steady, 2951, 3449.9, 3949.9, 3960, 3200, 63_200, 63_250, 63_300];
+		times.forEach((ms, k) => {
+			if (k === 30) m.paint(1234, new Uint8ClampedArray(m.w * m.h * 4));
+			m.paint(ms, out);
+			assert.equal(firstDifference(out, afresh(ms)), -1, `Rs ${Rs} at ${ms} ms`);
+		});
+	}
 });

@@ -75,6 +75,11 @@ export const GLOW = { peak: 0.3, across: 1.5, up: 2.1, fade: 1.5, reach: 2.2, st
  * the two, and their centres in the outer `side` of the window's width on either side: the middle column is where
  * pages keep their text. */
 const LAND = { margin: 16, top: 72, rail: 98, gap: 40, side: 0.3 } as const;
+/** The runs the haze's dots are kept in by their moment in `GLOW.every`, so a frame looks only at the dots whose moment
+ * came round since the last one. */
+const BUCKETS = 64;
+/** Room for rounding where a dot is sorted as never changing: one that close is looked at every time instead. */
+const SURE = 1e-9;
 
 /** How many spots the black hole tries before it gives up on a window too cramped to keep it clear of Saturn. */
 const TRIES = 64;
@@ -253,9 +258,9 @@ function landing(W: number, H: number, e: { w: number; h: number }, side: number
  *
  * Each lands anywhere in the strips down either side of the sky, high or low, inside the window, below the top bar and
  * clear of the course rail (`LAND`), so neither parks behind the middle column where the pages keep their text. Saturn
- * lands first; the black hole then takes the first of its spots that leaves a clear gap between them, its haze and all
- * (`blackHoleReach`), and in a window too small or cramped for that it is left out, rather than crowding Saturn or the
- * page.
+ * lands first; the black hole then lands by its disk, its haze free to fade off the window or under the page, and takes
+ * the first of its spots that leaves a clear gap between Saturn and all of it, haze and all (`blackHoleReach`). In a
+ * window too small or cramped for that it is left out, rather than crowding Saturn or the page.
  */
 export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: number; y: number; r: number }; hole: { x: number; y: number; r: number } | null } {
 	const r = saturnRadius(W, H);
@@ -263,11 +268,11 @@ export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: nu
 	const saturn = { ...landing(W, H, se, grain(0, 0, seed), grain(1, 0, seed), grain(2, 0, seed)), r };
 	if (Math.min(W, H) < 600) return { saturn, hole: null };
 	const Rs = (0.85 * r) / REACH.w;
-	// the hole as drawn, its haze and all, kept inside the window and clear of Saturn
-	const e = blackHoleReach(Rs);
+	const disk = blackHoleExtent(Rs);
+	const haze = blackHoleReach(Rs);
 	for (let t = 1; t <= TRIES; t++) {
-		const p = landing(W, H, e, grain(3 * t, 0, seed), grain(3 * t + 1, 0, seed), grain(3 * t + 2, 0, seed));
-		if (Math.abs(p.x - saturn.x) >= se.w + e.w + LAND.gap || Math.abs(p.y - saturn.y) >= se.h + e.h + LAND.gap) return { saturn, hole: { ...p, r: Rs } };
+		const p = landing(W, H, disk, grain(3 * t, 0, seed), grain(3 * t + 1, 0, seed), grain(3 * t + 2, 0, seed));
+		if (Math.abs(p.x - saturn.x) >= se.w + haze.w + LAND.gap || Math.abs(p.y - saturn.y) >= se.h + haze.h + LAND.gap) return { saturn, hole: { ...p, r: Rs } };
 	}
 	return { saturn, hole: null };
 }
@@ -276,7 +281,8 @@ export function skyPlaces(W: number, H: number, seed: number): { saturn: { x: nu
 export type BlackHoleFrame = { w: number; h: number; cx: number; cy: number };
 
 /** The black hole worked out for a size and colours: its frame, and `paint`, which puts it as it is `ms` into its
- * turn into `out` (`w` × `h` dots, see-through where it isn't, left as it was there). */
+ * turn into `out` (`w` × `h` dots, see-through where it isn't, left as it was there). Painting again a moment later into
+ * the same `out`, it puts only the dots that can have changed, so nothing else may draw into that `out` in between. */
 export type BlackHoleModel = BlackHoleFrame & { paint: (ms: number, out: Uint8ClampedArray) => void };
 
 /**
@@ -400,6 +406,7 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED, haze
 	const hazeAt = new Int32Array(n).fill(-1);
 	const hz: { dens: number; turn: number; rho: number; thr: number }[] = [];
 	const hzColour: number[] = [];
+	const hzDot: number[] = [];
 	for (let y = 0; y < h; y++)
 		for (let x = 0; x < w; x++) {
 			const dx = x + 0.5 - cx;
@@ -407,6 +414,7 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED, haze
 			const dens = haze * hazeDensity(dx, dy, Rs);
 			if (dens <= 0) continue;
 			hazeAt[y * w + x] = hz.length;
+			hzDot.push(y * w + x);
 			hz.push({ dens, turn: Math.atan2(dy, dx) / TAU, rho: Math.hypot(dx / disk.w, dy / disk.h), thr: grain(x, y, seed + 40) });
 			hzColour.push(...cool(hazeRadius(dx, dy, Rs)));
 		}
@@ -419,79 +427,129 @@ export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED, haze
 	for (let j = 0; j < hz.length; j++) due[j] = grain(j, 7, seed + 42) * GLOW.every;
 	const seen = new Float64Array(hz.length).fill(NaN);
 	const on = new Uint8Array(hz.length);
-	// every dot anything is ever drawn on
+	// The wisps scale a dot's density by 0.4 to 1.6, `noise` staying within [0, 1]: a dot that shows even at the least
+	// always shows, one that doesn't even at the most never does, and only the rest come and go, looked at again at
+	// their moments, kept in runs by when in `GLOW.every` those come.
+	const turns = new Uint8Array(hz.length);
+	const turning: number[] = [];
+	for (let j = 0; j < hz.length; j++) {
+		const { dens, thr: t } = hz[j];
+		if (dens * 0.4 * (1 - SURE) > t) on[j] = 1;
+		else if (dens * 1.6 * (1 + SURE) > t) {
+			turns[j] = 1;
+			turning.push(j);
+		}
+	}
+	// run `b` of them is byMoment[first[b]] up to byMoment[first[b + 1]]
+	const byMoment = Int32Array.from(turning).sort((p, q) => due[p] - due[q]);
+	const first = new Int32Array(BUCKETS + 1);
+	for (let b = 1, q = 0; b <= BUCKETS; b++) {
+		while (q < byMoment.length && due[byMoment[q]] < (b * GLOW.every) / BUCKETS) q++;
+		first[b] = q;
+	}
+	// every dot anything is ever drawn on, and the gas that can ever light there, where the disk's turning shows
 	const dots: number[] = [];
 	for (let i = 0; i < n; i++) if (kind[i] || hazeAt[i] >= 0) dots.push(i);
+	let texMax = 0;
+	for (const v of tex) if (v > texMax) texMax = v;
+	const live = dots.filter((i) => kind[i] & 2 && glow[i] * texMax * (1 + SURE) > thr[i]);
 	const shift = new Float64Array(nRing);
 	const top: number[] = [0, 0, 0];
 	const under: number[] = [0, 0, 0];
 
+	/** Brings dot `j` of the haze to how it is at `ms`, as it was at the last of its moments: whether it changed. */
+	const wisp = (j: number, ms: number) => {
+		const when = Math.floor((ms - due[j]) / GLOW.every) * GLOW.every + due[j];
+		if (seen[j] === when) return false;
+		seen[j] = when;
+		const p = hz[j];
+		const was = on[j];
+		on[j] = p.dens * (0.4 + 1.2 * noise(p.turn * GLOW.wisps + (when / GLOW.turn) * GLOW.wisps, p.rho * 2.2, GLOW.wisps, seed + 41)) > p.thr ? 1 : 0;
+		return on[j] !== was;
+	};
+	/** Puts dot `i` as it is at `ms` into `out`, the rings' `shift` worked out for `ms`. */
+	const put = (i: number, ms: number, out: Uint8ClampedArray) => {
+		const o = i * 4;
+		const k = kind[i];
+		// what lies under the hole's own dot: the shadow, which hides everything behind it, or a dot of the haze if one
+		// shows here now
+		let ha = 0;
+		const j = hazeAt[i];
+		if (k & 1) {
+			ha = 1;
+			under[0] = c.ground[0];
+			under[1] = c.ground[1];
+			under[2] = c.ground[2];
+		} else if (j >= 0) {
+			if (turns[j]) wisp(j, ms);
+			if (on[j]) {
+				ha = hzAlpha;
+				under[0] = hzColour[j * 3];
+				under[1] = hzColour[j * 3 + 1];
+				under[2] = hzColour[j * 3 + 2];
+			}
+		}
+		// the hole's own dot: the ring and the gas, which let a little of what is under them through
+		let ta = 0;
+		if (k & 4) {
+			if (AIR.ring > thr[i]) {
+				ta = AIR.alpha;
+				top[0] = colour[i * 3];
+				top[1] = colour[i * 3 + 1];
+				top[2] = colour[i * 3 + 2];
+			}
+		} else if (k & 2) {
+			const rr = ring[row[i]];
+			const p = at[i] + shift[row[i]];
+			const a = Math.floor(p);
+			const t = p - a;
+			const val = glow[i] * (tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t);
+			if (val > thr[i]) {
+				// fainter gas a dimmer shade, the hottest clumps whiter, both gently with the distance
+				const kk = 0.6 + 0.4 * Math.min(1, val);
+				const white = 0.5 * clamp01(val - 0.8);
+				for (let ch = 0; ch < 3; ch++) {
+					const v = colour[i * 3 + ch] + (ink[ch] - colour[i * 3 + ch]) * white;
+					top[ch] = c.ground[ch] + (v - c.ground[ch]) * kk;
+				}
+				ta = AIR.alpha;
+			}
+		}
+		const a = ta + ha * (1 - ta);
+		if (!a) {
+			// nothing here now: see-through, the same whatever was painted before
+			out[o] = c.ground[0];
+			out[o + 1] = c.ground[1];
+			out[o + 2] = c.ground[2];
+			out[o + 3] = 0;
+			return;
+		}
+		for (let ch = 0; ch < 3; ch++) out[o + ch] = (top[ch] * ta + under[ch] * ha * (1 - ta)) / a;
+		out[o + 3] = a * 255;
+	};
+
+	// Painting a moment later (less than `GLOW.every`) into the `out` it painted last, it puts only the dots that can
+	// have changed: the gas that can light, and the haze's dots whose moment came round since. Anything else (another
+	// `out`, time gone back, or a longer wait, as while the tab was hidden) puts every dot.
+	let last: Uint8ClampedArray | null = null;
+	let lastMs = 0;
 	const paint = (ms: number, out: Uint8ClampedArray) => {
 		for (let r = 0; r < nRing; r++) shift[r] = (ms * ring[r].turn * ring[r].around) / TAU;
-		for (const i of dots) {
-			const o = i * 4;
-			const k = kind[i];
-			// what lies under the hole's own dot: the shadow, which hides everything behind it, or a dot of the haze if
-			// one shows here now
-			let ha = 0;
-			const j = hazeAt[i];
-			if (k & 1) {
-				ha = 1;
-				under[0] = c.ground[0];
-				under[1] = c.ground[1];
-				under[2] = c.ground[2];
-			} else if (j >= 0) {
-				const when = Math.floor((ms - due[j]) / GLOW.every) * GLOW.every + due[j];
-				if (seen[j] !== when) {
-					const p = hz[j];
-					seen[j] = when;
-					on[j] = p.dens * (0.4 + 1.2 * noise(p.turn * GLOW.wisps + (when / GLOW.turn) * GLOW.wisps, p.rho * 2.2, GLOW.wisps, seed + 41)) > p.thr ? 1 : 0;
-				}
-				if (on[j]) {
-					ha = hzAlpha;
-					under[0] = hzColour[j * 3];
-					under[1] = hzColour[j * 3 + 1];
-					under[2] = hzColour[j * 3 + 2];
-				}
+		const step = ms - lastMs;
+		if (out !== last || !(step >= 0 && step < GLOW.every)) for (const i of dots) put(i, ms, out);
+		else {
+			// the runs from the last frame's moment in `GLOW.every` round to this one's, with one to spare either side
+			const from = ((((lastMs % GLOW.every) + GLOW.every) % GLOW.every) / GLOW.every) * BUCKETS;
+			const b0 = Math.floor(from) - 1;
+			const runs = Math.min(BUCKETS, Math.floor(from + (step / GLOW.every) * BUCKETS) - b0 + 2);
+			for (let k = 0; k < runs; k++) {
+				const b = (b0 + k + BUCKETS) % BUCKETS;
+				for (let q = first[b]; q < first[b + 1]; q++) if (wisp(byMoment[q], ms)) put(hzDot[byMoment[q]], ms, out);
 			}
-			// the hole's own dot: the ring and the gas, which let a little of what is under them through
-			let ta = 0;
-			if (k & 4) {
-				if (AIR.ring > thr[i]) {
-					ta = AIR.alpha;
-					top[0] = colour[i * 3];
-					top[1] = colour[i * 3 + 1];
-					top[2] = colour[i * 3 + 2];
-				}
-			} else if (k & 2) {
-				const rr = ring[row[i]];
-				const p = at[i] + shift[row[i]];
-				const a = Math.floor(p);
-				const t = p - a;
-				const val = glow[i] * (tex[rr.at + (a % rr.period)] * (1 - t) + tex[rr.at + ((a + 1) % rr.period)] * t);
-				if (val > thr[i]) {
-					// fainter gas a dimmer shade, the hottest clumps whiter, both gently with the distance
-					const kk = 0.6 + 0.4 * Math.min(1, val);
-					const white = 0.5 * clamp01(val - 0.8);
-					for (let ch = 0; ch < 3; ch++) {
-						const v = colour[i * 3 + ch] + (ink[ch] - colour[i * 3 + ch]) * white;
-						top[ch] = c.ground[ch] + (v - c.ground[ch]) * kk;
-					}
-					ta = AIR.alpha;
-				}
-			}
-			const a = ta + ha * (1 - ta);
-			if (!a) {
-				// nothing here now: see-through, the same whatever was painted before
-				out[o] = c.ground[0];
-				out[o + 1] = c.ground[1];
-				out[o + 2] = c.ground[2];
-				out[o + 3] = 0;
-				continue;
-			}
-			for (let ch = 0; ch < 3; ch++) out[o + ch] = (top[ch] * ta + under[ch] * ha * (1 - ta)) / a;
-			out[o + 3] = a * 255;
+			for (const i of live) put(i, ms, out);
 		}
+		last = out;
+		lastMs = ms;
 	};
 	return { w, h, cx, cy, paint };
 }

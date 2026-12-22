@@ -27,8 +27,9 @@
 	 * A course's settings: an index of sections on the left, only the one picked showing beside it (sections.ts; the
 	 * URL's hash names it, so a link can open any section). Every section is one form with one Save, so an edit in a
 	 * section you have moved away from is kept and saved with the rest; the index marks the sections with unsaved
-	 * edits. Who can see it, the look and this device save on their own as soon as they change (they say so); deleting
-	 * the course is the last section. The account lives on the profile page only.
+	 * edits. Who can see it and the appearance (the course's look, and this device's dots, glass, motion and unit page
+	 * layout) save on their own as soon as they change (they say so); deleting the course is the last section. The
+	 * account lives on the profile page only.
 	 */
 	const store = $derived(live.course(page.params.id ?? ''));
 	const g = $derived(store.graph.value!);
@@ -260,11 +261,64 @@
 					<SharingSettings {store} />
 				</fieldset>
 
-				<fieldset data-section="look" hidden={current !== 'look'}>
-					<legend>Look</legend>
+				<fieldset data-section="appearance" hidden={current !== 'appearance'}>
+					<legend>Appearance</legend>
 					<LookPicker small {looks} value={g.course.settings.look ?? 'app'} label="This course’s look" onpick={setLook} />
 					{#if lookError}<p class="dx-hint" role="alert">{lookError}</p>{/if}
 					<p class="dx-hint">This course’s colours, inside it and on its pane on Home. Saved as soon as you pick. The app’s look is in <a href="/profile#look">your profile</a>.</p>
+
+					<h3 class="sub">On this device</h3>
+					<div class="dx-field">
+						<span class="dx-label">Dots</span>
+						<Segmented options={dots} bind:value={theme.dots} onchange={() => theme.save()} label="Dot style" />
+						<span class="dx-hint">The dither’s grain, in the field and on what you point at. Saved on this computer.</span>
+					</div>
+					<div class="dx-field">
+						<span class="dx-label">Transparency</span>
+						<Slider
+							bind:value={() => theme.transparencyInUse, (v) => (theme.transparency = v)}
+							min={TRANSPARENCY.min}
+							max={TRANSPARENCY.max}
+							step={TRANSPARENCY.step}
+							mark={TRANSPARENCY.default}
+							label="Transparency"
+							format={(v) => `${v}%`}
+							onchange={() => theme.save()}
+						/>
+						<span class="dx-hint">How much of the sky shows through the panes and cards, from solid to clear. The notch is the usual. Until you move it, your system’s reduce transparency setting is followed.</span>
+					</div>
+					<div class="dx-field">
+						<span class="dx-label">Blur</span>
+						<Slider bind:value={theme.blur} min={BLUR.min} max={BLUR.max} step={BLUR.step} label="Blur" format={(v) => (v ? `${v}px` : 'Off')} onchange={() => theme.save()} />
+						<span class="dx-hint">How much the sky behind them is blurred, up to frosted. The map itself stays sharp.</span>
+					</div>
+					<Toggle
+						checked={theme.motion === 'reduce'}
+						label="Reduce motion"
+						hint="The sky holds still and dissolves become instant. Your system setting is followed either way."
+						onchange={(v) => {
+							theme.motion = v ? 'reduce' : 'system';
+							theme.save();
+						}}
+					/>
+					<Toggle
+						checked={theme.width === 'narrow'}
+						label="Narrow unit pages"
+						hint="A unit’s notes and cards in a centred column, easier to read on a wide screen."
+						onchange={(v) => {
+							theme.width = v ? 'narrow' : 'wide';
+							theme.save();
+						}}
+					/>
+					<Toggle
+						checked={theme.parts === 'left'}
+						label="Parts on the left"
+						hint="A unit’s parts listed down the empty margin beside its notes, not in a bar over them. Where there’s no room for the list, they stay on top."
+						onchange={(v) => {
+							theme.parts = v ? 'left' : 'top';
+							theme.save();
+						}}
+					/>
 				</fieldset>
 
 				<fieldset data-section="sessions" hidden={current !== 'sessions'}>
@@ -333,61 +387,6 @@
 						<span class="dx-hint">Used by every agent in this course: the builder, the tutor, quizzes and grading.</span>
 					</div>
 					<EffortSlider bind:value={s.effort} model={s.model} agent={live.agent.value} hint="The usual for this course; a chat, a quiz or a build can pick its own." />
-				</fieldset>
-
-				<fieldset data-section="device" hidden={current !== 'device'}>
-					<legend>This device</legend>
-					<div class="dx-field">
-						<span class="dx-label">Dots</span>
-						<Segmented options={dots} bind:value={theme.dots} onchange={() => theme.save()} label="Dot style" />
-						<span class="dx-hint">The dither’s grain, in the field and on what you point at. Saved on this computer.</span>
-					</div>
-					<div class="dx-field">
-						<span class="dx-label">Transparency</span>
-						<Slider
-							bind:value={() => theme.transparencyInUse, (v) => (theme.transparency = v)}
-							min={TRANSPARENCY.min}
-							max={TRANSPARENCY.max}
-							step={TRANSPARENCY.step}
-							mark={TRANSPARENCY.default}
-							label="Transparency"
-							format={(v) => `${v}%`}
-							onchange={() => theme.save()}
-						/>
-						<span class="dx-hint">How much of the sky shows through the panes and cards, from solid to clear. The notch is the usual. Until you move it, your system’s reduce transparency setting is followed.</span>
-					</div>
-					<div class="dx-field">
-						<span class="dx-label">Blur</span>
-						<Slider bind:value={theme.blur} min={BLUR.min} max={BLUR.max} step={BLUR.step} label="Blur" format={(v) => (v ? `${v}px` : 'Off')} onchange={() => theme.save()} />
-						<span class="dx-hint">How much the sky behind them is blurred, up to frosted. The map itself stays sharp.</span>
-					</div>
-					<Toggle
-						checked={theme.motion === 'reduce'}
-						label="Reduce motion"
-						hint="The sky holds still and dissolves become instant. Your system setting is followed either way."
-						onchange={(v) => {
-							theme.motion = v ? 'reduce' : 'system';
-							theme.save();
-						}}
-					/>
-					<Toggle
-						checked={theme.width === 'narrow'}
-						label="Narrow unit pages"
-						hint="A unit’s notes and cards in a centred column, easier to read on a wide screen."
-						onchange={(v) => {
-							theme.width = v ? 'narrow' : 'wide';
-							theme.save();
-						}}
-					/>
-					<Toggle
-						checked={theme.parts === 'left'}
-						label="Parts on the left"
-						hint="A unit’s parts listed down the empty margin beside its notes, not in a bar over them. Where there’s no room for the list, they stay on top."
-						onchange={(v) => {
-							theme.parts = v ? 'left' : 'top';
-							theme.save();
-						}}
-					/>
 				</fieldset>
 
 				{#if SECTIONS.find((sec) => sec.id === current)?.save || dirty || error}
@@ -505,6 +504,15 @@
 	/* a notch up from the app's small type: field names, hints (kept to a readable line), switch labels */
 	.panel :global(.dx-label) {
 		font-size: 12.5px;
+	}
+	/* a part of a section, under its name */
+	.sub {
+		margin: 18px 0 0;
+		font-family: var(--dx-pixel);
+		font-size: 17px;
+		font-weight: 400;
+		line-height: 1.2;
+		color: var(--dx-ink);
 	}
 	.panel :global(.dx-hint) {
 		font-size: 13.5px;

@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
+
+use crate::platform;
 
 /// The largest reassembled frame accepted (the server's advertised limit).
 const MAX_REASSEMBLED: usize = 64 * 1024 * 1024;
@@ -287,7 +289,7 @@ impl Omp {
         spec: Spawn,
         running: Arc<AtomicU32>,
     ) -> Result<(Arc<Omp>, mpsc::UnboundedReceiver<Value>), String> {
-        let mut child = Command::new(&spec.program)
+        let mut child = platform::command(&spec.program)
             .args(&spec.args)
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())

@@ -13,11 +13,10 @@ use std::time::Duration;
 
 use contract::{Id, Source, SourceKind};
 use cram_core::pagemap::{self, Method, PageMap};
-use tokio::process::Command;
 
-use crate::agent::is_executable;
 use crate::app::{AppRef, now_ms};
 use crate::db;
+use crate::platform::{command, find_program};
 
 /// The longest a whole book's text may take to extract.
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -96,8 +95,7 @@ pub(crate) fn tool(var: &str, name: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(var).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| is_executable(p))
+    find_program(&std::env::var_os("PATH")?, &[name])
 }
 
 pub(crate) async fn run(
@@ -106,7 +104,7 @@ pub(crate) async fn run(
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
     let what = bin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let child = Command::new(bin)
+    let child = command(bin)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -124,7 +122,8 @@ pub(crate) async fn run(
 async fn extract(path: &str) -> Result<String, String> {
     let bin = tool("PDFTOTEXT_BIN", "pdftotext").ok_or(
         "CRAM reads PDF pages with poppler's pdftotext, which isn't installed (Nix: `nix profile install \
-         nixpkgs#poppler-utils`; Homebrew: `brew install poppler`).",
+         nixpkgs#poppler-utils`; Homebrew: `brew install poppler`; Windows: `winget install oschwartz10612.Poppler`, \
+         then restart CRAM).",
     )?;
     let out = run(&bin, &["-enc".as_ref(), "UTF-8".as_ref(), path.as_ref(), "-".as_ref()], EXTRACT_TIMEOUT).await?;
     if !out.status.success() {

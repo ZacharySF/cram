@@ -2,7 +2,6 @@
 //! deliver `submit_titles` calls from a file): applied when they follow the rule, refused and left as they were when
 //! not, and never asked twice.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,6 +15,7 @@ use super::*;
 use crate::agent::Agents;
 use crate::app::{App, Snapshot, new_id, now_ms};
 use crate::db::{self, Db};
+use crate::platform::tests::stand_in;
 use crate::priming;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
@@ -56,9 +56,7 @@ fn stubbed(tag: &str) -> (Arc<App>, PathBuf) {
     std::fs::create_dir_all(data.join("courses")).expect("data dir");
     let bin = data.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
-    let omp = bin.join("omp");
-    std::fs::write(&omp, STUB).expect("stub");
-    std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let omp = stand_in(&bin, "omp", STUB);
     let (events, _) = broadcast::channel(256);
     let app = Arc::new(App {
         db: Db::open(&data.join("cram.db")).expect("db"),

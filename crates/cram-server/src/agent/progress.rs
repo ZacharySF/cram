@@ -58,7 +58,7 @@ fn step(v: &Value) -> String {
     match str_at(v, "/toolName") {
         "read" => {
             let path = str_at(args, "/path");
-            let file = path.rsplit('/').next().unwrap_or(path);
+            let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
             if file.is_empty() { "Reading a file".to_owned() } else { format!("Reading {file}") }
         }
         "web_search" => format!("Searching the web for “{}”", str_at(args, "/query")),
@@ -281,6 +281,13 @@ mod tests {
             ],
             "a key split across deltas counts once; nothing counts once the call has ended"
         );
+    }
+
+    #[test]
+    fn a_file_being_read_is_named_without_its_folders() {
+        for path in ["/books/notes.md", r"C:\Users\me\books\notes.md"] {
+            assert_eq!(step(&json!({ "toolName": "read", "args": { "path": path } })), "Reading notes.md");
+        }
     }
 
     #[test]

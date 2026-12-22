@@ -552,7 +552,7 @@ fn builtin_summary(name: &str, args: &Value) -> String {
     match name {
         "read" => {
             let path = s("path");
-            let short = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            let short = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             format!("Read {}", if short.is_empty() { "a file".to_owned() } else { short })
         }
         "web_search" => format!("Searched the web for “{}”", s("query")),
@@ -1749,6 +1749,13 @@ mod tests {
             together: Default::default(),
             auth: Default::default(),
         })
+    }
+
+    #[test]
+    fn a_file_the_agent_read_is_named_without_its_folders() {
+        for path in ["/home/me/books/stewart.pdf:50-60", r"C:\Users\me\books\stewart.pdf:50-60"] {
+            assert_eq!(builtin_summary("read", &serde_json::json!({ "path": path })), "Read stewart.pdf:50-60");
+        }
     }
 
     #[tokio::test]

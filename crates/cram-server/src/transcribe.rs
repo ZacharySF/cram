@@ -25,8 +25,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-use crate::agent::is_executable;
 use crate::error::{ApiErr, ApiResult};
+use crate::platform::{command, find_program};
 
 /// A request body's most: 20 s of opus is ~100 KB; even uncompressed audio from a WebKit recorder fits.
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -81,8 +81,7 @@ impl Lookup {
     }
 
     fn on_path(&self, names: &[&str]) -> Option<PathBuf> {
-        let path = self.path.as_ref()?;
-        std::env::split_paths(path).flat_map(|dir| names.iter().map(move |n| dir.join(n))).find(|p| is_executable(p))
+        find_program(self.path.as_ref()?, names)
     }
 }
 
@@ -104,8 +103,8 @@ impl Tools {
             let nix: Vec<String> = pkgs.split(' ').map(|p| format!("nixpkgs#{p}")).collect();
             ApiErr::unavailable(format!(
                 "Voice in this browser needs whisper.cpp and ffmpeg on this computer, and {what} installed. Install \
-                 what's missing (Nix: `nix profile install {}`; Homebrew: `brew install {pkgs}`; or your \
-                 distribution's packages), or set {var}, then tap the mic again. Type meanwhile.",
+                 what's missing (Nix: `nix profile install {}`; Homebrew: `brew install {pkgs}`; Windows: see CRAM's \
+                 README; or your distribution's packages), or set {var}, then tap the mic again. Type meanwhile.",
                 nix.join(" ")
             ))
         };
@@ -318,7 +317,7 @@ async fn hear(tools: &Tools, model: &Model, dir: &Path, audio: &[u8]) -> ApiResu
     let input = dir.join("take");
     let wav = dir.join("take.wav");
     tokio::fs::write(&input, audio).await.map_err(|e| ApiErr::internal(e.to_string()))?;
-    let mut convert = Command::new(&tools.ffmpeg);
+    let mut convert = command(&tools.ffmpeg);
     convert.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&input);
     convert.args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"]).arg(&wav);
     let out = run(convert, CONVERT_TIMEOUT, "ffmpeg").await?;
@@ -329,7 +328,7 @@ async fn hear(tools: &Tools, model: &Model, dir: &Path, audio: &[u8]) -> ApiResu
     if size < MIN_WAV_BYTES {
         return Ok(String::new());
     }
-    let mut whisper = Command::new(&tools.whisper);
+    let mut whisper = command(&tools.whisper);
     whisper.arg("-m").arg(&model.path).arg("-f").arg(&wav).args(["-nt", "-np", "-l", model.language()]);
     let out = run(whisper, HEAR_TIMEOUT, "whisper.cpp").await?;
     if !out.status.success() {

@@ -133,7 +133,7 @@ async fn spawn_mock() -> (Mock, String) {
 pub(crate) fn app(base: &str, tag: &str) -> Arc<App> {
     let data = std::env::temp_dir().join(format!("cram-share-{tag}-{}", new_id()));
     std::fs::create_dir_all(data.join("courses")).expect("data dir");
-    let data = std::fs::canonicalize(&data).expect("canonical");
+    let data = dunce::canonicalize(&data).expect("canonical");
     let (events, _) = broadcast::channel(64);
     Arc::new(App {
         db: Db::open(&data.join("cram.db")).expect("db"),

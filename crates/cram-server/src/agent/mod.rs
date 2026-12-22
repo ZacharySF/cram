@@ -18,6 +18,7 @@ use contract::{AgentInfo, Course, Effort, ProgressLine};
 use serde_json::{Value, json};
 
 use crate::app::AppRef;
+use crate::platform::find_program;
 use rpc::{Omp, Spawn};
 use workers::Worker;
 
@@ -48,13 +49,7 @@ pub fn find_omp() -> Option<PathBuf> {
     if let Some(bin) = std::env::var_os("OMP_BIN").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(bin));
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join("omp")).find(|p| is_executable(p))
-}
-
-pub(crate) fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    find_program(&std::env::var_os("PATH")?, &["omp"])
 }
 
 impl Agents {
@@ -296,7 +291,6 @@ fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     use contract::{ChatRole, Effort, NewChat, NewCourse};
@@ -307,6 +301,7 @@ mod tests {
     use crate::agent::prompts::Prompt;
     use crate::app::App;
     use crate::db::Db;
+    use crate::platform::tests::stand_in;
     use crate::share::Imports;
     use crate::share_client::ShareClient;
 
@@ -315,9 +310,7 @@ mod tests {
         let data = std::env::temp_dir().join(format!("cram-thinking-{}", crate::app::new_id()));
         std::fs::create_dir_all(data.join("courses")).expect("data dir");
         let record = data.join("args.txt");
-        let omp = data.join("omp");
-        std::fs::write(&omp, format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", record.display())).expect("omp");
-        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let omp = stand_in(&data, "omp", &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", record.display()));
         let (events, _) = broadcast::channel(256);
         let app = Arc::new(App {
             db: Db::open(&data.join("cram.db")).expect("db"),

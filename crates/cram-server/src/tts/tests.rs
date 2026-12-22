@@ -1,14 +1,13 @@
 //! Finding Piper and a voice, the command line and the cache against a stand-in Piper, the route's refusals, and a
 //! real Piper when one is installed (`PIPER_BIN` or `piper` on PATH, and `CRAM_VOICE`).
 
-use std::os::unix::fs::PermissionsExt;
-
 use contract::ApiError;
 use reqwest::StatusCode;
 
 use super::*;
 use crate::app::new_id;
 use crate::guard::tests::serve;
+use crate::platform::tests::stand_in;
 use crate::share::tests::app;
 
 /// A Piper that logs its arguments and what it was told, and writes a tiny WAV-shaped clip where it is asked to.
@@ -26,10 +25,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn stub(dir: &Path, script: &str) -> PathBuf {
-    let bin = dir.join("piper");
-    std::fs::write(&bin, script).expect("stub");
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    bin
+    stand_in(dir, "piper", script)
 }
 
 fn voice(dir: &Path, name: &str) -> PathBuf {
@@ -71,7 +67,8 @@ async fn piper_is_found_on_path_with_the_first_voice_and_said_once_per_text() {
     let amy = voice(&voices, "b-amy");
     voice(&voices, "c-lessac");
     std::fs::write(voices.join("a-half.onnx"), b"no config beside it").expect("half");
-    let look = Lookup { path: Some(OsString::from(format!("/nonexistent:{}", dir.display()))), ..Lookup::default() };
+    let path = std::env::join_paths([Path::new("/nonexistent"), &dir]).expect("a PATH");
+    let look = Lookup { path: Some(path), ..Lookup::default() };
 
     let wav = speak(&dir, &look, "  Hello,\n  cat!  ").await.expect("said");
     assert!(wav.starts_with(b"RIFF"));

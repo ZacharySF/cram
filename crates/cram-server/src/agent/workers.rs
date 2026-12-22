@@ -1575,6 +1575,7 @@ mod tests {
     use crate::agent::Agents;
     use crate::app::App;
     use crate::db::Db;
+    use crate::platform::tests::stand_in;
     use crate::share::Imports;
     use crate::share_client::ShareClient;
 
@@ -2143,9 +2144,7 @@ while IFS= read -r line; do
 done
 "#
         );
-        let omp = dir.join("omp");
-        std::fs::write(&omp, script).expect("omp");
-        std::fs::set_permissions(&omp, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
+        let omp = stand_in(&dir, "omp", &script);
         let spec = |_: &Path| Ok(Spawn { program: omp.clone(), args: Vec::new(), cwd: dir.clone() });
         Worker::launch(
             app,

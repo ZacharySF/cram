@@ -16,6 +16,7 @@ use crate::app::{AppRef, new_id, now_ms};
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::ops::{default_settings, link_source};
+use crate::platform;
 
 /// The longest name the topic gets as the course and unit title; the whole topic stays in the unit's summary.
 const TITLE_CHARS: usize = 60;
@@ -99,7 +100,7 @@ pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> Ap
             {
                 tracing::warn!("removing a quick cram that didn't finish: {e}");
             }
-            let _ = tokio::fs::remove_dir_all(app.course_dir(&course.id)).await;
+            platform::remove_dir(&app.course_dir(&course.id)).await;
             app.emit(Event::CourseChanged { course_id: course.id.clone() });
             Err(e)
         }
@@ -128,7 +129,7 @@ async fn make(
             course_id: course.id.clone(),
             kind: guess_kind(&f.name, f.bytes),
             name: f.name,
-            path: std::fs::canonicalize(&to).unwrap_or(to).display().to_string(),
+            path: dunce::canonicalize(&to).unwrap_or(to).display().to_string(),
             bytes: f.bytes,
             added_at: course.created_at,
             accepted: true,

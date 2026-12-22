@@ -18,6 +18,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::{ApiErr, ApiResult};
 use crate::links;
+use crate::platform;
 
 /// More entries than any real course could need (one per chat and source file plus the JSON).
 const MAX_ENTRIES: usize = 20_000;
@@ -373,10 +374,10 @@ pub fn extract_sources(
             check_path(entry_name)?;
             let mut entry = zip.by_name(entry_name).map_err(damaged)?;
             let file_name = entry_name.rsplit('/').next().map(entry_file_name).unwrap_or_else(|| "file".to_owned());
-            let (path, mut file) = create_unique(dir, &file_name)?;
+            let (path, mut file) = create_unique(dir, &platform::file_name(file_name))?;
             let before = budget;
             // Record first so a failure below removes the partial file too.
-            let abs = std::fs::canonicalize(&path).unwrap_or(path).display().to_string();
+            let abs = dunce::canonicalize(&path).unwrap_or(path).display().to_string();
             out.insert(key.clone(), (abs, 0));
             read_capped(&mut entry, &mut budget, &mut file)?;
             file.flush()?;
@@ -543,6 +544,23 @@ mod tests {
         // A second extraction never overwrites.
         let again = extract_sources(&cram, &un.files, &out).expect("extracted again");
         assert!(again["s1"].0.ends_with("notes (2).txt"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Courses come from other people's computers, with names this one may not be able to keep.
+    #[test]
+    fn a_file_named_on_another_system_is_extracted_whole() {
+        let dir = temp_dir("names");
+        let cram = dir.join("x.cram");
+        let entry = "sources/s1/Lecture 3: limits?.pdf";
+        std::fs::write(&cram, raw_zip(&[(entry, b"hello")])).expect("cram");
+        let out = dir.join("out");
+        let wanted = HashMap::from([("s1".to_owned(), entry.to_owned())]);
+        let got = extract_sources(&cram, &wanted, &out).expect("extracted");
+        let path = Path::new(&got["s1"].0);
+        assert_eq!(std::fs::read(path).expect("file"), b"hello");
+        let kept: Vec<PathBuf> = std::fs::read_dir(&out).expect("out").map(|e| e.expect("entry").path()).collect();
+        assert_eq!(kept, [path], "one file, under the path CRAM remembers");
         std::fs::remove_dir_all(dir).ok();
     }
 

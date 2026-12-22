@@ -2,7 +2,6 @@
 //! calls from a file, in order across processes, and keeping each system prompt it is started with), a book whose
 //! page map and pages are already cached, the routes, the states a card goes through, and where the card reaches.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +14,7 @@ use super::*;
 use crate::agent::Agents;
 use crate::app::{App, new_id, now_ms};
 use crate::db::Db;
+use crate::platform::tests::stand_in;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
 
@@ -94,9 +94,7 @@ fn stubbed(tag: &str) -> (Arc<App>, PathBuf) {
     let data = std::env::temp_dir().join(format!("cram-voice-{tag}-{}", new_id()));
     let bin = data.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
-    let omp = bin.join("omp");
-    std::fs::write(&omp, STUB).expect("stub");
-    std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let omp = stand_in(&bin, "omp", STUB);
     (app(Some(omp), data), bin)
 }
 

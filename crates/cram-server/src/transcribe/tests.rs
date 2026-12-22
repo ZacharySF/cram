@@ -2,8 +2,6 @@
 //! prints, fetching the model from a stand-in server, the route's refusals, and a real whisper.cpp when one is
 //! installed with a model (`CRAM_WHISPER_MODEL` naming a file).
 
-use std::os::unix::fs::PermissionsExt;
-
 use axum::Router;
 use axum::routing::get;
 use contract::{ApiError, TranscriberState};
@@ -12,6 +10,7 @@ use reqwest::StatusCode;
 use super::*;
 use crate::app::new_id;
 use crate::guard::tests::serve;
+use crate::platform::tests::stand_in as stub;
 use crate::share::tests::app;
 
 /// An ffmpeg that logs its arguments and writes a second of silent 16 kHz audio (32 000 bytes after a header) as
@@ -38,13 +37,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-fn stub(dir: &Path, name: &str, script: &str) -> PathBuf {
-    let bin = dir.join(name);
-    std::fs::write(&bin, script).expect("stub");
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    bin
-}
-
 /// A model file whisper.cpp would load: it starts with ggml's magic.
 fn model(data: &Path, name: &str) -> PathBuf {
     let dir = data.join("models");
@@ -58,7 +50,8 @@ fn model(data: &Path, name: &str) -> PathBuf {
 fn on_path(dir: &Path) -> Lookup {
     stub(dir, "ffmpeg", FFMPEG);
     stub(dir, "whisper-cli", WHISPER);
-    Lookup { path: Some(OsString::from(format!("/nonexistent:{}", dir.display()))), ..Lookup::default() }
+    let path = std::env::join_paths([Path::new("/nonexistent"), dir]).expect("a PATH");
+    Lookup { path: Some(path), ..Lookup::default() }
 }
 
 #[test]
@@ -91,8 +84,9 @@ fn the_model_is_base_en_or_the_one_named() {
     assert_eq!(named("medium.en").expect("medium").name, "ggml-medium.en.bin");
 
     // a path is used as it is, never downloaded
-    let file = named("/opt/models/my-model.bin").expect("a path");
-    assert_eq!((file.path.as_path(), file.url.as_deref()), (Path::new("/opt/models/my-model.bin"), None));
+    let own = std::env::temp_dir().join("my-model.bin");
+    let file = named(&own.display().to_string()).expect("a path");
+    assert_eq!((file.path, file.url), (own, None));
 
     for bad in ["../x", "a b", "x?y", ""] {
         let err = named(bad).expect_err(bad);

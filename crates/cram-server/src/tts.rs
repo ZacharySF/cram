@@ -18,11 +18,10 @@ use std::time::Duration;
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-use crate::agent::is_executable;
 use crate::error::{ApiErr, ApiResult};
+use crate::platform::{command, find_program};
 
 /// A few paragraphs; the tutor's messages are shorter than this once their maths and code are taken out.
 pub const MAX_CHARS: usize = 2000;
@@ -68,10 +67,7 @@ pub struct Piper {
 impl Piper {
     /// Piper and a voice, or a 503 saying which is missing and where to put it.
     pub fn find(look: &Lookup, data: &Path) -> ApiResult<Piper> {
-        let on_path = || {
-            let path = look.path.as_ref()?;
-            std::env::split_paths(path).map(|dir| dir.join("piper")).find(|p| is_executable(p))
-        };
+        let on_path = || find_program(look.path.as_ref()?, &["piper"]);
         let bin = look.bin.clone().or_else(on_path).ok_or_else(|| {
             ApiErr::unavailable(
                 "Piper isn't installed, so the cat can't speak in a real voice. Put `piper` on PATH or set PIPER_BIN.",
@@ -109,7 +105,7 @@ impl Piper {
     }
 
     async fn say_into(&self, text: &str, wav: &Path) -> ApiResult<Bytes> {
-        let mut child = Command::new(&self.bin)
+        let mut child = command(&self.bin)
             .arg("--model")
             .arg(&self.model)
             .arg("--output_file")

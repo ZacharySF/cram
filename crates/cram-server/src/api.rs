@@ -23,13 +23,14 @@ use tokio::io::AsyncWriteExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::account;
-use crate::agent::{chat, workers};
+use crate::agent::{chat, connect, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::bundle;
 use crate::db;
 use crate::error::{ApiErr, ApiResult};
 use crate::guard::{self, Guard};
 use crate::learning;
+use crate::platform;
 use crate::priming;
 use crate::share;
 use crate::{chat_images, lab, notes, pagemap, quick, scheduler, sheet};
@@ -41,6 +42,9 @@ type J<T> = ApiResult<Json<T>>;
 pub fn router(app: AppRef, guard: Guard) -> Router {
     let api = Router::new()
         .route("/agent", get(agent))
+        .route("/agent/key", post(agent_key))
+        .route("/agent/sign-in", post(agent_sign_in))
+        .route("/agent/signed-in", post(agent_signed_in))
         .route("/courses", get(courses).post(create_course))
         .route("/courses/{id}", patch(patch_course).delete(delete_course))
         .route("/quick", post(create_quick).layer(DefaultBodyLimit::disable()))
@@ -179,6 +183,19 @@ async fn agent(State(app): S) -> Json<AgentInfo> {
     Json(app.agents.info(&app).await)
 }
 
+async fn agent_key(State(app): S, Json(b): Json<AgentKey>) -> J<AgentInfo> {
+    Ok(Json(connect::use_key(&app, &b.key).await?))
+}
+
+async fn agent_sign_in(State(app): S, Json(b): Json<AgentSignIn>) -> ApiResult<StatusCode> {
+    connect::sign_in(&app, b.account)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn agent_signed_in(State(app): S, Json(b): Json<AgentSignIn>) -> Json<AgentInfo> {
+    Json(connect::check(&app, b.account).await)
+}
+
 async fn courses(State(app): S) -> J<Vec<Course>> {
     Ok(Json(
         app.db
@@ -225,11 +242,7 @@ async fn create_quick(State(app): S, mut form: Multipart) -> J<QuickCram> {
         quick::create(&app, input, files).await
     }
     .await;
-    if let Err(e) = tokio::fs::remove_dir_all(&dir).await
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!("removing {}: {e}", dir.display());
-    }
+    platform::remove_dir(&dir).await;
     Ok(Json(made?))
 }
 
@@ -263,12 +276,7 @@ async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
         app.agents.stop_writing(&q.id);
         app.agents.progress_clear(&q.id);
     }
-    let dir = app.course_dir(&id);
-    if let Err(e) = tokio::fs::remove_dir_all(&dir).await
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!("removing {}: {e}", dir.display());
-    }
+    platform::remove_dir(&app.course_dir(&id)).await;
     app.emit(Event::CourseChanged { course_id: id });
     Ok(StatusCode::NO_CONTENT)
 }
@@ -303,7 +311,7 @@ fn safe_name(raw: Option<&str>) -> String {
     let base = raw.unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
     let clean: String =
         base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_owned();
-    if clean.is_empty() { "upload".to_owned() } else { clean }
+    if clean.is_empty() { "upload".to_owned() } else { platform::file_name(clean) }
 }
 
 /// Creates `dir/name`, or `name (2).ext`, … when taken.
@@ -384,7 +392,7 @@ async fn upload(State(app): S, Path(course_id): Path<String>, mut form: Multipar
             course_id: course_id.clone(),
             kind: kind.unwrap_or_else(|| guess_kind(&name, bytes)),
             name,
-            path: std::fs::canonicalize(&path).unwrap_or(path).display().to_string(),
+            path: dunce::canonicalize(&path).unwrap_or(path).display().to_string(),
             bytes,
             added_at: now,
             accepted: true,
@@ -1340,6 +1348,43 @@ mod tests {
         assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
         let info: BuildInfo = res.json().await.expect("BuildInfo");
         assert_eq!(info.build, build_id());
+        std::fs::remove_dir_all(&app.data).ok();
+    }
+
+    /// The path is what agents, pdftotext and qpdf are given, so it must be one other programs can open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_upload_is_kept_whole_under_a_path_other_programs_can_open() {
+        let app = crate::share::tests::app("http://127.0.0.1:9", "api-upload");
+        let course = app
+            .create_course(NewCourse {
+                title: "Calculus".into(),
+                subject: String::new(),
+                exam_at: None,
+                exam_label: String::new(),
+                settings: None,
+                visibility: None,
+            })
+            .await
+            .expect("course");
+        let (base, client) = crate::guard::tests::serve(&app).await;
+        // a phone's file name, uploaded to CRAM on any computer
+        let body = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"Week 3: limits?.txt\"\r\n\r\n\
+                    lim x\r\n--x--\r\n";
+        let res = client
+            .build()
+            .expect("client")
+            .post(format!("{base}/api/courses/{}/sources", course.id))
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=x")
+            .body(body)
+            .send()
+            .await
+            .expect("post");
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let kept: Vec<Source> = res.json().await.expect("sources");
+        let path = FsPath::new(&kept[0].path);
+        assert_eq!(std::fs::read(path).expect("file"), b"lim x");
+        assert_eq!(path.parent(), Some(app.sources_dir(&course.id).as_path()));
+        assert!(!kept[0].path.starts_with(r"\\?\"), "{}", kept[0].path);
         std::fs::remove_dir_all(&app.data).ok();
     }
 

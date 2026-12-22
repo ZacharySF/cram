@@ -1,6 +1,7 @@
 //! omp agents: the process registry, detection, chat sessions, host tools and workers.
 
 pub mod chat;
+pub mod connect;
 pub mod lesson;
 pub mod progress;
 pub mod prompts;
@@ -14,10 +15,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use contract::{AgentInfo, Course, Effort, ProgressLine};
+use contract::{AgentInfo, Course, Effort, Event, ProgressLine};
 use serde_json::{Value, json};
 
 use crate::app::AppRef;
+use crate::platform::find_program;
 use rpc::{Omp, Spawn};
 use workers::Worker;
 
@@ -25,9 +27,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Why the agents are off, when it is that nobody has connected an AI account yet.
+pub const NO_ACCOUNT: &str = "No AI account is connected yet.";
+/// Why the agents are off, when there is no agent program at all (the desktop app comes with one).
+pub const NOT_INSTALLED: &str = "The program that runs CRAM's agents, omp, isn't on this computer.";
+
 pub struct Agents {
     program: Option<PathBuf>,
-    info: tokio::sync::OnceCell<AgentInfo>,
+    /// What the last detection found; `detecting` is held while one runs.
+    info: Mutex<Option<AgentInfo>>,
+    detecting: tokio::sync::Mutex<()>,
+    /// Goes up when another AI account may be in use: a process keeps the one it started with.
+    account: AtomicU32,
     running: Arc<AtomicU32>,
     pub(crate) pool: Mutex<HashMap<String, Arc<chat::Live>>>,
     pub(crate) spawn_lock: tokio::sync::Mutex<()>,
@@ -48,13 +59,7 @@ pub fn find_omp() -> Option<PathBuf> {
     if let Some(bin) = std::env::var_os("OMP_BIN").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(bin));
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join("omp")).find(|p| is_executable(p))
-}
-
-pub(crate) fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    find_program(&std::env::var_os("PATH")?, &["omp"])
 }
 
 impl Agents {
@@ -62,7 +67,9 @@ impl Agents {
     pub fn new(program: Option<PathBuf>) -> Agents {
         Agents {
             program,
-            info: tokio::sync::OnceCell::new(),
+            info: Mutex::default(),
+            detecting: tokio::sync::Mutex::default(),
+            account: AtomicU32::new(0),
             running: Arc::default(),
             pool: Mutex::default(),
             spawn_lock: tokio::sync::Mutex::new(()),
@@ -85,35 +92,76 @@ impl Agents {
         procs.push(Arc::downgrade(omp));
     }
 
-    /// Detection runs once (the first caller waits for it); `running` is live.
+    /// Detection runs once (the first caller waits for it), and again when asked to [`Agents::look_again`]; `running`
+    /// is live.
     pub async fn info(&self, app: &AppRef) -> AgentInfo {
-        let mut info = self.info.get_or_init(|| self.detect(app)).await.clone();
-        info.running = self.running.load(Ordering::SeqCst);
+        let _detecting = self.detecting.lock().await;
+        let known = lock(&self.info).clone();
+        let info = match known {
+            Some(info) => info,
+            None => self.detect_now(app).await,
+        };
+        AgentInfo { running: self.running.load(Ordering::SeqCst), ..info }
+    }
+
+    /// Which account agents started now run on: a process from before it changed is not kept for another turn.
+    pub fn account(&self) -> u32 {
+        self.account.load(Ordering::SeqCst)
+    }
+
+    /// Detects again, after an account may have been connected, and tells every open page.
+    pub async fn look_again(&self, app: &AppRef) -> AgentInfo {
+        let info = self.detect_again(app).await;
+        app.emit(Event::AgentChanged);
+        info
+    }
+
+    async fn detect_again(&self, app: &AppRef) -> AgentInfo {
+        self.account.fetch_add(1, Ordering::SeqCst);
+        let _detecting = self.detecting.lock().await;
+        self.detect_now(app).await
+    }
+
+    async fn detect_now(&self, app: &AppRef) -> AgentInfo {
+        let info = self.detect(app).await;
+        *lock(&self.info) = Some(info.clone());
         info
     }
 
     async fn detect(&self, app: &AppRef) -> AgentInfo {
         let unavailable = |error: String| AgentInfo {
             available: false,
+            installed: self.program.is_some(),
             version: String::new(),
+            model: String::new(),
             models: Vec::new(),
             no_thinking: Vec::new(),
             running: 0,
             error,
         };
         let Some(program) = self.program.clone() else {
-            return unavailable("omp is not on PATH. Install omp (or set OMP_BIN) to use the agents.".to_owned());
+            return unavailable(NOT_INSTALLED.to_owned());
         };
         let spec = Spawn {
             program,
-            args: base_args(&app.data, true).into_iter().chain(["--tools".to_owned(), "read".to_owned()]).collect(),
+            args: base_args(app, &app.data, true)
+                .into_iter()
+                .chain(["--tools".to_owned(), "read".to_owned()])
+                .collect(),
             cwd: app.data.clone(),
         };
         let (omp, _rx) = match Omp::spawn(spec, self.running()).await {
             Ok(x) => x,
+            // with no account it says how to log in, or which API keys it takes, and stops
+            Err(e) if e.contains("/login") || e.contains("API key") => {
+                tracing::info!("{e}");
+                return unavailable(NO_ACCOUNT.to_owned());
+            }
             Err(e) => return unavailable(e),
         };
         let version = omp.ready.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let state = omp.request("get_state", json!({}), Duration::from_secs(30)).await.unwrap_or_default();
+        let model = state.get("model").and_then(model_name).unwrap_or_default();
         let models = omp.request("get_available_models", json!({}), Duration::from_secs(90)).await;
         omp.close();
         // (name, can think harder): omp's `reasoning` flag on each model.
@@ -124,32 +172,23 @@ impl Agents {
                     .map(|a| {
                         a.iter()
                             .filter_map(|m| {
-                                let id = m.get("id").and_then(Value::as_str)?;
-                                let name = match m.get("provider").and_then(Value::as_str) {
-                                    Some(p) => format!("{p}/{id}"),
-                                    None => id.to_owned(),
-                                };
-                                Some((name, m.get("reasoning").and_then(Value::as_bool).unwrap_or(true)))
+                                Some((model_name(m)?, m.get("reasoning").and_then(Value::as_bool).unwrap_or(true)))
                             })
                             .collect()
                     })
                     .unwrap_or_default()
             }
             Err(e) => {
-                return AgentInfo { version, ..unavailable(format!("omp started but could not list models: {e}")) };
+                return AgentInfo { version, ..unavailable(format!("The agents couldn't list their models: {e}")) };
             }
         };
         let no_thinking = listed.iter().filter(|(_, thinks)| !thinks).map(|(n, _)| n.clone()).collect();
         let models: Vec<String> = listed.into_iter().map(|(n, _)| n).collect();
         if models.is_empty() {
-            return AgentInfo {
-                version,
-                ..unavailable(
-                    "omp has no usable model. Run omp once in a terminal to sign in to a provider.".to_owned(),
-                )
-            };
+            return AgentInfo { version, ..unavailable(NO_ACCOUNT.to_owned()) };
         }
-        AgentInfo { available: true, version, models, no_thinking, running: 0, error: String::new() }
+        let error = String::new();
+        AgentInfo { available: true, installed: true, version, model, models, no_thinking, running: 0, error }
     }
 
     /// The omp command line for a chat (`no_session` false) or a worker.
@@ -162,9 +201,9 @@ impl Agents {
         no_session: bool,
         effort: Effort,
     ) -> Result<Spawn, String> {
-        let program = self.program.clone().ok_or("omp is not on PATH.")?;
+        let program = self.program.clone().ok_or(NOT_INSTALLED)?;
         let dir = app.course_dir(&course.id);
-        let mut args = base_args(&dir, no_session);
+        let mut args = base_args(app, &dir, no_session);
         if !no_session {
             args.push("--session-dir".to_owned());
             args.push(app.chats_dir(&course.id).display().to_string());
@@ -173,9 +212,9 @@ impl Agents {
         args.push(if no_session { "read" } else { "read,web_search" }.to_owned());
         args.push("--system-prompt".to_owned());
         args.push(prompt_file.display().to_string());
-        if !course.settings.model.trim().is_empty() {
+        if let Some(model) = self.model(app, course.settings.model.trim()) {
             args.push("--model".to_owned());
-            args.push(course.settings.model.trim().to_owned());
+            args.push(model);
         }
         args.push("--thinking".to_owned());
         args.push(effort.omp_level().to_owned());
@@ -186,12 +225,23 @@ impl Agents {
         Ok(Spawn { program, args, cwd: dir })
     }
 
+    /// The model to name for a course that asks for `wanted` ("" for none); `None` leaves it to omp. With an account
+    /// connected in CRAM the agents run on that one alone, so a model is always named: `wanted` while the account has
+    /// it, else the account's own. omp refuses a model of an account set aside, the one a resumed chat began on too.
+    fn model(&self, app: &AppRef, wanted: &str) -> Option<String> {
+        let known = lock(&self.info);
+        match known.as_ref().filter(|i| !i.model.is_empty() && connect::settings_file(&app.data).is_file()) {
+            Some(info) if !info.models.iter().any(|m| m == wanted) => Some(info.model.clone()),
+            _ => (!wanted.is_empty()).then(|| wanted.to_owned()),
+        }
+    }
+
     /// The hearer's omp command line: no session, no built-in tools (it only reads the words it is sent and answers
     /// through its host tool), omp's default model, and little thinking so the chips come back while the learner is
     /// still on the first step.
     pub fn hearer_spec(&self, app: &AppRef, prompt_file: &Path) -> Result<Spawn, String> {
-        let program = self.program.clone().ok_or("omp is not on PATH.")?;
-        let mut args = base_args(&app.data, true);
+        let program = self.program.clone().ok_or(NOT_INSTALLED)?;
+        let mut args = base_args(app, &app.data, true);
         args.push("--system-prompt".to_owned());
         args.push(prompt_file.display().to_string());
         args.push("--thinking".to_owned());
@@ -268,9 +318,18 @@ impl Agents {
     }
 }
 
+/// A model as omp describes it, by the name `--model` takes: `provider/id`.
+fn model_name(m: &Value) -> Option<String> {
+    let id = m.get("id").and_then(Value::as_str)?;
+    Some(match m.get("provider").and_then(Value::as_str) {
+        Some(p) => format!("{p}/{id}"),
+        None => id.to_owned(),
+    })
+}
+
 /// What every omp CRAM starts shares. `--no-tools` keeps the learner's own omp setup out (his MCP servers, custom
 /// tools, memory): an agent has only the built-in tools its spec names in `--tools`, plus CRAM's host tools.
-fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
+fn base_args(app: &AppRef, cwd: &Path, no_session: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "--mode",
         "rpc",
@@ -291,12 +350,16 @@ fn base_args(cwd: &Path, no_session: bool) -> Vec<String> {
     }
     args.push("--cwd".to_owned());
     args.push(cwd.display().to_string());
+    let settings = connect::settings_file(&app.data);
+    if settings.is_file() {
+        args.push("--config".to_owned());
+        args.push(settings.display().to_string());
+    }
     args
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     use contract::{ChatRole, Effort, NewChat, NewCourse};
@@ -307,6 +370,7 @@ mod tests {
     use crate::agent::prompts::Prompt;
     use crate::app::App;
     use crate::db::Db;
+    use crate::platform::tests::stand_in;
     use crate::share::Imports;
     use crate::share_client::ShareClient;
 
@@ -315,9 +379,7 @@ mod tests {
         let data = std::env::temp_dir().join(format!("cram-thinking-{}", crate::app::new_id()));
         std::fs::create_dir_all(data.join("courses")).expect("data dir");
         let record = data.join("args.txt");
-        let omp = data.join("omp");
-        std::fs::write(&omp, format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", record.display())).expect("omp");
-        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let omp = stand_in(&data, "omp", &format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", record.display()));
         let (events, _) = broadcast::channel(256);
         let app = Arc::new(App {
             db: Db::open(&data.join("cram.db")).expect("db"),

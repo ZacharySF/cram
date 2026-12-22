@@ -38,9 +38,9 @@
 				{#if !on}
 					Off. Finding videos searches the web and makes the build longer.
 				{:else if draft.videos === 'any'}
-					omp adds one to three YouTube videos of any length to each unit.
+					CRAM adds one to three YouTube videos of any length to each unit.
 				{:else}
-					omp adds a few short videos from YouTube to each unit.
+					CRAM adds a few short videos from YouTube to each unit.
 				{/if}
 			</span>
 		</span>

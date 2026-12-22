@@ -134,7 +134,7 @@
 		{#if card && !agentOff}
 			<Button variant="quiet" onclick={() => (asking = true)}>
 				{#snippet icon()}<Sparkles size={14} aria-hidden="true" />{/snippet}
-				Ask omp to change it
+				Ask CRAM to change it
 			</Button>
 			<span class="grow"></span>
 		{/if}

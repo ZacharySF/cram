@@ -783,7 +783,7 @@ async fn agents_on(app: &AppRef) -> ApiResult<()> {
     if info.available {
         Ok(())
     } else {
-        Err(ApiErr::unavailable(format!("New questions are made by an agent, and omp is unavailable: {}", info.error)))
+        Err(ApiErr::unavailable(format!("New questions are made by an agent, and the agents are off: {}", info.error)))
     }
 }
 

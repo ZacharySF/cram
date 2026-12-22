@@ -37,8 +37,12 @@ pub struct Live {
     omp: Arc<Omp>,
     /// The model takes pictures (its `input` lists `image`, or omp didn't say).
     sees_images: bool,
+    /// The AI account it runs on ([`crate::agent::Agents::account`]).
+    account: u32,
     st: Mutex<LiveState>,
     closing: AtomicBool,
+    /// Closed for a new process that carries the chat on, whose status is now the chat's.
+    replaced: AtomicBool,
     /// The older unit of the one surprise question this process may still ask (`habits::session`).
     surprise: Mutex<Option<Id>>,
 }
@@ -145,17 +149,36 @@ async fn tool_line(app: &AppRef, chat_id: &str, name: &str, summary: String, ok:
 
 // ───────────────────────────── processes ─────────────────────────────
 
+/// The chat's live process, when it can take the next turn. One on an account that is no longer the one in use is
+/// closed instead, unless a turn still runs in it.
+fn live_now(app: &AppRef, chat_id: &str) -> Option<Arc<Live>> {
+    let mut pool = lock(&app.agents.pool);
+    let live = Arc::clone(pool.get(chat_id)?);
+    {
+        let mut st = lock(&live.st);
+        if live.account == app.agents.account() || st.outstanding > 0 {
+            st.last_used = Instant::now();
+            drop(st);
+            return Some(live);
+        }
+    }
+    pool.remove(chat_id);
+    live.replaced.store(true, Ordering::SeqCst);
+    live.close();
+    None
+}
+
 /// The chat's live process, spawning (or resuming) one if needed.
 /// `announce`: report the new process as Ready (callers about to prompt keep their Working status instead).
 async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<Arc<Live>> {
-    if let Some(live) = lock(&app.agents.pool).get(chat_id).cloned() {
-        lock(&live.st).last_used = Instant::now();
+    if let Some(live) = live_now(app, chat_id) {
         return Ok(live);
     }
     let _guard = app.agents.spawn_lock.lock().await;
-    if let Some(live) = lock(&app.agents.pool).get(chat_id).cloned() {
+    if let Some(live) = live_now(app, chat_id) {
         return Ok(live);
     }
+    let account = app.agents.account();
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!("The agent is unavailable: {}", info.error)));
@@ -231,6 +254,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
         question_types: course.settings.question_types,
         omp,
         sees_images: sees_images(&state),
+        account,
         st: Mutex::new(LiveState {
             status: ChatStatus::Ready,
             outstanding: 0,
@@ -243,6 +267,7 @@ async fn ensure_live(app: &AppRef, chat_id: &str, announce: bool) -> ApiResult<A
             guard: Guard::default(),
         }),
         closing: AtomicBool::new(false),
+        replaced: AtomicBool::new(false),
         surprise: Mutex::new(start.surprise),
     });
     lock(&app.agents.pool).insert(chat_id.to_owned(), Arc::clone(&live));
@@ -525,6 +550,9 @@ async fn drive(app: AppRef, live: Arc<Live>, mut rx: mpsc::UnboundedReceiver<Val
     for (_, t) in lock(&live.st).host_tasks.drain() {
         t.abort();
     }
+    if live.replaced.load(Ordering::SeqCst) {
+        return;
+    }
     let ours = {
         let mut pool = lock(&app.agents.pool);
         match pool.get(&live.chat_id) {
@@ -552,7 +580,7 @@ fn builtin_summary(name: &str, args: &Value) -> String {
     match name {
         "read" => {
             let path = s("path");
-            let short = path.rsplit('/').next().unwrap_or(&path).to_owned();
+            let short = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             format!("Read {}", if short.is_empty() { "a file".to_owned() } else { short })
         }
         "web_search" => format!("Searched the web for “{}”", s("query")),
@@ -1563,7 +1591,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
             let forked = live.omp.request("fork", json!({ "entryId": entry_id }), COMMAND_TIMEOUT).await;
             let forked = match forked {
                 Ok(data) if data.get("cancelled").and_then(Value::as_bool) == Some(true) => {
-                    Err("omp cancelled the fork".to_owned())
+                    Err("The agent cancelled the branch.".to_owned())
                 }
                 other => other,
             };
@@ -1582,7 +1610,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
             session_file = state
                 .ok()
                 .and_then(|s| s.get("sessionFile").and_then(Value::as_str).map(str::to_owned))
-                .ok_or_else(|| ApiErr::internal("omp forked but did not say where the branch is."))?;
+                .ok_or_else(|| ApiErr::internal("The agent branched but did not say where the branch is."))?;
         }
     }
 
@@ -1749,6 +1777,13 @@ mod tests {
             together: Default::default(),
             auth: Default::default(),
         })
+    }
+
+    #[test]
+    fn a_file_the_agent_read_is_named_without_its_folders() {
+        for path in ["/home/me/books/stewart.pdf:50-60", r"C:\Users\me\books\stewart.pdf:50-60"] {
+            assert_eq!(builtin_summary("read", &serde_json::json!({ "path": path })), "Read stewart.pdf:50-60");
+        }
     }
 
     #[tokio::test]

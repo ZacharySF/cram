@@ -392,7 +392,7 @@ pub async fn start(app: &AppRef, course_id: String, input: StartPriming) -> ApiR
             });
             if mode == PrimingMode::Questions && !info.available && !covered && !askable {
                 return Err(ApiErr::unavailable(format!(
-                    "The questions are written by an agent, and omp is unavailable: {}. Sort the units yourself instead.",
+                    "The questions are written by an agent, and the agents are off: {}. Sort the units yourself instead.",
                     info.error.trim_end_matches('.')
                 )));
             }

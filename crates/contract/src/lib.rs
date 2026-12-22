@@ -1671,6 +1671,8 @@ pub enum Event {
     },
     /// How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`.
     LearningChanged,
+    /// CRAM looked for the agents again (an account was connected, or wasn't): refetch `/api/agent`.
+    AgentChanged,
     /// A course's voice card started, finished or failed being written, was edited or turned off: refetch
     /// `/api/courses/:id/voice`.
     VoiceChanged {
@@ -2036,15 +2038,42 @@ pub struct ApiError {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
-    /// `omp` found on PATH and answered `ready`.
+    /// The agent program (omp) started and answered `ready`.
     pub available: bool,
+    /// There is an agent program to run. Installed but not available nearly always means no AI account is connected
+    /// yet: `POST /agent/key` or `POST /agent/sign-in`.
+    pub installed: bool,
     pub version: String,
+    /// The model the agents run on where a course names none (`provider/id`).
+    pub model: String,
     /// Models omp can use (`provider/id`).
     pub models: Vec<String>,
     /// Listed models that cannot think harder (omp ignores `--thinking` for them).
     pub no_thinking: Vec<String>,
     pub running: u32,
     pub error: String,
+}
+
+/// A subscription the agents can run on, signed in to in a window (`POST /agent/sign-in`) or, where none can open, in a
+/// terminal (`POST /agent/signed-in` afterwards).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AiAccount {
+    Claude,
+    ChatGpt,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSignIn {
+    pub account: AiAccount,
+}
+
+/// `POST /agent/key`: an API key to run the agents on. No `Debug`, so it can't end up in a log.
+#[derive(Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentKey {
+    pub key: String,
 }
 
 /// The running server's web build (`GET /version`). An open tab compares it with the one it loaded with; a different
@@ -2954,6 +2983,9 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         TranscriberState,
         ApiError,
         AgentInfo,
+        AiAccount,
+        AgentSignIn,
+        AgentKey,
         BuildInfo,
         LabResponses,
         LabAnswer,

@@ -1,0 +1,105 @@
+# CRAM is mostly written on Linux, so every pull request that touches the app is built, tested and started on Windows.
+# A version tag builds the Windows installer (with omp bundled) and attaches it to a draft GitHub Release, beside the
+# Linux packages (linux.yml). Nothing is published until someone reviews the draft and publishes it. The installer is
+# always called CRAM-Setup.exe: the README's download button points at that name in the newest release.
+name: Windows
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/desktop/**"
+      - "Cargo.*"
+      - "web/pnpm-lock.yaml"
+      - ".github/workflows/windows.yml"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Web UI
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+
+      # The tests' stand-in agents are shell scripts, which Git for Windows' sh runs; the first-page pictures are
+      # rendered by poppler.
+      - name: Tests
+        run: |
+          choco install poppler --yes --no-progress
+          cargo test --locked -p cram-core -p cram-server
+
+      - name: The desktop app compiles
+        run: cargo check --locked -p cram-desktop
+
+      - name: CRAM starts and serves its page
+        run: |
+          cargo run --locked -p cram-server -- --data "$RUNNER_TEMP/cram" &
+          curl -fsS --retry 60 --retry-delay 2 --retry-connrefused http://127.0.0.1:7357/ | grep -q '/_app/'
+
+  installer:
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version "=2.12.6" --locked
+
+      - name: Bundled omp
+        run: apps/desktop/scripts/fetch-omp.sh
+
+      - name: Build the installer
+        working-directory: apps/desktop
+        run: |
+          cargo tauri build --config src-tauri/tauri.sidecar.conf.json
+          mv ../../target/release/bundle/nsis/*-setup.exe ../../CRAM-Setup.exe
+
+      - name: Draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: CRAM ${{ github.ref_name }}
+          files: CRAM-Setup.exe

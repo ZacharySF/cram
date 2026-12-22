@@ -93,12 +93,12 @@
 
 	const examAt = $derived(noExam ? null : fromInputs(examDay, examTime));
 	const models = $derived(live.agent.value?.models ?? []);
-	/** omp's default, then its models under their providers (the part before the slash), and a saved one it no longer lists. */
+	/** The default, then the models there are under their providers (the part before the slash), and a saved one that is gone. */
 	const modelChoices = $derived.by(() => {
 		const provider = (m: string) => (m.includes('/') ? m.slice(0, m.indexOf('/')) : 'Other');
 		const providers = [...new Set(models.map(provider))];
 		return [
-			{ value: '', label: 'omp’s default' },
+			{ value: '', label: 'Default' },
 			...providers.flatMap((p) => models.filter((m) => provider(m) === p).map((m) => ({ value: m, label: m, group: p }))),
 			...(s.model && !models.includes(s.model) ? [{ value: s.model, label: s.model, group: 'Not listed now' }] : [])
 		];

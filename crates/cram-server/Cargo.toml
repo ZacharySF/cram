@@ -18,6 +18,8 @@ anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
+# `canonicalize` without Windows' `\\?\` prefix, which other programs can't open.
+dunce = "1"
 # The FSRS-7 optimizer (fitting the learner's weights). Scheduling itself is cram-core's port, checked against it.
 fsrs = "=7.0.0"
 # Sign-in verifier (random, base64url) and its SHA-256 challenge.

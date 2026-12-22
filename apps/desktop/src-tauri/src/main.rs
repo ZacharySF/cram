@@ -1,6 +1,9 @@
 //! CRAM desktop: runs the CRAM server in-process and shows one window on it. The UI talks HTTP to the server like
 //! it does in a browser, so the webview gets no Tauri IPC permissions at all.
 
+// A window only: without this, Windows opens a console beside it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod link;
 
 use std::io::{Read, Write};
@@ -169,7 +172,7 @@ fn allow_media_stream(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 /// `OMP_BIN` or `omp` on PATH, else the omp bundled next to this executable.
 fn omp() -> Option<PathBuf> {
     cram_server::find_omp().or_else(|| {
-        let bundled = std::env::current_exe().ok()?.parent()?.join("omp");
+        let bundled = std::env::current_exe().ok()?.with_file_name(format!("omp{}", std::env::consts::EXE_SUFFIX));
         bundled.is_file().then_some(bundled)
     })
 }
@@ -179,9 +182,7 @@ fn open_outside(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https" | "mailto") {
         return false;
     }
-    if let Err(e) = std::process::Command::new("xdg-open").arg(url.as_str()).spawn() {
-        tracing::warn!("xdg-open: {e}");
-    }
+    cram_server::open_url(url.as_str());
     true
 }
 

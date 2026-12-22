@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
+
+use crate::platform;
 
 /// The largest reassembled frame accepted (the server's advertised limit).
 const MAX_REASSEMBLED: usize = 64 * 1024 * 1024;
@@ -287,7 +289,7 @@ impl Omp {
         spec: Spawn,
         running: Arc<AtomicU32>,
     ) -> Result<(Arc<Omp>, mpsc::UnboundedReceiver<Value>), String> {
-        let mut child = Command::new(&spec.program)
+        let mut child = platform::command(&spec.program)
             .args(&spec.args)
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
@@ -295,11 +297,11 @@ impl Omp {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| format!("Could not start omp ({}): {e}", spec.program.display()))?;
+            .map_err(|e| format!("The agent could not start ({}): {e}", spec.program.display()))?;
         let (Some(stdin), Some(stdout), Some(mut stderr_pipe)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
-            return Err("omp started without pipes".to_owned());
+            return Err("The agent started without pipes.".to_owned());
         };
         running.fetch_add(1, Ordering::SeqCst);
 
@@ -373,7 +375,7 @@ impl Omp {
                         let result = if value.get("success").and_then(Value::as_bool) == Some(true) {
                             Ok(value.get("data").cloned().unwrap_or(Value::Null))
                         } else {
-                            Err(string(&value, "error").unwrap_or_else(|| "omp refused the command".to_owned()))
+                            Err(string(&value, "error").unwrap_or_else(|| "The agent refused the command.".to_owned()))
                         };
                         let _ = tx.send(result);
                         continue;
@@ -413,11 +415,11 @@ impl Omp {
             Ok(None) => {
                 // Let the stderr reader finish so the message says why.
                 tokio::time::sleep(Duration::from_millis(200)).await;
-                return Err(format!("omp exited before it was ready. {}", omp.stderr_tail()));
+                return Err(format!("The agent stopped before it was ready. {}", omp.stderr_tail()));
             }
             Err(_) => {
                 omp.kill().await;
-                return Err("omp did not start within a minute.".to_owned());
+                return Err("The agent did not start within a minute.".to_owned());
             }
         };
         let v2 = ready
@@ -458,7 +460,7 @@ impl Omp {
             Ok(Err(_)) => Err(format!("The agent process stopped. {}", self.stderr_tail())),
             Err(_) => {
                 lock(&self.pending).remove(&id);
-                Err(format!("omp did not answer `{kind}` in time."))
+                Err(format!("The agent did not answer `{kind}` in time."))
             }
         }
     }
@@ -483,7 +485,7 @@ impl Omp {
     pub async fn kill(&self) {
         self.close();
         if let Some(c) = self.child.lock().await.as_mut() {
-            let _ = c.start_kill();
+            platform::kill(c).await;
         }
     }
 

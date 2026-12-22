@@ -22,6 +22,7 @@ mod notes_study;
 mod ops;
 mod pagemap;
 mod photo;
+mod platform;
 mod priming;
 mod quick;
 mod rewrite;
@@ -49,6 +50,7 @@ use crate::agent::Agents;
 pub use crate::agent::find_omp;
 use crate::app::App;
 use crate::db::Db;
+pub use crate::platform::open_url;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
 use crate::together::{Together, TogetherConfig};
@@ -85,8 +87,8 @@ pub fn default_data_dir() -> anyhow::Result<PathBuf> {
     if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(d).join("cram"));
     }
-    let home = std::env::var_os("HOME").context("HOME is not set; pass --data")?;
-    Ok(PathBuf::from(home).join(".local/share/cram"))
+    let home = std::env::home_dir().context("no home folder; pass --data")?;
+    Ok(home.join(".local/share/cram"))
 }
 
 /// A running server.
@@ -124,7 +126,7 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         None => default_data_dir()?,
     };
     std::fs::create_dir_all(data.join("courses")).with_context(|| format!("creating {}", data.display()))?;
-    let data = std::fs::canonicalize(&data)?;
+    let data = dunce::canonicalize(&data)?;
     // Import previews never outlive the process.
     let _ = std::fs::remove_dir_all(data.join("imports"));
     let db = Db::open(&data.join("cram.db")).context("opening the database")?;
@@ -181,10 +183,8 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
 
     let url = format!("http://{addr}/");
     tracing::info!("CRAM on {url} (data: {})", app.data.display());
-    if config.open
-        && let Err(e) = std::process::Command::new("xdg-open").arg(&url).spawn()
-    {
-        tracing::warn!("xdg-open: {e}");
+    if config.open {
+        open_url(&url);
     }
 
     let task = tokio::spawn(async move {

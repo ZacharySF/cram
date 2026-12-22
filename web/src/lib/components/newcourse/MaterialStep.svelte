@@ -170,9 +170,9 @@
 
 {#if pasting}
 	<div class="dx-field paste" transition:dissolve={{ duration: 160 }}>
-		<textarea bind:this={pasteField} class="dx-textarea" bind:value={pasted} rows="6" aria-label="Text for omp to read" placeholder="Paste notes, the syllabus, a page of the textbook…"></textarea>
+		<textarea bind:this={pasteField} class="dx-textarea" bind:value={pasted} rows="6" aria-label="Text for CRAM to read" placeholder="Paste notes, the syllabus, a page of the textbook…"></textarea>
 		<div class="paste-foot">
-			<span class="dx-hint">It goes in as notes omp reads.</span>
+			<span class="dx-hint">It goes in as notes CRAM reads.</span>
 			<Button onclick={addPasted} disabled={!pasted.trim()}>Add text</Button>
 		</div>
 	</div>
@@ -255,9 +255,9 @@
 			</li>
 		{/each}
 	</ul>
-	<p class="dx-hint count">{ready === 1 ? 'One thing' : `${ready} things`} for omp to read. Empty files are left out.</p>
+	<p class="dx-hint count">{ready === 1 ? 'One thing' : `${ready} things`} for CRAM to read. Empty files are left out.</p>
 {:else}
-	<p class="dx-hint">Nothing yet? That’s fine: omp builds from the name and what you told it, and you can add material later.</p>
+	<p class="dx-hint">Nothing yet? That’s fine: CRAM builds from the name and what you told it, and you can add material later.</p>
 {/if}
 
 <style>

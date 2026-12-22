@@ -169,9 +169,9 @@
 			{#if speech.error && canTalk}<p class="dx-error" role="alert">{@render words(speech.error)}</p>{/if}
 		</section>
 
-		<aside class="heard dx-pane" aria-label="What omp heard">
+		<aside class="heard dx-pane" aria-label="What CRAM heard">
 			<header>
-				<h2 class="h">What omp heard</h2>
+				<h2 class="h">What CRAM heard</h2>
 				{#if draft.hearing}
 					<span class="busy dx-label" aria-live="polite"><Loader kind="pulse" size={12} label="" />{anything ? 'Reading it again' : 'Picking out the course, the exam, what worries you'}</span>
 				{:else if anything}
@@ -181,7 +181,7 @@
 				{/if}
 			</header>
 			{#if draft.hearError && !draft.hearing}
-				<p class="dx-hint" role="alert">omp couldn’t pick things out just now. Nothing is lost: your words go to the builder, and the next steps ask for the rest.</p>
+				<p class="dx-hint" role="alert">CRAM couldn’t pick things out just now. Nothing is lost: your words go to the builder, and the next steps ask for the rest.</p>
 			{/if}
 			{#if anything}
 				<div class="chips" transition:dissolve={{ duration: 180 }}>
@@ -217,7 +217,7 @@
 		display: grid;
 		gap: 16px;
 	}
-	/* q23 A: talk on the left, what omp heard on the right */
+	/* q23 A: talk on the left, what CRAM heard on the right */
 	@container (min-width: 700px) {
 		.a {
 			grid-template-columns: minmax(0, 1fr) clamp(280px, 40%, 420px);

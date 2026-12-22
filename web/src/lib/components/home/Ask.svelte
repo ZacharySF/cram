@@ -50,7 +50,7 @@
 				const q = await api.createQuick({ topic: route.topic, links: [] }, []);
 				void live.courses.load();
 				live.course(q.course.id).upsertChat(q.chat);
-				if (live.agent.value?.available === false) ui.say('Made. omp is off, so the tutor starts on it once omp runs; you can add cards by hand meanwhile.');
+				if (live.agent.value?.available === false) ui.say('Made. The agents are off, so the tutor starts on it once they’re on; you can add cards by hand meanwhile.');
 				ui.dock.open({ courseId: q.course.id, chatId: q.chat.id, focus: true });
 			}
 			text = '';

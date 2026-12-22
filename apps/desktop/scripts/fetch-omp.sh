@@ -13,8 +13,10 @@ triple="$(rustc -vV | sed -n 's/^host: //p')"
 case "$triple" in
 	x86_64-unknown-linux-gnu) asset="omp-linux-x64" ;;
 	aarch64-unknown-linux-gnu) asset="omp-linux-arm64" ;;
+	x86_64-pc-windows-msvc) asset="omp-windows-x64.exe" exe=".exe" ;;
 	*) echo "fetch-omp: no omp release for $triple" >&2; exit 1 ;;
 esac
+omp="omp-$triple${exe:-}"
 
 out="$(cd "$(dirname "$0")/.." && pwd)/src-tauri/binaries"
 mkdir -p "$out"
@@ -32,6 +34,6 @@ if [ "$(wc -l <"$tmp/want")" -ne 2 ]; then
 fi
 (cd "$tmp" && sha256sum --check --strict want)
 
-install -m 0755 "$tmp/$asset" "$out/omp-$triple"
+install -m 0755 "$tmp/$asset" "$out/$omp"
 install -m 0644 "$tmp/LICENSE" "$out/oh-my-pi-LICENSE"
-echo "fetch-omp: $out/omp-$triple"
+echo "fetch-omp: $out/$omp"

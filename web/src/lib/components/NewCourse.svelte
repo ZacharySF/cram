@@ -31,10 +31,10 @@
 
 	const draft = new Draft();
 	const STEPS = [
-		{ title: 'Tell omp about this course', hint: 'Tap the mic and just talk: the class, the exam, what worries you. omp picks out the rest.', next: 'the name' },
+		{ title: 'Tell CRAM about this course', hint: 'Tap the mic and just talk: the class, the exam, what worries you. CRAM picks out the rest.', next: 'the name' },
 		{ title: 'What’s the course called?', hint: 'The code and what it’s about.', next: 'your material' },
-		{ title: 'What should omp read?', hint: 'Slides, notes, photos of the board, links. Anything helps.', next: 'the exam' },
-		{ title: 'When is the exam?', hint: 'omp plans every day back from it.', next: 'how you study' },
+		{ title: 'What should CRAM read?', hint: 'Slides, notes, photos of the board, links. Anything helps.', next: 'the exam' },
+		{ title: 'When is the exam?', hint: 'CRAM plans every day back from it.', next: 'how you study' },
 		{ title: 'How do you want to study?', hint: 'Pick what suits you. You can change all of it later.', next: 'check and build' },
 		{ title: 'Check it, then build', hint: '', next: '' }
 	];
@@ -119,7 +119,7 @@
 			}
 			void live.courses.load();
 			if (agentOff) {
-				ui.say('Course made. The agents are off, so add units on the map by hand, or build it once omp is running.');
+				ui.say('Course made. The agents are off, so add units on the map by hand, or build it once they’re on.');
 				onclose?.();
 				await goto(`/c/${course.id}`);
 				return;
@@ -137,7 +137,7 @@
 		busy = '';
 	}
 
-	const busyLabel = $derived(busy === 'course' ? 'Making the course…' : busy === 'material' ? 'Sending your material…' : busy === 'build' ? 'Starting omp…' : '');
+	const busyLabel = $derived(busy === 'course' ? 'Making the course…' : busy === 'material' ? 'Sending your material…' : busy === 'build' ? 'Starting the build…' : '');
 	const s = $derived(STEPS[step]);
 </script>
 
@@ -155,7 +155,7 @@
 	<header class="head">
 		<h1 class="big" tabindex="-1" bind:this={heading}>{s.title}</h1>
 		{#if step === LAST}
-			<p class="hint dx-soft">omp reads everything and builds your map: about {minutesToBuild} minutes. You don’t have to watch.</p>
+			<p class="hint dx-soft">CRAM reads everything and builds your map: about {minutesToBuild} minutes. You don’t have to watch.</p>
 		{:else if s.hint}
 			<p class="hint dx-soft">{s.hint}</p>
 		{/if}
@@ -183,7 +183,7 @@
 			{#if step === LAST}<button type="button" class="dx-link" onclick={build}>Try again</button>{/if}
 		</div>
 	{/if}
-	{#if step === LAST && agentOff}<p class="dx-hint">The agents are off: the course and your material are saved, and you add units by hand until omp runs.</p>{/if}
+	{#if step === LAST && agentOff}<p class="dx-hint">The agents are off: the course and your material are saved, and you add units by hand until they’re on.</p>{/if}
 
 	<div data-footer class="foot">
 		{#if step > first}
@@ -203,7 +203,7 @@
 		<span class="grow"></span>
 		{#if blocked}<span class="dx-faint note">{blocked}</span>{:else if step === 0}<span class="dx-faint note">You can change all of it later</span>{:else if s.next}<span class="dx-faint note">Next: {s.next}</span>{/if}
 		{#if step === LAST}
-			<Button variant="primary" size="lg" onclick={build} disabled={!!blocked} busy={!!busy}>{busyLabel || (agentOff ? 'Make the course' : 'Build with omp')}</Button>
+			<Button variant="primary" size="lg" onclick={build} disabled={!!blocked} busy={!!busy}>{busyLabel || (agentOff ? 'Make the course' : 'Build the course')}</Button>
 		{:else}
 			<Button variant="primary" size="lg" onclick={next} disabled={!!blocked}>
 				{step === 0 ? (draft.transcript.trim() ? 'Looks right' : 'Skip') : 'Next'}

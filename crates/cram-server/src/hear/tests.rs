@@ -1,7 +1,6 @@
 //! The hearer against a stand-in omp (a shell script speaking just enough RPC to deliver `submit_heard` calls from a
 //! file), what it makes of the arguments, and New course without omp.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +13,7 @@ use super::*;
 use crate::agent::Agents;
 use crate::app::{App, new_id};
 use crate::db::Db;
+use crate::platform::tests::stand_in;
 use crate::share::Imports;
 use crate::share_client::ShareClient;
 
@@ -75,9 +75,7 @@ fn stubbed(tag: &str, calls: &[Value]) -> (Arc<App>, PathBuf) {
     let data = data(tag);
     let bin = data.join("bin");
     std::fs::create_dir_all(&bin).expect("bin");
-    let omp = bin.join("omp");
-    std::fs::write(&omp, STUB).expect("stub");
-    std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let omp = stand_in(&bin, "omp", STUB);
     let lines: Vec<String> = calls.iter().map(Value::to_string).collect();
     std::fs::write(bin.join("calls.jsonl"), lines.join("\n") + "\n").expect("calls");
     (app(Some(omp), data), bin)
@@ -170,7 +168,7 @@ async fn without_omp_nothing_is_heard_and_nothing_waits() {
     let app = app(None, data("off"));
     let e = hear(&app, "MATH 251, the final is Dec 18").await.unwrap_err();
     assert_eq!(e.status, axum::http::StatusCode::SERVICE_UNAVAILABLE, "New course goes straight to its steps");
-    assert!(e.message.contains("omp is off"), "{}", e.message);
+    assert!(e.message.contains("agents are off"), "{}", e.message);
     // nothing said: nothing to hear, and no agent asked
     assert_eq!(hear(&app, "  \n ").await.expect("empty"), Heard::default());
     let long = "word ".repeat(2000);

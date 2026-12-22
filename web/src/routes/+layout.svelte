@@ -15,6 +15,7 @@
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import QuickCram from '#lib/components/QuickCram.svelte';
+	import ConnectAi from '#lib/components/ai/ConnectAi.svelte';
 	import ImportSheet from '#lib/components/share/ImportSheet.svelte';
 	import ShareSheet from '#lib/components/share/ShareSheet.svelte';
 	import { cssVars, spinRainbow, theme } from '#lib/dx/theme.svelte.ts';
@@ -121,6 +122,7 @@
 		out.push(
 			{ id: 'cmd-new-course', kind: 'command', label: 'New course', run: () => (ui.newCourse = true) },
 			{ id: 'cmd-quick-cram', kind: 'command', label: 'Quick cram', hint: 'go over one thing with the tutor', keywords: 'quick fast tutor topic one thing', run: () => (ui.quickCram = true) },
+			{ id: 'cmd-connect', kind: 'command', label: 'Connect your AI', hint: 'paste an API key, or change it', keywords: 'api key ai account claude chatgpt openai gemini google tutor off sign in', run: () => (ui.connect = true) },
 			{ id: 'cmd-import', kind: 'command', label: 'Import a course', hint: 'a .cram file or a share link', run: () => ui.openImport() },
 			{ id: 'cmd-together', kind: 'command', label: 'Join a friend', hint: 'study room or quiz duel, same Wi-Fi or Tailscale', keywords: 'together study room duel friend invite join tailscale', run: () => void goto('/together?join=1') },
 			{
@@ -184,6 +186,11 @@
 		</Sheet>
 	{/if}
 	{#if ui.quickCram}<QuickCram />{/if}
+	{#if ui.connect}
+		<Sheet title="Connect your AI" about="Your tutor thinks with it. Paste an API key and it’s ready." onclose={() => (ui.connect = false)} width={560}>
+			<ConnectAi ondone={() => ((ui.connect = false), ui.say('Connected. Your tutor is on.'))} />
+		</Sheet>
+	{/if}
 	{#if ui.importing}<ImportSheet />{/if}
 	{#if ui.share && live.course(ui.share).graph.value}<ShareSheet store={live.course(ui.share)} />{/if}
 	{#if comfort.shortBursts && bursts.breaking}<BurstBreak />{/if}

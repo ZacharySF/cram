@@ -1,0 +1,3 @@
+# The same bytes on every system: prompts, migrations and test fixtures are compiled in and compared as they are, and
+# Git on Windows would otherwise give them CRLF line ends.
+* text=auto eol=lf

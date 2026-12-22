@@ -60,6 +60,8 @@ pub struct Worker {
     open: u32,
     /// The `--thinking` level it runs at.
     effort: Effort,
+    /// The AI account it runs on ([`crate::agent::Agents::account`]).
+    account: u32,
     /// Tells someone what it is doing (the quiz page's progress log).
     narrator: Option<Narrator>,
     /// Cancelled when the learner stops it: the process is killed and the run ends with `STOPPED`.
@@ -132,6 +134,7 @@ impl Worker {
         let file = dir.join(format!("{}-{}.md", tools.first().copied().unwrap_or("worker"), new_id()));
         tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
         tokio::fs::write(&file, system).await.map_err(|e| format!("Could not write the prompt: {e}"))?;
+        let account = app.agents.account();
         let spawned = match spec(&file) {
             Ok(spec) => Omp::spawn(spec, app.agents.running()).await,
             Err(e) => Err(e),
@@ -147,6 +150,7 @@ impl Worker {
             used: false,
             open: 0,
             effort,
+            account,
             narrator: None,
             stop: CancellationToken::new(),
         })
@@ -375,7 +379,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Quizzes are written by an agent, and omp is unavailable: {}",
+            "Quizzes are written by an agent, and the agents are off: {}",
             info.error
         )));
     }
@@ -1509,7 +1513,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Checking answers needs an agent, and omp is unavailable: {}",
+            "Checking answers needs an agent, and the agents are off: {}",
             info.error
         )));
     }
@@ -1533,7 +1537,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
         req.response
     );
     let mut slot = app.agents.grader.lock().await;
-    if slot.as_ref().is_some_and(|w| w.course_id != course_id) {
+    if slot.as_ref().is_some_and(|w| w.course_id != course_id || w.account != app.agents.account()) {
         *slot = None;
     }
     if slot.is_none() {
@@ -1575,6 +1579,7 @@ mod tests {
     use crate::agent::Agents;
     use crate::app::App;
     use crate::db::Db;
+    use crate::platform::tests::stand_in;
     use crate::share::Imports;
     use crate::share_client::ShareClient;
 
@@ -2143,9 +2148,7 @@ while IFS= read -r line; do
 done
 "#
         );
-        let omp = dir.join("omp");
-        std::fs::write(&omp, script).expect("omp");
-        std::fs::set_permissions(&omp, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
+        let omp = stand_in(&dir, "omp", &script);
         let spec = |_: &Path| Ok(Spawn { program: omp.clone(), args: Vec::new(), cwd: dir.clone() });
         Worker::launch(
             app,
@@ -2232,7 +2235,7 @@ done
     #[tokio::test]
     async fn a_short_job_still_has_its_deadline() {
         let app = app();
-        let mut worker = fake_writer(&app, "exec sleep 600").await;
+        let mut worker = fake_writer(&app, "exec sleep 5").await;
         let got = worker
             .run("Grade it.", "submit_questions", Patience::Within(Duration::from_secs(1)), 1, Ok::<Value, String>)
             .await;

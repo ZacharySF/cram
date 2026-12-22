@@ -429,6 +429,11 @@ export type CourseGraph = {
 	readiness: Readiness,
 	/**  Chats as map nodes, attached to units and to their parent chat. */
 	chats: Chat[],
+	/**
+	 *  When a Builder turn last ended well, so Sources can say what was added since. `None` until a builder has run
+	 *  here since CRAM started keeping it (an imported course's map came with it, and isn't dated).
+	 */
+	mapBuiltAt?: number | null,
 };
 
 /**  This course was imported from a share; updates come from there. */
@@ -2267,12 +2272,14 @@ export type SourcePage = {
 };
 
 /**
- *  The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, or comment on it. A field left
- *  out stays as it was; an empty or blank note clears it.
+ *  The learner's own marks on a source (`PATCH /sources/:id`): flag it as a priority, comment on it, or say what kind
+ *  of file it is (Textbook, Past exam…; a link stays a link and a file can't become one). A field left out stays as it
+ *  was; an empty or blank note clears it.
  */
 export type SourcePatch = {
 	priority?: boolean | null,
 	note?: string | null,
+	kind?: SourceKind | null,
 };
 
 export type SourceRef = {

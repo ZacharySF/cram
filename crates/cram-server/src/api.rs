@@ -57,6 +57,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         )
         .route("/transcribe/model", post(fetch_transcriber))
         .route("/sources/{id}/file", get(source_file))
+        .route("/sources/{id}/thumb", get(source_thumb))
         .route("/sources/{id}", patch(patch_source).delete(delete_source))
         .route("/sources/{id}/accept", post(accept_source))
         .route("/courses/{id}/build", post(build))
@@ -471,7 +472,15 @@ async fn source_file(State(app): S, Path(id): Path<String>) -> ApiResult<Respons
         .map_err(|e| ApiErr::internal(e.to_string()))
 }
 
-async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+/// A small PNG of a PDF source's first page (`thumbs`), for its row on Sources. It never changes for a source (a
+/// file added again is a new source), so the browser may keep it for good; 404 for anything else.
+pub(crate) async fn source_thumb(State(app): S, Path(id): Path<String>) -> ApiResult<Response> {
+    let png = crate::thumbs::thumb(&app, id).await?;
+    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], png)
+        .into_response())
+}
+
+pub(crate) async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
     let s = app
         .db
         .call(move |c| {
@@ -483,6 +492,7 @@ async fn delete_source(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
     if s.kind != SourceKind::Link {
         let _ = tokio::fs::remove_file(&s.path).await;
         pagemap::forget(&app, &s).await;
+        crate::thumbs::forget(&app, &s).await;
     }
     app.emit(Event::GraphChanged { course_id: s.course_id });
     Ok(StatusCode::NO_CONTENT)

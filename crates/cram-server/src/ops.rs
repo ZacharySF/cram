@@ -167,6 +167,7 @@ impl App {
                     course: share::course_out(c, s.course)?,
                     units: s.units,
                     prereqs: s.prereqs,
+                    map_built_at: db::map_built_at(c, &course_id)?,
                 })
             })
             .await
@@ -205,8 +206,16 @@ impl App {
         let s = self
             .db
             .call(move |c| {
-                db::source(c, &id)?;
-                db::set_source_marks(c, &id, p.priority, note.as_deref())
+                let s = db::source(c, &id)?;
+                // a link is read by its address and a file from disk: neither can become the other
+                if p.kind.is_some_and(|k| (k == SourceKind::Link) != (s.kind == SourceKind::Link)) {
+                    return Err(ApiErr::bad(if s.kind == SourceKind::Link {
+                        "A link stays a link."
+                    } else {
+                        "A file can't become a link. Add web addresses as links."
+                    }));
+                }
+                db::set_source_marks(c, &id, p.priority, note.as_deref(), p.kind)
             })
             .await?;
         self.emit(Event::GraphChanged { course_id: s.course_id.clone() });

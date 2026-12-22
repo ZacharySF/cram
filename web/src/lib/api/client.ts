@@ -148,10 +148,12 @@ export interface Api {
 	/** The link check every source gets, asked before a course exists; throws with what's wrong. */
 	checkLink(body: NewLink): Promise<CheckedLink>;
 	sourceUrl(id: string): string;
+	/** A small picture of a PDF source's first page; null where there are none (the demo). */
+	sourceThumbUrl(id: string): string | null;
 	deleteSource(id: string): Promise<void>;
 	/** Lets agents open a link that came in an imported course. */
 	acceptSource(id: string): Promise<Source>;
-	/** Flags a source as a priority or comments on it; agents see both. A field left out stays as it was. */
+	/** Flags a source as a priority, comments on it or changes its kind; agents see all three. A field left out stays. */
 	patchSource(id: string, patch: SourcePatch): Promise<Source>;
 	/** Starts the map builder; `choices` are New course's videos and card kinds. */
 	build(courseId: string, instructions: string, choices?: Omit<BuildRequest, 'instructions'>): Promise<Chat>;
@@ -535,6 +537,7 @@ export const http: Api = {
 	addLink: (courseId, b) => call('POST', `/courses/${enc(courseId)}/links`, b),
 	checkLink: (b) => call('POST', '/links/check', b),
 	sourceUrl: (id) => `${BASE}/sources/${enc(id)}/file`,
+	sourceThumbUrl: (id) => `${BASE}/sources/${enc(id)}/thumb`,
 	deleteSource: (id) => call('DELETE', `/sources/${enc(id)}`),
 	acceptSource: (id) => call('POST', `/sources/${enc(id)}/accept`),
 	patchSource: (id, patch) => call('PATCH', `/sources/${enc(id)}`, patch),

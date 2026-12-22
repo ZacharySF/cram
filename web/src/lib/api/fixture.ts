@@ -1106,6 +1106,8 @@ type Db = {
 	proveIts: Set<string>;
 	/** Cards seeded as known by priming and not reviewed since: reset if Prove it fails. */
 	seeded: Set<string>;
+	/** When each course's map was last built (a builder's reply), as the server keeps it. */
+	mapBuilt: Map<string, number>;
 };
 
 /** The demo's homework photo (a learner's picture in the Tutor chat): a ruled page with a problem written on it. */
@@ -2234,7 +2236,9 @@ function seed(): Db {
 		// MATH 251's questions were written when it was primed; MATH 253's are written when Start is pressed
 		banked: new Map([[course.id, new Set(units.map((u) => u.id))]]),
 		proveIts: new Set([proveIt.id]),
-		seeded: new Set()
+		seeded: new Set(),
+		// MATH 251's map was built right after its five sources went in
+		mapBuilt: new Map([[course.id, t - 22 * DAY + 10 * MIN]])
 	};
 }
 
@@ -2434,7 +2438,8 @@ export function createFixture(): Api {
 			prereqs: prereqsOf(cid),
 			states: st,
 			readiness: readiness(cid, st),
-			chats: db.chats.filter((x) => x.courseId === cid)
+			chats: db.chats.filter((x) => x.courseId === cid),
+			mapBuiltAt: db.mapBuilt.get(cid) ?? null
 		});
 	}
 
@@ -3093,6 +3098,10 @@ export function createFixture(): Api {
 		chat.status = (msg.widget && !msg.widget.reply) || (msg.lesson?.awaits && !msg.lesson.response) ? 'asking' : 'ready';
 		chat.updatedAt = now();
 		emit({ type: 'chatStatus', chatId: chat.id, status: chat.status, error: '' });
+		if (chat.role === 'builder') {
+			db.mapBuilt.set(chat.courseId, now());
+			emit({ type: 'graphChanged', courseId: chat.courseId });
+		}
 	}
 
 	function note(chat: Chat, summary: string, name = 'tool') {
@@ -3984,6 +3993,8 @@ export function createFixture(): Api {
 			if (s?.id === DEMO_NOTES_ID) return `data:text/markdown;charset=utf-8,${encodeURIComponent(DEMO_NOTES)}`;
 			return `data:text/plain;charset=utf-8,${encodeURIComponent(`Demo data: ${s?.name ?? 'source'} would open here.`)}`;
 		},
+		// the demo has no PDFs to draw: each source shows its kind's tile
+		sourceThumbUrl: () => null,
 		chatImageUrl: (_cid, image) => pictureUrls.get(image.name) ?? DEMO_PICTURE,
 		async deleteSource(sid) {
 			await tick();
@@ -4005,6 +4016,10 @@ export function createFixture(): Api {
 			if (!s) throw new Error('That source is gone.');
 			if (patch.priority != null) s.priority = patch.priority;
 			if (patch.note != null) s.note = patch.note.trim();
+			if (patch.kind != null) {
+				if ((patch.kind === 'link') !== (s.kind === 'link')) throw new Error(s.kind === 'link' ? 'A link stays a link.' : 'A file can’t become a link. Add web addresses as links.');
+				s.kind = patch.kind;
+			}
 			emit({ type: 'graphChanged', courseId: s.courseId });
 			return clone(s);
 		},

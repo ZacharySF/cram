@@ -8,6 +8,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/nunera/cram/releases/latest/download/CRAM-Setup.exe"><img alt="Download CRAM for Windows" height="44" src="https://img.shields.io/badge/Download_CRAM_for_Windows-e98066?style=for-the-badge"></a><br>
+  <sub><a href="#install-on-windows">How to install it on Windows</a> · <a href="#run-it">Linux and macOS</a></sub>
+</p>
+
+<p align="center">
   <img alt="Rust core" src="https://img.shields.io/badge/Rust-core%20%C2%B7%20axum%20%C2%B7%20SQLite-f3f4f0?style=flat-square&labelColor=141414&logo=rust&logoColor=f3f4f0">
   <img alt="Svelte 5" src="https://img.shields.io/badge/Svelte-5%20%C2%B7%20SvelteKit%203-f3f4f0?style=flat-square&labelColor=141414&logo=svelte&logoColor=f3f4f0">
   <img alt="Agents: oh-my-pi" src="https://img.shields.io/badge/agents-oh--my--pi%20RPC-e98066?style=flat-square&labelColor=141414">
@@ -172,7 +177,7 @@ The **Quizzes** page groups them by kind, each kind in its own colour, newest fi
   </tr>
 </table>
 
-Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the sources. Sources are off by default, since most textbooks aren't yours to hand out; that choice covers web links too, and the sheet lists them before anything is published. Page references always come along. Turn on **Works without AI** and the course's Find what you know questions go in with their answers, so a friend without omp is still placed; if the course has none yet, the sheet offers to write them. A published link also shows as a QR code for a phone to scan. Your own progress never leaves your machine.
+Once one person has built a good map, the rest of the class shouldn't have to. Share a course as a `.cram` file, or publish it as a link on [cram.songseeker.cc](https://cram.songseeker.cc). You pick what goes in: the whole course or just a branch of the map, and whether to include quizzes, chats, the exam date and the sources. Sources are off by default, since most textbooks aren't yours to hand out; that choice covers web links too, and the sheet lists them before anything is published. Page references always come along. Turn on **Works without AI** and the course's Find what you know questions go in with their answers, so a friend with no AI connected is still placed; if the course has none yet, the sheet offers to write them. A published link also shows as a QR code for a phone to scan. Your own progress never leaves your machine.
 
 Whoever opens the link presses **Open in CRAM**, sees what's in it, and picks **Take it as it is** (no AI at all) or **Edit it for me** (Find what you know first, so the plan fits them), with the map and cards and fresh progress either way. Links in a shared course are listed there too, and agents only open them once you allow it. When you fix a card or add a unit and publish an update, they get a banner and can apply it. Their reviews and checkpoint results stay, any card they edited keeps their version, and a unit you removed stays on their side if they'd already started it. The format and merge rules are in [`docs/sharing.md`](docs/sharing.md).
 
@@ -239,7 +244,7 @@ Agents draw instead of describing. Anywhere they write Markdown (chat replies, l
 
 <img src="docs/screenshots/figure-v3.jpg" width="100%" alt="The dock at full screen on a tutor chat called Derivatives as slopes. Under the question Why is the derivative the slope of the tangent line?, the tutor takes f(x) = x² at x = 1 and draws it: the parabola in coral, a dashed tangent labelled tangent, slope 2, a blue secant labelled slope 2 + h through x = 1 and x = 2, and a slider for h at 1.00. Under the figure: As h → 0 the secant turns into the tangent, and its slope 2 + h into f′(1) = 2. A Lesson card begins below it, The derivative is the slope of the tangent, with the limit definition numbered (1).">
 
-Agents are optional. Without omp on your `PATH` CRAM says so in one calm line, and you can still build the map and write cards by hand, review and follow the plan; New course starts at the name. Quiz writing, tutoring, Find what you know questions and grading explanations are the parts that need an agent.
+Agents are optional. Until you connect an AI, CRAM says so in one calm line with a button to do it, and you can still build the map and write cards by hand, review and follow the plan; New course starts at the name. Quiz writing, tutoring, Find what you know questions and grading explanations are the parts that need an agent.
 
 The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-server/prompts/). Edit them and rebuild.
 
@@ -247,9 +252,53 @@ The prompts are plain Markdown in [`crates/cram-server/prompts/`](crates/cram-se
 
 ## Install on Windows
 
-For Windows 10 and 11, 64-bit. Three steps, all in PowerShell. You don't need WSL.
+For Windows 10 and 11. Three steps, and nothing else to install.
 
-**1. Get the tools.** Press Start, type `powershell`, press Enter, and paste this in:
+### 1. Download it
+
+<a href="https://github.com/nunera/cram/releases/latest/download/CRAM-Setup.exe"><img alt="Download CRAM for Windows" height="44" src="https://img.shields.io/badge/Download_CRAM_for_Windows-e98066?style=for-the-badge"></a>
+
+### 2. Open the file you downloaded
+
+It's called **CRAM-Setup** and it's in your *Downloads* folder. Double-click it, then keep clicking **Next** until CRAM opens.
+
+Windows doesn't know CRAM yet, so it may try to stop you. That's normal:
+
+| You see | You click |
+| --- | --- |
+| *Windows protected your PC*, in a blue window | **More info**, then **Run anyway** |
+| *CRAM-Setup.exe isn't commonly downloaded*, in your browser | **⋯** beside it, then **Keep**. Edge asks once more: **Show more**, then **Keep anyway** |
+| *Smart App Control* blocked it | There's no button to get past this one. CRAM only runs with it off: **Windows Security** › **App & browser control** › **Smart App Control settings** › **Off**. It keeps other unknown apps out too, so that's your call |
+
+### 3. Paste your API key
+
+CRAM asks for it when it opens. Click in the box and press **Ctrl+V**. That's it, your tutor is on.
+
+<img src="docs/screenshots/connect-v3.jpg" width="60%" alt="CRAM's Connect your AI screen: Your tutor needs one to think with, paste an API key and it's ready. A box says Paste your API key here, with a Connect button beside it. Under No key yet? are buttons for Google (free to start), OpenAI and Anthropic, then Already pay for ChatGPT or Claude? with Sign in with ChatGPT and Sign in with Claude, and Not now, look around first at the bottom.">
+
+**No key yet?** An API key is a long password that lets CRAM use an AI on your account. Google's is the easiest to get, and free to start:
+
+1. Open [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and sign in with your Google account.
+2. Click **Create API key**, then copy the key.
+3. Go back to CRAM and paste it.
+
+**Already pay for ChatGPT or Claude?** Click **Sign in with ChatGPT** or **Sign in with Claude** instead. You don't need a key.
+
+From now on, open CRAM from the Start menu.
+
+| If… | Then… |
+| --- | --- |
+| you want the newest version | Download CRAM-Setup again and open it. Your courses stay. |
+| you want to use another key | Click the sliders at the top right of CRAM's first page, then **Change it** under *Your AI*. |
+| you're looking for your courses | They're in `C:\Users\<you>\.local\share\cram`. |
+| you want to remove CRAM | Windows **Settings** › **Apps** › **Installed apps** › **CRAM** › **Uninstall**. Your courses stay in that folder until you delete it. |
+
+<details>
+<summary><b>Build it yourself instead</b> (for developers)</summary>
+
+All in PowerShell, and most of it is waiting. You don't need WSL. Copy a box below with the button in its corner, right-click in PowerShell to paste it, and press Enter.
+
+**1. Get the tools.** Press Start, type `powershell`, press Enter, and paste in:
 
 ```powershell
 winget install --exact --accept-source-agreements --accept-package-agreements Git.Git OpenJS.NodeJS.LTS pnpm.pnpm Rustlang.Rustup oschwartz10612.Poppler QPDF.QPDF
@@ -259,11 +308,11 @@ $ProgressPreference = 'SilentlyContinue'   # Windows' progress bar makes the nex
 irm https://omp.sh/install.ps1 | iex
 ```
 
-Say yes each time Windows asks for permission. It's a few GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
+Say yes each time Windows asks for permission. It takes about 7 GB, nearly all of it Microsoft's C++ tools, which CRAM is built with. When it's done, **close PowerShell and open a new one**, or it won't find what you just installed.
 
-**2. Sign in to a model.** Type `omp` and sign in; if it doesn't ask, type `/login`. Then close it. This is what runs the tutor. You can skip it: the map, reviews and the plan work without it.
+Only if your PC has an ARM chip (a Snapdragon laptop, for example), run this too: `rustup default stable-x86_64-pc-windows-msvc --force-non-host`
 
-**3. Build CRAM and open it.**
+**2. Build CRAM and open it.**
 
 ```powershell
 git clone https://github.com/nunera/cram
@@ -274,29 +323,29 @@ cargo install --locked --path crates/cram-server
 cram --open
 ```
 
-The `cargo` line takes several minutes the first time. Then CRAM opens in your browser, at `http://127.0.0.1:7357`. Keep the PowerShell window open while you study; closing it stops CRAM.
+The `cargo` line takes several minutes the first time. Then CRAM opens in your browser, at `http://127.0.0.1:7357`, and asks for your API key. Keep the PowerShell window open while you study; closing it stops CRAM.
 
 **From then on, open PowerShell and type `cram --open`.**
 
 | If… | Then… |
 | --- | --- |
-| you want the newest version | Close CRAM. In the `cram` folder run `git pull`, then step 3 again from `pnpm --dir web install`. |
+| you want the newest version | Close CRAM. In the `cram` folder run `git pull`, then step 2 again from `pnpm --dir web install`. |
 | PowerShell doesn't know `winget` | Install [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) from the Microsoft Store and start again at step 1. |
 | PowerShell doesn't know `git`, `pnpm`, `cargo`, `omp` or `cram` | Close PowerShell and open a new one. |
-| Cargo can't find `link.exe` | The C++ tools didn't finish installing. Run the second line of step 1 again. |
-| CRAM says the agents are off | Do step 2, then close CRAM and start it again. |
-| you're looking for your courses | They're in `C:\Users\<you>\.local\share\cram`. |
+| Cargo can't find `link.exe` | The C++ tools didn't finish installing: run the second line of step 1 again. On an ARM PC, run the ARM line under step 1. |
+
+</details>
 
 <br>
 
 ## Run it
 
-CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents need [oh-my-pi](https://github.com/can1357/oh-my-pi) with a model set up. On Windows, start with [Install on Windows](#install-on-windows).
+CRAM runs on your own computer, either as a desktop app or as a small server you open in the browser. Both keep their library in the same place (`~/.local/share/cram`), so you can switch between them. The agents run on [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp), which the downloads below bring with them, and use the accounts it already has; with none, CRAM asks for an API key the first time you open it. On Windows, start with [Install on Windows](#install-on-windows).
 
 ### Desktop app
 
 - **Nix:** `nix run github:nunera/cram#cram-desktop`. Install omp yourself; the app uses the one on your `PATH`.
-- **Windows installer, AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases), once one is published. They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. The Windows installer isn't signed, so Windows warns about it: click *More info*, then *Run anyway*. On NixOS, use the Nix line above instead.
+- **Windows installer, AppImage or .deb:** from [Releases](https://github.com/nunera/cram/releases). They include omp (MIT licensed), and an `omp` on your `PATH` takes precedence. On NixOS, use the Nix line above instead.
 - **From source:** with the Tauri CLI (`cargo install tauri-cli --version '^2' --locked`) and the [Tauri dependencies](https://v2.tauri.app/start/prerequisites/) for your system, or inside `nix develop`:
 
   ```bash
@@ -328,7 +377,7 @@ cargo build --release -p cram-server
 
 ### Talking to New course and the chats
 
-New course's first step, "Tell omp about this course", listens to you, and so does the mic under Send in every chat's message box (the dock and the Cat tutor): tap it, talk, and the words appear in the box; tap again to stop. Chrome and Safari hear you with their own speech recognition. Firefox, the desktop app and Chromium builds without Google's speech service record the mic instead, and the CRAM server turns it into words with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer, a few seconds at a time so the words show up as you talk.
+New course's first step, "Tell CRAM about this course", listens to you, and so does the mic under Send in every chat's message box (the dock and the Cat tutor): tap it, talk, and the words appear in the box; tap again to stop. Chrome and Safari hear you with their own speech recognition. Firefox, the desktop app and Chromium builds without Google's speech service record the mic instead, and the CRAM server turns it into words with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer, a few seconds at a time so the words show up as you talk.
 
 1. Install whisper.cpp and ffmpeg. CRAM's Nix packages (`cram` and `cram-desktop`) bring both. Elsewhere use `nixpkgs#whisper-cpp nixpkgs#ffmpeg`, `brew install whisper-cpp ffmpeg`, or your distribution's ffmpeg with a [whisper.cpp build](https://github.com/ggml-org/whisper.cpp). On Windows run `winget install Gyan.FFmpeg`, unzip `whisper-bin-x64.zip` from a [whisper.cpp release](https://github.com/ggml-org/whisper.cpp/releases), set `WHISPER_BIN` to the `whisper-cli.exe` in it, and restart CRAM. CRAM runs `whisper-cli` and `ffmpeg` from your `PATH`, or `WHISPER_BIN` and `FFMPEG_BIN`.
 2. The first time you tap the mic, CRAM downloads the speech model `ggml-base.en.bin` (148 MB, English) into `models/` in the data folder and shows its progress. `CRAM_WHISPER_MODEL` picks another: a model name such as `small` (any language) or `medium.en`, downloaded the same way, or the absolute path of a model you already have.
@@ -337,7 +386,7 @@ Without them New course and the mic say what to install, and you type instead.
 
 ### Unit notes from your PDFs
 
-A unit's **Generate notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf` (on Windows, step 1 of the install got both); `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
+A unit's **Generate notes** reads every page the unit cites in your PDF books and checks the notes against those pages (see [docs/notes.md](docs/notes.md)). CRAM reads PDF pages with poppler's `pdftotext`, and a PDF's own page labels with `qpdf` if it is there; CRAM's Nix packages bring both. Elsewhere use `nixpkgs#poppler-utils nixpkgs#qpdf` or `brew install poppler qpdf`; on Windows, `winget install oschwartz10612.Poppler QPDF.QPDF`, set `QPDF_BIN` to `C:\Program Files\qpdf\bin\qpdf.exe` and restart CRAM (building it yourself did both). `PDFTOTEXT_BIN` and `QPDF_BIN` point at other copies. Without `pdftotext`, notes are written without page checks and the unit page says so.
 
 **Voice** on a PDF book's row on Sources has CRAM read 18 sample pages of it and write a short card (its symbols, how its worked examples are laid out, its tone, its names for rules) that the tutor, notes and quizzes follow, each behind a switch in Settings › Voice, where the card can also be edited (see [docs/voice.md](docs/voice.md)).
 
@@ -408,7 +457,7 @@ The README art lives in [`docs/assets/src/`](docs/assets/src/) as HTML pages tha
 | Learning steps | 1 min, 10 min; relearning 10 min |
 | Leech | 6 lapses, then the tutor rewrites the card |
 | Question types | Multiple choice (*Mixed* adds typed, numeric, cloze, explain and problem questions) |
-| Effort | Normal, omp's usual (Low and Medium think less, Extra high and Max longer) |
+| Effort | Normal (Low and Medium think less, Extra high and Max longer) |
 
 All of these are per course, in Settings.
 

@@ -100,11 +100,17 @@ impl Tools {
         let ffmpeg = look.ffmpeg.clone().or_else(|| look.on_path(&["ffmpeg"]));
         // (what's missing, its nixpkgs and Homebrew names, the variable that points at it)
         let missing = |what: &str, pkgs: &str, var: &str| {
+            if cfg!(windows) {
+                return ApiErr::unavailable(format!(
+                    "Type it here instead. To hear you, CRAM needs two more free programs on this computer, whisper.cpp \
+                     and ffmpeg, and {what} installed. CRAM's README says how to add them."
+                ));
+            }
             let nix: Vec<String> = pkgs.split(' ').map(|p| format!("nixpkgs#{p}")).collect();
             ApiErr::unavailable(format!(
                 "Voice in this browser needs whisper.cpp and ffmpeg on this computer, and {what} installed. Install \
-                 what's missing (Nix: `nix profile install {}`; Homebrew: `brew install {pkgs}`; Windows: see CRAM's \
-                 README; or your distribution's packages), or set {var}, then tap the mic again. Type meanwhile.",
+                 what's missing (Nix: `nix profile install {}`; Homebrew: `brew install {pkgs}`; or your \
+                 distribution's packages), or set {var}, then tap the mic again. Type meanwhile.",
                 nix.join(" ")
             ))
         };

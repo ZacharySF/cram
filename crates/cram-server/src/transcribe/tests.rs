@@ -107,8 +107,13 @@ async fn without_whisper_or_ffmpeg_it_says_how_to_install_them() {
     // whisper alone: ffmpeg is what's missing
     let whisper = stub(&dir, "whisper-cli", WHISPER);
     let look = Lookup { whisper: Some(whisper), ..Lookup::default() };
-    let err = Tools::find(&look).expect_err("no ffmpeg");
-    assert!(err.message.contains("FFMPEG_BIN"), "{}", err.message);
+    let err = Tools::find(&look).expect_err("no ffmpeg").message;
+    if cfg!(windows) {
+        // read by people who only ran the installer: nothing about other systems' package managers
+        assert!(err.contains("ffmpeg isn't installed") && err.contains("README") && !err.contains("nix"), "{err}");
+    } else {
+        assert!(err.contains("FFMPEG_BIN"), "{err}");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

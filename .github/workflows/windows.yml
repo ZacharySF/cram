@@ -1,6 +1,7 @@
 # CRAM is mostly written on Linux, so every pull request that touches the app is built, tested and started on Windows.
 # A version tag builds the Windows installer (with omp bundled) and attaches it to a draft GitHub Release, beside the
-# Linux packages (linux.yml). Nothing is published until someone reviews the draft and publishes it.
+# Linux packages (linux.yml). Nothing is published until someone reviews the draft and publishes it. The installer is
+# always called CRAM-Setup.exe: the README's download button points at that name in the newest release.
 name: Windows
 
 on:
@@ -89,11 +90,13 @@ jobs:
 
       - name: Build the installer
         working-directory: apps/desktop
-        run: cargo tauri build --config src-tauri/tauri.sidecar.conf.json
+        run: |
+          cargo tauri build --config src-tauri/tauri.sidecar.conf.json
+          mv ../../target/release/bundle/nsis/*-setup.exe ../../CRAM-Setup.exe
 
       - name: Draft release
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           name: CRAM ${{ github.ref_name }}
-          files: target/release/bundle/nsis/*-setup.exe
+          files: CRAM-Setup.exe

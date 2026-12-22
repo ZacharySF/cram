@@ -127,17 +127,13 @@ pub enum PaletteId {
     Tide,
     Moss,
     Plum,
+    Cherry,
 }
 
 fn lenient_look<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PaletteId>, D::Error> {
-    Ok(match Option::<String>::deserialize(d)?.as_deref() {
-        Some("dusk") => Some(PaletteId::Dusk),
-        Some("ember") => Some(PaletteId::Ember),
-        Some("tide") => Some(PaletteId::Tide),
-        Some("moss") => Some(PaletteId::Moss),
-        Some("plum") => Some(PaletteId::Plum),
-        _ => None,
-    })
+    use serde::de::{IntoDeserializer, value::Error};
+    let look = Option::<String>::deserialize(d)?;
+    Ok(look.and_then(|s| PaletteId::deserialize(<&str as IntoDeserializer<'_, Error>>::into_deserializer(&s)).ok()))
 }
 
 fn allowed() -> bool {
@@ -3439,4 +3435,24 @@ pub struct PrimingResult {
 pub struct PriorPatch {
     /// `None` clears it back to never-primed.
     pub level: Option<Familiarity>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_course_look_is_any_the_app_offers_and_anything_else_follows_the_app() {
+        #[derive(Deserialize)]
+        struct Settings {
+            #[serde(default, deserialize_with = "lenient_look")]
+            look: Option<PaletteId>,
+        }
+        let look = |json: &str| serde_json::from_str::<Settings>(json).unwrap().look;
+        assert_eq!(look(r#"{"look":"cherry"}"#), Some(PaletteId::Cherry));
+        assert_eq!(look(r#"{"look":"plum"}"#), Some(PaletteId::Plum));
+        assert_eq!(look(r#"{"look":"neon"}"#), None, "saved by a newer build");
+        assert_eq!(look(r#"{"look":null}"#), None);
+        assert_eq!(look("{}"), None);
+    }
 }

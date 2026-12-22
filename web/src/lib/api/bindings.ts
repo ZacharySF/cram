@@ -1459,7 +1459,7 @@ export type OutlineStep = {
 };
 
 /**  The app's palettes (web/src/lib/dx/palettes.ts holds their colours). */
-export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum";
+export type PaletteId = "dusk" | "ember" | "tide" | "moss" | "plum" | "cherry";
 
 /**  How sure the learner is of one part of the notes. */
 export type PartMark = "got" | 

@@ -85,6 +85,18 @@ export const PALETTES: Record<PaletteId, Palette> = {
 		accent: 'oklch(0.72 0.13 315)',
 		accentInk: 'oklch(0.85 0.08 315)',
 		field: 300
+	},
+	cherry: {
+		name: 'Cherry',
+		about: 'garnet to crimson to blush, on red-black',
+		h: 20,
+		c: 0.016,
+		a1: 'oklch(0.52 0.19 18)',
+		a2: 'oklch(0.65 0.21 20)',
+		a3: 'oklch(0.9 0.05 10)',
+		accent: 'oklch(0.65 0.21 20)',
+		accentInk: 'oklch(0.85 0.08 20)',
+		field: 10
 	}
 };
 export const PALETTE_IDS = Object.keys(PALETTES) as PaletteId[];
@@ -158,7 +170,7 @@ export function markColours(p: Palette, chat: string): { stops: [string, string,
 
 /**
  * Words and icons on an accent fill (Send, a chosen key): a near-black of the palette, dark enough for 4.5:1 or more
- * against any accent or chat colour on offer (all of them light, at 0.72 lightness or more).
+ * against any accent or chat colour on offer (all of them light, at 0.65 lightness or more).
  */
 export const onAccent = (p: Palette) => neutral(p, 0.17, 2);
 

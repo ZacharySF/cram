@@ -756,7 +756,7 @@
 		position: absolute;
 		isolation: isolate;
 		overflow: hidden;
-		background: var(--dx-pane-solid);
+		background: var(--dx-pane-full);
 		border: 1px solid var(--dx-line-2);
 		cursor: pointer;
 		outline: none;

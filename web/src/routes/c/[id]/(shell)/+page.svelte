@@ -181,6 +181,10 @@
 		/* no fill: the map sits on the sky itself, its units on their own solid cards */
 		background: none;
 	}
+	/* and so no frost: the sky under the map stays sharp at any blur */
+	.stage::before {
+		content: none;
+	}
 	.field {
 		position: absolute;
 		inset: 0;

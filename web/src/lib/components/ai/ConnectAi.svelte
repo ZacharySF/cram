@@ -8,8 +8,8 @@
 	/**
 	 * Connect your AI, for someone who has never seen an API key: one box, and pasting into it is enough. CRAM tries the
 	 * key with the company it is from and says in plain words when it isn't right. Under it, where to get one, and using
-	 * a ChatGPT or Claude subscription instead: its sign-in opens in a window on Windows, and elsewhere the page says what
-	 * to run. `ondone` runs once the tutor is on.
+	 * a ChatGPT subscription instead: its sign-in opens in a window on Windows, and elsewhere the page says what to run.
+	 * Claude's isn't offered, since Anthropic doesn't let other apps do that. `ondone` runs once the tutor is on.
 	 */
 	let { ondone }: { ondone: () => void } = $props();
 
@@ -18,26 +18,21 @@
 	let key = $state('');
 	let busy = $state(false);
 	let error = $state('');
-	/** The account being signed in to in its window; `before` is what the agents were when it opened. */
-	let waiting = $state<SignIn | null>(null);
+	/** ChatGPT's sign-in is open in its window; `before` is what the agents were when it opened. */
+	let waiting = $state(false);
 	let before: AgentInfo | undefined;
-	/** Where no window can open: what to run, for this account. */
-	let byHand = $state<{ as: SignIn; say: string } | null>(null);
+	/** Where no window can open: what to run. */
+	let byHand = $state('');
 
-	/** `model`: how the models it brings start. */
-	type SignIn = { account: AiAccount; name: string; model: string };
-	const SIGN_INS: SignIn[] = [
-		{ account: 'chatGpt', name: 'ChatGPT', model: 'openai-codex/' },
-		{ account: 'claude', name: 'Claude', model: 'anthropic/' }
-	];
+	const CHATGPT: AiAccount = 'chatGpt';
 
 	onMount(() => box?.focus());
 
 	async function use() {
 		if (busy || !key.trim()) return;
 		busy = true;
-		error = '';
-		waiting = byHand = null;
+		error = byHand = '';
+		waiting = false;
 		try {
 			const now = await api.useKey(key);
 			live.agent.value = now;
@@ -58,38 +53,38 @@
 		void use();
 	}
 
-	async function signIn(as: SignIn) {
-		error = '';
-		waiting = byHand = null;
+	async function signIn() {
+		error = byHand = '';
+		waiting = false;
 		before = live.agent.value;
 		try {
-			await api.signInAgent(as.account);
-			waiting = as;
+			await api.signInAgent(CHATGPT);
+			waiting = true;
 		} catch (e) {
-			byHand = { as, say: message(e) };
+			byHand = message(e);
 		}
 	}
 
-	function signedIn(as: SignIn, now: AgentInfo) {
-		if (now.available && now.model.startsWith(as.model)) ondone();
-		else error = `That didn’t sign you in to ${as.name}. Try again, or paste an API key here.`;
+	function signedIn(now: AgentInfo) {
+		// the models a ChatGPT plan brings
+		if (now.available && now.model.startsWith('openai-codex/')) ondone();
+		else error = 'That didn’t sign you in to ChatGPT. Try again, or paste an API key here.';
 	}
 
 	// the window closed: the agents were looked for again
 	$effect(() => {
 		if (!waiting || !info || info === before) return;
-		const as = waiting;
-		waiting = null;
-		signedIn(as, info);
+		waiting = false;
+		signedIn(info);
 	});
 
-	async function check(as: SignIn) {
+	async function check() {
 		busy = true;
 		error = '';
 		try {
-			const now = await api.signedInAgent(as.account);
+			const now = await api.signedInAgent(CHATGPT);
 			live.agent.value = now;
-			signedIn(as, now);
+			signedIn(now);
 		} catch (e) {
 			error = message(e);
 		}
@@ -146,16 +141,14 @@
 	</section>
 
 	<section class="part">
-		<h3>Already pay for ChatGPT or Claude?</h3>
+		<h3>Already pay for ChatGPT?</h3>
 		<div class="row">
-			{#each SIGN_INS as s (s.account)}
-				<Button onclick={() => signIn(s)} disabled={busy}>Sign in with {s.name}</Button>
-			{/each}
+			<Button onclick={signIn} disabled={busy}>Sign in with ChatGPT</Button>
 		</div>
 		{#if waiting}
 			<p class="dx-hint" role="status">Finish in the window that just opened. CRAM carries on by itself when you’re done.</p>
 		{:else if byHand}
-			<p class="dx-hint" role="status">{byHand.say} <button type="button" class="dx-link" disabled={busy} onclick={() => byHand && check(byHand.as)}>I’ve signed in</button></p>
+			<p class="dx-hint" role="status">{byHand} <button type="button" class="dx-link" disabled={busy} onclick={check}>I’ve signed in</button></p>
 		{/if}
 	</section>
 </div>

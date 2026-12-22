@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- What Windows shows for a program it doesn't know yet, drawn from screenshots of the real window (shorter than it is),
+     with the two clicks that get past it. Side by side at the README's own width (838×272), and #phone stacked (408×560).
+     Render with render.js → windows-asks.png, windows-asks-phone.png -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  /* Selawik is Microsoft's open stand-in for Segoe UI, Windows' own typeface. It isn't kept here: install it, or put
+     selawk.woff and selawkb.woff from github.com/microsoft/Selawik/releases in fonts/ */
+  @font-face { font-family: 'Selawik'; font-weight: 400; src: local('Selawik'), url('fonts/selawk.woff') format('woff'); }
+  @font-face { font-family: 'Selawik'; font-weight: 700; src: local('Selawik Bold'), url('fonts/selawkb.woff') format('woff'); }
+  html, body { margin: 0; background: transparent; }
+  #stage { display: flex; gap: 22px; width: 838px; }
+  #stage.phone { flex-direction: column; gap: 16px; width: 408px; }
+  .box { position: relative; width: 408px; height: 272px; box-sizing: border-box; background: #0067c0; color: #fff; font: 400 13px/18px 'Selawik'; }
+  .box::after { content: ''; position: absolute; inset: 0; border: 1px solid #00427c; }
+  .title { position: absolute; left: 18px; top: 18px; font-size: 23px; line-height: 28px; }
+  .says { position: absolute; left: 18px; top: 58px; width: 376px; }
+  .says u { display: inline-block; margin-top: 7px; text-underline-offset: 2px; }
+  .says div { margin-top: 8px; } .says div + div { margin-top: 2px; }
+  .says i { display: inline-block; width: 62px; font-style: normal; }
+  .x { position: absolute; right: 0; top: 0; width: 34px; height: 24px; background: #fff; }
+  .x::before, .x::after { content: ''; position: absolute; left: 11px; top: 11.5px; width: 12px; height: 1px; background: #222; transform: rotate(45deg); }
+  .x::after { transform: rotate(-45deg); }
+  .btn { position: absolute; right: 20px; bottom: 20px; height: 30px; box-sizing: border-box; padding: 6px 14px; background: #fff; color: #111; font-weight: 700; }
+  /* the clicks, in CRAM's apricot */
+  .ring { position: absolute; box-sizing: border-box; border: 3px solid #ffdaa3; border-radius: 8px; }
+  .note { position: absolute; font: 700 19px/24px 'Hanken Grotesk'; color: #ffdaa3; white-space: nowrap; }
+  svg { position: absolute; inset: 0; width: 408px; height: 272px; fill: none; stroke: #ffdaa3; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="box">
+    <div class="x"></div>
+    <div class="title">Windows protected your PC</div>
+    <div class="says">Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.<br><u>More info</u></div>
+    <div class="btn">Don’t run</div>
+    <div class="note" style="left:128px; top:164px">First click More info</div>
+  </div>
+  <div class="box">
+    <div class="x"></div>
+    <div class="title">Windows protected your PC</div>
+    <div class="says">Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.<div><i>App:</i>CRAM-Setup.exe</div><div><i>Publisher:</i>Unknown publisher</div></div>
+    <div class="btn" style="right:124px" id="run">Run anyway</div>
+    <div class="btn">Don’t run</div>
+    <div class="note" style="left:18px; top:174px">Then click Run anyway</div>
+  </div>
+</div>
+<script>
+document.getElementById('stage').className = location.hash.slice(1);
+document.fonts.ready.then(() => {
+  /** Rings `el` in its window and draws an arrow to it: `arrow` gets the ringed place, answers start, bend and end. */
+  const click = (el, px, py, arrow) => {
+    const box = el.closest('.box'), o = box.getBoundingClientRect(), b = el.getBoundingClientRect();
+    const at = { x: b.x - o.x - px, y: b.y - o.y - py, w: b.width + 2 * px, h: b.height + 2 * py };
+    const [x1, y1, cx, cy, x2, y2] = arrow(at);
+    const a = Math.atan2(y2 - cy, x2 - cx), barb = (t) => `${x2 - 11 * Math.cos(a + t)} ${y2 - 11 * Math.sin(a + t)}`;
+    box.insertAdjacentHTML('beforeend', `<div class="ring" style="left:${at.x}px;top:${at.y}px;width:${at.w}px;height:${at.h}px"></div>
+      <svg><path d="M${x1} ${y1}Q${cx} ${cy} ${x2} ${y2}M${barb(.5)}L${x2} ${y2}L${barb(-.5)}"/></svg>`);
+  };
+  click(document.querySelector('u'), 8, 4, (r) => [120, 176, r.x + r.w / 2, 176, r.x + r.w / 2, r.y + r.h + 9]);
+  click(document.getElementById('run'), 7, 7, (r) => [90, 205, 98, r.y + r.h / 2, r.x - 8, r.y + r.h / 2]);
+});
+</script>
+</body>
+</html>

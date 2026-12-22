@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { SATURN, TURN, paintSaturn, ringDensity, saturnAt, saturnExtent, saturnModel, saturnRadius, skySweep } from './saturn.ts';
 import { PALETTES, SWATCHES, hueAccent } from './palettes.ts';
 import { hexHue } from './colour.ts';
+import { firstDifference } from './frames.ts';
 import type { LookColours } from './sky.ts';
 
 const C: LookColours = {
@@ -319,7 +320,7 @@ test('it turns smoothly: each painted frame changes only a few of its dots, stea
 
 test('over a few seconds it has clearly turned, and the time it is shown at is all that matters', () => {
 	const a = paintSaturn(40, C, 0);
-	assert.deepEqual(paintSaturn(40, C, 0).d, a.d);
+	assert.equal(firstDifference(paintSaturn(40, C, 0).d, a.d), -1, 'the same time paints the same frame');
 	assert.ok(change(a.d, paintSaturn(40, C, 10_000).d) > 0.05, 'ten seconds on, plenty has moved');
 });
 

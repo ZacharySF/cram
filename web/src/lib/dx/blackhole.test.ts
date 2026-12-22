@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GLOW, SWIRL, blackHoleExtent, blackHoleModel, blackHoleReach, hazeDensity, paintBlackHole, rimThin, skyPlaces } from './blackhole.ts';
+import { firstDifference } from './frames.ts';
 import { TURN, saturnExtent, saturnRadius } from './saturn.ts';
 import type { LookColours, Rgb } from './sky.ts';
 
@@ -461,12 +462,12 @@ test('the haze turns slowly with the disk: a frame changes only a sliver of it, 
 
 test('over a few seconds the disk has clearly swirled, and the time it is shown at is all that matters', () => {
 	const a = paintBlackHole(14, DUSK, 0);
-	assert.deepEqual(paintBlackHole(14, DUSK, 0).d, a.d);
+	assert.equal(firstDifference(paintBlackHole(14, DUSK, 0).d, a.d), -1, 'the same time paints the same frame');
 	assert.ok(change(a.d, paintBlackHole(14, DUSK, 4000).d) > 0.1, 'four seconds on, plenty has moved');
 	// a model painted at another time first paints the same frame
 	const m = blackHoleModel(14, DUSK);
 	const d = new Uint8ClampedArray(m.w * m.h * 4);
 	m.paint(7300, d);
 	m.paint(0, d);
-	assert.deepEqual(d, a.d);
+	assert.equal(firstDifference(d, a.d), -1, 'a model painted at another time first paints the same frame');
 });

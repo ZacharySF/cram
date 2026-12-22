@@ -33,7 +33,7 @@ CRAM is built around what actually works instead. Tell it about your class, drop
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/screenshots/figure-moss.webp" alt="A tutor's figure in the green Moss theme: the curve y = x² with its tangent at x = 1, a secant through x = 1 and x = 2, and a slider for h that moves the secant toward the tangent."><br><b>Figures you can drag.</b> The tutor draws what it's explaining, and you move it to see why it's true.</td>
-    <td width="50%" valign="top"><img src="docs/screenshots/exam-cherry.webp" alt="Exam prep in the red Cherry theme: 30% ready, 4 units strong, 2 shaky and 7 not started, a chart of recall falling toward the exam, and a road of units winding toward it with a flag at each checkpoint."><br><b>A road to exam day.</b> Cards come back right before you'd forget them, and you always see what's strong, what's shaky and what's next.</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/exam-cherry.webp" alt="Exam prep in the red Cherry theme: the exam as a road of units winding down the page, solid red up to you on Partial derivatives and dashed after it, with a flag at each checkpoint and 30% ready now in the corner."><br><b>A road to exam day.</b> Cards come back right before you'd forget them, and you always see what's strong, what's shaky and what's next.</td>
   </tr>
 </table>
 

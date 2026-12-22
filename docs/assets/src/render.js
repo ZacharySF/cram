@@ -2,7 +2,7 @@
 async page => {
   const b = page.context().browser();
   const dir = '/home/dreams/Projects/cram/docs/assets/';
-  const jobs = [['hero.html', 'hero-v2.png', ''], ['how.html', 'how-it-works-dark-v2.png', '#dark'], ['how.html', 'how-it-works-light-v2.png', '#light'],
+  const jobs = [['hero.html', 'hero-v2.png', ''],
     ...['windows', 'windows-phone', 'linux', 'macos'].map((os) => ['download.html', `download-${os}.png`, `#${os}`]),
     ['windows-asks.html', 'windows-asks.png', ''], ['windows-asks.html', 'windows-asks-phone.png', '#phone']];
   const done = [];

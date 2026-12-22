@@ -46,6 +46,8 @@ export type AgentInfo = {
 	 */
 	installed: boolean,
 	version: string,
+	/**  The model the agents run on where a course names none (`provider/id`). */
+	model: string,
 	/**  Models omp can use (`provider/id`). */
 	models: string[],
 	/**  Listed models that cannot think harder (omp ignores `--thinking` for them). */

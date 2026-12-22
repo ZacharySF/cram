@@ -2219,7 +2219,7 @@ function seed(): Db {
 	};
 
 	return {
-		agent: { available: true, installed: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
+		agent: { available: true, installed: true, version: '14.2.0', model: 'anthropic/claude-sonnet-5', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
 		courses: [course, other, ecen, fresh, calc],
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],

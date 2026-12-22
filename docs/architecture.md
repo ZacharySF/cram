@@ -611,7 +611,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
 
 - `agents.yml` (`agent/connect.rs`) is written when an account is connected in CRAM and holds for CRAM's agents alone:
   the account connected last is used, so the others CRAM can connect are disabled, and a Google key starts on a model
-  its free plan includes, which omp's own pick isn't.
+  its free plan includes, which omp's own pick isn't. A chat already open moves to a newly connected account with its
+  next turn, its history kept, and a course set to a model that account doesn't have runs on the account's own.
 
 - After `ready`: negotiate protocol v2, `set_host_tools` (role's tool set), `get_state` → store `sessionFile`.
 - Process pool: at most 3 live chat processes; least-recently-used idle ones are closed (stdin EOF) and resume later

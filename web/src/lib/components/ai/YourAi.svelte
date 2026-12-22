@@ -12,14 +12,14 @@
 		openrouter: 'OpenRouter'
 	};
 	const info = $derived(live.agent.value);
-	const using = $derived([...new Set((info?.models ?? []).map((m) => m.split('/')[0]))].map((p) => NAMES[p] ?? p));
+	const company = $derived(info?.model.split('/')[0] ?? '');
 </script>
 
 {#if info?.installed}
 	<section class="ai dx-pane" aria-labelledby="ai-title">
 		<div class="what">
 			<h2 class="dx-label" id="ai-title">Your AI</h2>
-			<p>{info.available ? `Your tutor runs on ${using.slice(0, 3).join(', ')}${using.length > 3 ? ' and more' : ''}.` : 'Not connected yet, so the tutor is off.'}</p>
+			<p>{info.available ? `Your tutor runs on ${NAMES[company] ?? company}.` : 'Not connected yet, so the tutor is off.'}</p>
 		</div>
 		<Button onclick={() => (ui.connect = true)}>{info.available ? 'Change it' : 'Connect your AI'}</Button>
 	</section>

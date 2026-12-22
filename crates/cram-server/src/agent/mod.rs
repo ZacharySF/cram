@@ -34,7 +34,11 @@ pub const NOT_INSTALLED: &str = "The program that runs CRAM's agents, omp, isn't
 
 pub struct Agents {
     program: Option<PathBuf>,
-    info: tokio::sync::Mutex<Option<AgentInfo>>,
+    /// What the last detection found; `detecting` is held while one runs.
+    info: Mutex<Option<AgentInfo>>,
+    detecting: tokio::sync::Mutex<()>,
+    /// Goes up when another AI account may be in use: a process keeps the one it started with.
+    account: AtomicU32,
     running: Arc<AtomicU32>,
     pub(crate) pool: Mutex<HashMap<String, Arc<chat::Live>>>,
     pub(crate) spawn_lock: tokio::sync::Mutex<()>,
@@ -63,7 +67,9 @@ impl Agents {
     pub fn new(program: Option<PathBuf>) -> Agents {
         Agents {
             program,
-            info: tokio::sync::Mutex::default(),
+            info: Mutex::default(),
+            detecting: tokio::sync::Mutex::default(),
+            account: AtomicU32::new(0),
             running: Arc::default(),
             pool: Mutex::default(),
             spawn_lock: tokio::sync::Mutex::new(()),
@@ -89,13 +95,18 @@ impl Agents {
     /// Detection runs once (the first caller waits for it), and again when asked to [`Agents::look_again`]; `running`
     /// is live.
     pub async fn info(&self, app: &AppRef) -> AgentInfo {
-        let mut known = self.info.lock().await;
-        let mut info = match &*known {
-            Some(info) => info.clone(),
-            None => known.insert(self.detect(app).await).clone(),
+        let _detecting = self.detecting.lock().await;
+        let known = lock(&self.info).clone();
+        let info = match known {
+            Some(info) => info,
+            None => self.detect_now(app).await,
         };
-        info.running = self.running.load(Ordering::SeqCst);
-        info
+        AgentInfo { running: self.running.load(Ordering::SeqCst), ..info }
+    }
+
+    /// Which account agents started now run on: a process from before it changed is not kept for another turn.
+    pub fn account(&self) -> u32 {
+        self.account.load(Ordering::SeqCst)
     }
 
     /// Detects again, after an account may have been connected, and tells every open page.
@@ -106,8 +117,15 @@ impl Agents {
     }
 
     async fn detect_again(&self, app: &AppRef) -> AgentInfo {
-        *self.info.lock().await = None;
-        self.info(app).await
+        self.account.fetch_add(1, Ordering::SeqCst);
+        let _detecting = self.detecting.lock().await;
+        self.detect_now(app).await
+    }
+
+    async fn detect_now(&self, app: &AppRef) -> AgentInfo {
+        let info = self.detect(app).await;
+        *lock(&self.info) = Some(info.clone());
+        info
     }
 
     async fn detect(&self, app: &AppRef) -> AgentInfo {
@@ -115,6 +133,7 @@ impl Agents {
             available: false,
             installed: self.program.is_some(),
             version: String::new(),
+            model: String::new(),
             models: Vec::new(),
             no_thinking: Vec::new(),
             running: 0,
@@ -141,6 +160,8 @@ impl Agents {
             Err(e) => return unavailable(e),
         };
         let version = omp.ready.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let state = omp.request("get_state", json!({}), Duration::from_secs(30)).await.unwrap_or_default();
+        let model = state.get("model").and_then(model_name).unwrap_or_default();
         let models = omp.request("get_available_models", json!({}), Duration::from_secs(90)).await;
         omp.close();
         // (name, can think harder): omp's `reasoning` flag on each model.
@@ -151,12 +172,7 @@ impl Agents {
                     .map(|a| {
                         a.iter()
                             .filter_map(|m| {
-                                let id = m.get("id").and_then(Value::as_str)?;
-                                let name = match m.get("provider").and_then(Value::as_str) {
-                                    Some(p) => format!("{p}/{id}"),
-                                    None => id.to_owned(),
-                                };
-                                Some((name, m.get("reasoning").and_then(Value::as_bool).unwrap_or(true)))
+                                Some((model_name(m)?, m.get("reasoning").and_then(Value::as_bool).unwrap_or(true)))
                             })
                             .collect()
                     })
@@ -171,7 +187,8 @@ impl Agents {
         if models.is_empty() {
             return AgentInfo { version, ..unavailable(NO_ACCOUNT.to_owned()) };
         }
-        AgentInfo { available: true, installed: true, version, models, no_thinking, running: 0, error: String::new() }
+        let error = String::new();
+        AgentInfo { available: true, installed: true, version, model, models, no_thinking, running: 0, error }
     }
 
     /// The omp command line for a chat (`no_session` false) or a worker.
@@ -195,9 +212,9 @@ impl Agents {
         args.push(if no_session { "read" } else { "read,web_search" }.to_owned());
         args.push("--system-prompt".to_owned());
         args.push(prompt_file.display().to_string());
-        if !course.settings.model.trim().is_empty() {
+        if let Some(model) = self.model(app, course.settings.model.trim()) {
             args.push("--model".to_owned());
-            args.push(course.settings.model.trim().to_owned());
+            args.push(model);
         }
         args.push("--thinking".to_owned());
         args.push(effort.omp_level().to_owned());
@@ -206,6 +223,17 @@ impl Agents {
             args.push(file.to_owned());
         }
         Ok(Spawn { program, args, cwd: dir })
+    }
+
+    /// The model to name for a course that asks for `wanted` ("" for none); `None` leaves it to omp. With an account
+    /// connected in CRAM the agents run on that one alone, so a model is always named: `wanted` while the account has
+    /// it, else the account's own. omp refuses a model of an account set aside, the one a resumed chat began on too.
+    fn model(&self, app: &AppRef, wanted: &str) -> Option<String> {
+        let known = lock(&self.info);
+        match known.as_ref().filter(|i| !i.model.is_empty() && connect::settings_file(&app.data).is_file()) {
+            Some(info) if !info.models.iter().any(|m| m == wanted) => Some(info.model.clone()),
+            _ => (!wanted.is_empty()).then(|| wanted.to_owned()),
+        }
     }
 
     /// The hearer's omp command line: no session, no built-in tools (it only reads the words it is sent and answers
@@ -288,6 +316,15 @@ impl Agents {
             p.kill().await;
         }
     }
+}
+
+/// A model as omp describes it, by the name `--model` takes: `provider/id`.
+fn model_name(m: &Value) -> Option<String> {
+    let id = m.get("id").and_then(Value::as_str)?;
+    Some(match m.get("provider").and_then(Value::as_str) {
+        Some(p) => format!("{p}/{id}"),
+        None => id.to_owned(),
+    })
 }
 
 /// What every omp CRAM starts shares. `--no-tools` keeps the learner's own omp setup out (his MCP servers, custom

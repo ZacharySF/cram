@@ -2044,6 +2044,8 @@ pub struct AgentInfo {
     /// yet: `POST /agent/key` or `POST /agent/sign-in`.
     pub installed: bool,
     pub version: String,
+    /// The model the agents run on where a course names none (`provider/id`).
+    pub model: String,
     /// Models omp can use (`provider/id`).
     pub models: Vec<String>,
     /// Listed models that cannot think harder (omp ignores `--thinking` for them).

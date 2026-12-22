@@ -24,10 +24,11 @@
 	/** Where no window can open: what to run, for this account. */
 	let byHand = $state<{ as: SignIn; say: string } | null>(null);
 
-	type SignIn = { account: AiAccount; name: string; models: string };
+	/** `model`: how the models it brings start. */
+	type SignIn = { account: AiAccount; name: string; model: string };
 	const SIGN_INS: SignIn[] = [
-		{ account: 'chatGpt', name: 'ChatGPT', models: 'openai-codex/' },
-		{ account: 'claude', name: 'Claude', models: 'anthropic/' }
+		{ account: 'chatGpt', name: 'ChatGPT', model: 'openai-codex/' },
+		{ account: 'claude', name: 'Claude', model: 'anthropic/' }
 	];
 
 	onMount(() => box?.focus());
@@ -70,7 +71,7 @@
 	}
 
 	function signedIn(as: SignIn, now: AgentInfo) {
-		if (now.available && now.models.some((m) => m.startsWith(as.models))) ondone();
+		if (now.available && now.model.startsWith(as.model)) ondone();
 		else error = `That didn’t sign you in to ${as.name}. Try again, or paste an API key here.`;
 	}
 

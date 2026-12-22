@@ -248,11 +248,12 @@ fn open(program: &Path, login: &str) -> ApiResult<Child> {
 
 #[cfg(test)]
 mod tests {
+    use contract::{ChatRole, ChatStatus, Course, Effort, NewChat, NewCourse};
     use tokio::sync::broadcast;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::agent::{Agents, NO_ACCOUNT};
+    use crate::agent::{Agents, NO_ACCOUNT, chat};
     use crate::app::{App, new_id};
     use crate::db::Db;
     use crate::platform::tests::stand_in;
@@ -260,8 +261,9 @@ mod tests {
     use crate::share_client::ShareClient;
 
     /// An omp with no account until it is given one (listed in `signed-in` beside it), or with every one it has set
-    /// aside by its settings: it says so and stops, as the real one does. Its command lines go to `args.txt`, an
-    /// imported key to `imported.json`.
+    /// aside by its settings: it says so and stops, as the real one does. Its models `m` (its pick) and `big` are of the
+    /// account it runs on, and it ends every turn at once. Its command lines go to `args.txt`, an imported key to
+    /// `imported.json`.
     const STUB: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$@" >> "$dir/args.txt"
@@ -270,6 +272,7 @@ case "$1" in
   auth)
     cat > "$dir/imported.json"
     sed -n 's/.*"provider":"\([a-z-]*\)".*/\1/p' "$dir/imported.json" >> "$dir/signed-in"
+    echo >> "$dir/signed-in"
     exit 0 ;;
 esac
 settings=/dev/null
@@ -279,7 +282,7 @@ while [ $# -gt 0 ]; do
 done
 on=
 for account in $(cat "$dir/signed-in" 2>/dev/null); do
-  grep -q "\"$account\"" "$settings" || on=1
+  grep -q "\"$account\"" "$settings" || on=$account
 done
 if [ -z "$on" ]; then
   echo 'No default model selected. Use /login, set an API key environment variable, or select a local model.' >&2
@@ -288,7 +291,10 @@ fi
 echo '{"type":"ready"}'
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
-  echo "{\"type\":\"response\",\"id\":\"$id\",\"success\":true,\"data\":{\"models\":[{\"provider\":\"stub\",\"id\":\"m\"}]}}"
+  m="{\"provider\":\"$on\",\"id\":\"m\"}"
+  big="{\"provider\":\"$on\",\"id\":\"big\"}"
+  echo "{\"type\":\"response\",\"id\":\"$id\",\"success\":true,\"data\":{\"model\":$m,\"models\":[$big,$m]}}"
+  case "$line" in *'"type":"prompt"'*) echo '{"type":"prompt_result","id":"p1","status":"completed"}' ;; esac
 done
 "#;
 
@@ -327,7 +333,10 @@ done
         let mut events = app.events.subscribe();
         let on = app.agents.look_again(&app).await;
         assert!(on.installed && on.available, "{on:?}");
-        assert_eq!(on.models, ["stub/m"]);
+        assert_eq!(
+            (on.models.as_slice(), on.model.as_str()),
+            (&["anthropic/big".into(), "anthropic/m".into()][..], "anthropic/m")
+        );
         assert_eq!(events.try_recv().expect("an event"), Event::AgentChanged);
         assert!(app.agents.info(&app).await.available);
         std::fs::remove_dir_all(&app.data).ok();
@@ -407,6 +416,90 @@ done
         let claude = settings(&app);
         assert!(claude.get("modelRoles").is_none(), "omp's own pick: {claude}");
         assert!(off(&claude).iter().any(|p| p == "google") && !off(&claude).iter().any(|p| p == "anthropic"));
+        std::fs::remove_dir_all(&app.data).ok();
+    }
+
+    async fn course(app: &AppRef) -> Course {
+        app.create_course(NewCourse {
+            title: "Calculus".into(),
+            subject: String::new(),
+            exam_at: None,
+            exam_label: String::new(),
+            settings: None,
+            visibility: None,
+        })
+        .await
+        .expect("course")
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_told_a_model_of_the_account_in_use() {
+        let (app, _) = app("model");
+        let mut course = course(&app).await;
+        let named = |course: &Course| {
+            let spec =
+                app.agents.spawn_spec(&app, course, Path::new("p.md"), None, false, Effort::Normal).expect("spec");
+            spec.args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone())
+        };
+        // the learner's own omp and its accounts: omp picks, or the course's model
+        assert_eq!(named(&course), None);
+        course.settings.model = "groq/llama".into();
+        assert_eq!(named(&course).as_deref(), Some("groq/llama"));
+
+        use_key_at(&app, "sk-ant-good", Some(&companies().await)).await.expect("anthropic");
+        assert_eq!(named(&course).as_deref(), Some("anthropic/m"), "that model went with its account");
+        course.settings.model = "anthropic/big".into();
+        assert_eq!(named(&course).as_deref(), Some("anthropic/big"), "the course's, while the account has it");
+        course.settings.model.clear();
+        let always = named(&course);
+        assert_eq!(always.as_deref(), Some("anthropic/m"), "a chat begun on another account can't restore its own");
+        std::fs::remove_dir_all(&app.data).ok();
+    }
+
+    #[tokio::test]
+    async fn an_open_chat_moves_to_the_new_account_with_its_next_turn() {
+        let companies = companies().await;
+        let (app, bin) = app("moves");
+        use_key_at(&app, "AIza-good", Some(&companies)).await.expect("google");
+        let course = course(&app).await;
+        let new = NewChat {
+            course_id: course.id.clone(),
+            role: ChatRole::Guide,
+            unit_ids: vec![],
+            message: "What is a limit?".into(),
+            effort: None,
+        };
+        let id = chat::create(&app, new).await.expect("chat").id;
+        let turn_over = async || {
+            for _ in 0..200 {
+                let id = id.clone();
+                let row = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("row");
+                if row.chat.status == ChatStatus::Ready {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("the turn never ended");
+        };
+        // the model of each process this chat has had
+        let started = || -> Vec<String> {
+            let args = std::fs::read_to_string(bin.join("args.txt")).expect("args");
+            let chats = args.lines().filter(|l| l.contains("--session-dir"));
+            chats
+                .map(|l| l.split("--model ").nth(1).unwrap_or_default().split(' ').next().unwrap_or_default().into())
+                .collect()
+        };
+        turn_over().await;
+        chat::send(&app, &id, "And a derivative?".into(), vec![]).await.expect("sent");
+        turn_over().await;
+        assert_eq!(started(), ["google/m"], "one process takes turn after turn");
+
+        use_key_at(&app, "sk-ant-good", Some(&companies)).await.expect("anthropic");
+        chat::send(&app, &id, "And an integral?".into(), vec![]).await.expect("sent");
+        turn_over().await;
+        assert_eq!(started(), ["google/m", "anthropic/m"]);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        turn_over().await; // the old process leaving doesn't make the chat look asleep
         std::fs::remove_dir_all(&app.data).ok();
     }
 

@@ -8,7 +8,7 @@ import type { Box } from './layout.ts';
 
 export type View = { k: number; tx: number; ty: number };
 
-/** Room kept clear around the map: the top clears the map's corner actions, the bottom its legend and zoom. */
+/** Room kept clear around the map: the top clears the map's corner actions, the bottom its course chats and zoom. */
 export const VIEW_PAD = { top: 64, side: 32, bottom: 56 } as const;
 /** The smallest scale that keeps unit titles readable (labels at 12 px or more). */
 export const READABLE = 0.85;

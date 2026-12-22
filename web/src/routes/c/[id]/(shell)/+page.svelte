@@ -238,7 +238,7 @@
 		justify-content: flex-end;
 		gap: 4px;
 	}
-	/* phones: the actions on top, the update under them, the offer near the thumb (above the legend) */
+	/* phones: the actions on top, the update under them, the offer near the thumb (above the map's chats and zoom) */
 	@media (max-width: 760px) {
 		.overlay {
 			inset: 8px 8px 60px;

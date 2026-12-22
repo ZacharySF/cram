@@ -8,6 +8,7 @@ import type {
 	Account,
 	AddFriend,
 	AgentInfo,
+	AiAccount,
 	Answer,
 	AuthStart,
 	AnswerInput,
@@ -132,6 +133,12 @@ export type Download = { blob: Blob; filename: string };
 
 export interface Api {
 	agent(): Promise<AgentInfo>;
+	/** Tries an API key with its company, keeps it and turns the agents on; throws with why it can't, in plain words. */
+	useKey(key: string): Promise<AgentInfo>;
+	/** Opens a subscription's sign-in in a window (`agentChanged` when it closes); throws where none can open. */
+	signInAgent(account: AiAccount): Promise<void>;
+	/** Looks for the agents again, once that sign-in was done in a terminal. */
+	signedInAgent(account: AiAccount): Promise<AgentInfo>;
 	courses(): Promise<Course[]>;
 	createCourse(body: NewCourse): Promise<Course>;
 	patchCourse(id: string, body: CoursePatch): Promise<Course>;
@@ -510,6 +517,9 @@ function sse(onEvent: (e: Event) => void, onState: (s: StreamState) => void): ()
 
 export const http: Api = {
 	agent: () => call('GET', '/agent'),
+	useKey: (key) => call('POST', '/agent/key', { key }),
+	signInAgent: (account) => call('POST', '/agent/sign-in', { account }),
+	signedInAgent: (account) => call('POST', '/agent/signed-in', { account }),
 	courses: () => call('GET', '/courses'),
 	createCourse: (b) => call('POST', '/courses', b),
 	patchCourse: (id, b) => call('PATCH', `/courses/${enc(id)}`, b),

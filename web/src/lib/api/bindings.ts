@@ -38,8 +38,13 @@ export type AddressKind =
 
 /**  Agent runtime status for the header. */
 export type AgentInfo = {
-	/**  `omp` found on PATH and answered `ready`. */
+	/**  The agent program (omp) started and answered `ready`. */
 	available: boolean,
+	/**
+	 *  There is an agent program to run. Installed but not available nearly always means no AI account is connected
+	 *  yet: `POST /agent/key` or `POST /agent/sign-in`.
+	 */
+	installed: boolean,
 	version: string,
 	/**  Models omp can use (`provider/id`). */
 	models: string[],
@@ -48,6 +53,21 @@ export type AgentInfo = {
 	running: number,
 	error: string,
 };
+
+/**  `POST /agent/key`: an API key to run the agents on. No `Debug`, so it can't end up in a log. */
+export type AgentKey = {
+	key: string,
+};
+
+export type AgentSignIn = {
+	account: AiAccount,
+};
+
+/**
+ *  A subscription the agents can run on, signed in to in a window (`POST /agent/sign-in`) or, where none can open, in a
+ *  terminal (`POST /agent/signed-in` afterwards).
+ */
+export type AiAccount = "claude" | "chatGpt";
 
 export type Answer = {
 	questionId: string,
@@ -638,6 +658,8 @@ export type Event =
 { type: "togetherChanged"; together: TogetherState } | 
 /**  How the learner learns changed (a patch, or a suggestion answered): refetch `/api/learning`. */
 { type: "learningChanged" } | 
+/**  CRAM looked for the agents again (an account was connected, or wasn't): refetch `/api/agent`. */
+{ type: "agentChanged" } | 
 /**
  *  A course's voice card started, finished or failed being written, was edited or turned off: refetch
  *  `/api/courses/:id/voice`.

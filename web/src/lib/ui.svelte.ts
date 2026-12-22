@@ -12,6 +12,8 @@ export type Notice = { text: string; action?: { label: string; run: () => void }
 class Ui {
 	palette = $state(false);
 	newCourse = $state(false);
+	/** The Connect your AI sheet. */
+	connect = $state(false);
 	/** The Quick cram sheet: one topic straight into a tutor chat. */
 	quickCram = $state(false);
 	/** The New quiz sheet, prefilled. */

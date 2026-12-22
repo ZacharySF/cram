@@ -23,7 +23,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::account;
-use crate::agent::{chat, workers};
+use crate::agent::{chat, connect, workers};
 use crate::app::{AppRef, new_id, now_ms};
 use crate::bundle;
 use crate::db;
@@ -42,6 +42,9 @@ type J<T> = ApiResult<Json<T>>;
 pub fn router(app: AppRef, guard: Guard) -> Router {
     let api = Router::new()
         .route("/agent", get(agent))
+        .route("/agent/key", post(agent_key))
+        .route("/agent/sign-in", post(agent_sign_in))
+        .route("/agent/signed-in", post(agent_signed_in))
         .route("/courses", get(courses).post(create_course))
         .route("/courses/{id}", patch(patch_course).delete(delete_course))
         .route("/quick", post(create_quick).layer(DefaultBodyLimit::disable()))
@@ -178,6 +181,19 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
 
 async fn agent(State(app): S) -> Json<AgentInfo> {
     Json(app.agents.info(&app).await)
+}
+
+async fn agent_key(State(app): S, Json(b): Json<AgentKey>) -> J<AgentInfo> {
+    Ok(Json(connect::use_key(&app, &b.key).await?))
+}
+
+async fn agent_sign_in(State(app): S, Json(b): Json<AgentSignIn>) -> ApiResult<StatusCode> {
+    connect::sign_in(&app, b.account)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn agent_signed_in(State(app): S, Json(b): Json<AgentSignIn>) -> Json<AgentInfo> {
+    Json(connect::check(&app, b.account).await)
 }
 
 async fn courses(State(app): S) -> J<Vec<Course>> {

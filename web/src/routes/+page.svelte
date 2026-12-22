@@ -14,6 +14,7 @@
 	import Loader from '#lib/dx/Loader.svelte';
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
+	import ConnectFirst from '#lib/components/ai/ConnectFirst.svelte';
 	import CoursePane from '#lib/components/CoursePane.svelte';
 	import CourseTint from '#lib/components/CourseTint.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
@@ -41,6 +42,22 @@
 		if (live.courses.value === undefined) return live.courses.error ? 'home' : 'wait';
 		return live.courses.value.length ? 'home' : 'signin';
 	});
+
+	// Then, still with no courses, connecting an AI offers itself once: the tutor needs one, and nothing is in the way of
+	// it yet. "Not now" leaves it to the line on Home.
+	const LATER = 'cram.connect.later';
+	let later = $state(localStorage.getItem(LATER) === '1');
+	const connect = $derived.by(() => {
+		if (gate !== 'home' || later || live.courses.error) return 'no';
+		if (live.courses.value === undefined) return 'wait';
+		if (live.courses.value.length || live.agent.error) return 'no';
+		if (!live.agent.value) return 'wait';
+		return live.agent.value.installed && !live.agent.value.available ? 'yes' : 'no';
+	});
+	function notNow() {
+		later = true;
+		localStorage.setItem(LATER, '1');
+	}
 
 	// courses by exam (soonest first), then quick crams, newest first
 	const courses = $derived(
@@ -90,10 +107,12 @@
 
 <svelte:window ondragenter={enter} ondragover={over} ondragleave={leave} ondrop={drop} />
 
-{#if gate === 'wait'}
+{#if gate === 'wait' || connect === 'wait'}
 	<div class="gate" aria-busy="true"><Loader kind="breathe" size={20} label="Opening CRAM" /></div>
 {:else if gate === 'signin'}
 	<SignIn />
+{:else if connect === 'yes'}
+	<ConnectFirst ondone={() => ui.say('Connected. Your tutor is on.')} onlater={notNow} />
 {:else}
 <main class="home">
 	<header class="top">

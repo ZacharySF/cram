@@ -43,6 +43,16 @@ pub fn command(program: &Path) -> Command {
     command
 }
 
+/// Runs `program args` in a new terminal window. The window closes when it is done, and stays to be read when it
+/// failed. `args` are CRAM's own words: they go to `cmd` as they are.
+#[cfg(windows)]
+pub fn window(title: &str, program: &Path, args: &str) -> std::io::Result<Child> {
+    let dir = program.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = program.file_name().unwrap_or(program.as_os_str()).to_string_lossy();
+    let start = format!("/c start \"{title}\" /wait /D \"{}\" cmd /c \"{name} {args} || pause\"", dir.display());
+    command(Path::new("cmd.exe")).raw_arg(start).spawn()
+}
+
 /// Ends `child` at once.
 #[cfg(not(windows))]
 pub async fn kill(child: &mut Child) {

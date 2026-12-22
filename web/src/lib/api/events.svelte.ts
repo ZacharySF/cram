@@ -442,6 +442,10 @@ class Live {
 			learning.changed();
 			return;
 		}
+		if (e.type === 'agentChanged') {
+			void this.agent.load();
+			return;
+		}
 		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;
 		for (const s of this.#stores.values()) if (s.hasChat(chatId)) s.apply(e);
 	}

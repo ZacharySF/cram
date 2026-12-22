@@ -21,7 +21,8 @@ web/ (Svelte 5 SPA, static)  ──HTTP JSON + SSE──▶  cram-server (axum, 
   is generated into `web/src/lib/dx/cram-mark.mjs` (`<cram-mark>`, `Logo.svelte`) and the desktop icons come from it.
 
 Data dir: `$CRAM_DATA` or `$XDG_DATA_HOME/cram` (default `~/.local/share/cram`):
-`cram.db`, `courses/<courseId>/sources/<file>`, `courses/<courseId>/chats/` (omp session files).
+`cram.db`, `courses/<courseId>/sources/<file>`, `courses/<courseId>/chats/` (omp session files), `agents.yml` (which
+AI account the agents use, once one is connected in CRAM).
 
 ## cram-core API (exact signatures; server codes against these)
 
@@ -237,6 +238,9 @@ for, so it adapts by itself.
 | Method & path | Body → Response |
 |---|---|
 | GET `/agent` | → `AgentInfo` |
+| POST `/agent/key` | `AgentKey` → `AgentInfo`: an API key, told apart by how it starts (Anthropic, OpenAI, Google, OpenRouter), tried with its company, then kept by `omp auth import`; the agents are looked for again (`AgentChanged`). 400 with the reason when it isn't a key or the company refuses it, 503 when the company can't be reached; nothing is kept then |
+| POST `/agent/sign-in` | `AgentSignIn` (Claude or ChatGPT) → 204: on Windows opens `omp login` in a window of its own, and looks for the agents again when it closes (`AgentChanged`); elsewhere 503 with the command to run |
+| POST `/agent/signed-in` | `AgentSignIn` → `AgentInfo`: that sign-in was done in a terminal |
 | GET `/courses` | → `Course[]` |
 | POST `/courses` | `NewCourse` → `Course` |
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
@@ -447,6 +451,10 @@ encrypts it, which is why its address comes first.
   what you know), else starts today's first open plan item. Its arrow opens **What's next**: the
   units open now, by the server's unit status (so the gating is respected), in the planner's order, then the ones
   a step away; it never repeats what Begin already offers and shows no counts.
+- **Connect your AI** (`components/ai/ConnectAi.svelte`): one box for an API key, which pasting into is enough, where to
+  get one, and signing in with ChatGPT or Claude instead. A first launch shows it once, after the welcome
+  (`ConnectFirst.svelte`); later it is a sheet (`ui.connect`) behind the banner that shows while the agents are off,
+  the palette and Your AI on the profile. The app says "CRAM" or "the agents" everywhere: a learner needn't know omp.
 - **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
   (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. Its Full screen button also asks the browser for real fullscreen (the
@@ -597,8 +605,13 @@ Each chat is one omp session, driven by an `omp --mode rpc --no-ui` child proces
 omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no-extensions --no-lsp
     --cwd <data>/courses/<courseId>  --session-dir <data>/courses/<courseId>/chats
     --tools read,web_search  --system-prompt <prompt file for the role, rendered>
-    [--model <course.settings.model>]  --thinking <effort level>  [--resume <chat.session_file>]
+    [--config <data>/agents.yml]  [--model <course.settings.model>]  --thinking <effort level>
+    [--resume <chat.session_file>]
 ```
+
+- `agents.yml` (`agent/connect.rs`) is written when an account is connected in CRAM and holds for CRAM's agents alone:
+  the account connected last is used, so the others CRAM can connect are disabled, and a Google key starts on a model
+  its free plan includes, which omp's own pick isn't.
 
 - After `ready`: negotiate protocol v2, `set_host_tools` (role's tool set), `get_state` → store `sessionFile`.
 - Process pool: at most 3 live chat processes; least-recently-used idle ones are closed (stdin EOF) and resume later
@@ -650,7 +663,8 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   questions so far are stored on the Writing quiz so the page says how many are written (a stopped or failed quiz
   keeps none). Lines are kept in memory per quiz (last 50, dropped once the quiz is Ready) and streamed as
   `Event::QuizProgress`; the quiz page shows them under See progress, and on the failure page.
-- Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
+- Unavailable omp (not on PATH, so `installed = false`, or no account): `AgentInfo.available = false` with the reason;
+  every non-agent feature works.
 - **Effort** (`Effort`: Low / Medium / Normal / Extra high / Max; the course default in `CourseSettings.effort`, per
   chat in `Chat.effort`, per run on builds and quizzes): always passed as `--thinking`, with Normal at omp's own
   default `high` so the steps really are ordered: Low → `low`, Medium → `medium`, Normal → `high`, Extra high →

@@ -2219,7 +2219,7 @@ function seed(): Db {
 	};
 
 	return {
-		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
+		agent: { available: true, installed: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
 		courses: [course, other, ecen, fresh, calc],
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
@@ -3841,6 +3841,19 @@ export function createFixture(): Api {
 			await tick();
 			return clone(db.agent);
 		},
+		async useKey(key) {
+			await wait(900);
+			if (!/^(sk-|AIza)\S+$/.test(key.trim())) throw new Error('That doesn’t look like an API key.');
+			db.agent = { ...db.agent, available: true, error: '' };
+			return clone(db.agent);
+		},
+		async signInAgent() {
+			await tick();
+		},
+		async signedInAgent() {
+			await tick();
+			return clone(db.agent);
+		},
 		async courses() {
 			await tick();
 			return clone(db.courses);
@@ -4138,7 +4151,7 @@ export function createFixture(): Api {
 			if (!c) throw new Error('That card no longer exists.');
 			const ask = (b.ask ?? '').trim();
 			if (!ask) throw new Error('Say what to change about the card.');
-			if (!db.agent.available) throw new Error('omp is off, so the card can’t be rewritten.');
+			if (!db.agent.available) throw new Error('The agents are off, so the card can’t be rewritten.');
 			return demoRewrite(c, ask);
 		},
 		async patchCard(cid, b) {

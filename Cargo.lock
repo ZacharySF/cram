@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "contract"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "cram-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "contract",
  "serde",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "cram-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cram-server",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "cram-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6123,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "contract",
 ]

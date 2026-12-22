@@ -13,7 +13,7 @@
 	 * The notes with what you add to them: Got it / Shaky closing each part (Shaky brings the unit back in the plan,
 	 * before its next quiz) and your highlights (select words, Highlight; click one, Remove). Highlights are found
 	 * again by their words, so they outlive a rewrite; in the Detailed notes those whose words are gone are listed under
-	 * them. `#shaky` in the address scrolls to the first shaky part. `body` draws the notes, with the marks as its
+	 * them. `#shaky` in the address goes to the first shaky part, open. `body` draws the notes, with the marks as its
 	 * `partFoot`.
 	 */
 	let { unitId, notes, form, body }: { unitId: string; notes: Notes; form: Form; body: Snippet<[Snippet<[Part, number]>]> } = $props();
@@ -42,13 +42,14 @@
 		}
 	}
 
-	// `#shaky`: the first shaky part, once the marks are in
+	// `#shaky`: the first shaky part, once the marks are in. The address then names that part, so it is gone to as any
+	// part's anchor is, opened first when it is folded (NotesBody); with none Shaky, the notes.
 	let arrived = false;
 	$effect(() => {
 		if (arrived || !study || page.url.hash !== '#shaky') return;
 		arrived = true;
-		const id = firstShaky(notes, study.marks) ?? 'notes';
-		void tick().then(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+		const id = firstShaky(notes, study.marks);
+		void tick().then(() => (id ? location.replace(`#${id}`) : document.getElementById('notes')?.scrollIntoView({ block: 'start' })));
 	});
 
 	// ── highlights ──

@@ -168,7 +168,7 @@ async fn without_omp_nothing_is_heard_and_nothing_waits() {
     let app = app(None, data("off"));
     let e = hear(&app, "MATH 251, the final is Dec 18").await.unwrap_err();
     assert_eq!(e.status, axum::http::StatusCode::SERVICE_UNAVAILABLE, "New course goes straight to its steps");
-    assert!(e.message.contains("omp is off"), "{}", e.message);
+    assert!(e.message.contains("agents are off"), "{}", e.message);
     // nothing said: nothing to hear, and no agent asked
     assert_eq!(hear(&app, "  \n ").await.expect("empty"), Heard::default());
     let long = "word ".repeat(2000);

@@ -1563,7 +1563,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
             let forked = live.omp.request("fork", json!({ "entryId": entry_id }), COMMAND_TIMEOUT).await;
             let forked = match forked {
                 Ok(data) if data.get("cancelled").and_then(Value::as_bool) == Some(true) => {
-                    Err("omp cancelled the fork".to_owned())
+                    Err("The agent cancelled the branch.".to_owned())
                 }
                 other => other,
             };
@@ -1582,7 +1582,7 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
             session_file = state
                 .ok()
                 .and_then(|s| s.get("sessionFile").and_then(Value::as_str).map(str::to_owned))
-                .ok_or_else(|| ApiErr::internal("omp forked but did not say where the branch is."))?;
+                .ok_or_else(|| ApiErr::internal("The agent branched but did not say where the branch is."))?;
         }
     }
 

@@ -15,7 +15,7 @@
 	<label class="dx-field">
 		<span class="dx-label">Subject <span class="dx-faint">(optional)</span></span>
 		<input class="dx-input big" bind:value={draft.subject} placeholder="Engineering Mathematics III" autocomplete="off" />
-		<span class="dx-hint">What it’s about, in words. omp uses both to find its way around your material.</span>
+		<span class="dx-hint">What it’s about, in words. CRAM uses both to find its way around your material.</span>
 	</label>
 </div>
 

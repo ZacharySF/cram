@@ -32,11 +32,11 @@
 				<span class="bad">That’s in the past. Pick a day ahead.</span>
 			{:else if at !== null}
 				{@const c = countdown(at)}
-				{#if c.days !== null && c.days > 1}<span class="dx-figure">{c.days}</span><span class="dx-soft">days to go. omp plans every day back from it.</span>{:else}<span class="dx-soft">{c.words}. omp plans for a short run.</span>{/if}
+				{#if c.days !== null && c.days > 1}<span class="dx-figure">{c.days}</span><span class="dx-soft">days to go. CRAM plans every day back from it.</span>{:else}<span class="dx-soft">{c.words}. CRAM plans for a short run.</span>{/if}
 			{/if}
 		</p>
 	{:else}
-		<p class="dx-soft none">No date: omp plans a rolling two weeks and keeps everything above your target recall.</p>
+		<p class="dx-soft none">No date: CRAM plans a rolling two weeks and keeps everything above your target recall.</p>
 	{/if}
 	<Toggle checked={!draft.examOn} label="No exam, just keep it fresh" onchange={(v) => (draft.examOn = !v)} />
 </div>

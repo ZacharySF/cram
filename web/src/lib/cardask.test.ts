@@ -16,7 +16,7 @@ test('only the parts whose words changed are marked', () => {
 
 test('the change is said in words', () => {
 	assert.equal(changedSay([]), 'nothing changed');
-	assert.equal(changedSay(['back']), 'omp changed the back');
-	assert.equal(changedSay(['back', 'why']), 'omp changed the back and the why');
-	assert.equal(changedSay(['kind', 'front', 'hint']), 'omp changed the kind, the front and the hint');
+	assert.equal(changedSay(['back']), 'CRAM changed the back');
+	assert.equal(changedSay(['back', 'why']), 'CRAM changed the back and the why');
+	assert.equal(changedSay(['kind', 'front', 'hint']), 'CRAM changed the kind, the front and the hint');
 });

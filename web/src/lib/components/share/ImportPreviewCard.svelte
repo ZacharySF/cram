@@ -193,7 +193,7 @@
 			<section class="choice">
 				<span class="lead"><span class="icon"><Sparkles /></span></span>
 				<h3>Edit it for me</h3>
-				<p class="dx-hint">{sortByHand ? 'omp isn’t running: you sort the units yourself, then the plan fits you.' : 'A few questions first, then the plan fits you.'}</p>
+				<p class="dx-hint">{sortByHand ? 'The agents are off: you sort the units yourself, then the plan fits you.' : 'A few questions first, then the plan fits you.'}</p>
 				<Button variant="secondary" busy={busy === 'tailor'} disabled={busy !== null} onclick={() => add('tailor')}>Edit it for me</Button>
 			</section>
 		</div>

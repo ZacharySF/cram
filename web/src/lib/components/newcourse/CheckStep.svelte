@@ -38,13 +38,13 @@
 
 {#if draft.heardNotes}
 	<details class="notes">
-		<summary class="dx-label">What omp gets from what you told it</summary>
+		<summary class="dx-label">What CRAM gets from what you told it</summary>
 		<p class="dx-soft">{draft.heardNotes}</p>
 	</details>
 {/if}
 
 <label class="dx-field">
-	<span class="dx-label">Anything else omp should know <span class="dx-faint">(optional)</span></span>
+	<span class="dx-label">Anything else CRAM should know <span class="dx-faint">(optional)</span></span>
 	<textarea class="dx-textarea" bind:value={draft.extra} rows="2" placeholder="Only chapters 12–16 are on the final. Lagrange multipliers always show up."></textarea>
 </label>
 

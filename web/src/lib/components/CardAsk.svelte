@@ -134,7 +134,7 @@
 				<input class="dx-input" bind:value={said} placeholder="Or say what to change…" aria-label="Say what to change" maxlength="1000" disabled={agentOff} />
 				<button type="submit" class="dx-icon send" aria-label="Rewrite it" title="Rewrite it" disabled={agentOff || busy || !said.trim()}><ArrowUp /></button>
 			</form>
-			{#if agentOff}<p class="dx-hint">omp is off, so it can’t rewrite cards right now. You can still edit it by hand.</p>{/if}
+			{#if agentOff}<p class="dx-hint">The agents are off, so the card can’t be rewritten right now. You can still edit it by hand.</p>{/if}
 		</section>
 
 		<section class="compare">
@@ -150,12 +150,12 @@
 					<span class="dx-label">After</span>
 					<div class="empty dx-pane">
 						{#if busy}
-							<Loader label="omp is rewriting the card" />
-							<p class="dx-hint">omp is rewriting it: {asked?.toLowerCase()}.</p>
+							<Loader label="CRAM is rewriting the card" />
+							<p class="dx-hint">CRAM is rewriting it: {asked?.toLowerCase()}.</p>
 						{:else if error}
 							<div class="dx-error" role="alert"><span>Couldn’t rewrite it: {error}</span>{#if asked}<button type="button" class="dx-link" onclick={() => asked && rewrite(asked)}>Try again</button>{/if}</div>
 						{:else}
-							<p class="dx-hint">Pick a change above and omp writes the new card here. Nothing changes until you use it.</p>
+							<p class="dx-hint">Pick a change above and CRAM writes the new card here. Nothing changes until you use it.</p>
 						{/if}
 					</div>
 				{/if}

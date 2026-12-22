@@ -88,7 +88,7 @@ pub async fn explain(app: &AppRef, unit_id: String, input: ExplainInput) -> ApiR
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Checking answers needs an agent, and omp is unavailable: {}",
+            "Checking answers needs an agent, and the agents are off: {}",
             info.error
         )));
     }

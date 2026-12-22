@@ -1,5 +1,5 @@
 /**
- * Speech as reactive state, for New course's "Tell omp about this course" and the chat composer's mic: each finished
+ * Speech as reactive state, for New course's "Tell CRAM about this course" and the chat composer's mic: each finished
  * stretch of speech is handed on as a sentence, with the words still arriving, how long it has listened and how loud
  * the mic is. Two ways to hear:
  *

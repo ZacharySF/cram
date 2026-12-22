@@ -115,7 +115,7 @@ pub async fn write(app: &AppRef, course_id: String, source_id: String) -> ApiRes
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "The voice card is written by an agent, and omp is unavailable: {}",
+            "The voice card is written by an agent, and the agents are off: {}",
             info.error
         )));
     }

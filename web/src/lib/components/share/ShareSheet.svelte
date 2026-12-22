@@ -333,7 +333,7 @@
 					{#if probes.kind === 'none' || probes.kind === 'some'}
 						<div class="make">
 							<Button variant="secondary" busy={making} disabled={agentOff || making} onclick={makeProbes}>{probes.kind === 'none' ? 'Make them' : 'Make the rest'}</Button>
-							<span class="dx-hint">{agentOff ? 'Needs omp, which isn’t running' : 'Uses AI, once, here'}</span>
+							<span class="dx-hint">{agentOff ? 'The agents are off' : 'Uses AI, once, here'}</span>
 						</div>
 					{/if}
 					{#if bankError}<p class="dx-hint err" role="alert">{bankError}</p>{/if}

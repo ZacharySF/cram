@@ -761,7 +761,7 @@ pub async fn make_probes(app: &AppRef, course_id: String) -> ApiResult<ProbeBank
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "The questions are written by an agent, and omp is unavailable: {}. Share it without them instead.",
+            "The questions are written by an agent, and the agents are off: {}. Share it without them instead.",
             info.error.trim_end_matches('.')
         )));
     }

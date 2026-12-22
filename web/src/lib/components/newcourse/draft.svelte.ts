@@ -239,7 +239,7 @@ export class Draft extends Material {
 		const { main, topics, worries, material } = this.chips;
 		const kept = (cs: Chip[]) => cs.filter((c) => c.on && c.value.trim()).map((c) => c.value.trim());
 		const out: string[] = [];
-		if (this.transcript.trim()) out.push(`What I told omp about this course: “${this.transcript.trim()}”`);
+		if (this.transcript.trim()) out.push(`What I told CRAM about this course: “${this.transcript.trim()}”`);
 		if (kept(topics).length) out.push(`Topics I mentioned: ${kept(topics).join(', ')}.`);
 		if (kept(worries).length) out.push(`I’m worried about: ${kept(worries).join(', ')}.`);
 		if (kept(material).length) out.push(`Material I mentioned: ${kept(material).join('; ')}.`);

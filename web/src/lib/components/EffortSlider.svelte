@@ -7,9 +7,9 @@
 	const EFFORT_ABOUT: Record<Effort, string> = {
 		low: 'Quickest answers, light thinking.',
 		medium: 'Thinks a little before it answers.',
-		normal: 'omp’s usual depth. Right for most things.',
+		normal: 'The usual depth. Right for most things.',
 		extraHigh: 'Thinks longer before it answers or writes.',
-		max: 'The longest thinking omp allows. Slowest.'
+		max: 'The longest thinking there is. Slowest.'
 	};
 
 	/** Whether omp can make `model` put in more effort ('' = omp's default model, which it decides). */

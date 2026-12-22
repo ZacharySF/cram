@@ -36,24 +36,24 @@ pub async fn hear(app: &AppRef, text: &str) -> ApiResult<Heard> {
     }
     if text.chars().count() > MAX_CHARS {
         return Err(ApiErr::bad(
-            "That's more than omp picks apart at once. Say it in a few sentences and add the rest as material.",
+            "That's more than CRAM picks apart at once. Say it in a few sentences and add the rest as material.",
         ));
     }
     let info = app.agents.info(app).await;
     if !info.available {
-        return Err(ApiErr::unavailable(format!("omp is off, so nothing was picked out. {}", info.error)));
+        return Err(ApiErr::unavailable(format!("The agents are off, so nothing was picked out. {}", info.error)));
     }
     let _turn = RUNNING.acquire().await.map_err(|e| ApiErr::internal(e.to_string()))?;
     let clk = clock();
     let mut worker = Worker::spawn_hearer(app, prompts::hearer(clk), TOOL)
         .await
-        .map_err(|e| ApiErr::unavailable(format!("omp couldn't start to listen: {e}")))?;
+        .map_err(|e| ApiErr::unavailable(format!("CRAM couldn't start to listen: {e}")))?;
     let message = format!(
         "What the learner said about their new course:\n\n\"\"\"\n{text}\n\"\"\"\n\nCall `{TOOL}` once with what they said."
     );
     let heard = worker.run(&message, TOOL, Patience::Within(TIMEOUT), 1, |v| validate(v, clk)).await;
     worker.close();
-    heard.map_err(|e| ApiErr::unavailable(format!("omp couldn't pick things out just now: {e}")))
+    heard.map_err(|e| ApiErr::unavailable(format!("CRAM couldn't pick things out just now: {e}")))
 }
 
 #[derive(Deserialize, Default)]

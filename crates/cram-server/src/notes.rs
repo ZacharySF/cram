@@ -90,7 +90,7 @@ pub async fn write(app: &AppRef, unit_id: String) -> ApiResult<UnitNotes> {
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Notes are written by an agent, and omp is unavailable: {}",
+            "Notes are written by an agent, and the agents are off: {}",
             info.error
         )));
     }

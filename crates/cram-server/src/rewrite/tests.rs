@@ -220,7 +220,7 @@ async fn without_omp_or_an_ask_nothing_is_proposed() {
     let card = card(&app).await;
     let e = rewrite(&app, &card.id, "Make this easier").await.unwrap_err();
     assert_eq!(e.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
-    assert!(e.message.contains("omp is off"), "{}", e.message);
+    assert!(e.message.contains("agents are off"), "{}", e.message);
     assert_eq!(rewrite(&app, &card.id, "  ").await.unwrap_err().status, axum::http::StatusCode::BAD_REQUEST);
     let long = "word ".repeat(400);
     assert_eq!(rewrite(&app, &card.id, &long).await.unwrap_err().status, axum::http::StatusCode::BAD_REQUEST);

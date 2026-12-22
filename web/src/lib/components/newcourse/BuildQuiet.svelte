@@ -130,7 +130,7 @@
 					<input class="dx-input" bind:value={note} placeholder="Tell the builder anything" aria-label="Tell the builder anything" autocomplete="off" enterkeyhint="send" maxlength="2000" />
 					<button type="submit" class="send" aria-label="Send to the builder" disabled={!note.trim() || sending}><ArrowUp /></button>
 				</form>
-				{#if told}<p class="dx-faint told" transition:dissolve={{ duration: 160 }}>Sent. omp reads it next: “{told}”</p>{/if}
+				{#if told}<p class="dx-faint told" transition:dissolve={{ duration: 160 }}>Sent. CRAM reads it next: “{told}”</p>{/if}
 			{/if}
 
 			<p class="note dx-soft">We’ll let you know when it’s ready. You can leave.</p>

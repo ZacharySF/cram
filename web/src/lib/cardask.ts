@@ -23,5 +23,5 @@ export function changedSay(parts: CardPart[]): string {
 	if (!parts.length) return 'nothing changed';
 	const named = parts.map((p) => `the ${p}`);
 	const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`;
-	return `omp changed ${list}`;
+	return `CRAM changed ${list}`;
 }

@@ -375,7 +375,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Quizzes are written by an agent, and omp is unavailable: {}",
+            "Quizzes are written by an agent, and the agents are off: {}",
             info.error
         )));
     }
@@ -1509,7 +1509,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "Checking answers needs an agent, and omp is unavailable: {}",
+            "Checking answers needs an agent, and the agents are off: {}",
             info.error
         )));
     }

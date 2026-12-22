@@ -77,7 +77,7 @@
 			void live.courses.load();
 			live.course(q.course.id).upsertChat(q.chat);
 			close();
-			if (agentOff) ui.say('Made. omp is off, so the tutor starts on it once omp runs; you can add cards by hand meanwhile.');
+			if (agentOff) ui.say('Made. The agents are off, so the tutor starts on it once they’re on; you can add cards by hand meanwhile.');
 			ui.dock.open({ courseId: q.course.id, chatId: q.chat.id, focus: true });
 		} catch (err) {
 			error = message(err);
@@ -181,7 +181,7 @@
 		{/if}
 
 		{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
-		{#if agentOff}<p class="dx-hint">omp is off. Start still makes it, and the tutor takes it from there once omp runs.</p>{/if}
+		{#if agentOff}<p class="dx-hint">The agents are off. Start still makes it, and the tutor takes it from there once they’re on.</p>{/if}
 	</div>
 
 	{#snippet footer()}

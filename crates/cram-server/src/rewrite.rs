@@ -50,12 +50,12 @@ pub async fn rewrite(app: &AppRef, card_id: &str, ask: &str) -> ApiResult<CardDr
         .await?;
     let info = app.agents.info(app).await;
     if !info.available {
-        return Err(ApiErr::unavailable(format!("omp is off, so the card can't be rewritten. {}", info.error)));
+        return Err(ApiErr::unavailable(format!("The agents are off, so the card can't be rewritten. {}", info.error)));
     }
     let _turn = RUNNING.acquire().await.map_err(|e| ApiErr::internal(e.to_string()))?;
     let mut worker = Worker::spawn(app, &unit.course_id, Prompt::CardWriter, &[TOOL], Some(Effort::Low))
         .await
-        .map_err(|e| ApiErr::unavailable(format!("omp couldn't start to rewrite the card: {e}")))?;
+        .map_err(|e| ApiErr::unavailable(format!("CRAM couldn't start to rewrite the card: {e}")))?;
     let old = CardDraft {
         kind: card.kind,
         front: card.front,
@@ -74,7 +74,7 @@ pub async fn rewrite(app: &AppRef, card_id: &str, ask: &str) -> ApiResult<CardDr
     );
     let draft = worker.run(&message, TOOL, Patience::Within(TIMEOUT), 2, |v| validate(v, &old)).await;
     worker.close();
-    draft.map_err(|e| ApiErr::unavailable(format!("omp couldn't rewrite the card just now: {e}")))
+    draft.map_err(|e| ApiErr::unavailable(format!("CRAM couldn't rewrite the card just now: {e}")))
 }
 
 #[derive(Deserialize)]

@@ -177,7 +177,7 @@ pub async fn regenerate(app: &AppRef, course_id: String) -> ApiResult<CramSheet>
     let info = app.agents.info(app).await;
     if !info.available {
         return Err(ApiErr::unavailable(format!(
-            "The sheet is written by an agent, and omp is unavailable: {}",
+            "The sheet is written by an agent, and the agents are off: {}",
             info.error
         )));
     }
